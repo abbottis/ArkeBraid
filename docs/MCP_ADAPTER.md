@@ -5,18 +5,26 @@ The adapter calls the same versioned JSON API as the browser. It uses the
 authenticated agent's current project access and the API's task versions,
 claim generations and idempotency rules.
 
+## Set up the agent in the browser
+
+As the workspace owner, open **Settings → Agents**, create a named agent,
+issue a token and grant access to the intended project. Choose **Read** for a
+first inspection and **Write** when the agent needs to change project records.
+Pull is a separate permission. See [Connect a named agent](AGENT_ADMINISTRATION.md).
+
+The trusted local [credential CLI](AUTHENTICATION.md) and
+[access CLI](AUTHORIZATION.md) are available for setup and recovery.
+
+Supply these variables to the client from its protected local configuration.
+
+| Variable              | Value                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------- |
+| `ARKEBRAID_API_URL`   | API origin, for example `https://planner.example.com`. Use HTTP only on loopback for local development. |
+| `ARKEBRAID_API_TOKEN` | The token issued to the named agent.                                                                    |
+
 ## Run from Pi
 
-Install the pinned workspace dependencies and build with Node 26.13.1 and
-pnpm 10.34.9. Start the API and provision a named agent with the trusted local
-[credential CLI](AUTHENTICATION.md). Grant the agent project access through the
-[access CLI](AUTHORIZATION.md). Supply these values in the environment of the Pi
-process from your local secret configuration.
-
-| Variable              | Value                                                                                          |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| `ARKEBRAID_API_URL`   | The API origin, e.g. `https://planner.example.com`. Use HTTP only on loopback for development. |
-| `ARKEBRAID_API_TOKEN` | The named agent token issued by the credential CLI.                                            |
+Use Node 26.13.1 and pnpm 10.34.9, as pinned in the repository.
 
 Register the built adapter in a trusted project. A user-level registration omits
 `-l`. Use the absolute path to the built entry point and the pinned Node binary
@@ -24,7 +32,7 @@ if Pi runs with a different PATH.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm build
+pnpm --filter @arkebraid/mcp... build
 pi mcp add -l arkebraid \
   --env ARKEBRAID_API_URL='${ARKEBRAID_API_URL}' \
   --env ARKEBRAID_API_TOKEN='${ARKEBRAID_API_TOKEN}' \
@@ -35,9 +43,10 @@ pi mcp list --json
 
 The single quotes store references to environment variables in the MCP config.
 Keep the literal token in your secret configuration. Start or reload Pi in the
-trusted project and use tool discovery to find `get_me` and `get_project_context`.
-Registration lists the server and tools. An authenticated tool call proves the
-connection to the API.
+trusted project. Call `get_me` to verify the authenticated identity. Call
+`list_project_tasks` for a project to verify the read grant. The
+[Quickstart](QUICKSTART.md) walks through a read-only example. See the
+[compatibility matrix](AGENT_COMPATIBILITY.md) for other clients.
 
 ## Tools and resources
 

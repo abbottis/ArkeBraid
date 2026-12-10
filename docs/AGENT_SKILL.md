@@ -40,6 +40,10 @@ locations, MCP registration and verified runtime coverage.
 
 ## Try it
 
+Follow the [Quickstart](QUICKSTART.md) for a complete read-only project example.
+To adapt a workflow for your team, use the [skill authoring guide and
+template](BUILD_A_SKILL.md).
+
 > Use `arkebraid-brainstorm` to suggest three ways to shorten our release
 > handoff. Give each idea a trade-off and a small experiment.
 
