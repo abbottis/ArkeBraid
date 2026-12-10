@@ -28,7 +28,7 @@
     "@fastify/helmet": "13.2.1",
     "argon2": "0.45.2",
     "fastify": "5.12.8",
-    "@fastify/static": "10.1.11",
+    "@fastify/static": "11.0.0",
     "zod": "4.6.7"
   }
 }
