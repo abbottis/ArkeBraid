@@ -2,7 +2,7 @@
 
 Generated with `pnpm notices:generate` from the installed, locked production dependency graph. Do not edit by hand.
 
-P8.4 release scope: this notice set covers the installed, locked production dependency graph of every workspace package — the Fastify server, PostgreSQL database layer, authentication/session/CSRF/rate-limit/Helmet runtime, native Argon2 bindings, the bundled browser assets (React, Tailwind, dnd-kit, lucide-react, i18next), the opt-in outbox worker (Nodemailer) and the local stdio MCP adapter (@modelcontextprotocol/sdk). Own workspace packages use the repository MIT licence. The deployed server and worker production graphs were reconciled against this set; the notice set is a superset because it also covers the browser bundle and the adapter. Development-only tools and the Node.js/PostgreSQL base images retain their own bundled licences. No copied third-party source or assets were found beyond the repository's own apps/web/public/favicon.svg; external code enters only through these locked dependencies. This file is not an SBOM; the P8.4 dependency inventory, deployed-graph reconciliation and scan results are recorded in docs/evidence/p8.4.md.
+This file covers the locked production dependencies installed for the ArkeBraid server, database packages, browser build, notification worker and local MCP adapter. ArkeBraid's own code is licensed under MIT. Dependency licences and notices are reproduced below. Development tools and the Node.js and PostgreSQL base images retain their own licences.
 
 ## @dnd-kit/accessibility@3.1.1
 

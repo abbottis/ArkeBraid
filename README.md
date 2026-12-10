@@ -8,7 +8,7 @@
 [![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)
 
-[Run locally](#run-locally) · [Connect an agent](#connect-an-agent) · [Documentation](#documentation) · [Contribute](CONTRIBUTING.md)
+[Quickstart](docs/QUICKSTART.md) · [Run locally](#run-locally) · [Connect an agent](#connect-an-agent) · [Documentation](#documentation) · [Contribute](CONTRIBUTING.md)
 
 ![ArkeBraid's Kanban view with example project tasks in columns in dark mode](docs/media/kanban-dark.webp)
 
@@ -53,7 +53,9 @@ printf '%s\n' "$owner_password" | docker compose --env-file .env.example exec -T
 unset owner_login owner_password
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in with the login you chose. The example configuration is for local evaluation. See [Releases](docs/RELEASE.md) for versioned builds, and use the [operations runbook](docs/operations-runbook.md) to deploy with HTTPS and protected credentials.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in with the login you chose. Continue with the [Quickstart](docs/QUICKSTART.md#start-a-workspace-and-add-sample-tasks) to try a read-only agent workflow.
+
+The example configuration is for local evaluation. See [Releases](docs/RELEASE.md) for versioned builds, and use the [operations runbook](docs/operations-runbook.md) to deploy with HTTPS and protected credentials.
 
 For a live workspace, [schedule and verify backups](docs/operations-runbook.md#schedule-and-verify-backups). Keep an encrypted copy off-host, set a retention window and test restoring into an isolated database.
 
