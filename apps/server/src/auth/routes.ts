@@ -13,7 +13,7 @@ import {
 import {
   PostgresSessionStore,
   createRateLimitStore,
-  consumeRateLimit,
+  pruneExpiredAuthRecords,
 } from './stores.js';
 import { preparePasswordVerifier, verifyPassword } from './password.js';
 import { sessionCookieName, type AuthConfig } from './config.js';
@@ -48,6 +48,8 @@ const unauthenticated = () =>
   new AuthHttpError(401, 'unauthenticated', 'Authentication required.');
 const forbidden = () =>
   new AuthHttpError(403, 'forbidden', 'Operation not permitted.');
+const AUTH_MAINTENANCE_INTERVAL_MS = 60_000;
+const LOGIN_FAILURE_LOG_INTERVAL_MS = 60_000;
 
 export const authRoutes: FastifyPluginAsync<{
   pool: Pool;
@@ -64,6 +66,30 @@ export const authRoutes: FastifyPluginAsync<{
   app.decorateRequest('authorizedQuestion', null);
   await app.register(cookie);
   const sessionStore = new PostgresSessionStore(pool);
+  let maintenanceTimer: NodeJS.Timeout | undefined;
+  let maintenanceRun: Promise<void> | undefined;
+  app.addHook('onListen', async () => {
+    maintenanceTimer = setInterval(() => {
+      if (maintenanceRun) return;
+      maintenanceRun = sessionStore
+        .withTransaction(pruneExpiredAuthRecords)
+        .catch(() => {
+          app.log.warn(
+            { event: 'auth_expiry_cleanup_failed' },
+            'Authentication expiry cleanup failed',
+          );
+        })
+        .finally(() => {
+          maintenanceRun = undefined;
+        });
+    }, AUTH_MAINTENANCE_INTERVAL_MS);
+    maintenanceTimer.unref();
+  });
+  app.addHook('preClose', async () => {
+    clearInterval(maintenanceTimer);
+    await maintenanceRun;
+  });
+  let nextLoginFailureLogAt = 0;
   await app.register(session, {
     secret: config.sessionSecret,
     cookieName: sessionCookieName(config),
@@ -325,21 +351,21 @@ export const authRoutes: FastifyPluginAsync<{
           'Invalid login request.',
         );
       const { login, password } = parsed.data;
-      const bucket = await consumeRateLimit(
-        pool,
-        `login-account:${login}`,
-        AUTH_LIMITS.loginWindowMs,
-      );
-      if (bucket.current > AUTH_LIMITS.loginAccountMax)
-        throw new AuthHttpError(
-          429,
-          'rate_limited',
-          'Login limit exceeded.',
-          Math.max(1, Math.ceil(bucket.ttl / 1000)),
-        );
       const account = await getOwnerAccount(pool, login);
-      if (!(await verifyPassword(account?.passwordHash, password)) || !account)
+      if (
+        !(await verifyPassword(account?.passwordHash, password)) ||
+        !account
+      ) {
+        const now = performance.now();
+        if (now >= nextLoginFailureLogAt) {
+          nextLoginFailureLogAt = now + LOGIN_FAILURE_LOG_INTERVAL_MS;
+          app.log.warn(
+            { event: 'owner_login_rejected' },
+            'Owner credentials rejected',
+          );
+        }
         throw unauthenticated();
+      }
       const previousSession = request.session;
       const { found, csrfToken } = await sessionStore
         .withTransaction(async (client) => {

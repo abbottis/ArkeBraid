@@ -85,7 +85,6 @@ export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 
 export const AUTH_LIMITS = {
   loginIpMax: 10,
-  loginAccountMax: 10,
   loginWindowMs: 60_000,
   csrfMax: 30,
   agentTokenMax: 120,

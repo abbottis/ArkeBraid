@@ -18,6 +18,7 @@ type ChildOptions = Parameters<FastifyRateLimitStore['child']>[0];
 const QUERY_TIMEOUT_MS = 5_000;
 const ANONYMOUS_TTL_MS = 10 * 60_000;
 const AUTHENTICATED_TTL_MS = 12 * 60 * 60_000;
+const AUTH_EXPIRY_BATCH = 1_000;
 const METADATA_KEY = '__fastifySessionMetadata';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -324,7 +325,7 @@ export class PostgresSessionStore implements SessionStore {
   }
 
   private async revoke(sessionStoreId: string): Promise<void> {
-    // Retain revocation tombstones for at least 24 hours; cleanup is an operator task.
+    // The expiry sweep retains revocation tombstones for at least 24 hours.
     const query = {
       text: `INSERT INTO sessions
         (session_hash, data, created_at, expires_at, revoked_at)
@@ -339,6 +340,29 @@ export class PostgresSessionStore implements SessionStore {
     };
     await this.executor().query(query);
   }
+}
+
+/** Remove one bounded batch per table within a timeout-bounded transaction. */
+export async function pruneExpiredAuthRecords(
+  client: PoolClient,
+): Promise<void> {
+  await client.query(
+    `DELETE FROM auth_rate_limits WHERE key_hash IN (
+       SELECT key_hash FROM auth_rate_limits
+       WHERE expires_at <= statement_timestamp()
+       ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
+     )`,
+    [AUTH_EXPIRY_BATCH],
+  );
+  await client.query(
+    `DELETE FROM sessions WHERE session_hash IN (
+       SELECT session_hash FROM sessions
+       WHERE expires_at <= statement_timestamp() - interval '24 hours'
+         AND (revoked_at IS NULL OR revoked_at <= statement_timestamp() - interval '24 hours')
+       ORDER BY expires_at LIMIT $1 FOR UPDATE SKIP LOCKED
+     )`,
+    [AUTH_EXPIRY_BATCH],
+  );
 }
 
 /** Atomically consume a fixed PostgreSQL-clock window without storing a clear key. */
