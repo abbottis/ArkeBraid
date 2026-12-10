@@ -7,7 +7,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const project = `arkebraid-p15-preferences-${randomBytes(5).toString('hex')}`;
 const env = {
   ...process.env,
-  ARKEBRAID_IMAGE: 'arkebraid:p2.3',
+  ARKEBRAID_IMAGE: 'arkebraid:test-runtime',
   NODE_ENV: 'test',
   APP_ORIGIN: 'http://127.0.0.1:3000',
   SESSION_SECRET: randomBytes(48).toString('base64url'),
@@ -45,7 +45,14 @@ function docker(args, allowFailure = false) {
 }
 try {
   console.log('Building isolated preference verification image...');
-  docker(['build', '--target', 'build', '--tag', 'arkebraid:p2.3-build', '.']);
+  docker([
+    'build',
+    '--target',
+    'build',
+    '--tag',
+    'arkebraid:test-runtime-build',
+    '.',
+  ]);
   docker([
     ...prefix,
     'up',
@@ -68,7 +75,7 @@ try {
     'DATABASE_URL',
     '--env',
     'ARKEBRAID_TEST_DATABASE',
-    'arkebraid:p2.3-build',
+    'arkebraid:test-runtime-build',
     'node',
     'scripts/preferences-assertions.mjs',
   ]);

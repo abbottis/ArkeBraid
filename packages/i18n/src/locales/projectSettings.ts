@@ -1,4 +1,4 @@
-export const p41Project = {
+export const projectSettings = {
   en: {
     ideas: 'Ideas',
     activity: 'Activity',

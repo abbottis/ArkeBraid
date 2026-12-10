@@ -47,7 +47,7 @@ const en = {
   },
 };
 
-export const p41Home = {
+export const workspace = {
   en,
   de: {
     home: 'Startseite',

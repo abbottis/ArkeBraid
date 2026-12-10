@@ -1,4 +1,4 @@
-export const p42Board = {
+export const kanban = {
   en: {
     board: 'Task board',
     columnNavigation: 'Board columns',

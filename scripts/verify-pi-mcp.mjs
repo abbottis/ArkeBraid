@@ -55,9 +55,11 @@ function runPi(directory) {
   const stored = readFileSync(config, 'utf8');
   assert.ok(stored.includes('${ARKEBRAID_API_TOKEN}'));
   assert.ok(!stored.includes(snapshot.token));
+  const model = process.env.ARKEBRAID_PI_MODEL?.trim();
+  assert.ok(model, 'Set ARKEBRAID_PI_MODEL to a configured Pi model');
   const argv = [
     '--model',
-    process.env.ARKEBRAID_PI_MODEL ?? 'longcat/LongCat-2.5',
+    model,
     '--thinking',
     'off',
     '--mode',
@@ -175,7 +177,7 @@ function runPi(directory) {
   console.log('Pi emitted ' + calls + ' in-session ArkeBraid MCP calls.');
 }
 
-export function verifyPi(snapshot, label = 'ArkeBraid P2.5 Pi proof') {
+export function verifyPi(snapshot, label = 'ArkeBraid Pi MCP verification') {
   const directory = mkdtempSync(join(tmpdir(), 'arkebraid-pi-mcp-'));
   try {
     writeFileSync(join(directory, 'fixture.json'), JSON.stringify(snapshot), {

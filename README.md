@@ -42,17 +42,20 @@ docker compose --env-file .env.example exec -T \
   node apps/server/node_modules/@arkebraid/db/dist/cli.js seed
 ```
 
-In Bash, choose a local owner password of at least 15 characters. This sends it to the application through standard input.
+In Bash, choose an owner login and a password of at least 15 characters. The password reaches the application through standard input.
 
 ```bash
+read -r -p 'Owner login: ' owner_login
 read -r -s -p 'Owner password: ' owner_password
 printf '\n'
 printf '%s\n' "$owner_password" | docker compose --env-file .env.example exec -T \
-  -e OWNER_LOGIN=owner app node apps/server/dist/auth/admin-cli.js provision-owner
-unset owner_password
+  -e OWNER_LOGIN="$owner_login" app node apps/server/dist/auth/admin-cli.js provision-owner
+unset owner_login owner_password
 ```
 
-Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in as `owner`. The example configuration is for local evaluation. For a deployment with real data, follow the [runtime guide](docs/RUNTIME.md) and [authentication guide](docs/AUTHENTICATION.md) for HTTPS, credentials and backups.
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in with the login you chose. The example configuration is for local evaluation. See [Releases](docs/RELEASE.md) for versioned builds, and use the [operations runbook](docs/operations-runbook.md) to deploy with HTTPS and protected credentials.
+
+For a live workspace, [schedule and verify backups](docs/operations-runbook.md#schedule-and-verify-backups). Keep an encrypted copy off-host, set a retention window and test restoring into an isolated database.
 
 ## Connect an agent
 
@@ -69,6 +72,6 @@ triage, code audit, repository checks and GitHub Actions diagnosis.
 | Use the browser workspace | [Interface](docs/INTERFACE.md)                                                                                        |
 | Write integrations        | [Project and task API](docs/CORE_API.md) · [Authorization](docs/AUTHORIZATION.md)                                     |
 | Operate an instance       | [Runtime](docs/RUNTIME.md) · [Database and migrations](docs/DATABASE.md) · [Notifications](docs/NOTIFICATIONS_API.md) |
-| Work on the project       | [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)                                                   |
+| Work on the project       | [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)                      |
 
 ArkeBraid is licensed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.

@@ -9,20 +9,15 @@ import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { verifyPi } from './verify-pi.mjs';
+import { verifyPi } from '../../../scripts/verify-pi-mcp.mjs';
 
 const directory = process.argv[2];
 const { origin, project, ownerId, username, password, writer, other, revoked } =
   JSON.parse(await readFile(join(directory, 'fixture.json'), 'utf8'));
 assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
-assert.ok(
-  process.env.ARKEBRAID_REX_CLI && process.env.ARKEBRAID_REX_SESSION,
-  'Select a Rex session before running the Stage 2 proof',
-);
-assert.ok(stdin.isTTY, 'Run the Stage 2 proof in an interactive terminal');
-const entry = fileURLToPath(new URL('./dist/index.js', import.meta.url));
+const entry = fileURLToPath(new URL('../dist/index.js', import.meta.url));
 const browserScript = fileURLToPath(
-  new URL('../../scripts/stage-2-browser.mjs', import.meta.url),
+  new URL('../../../scripts/mcp-recovery-browser.mjs', import.meta.url),
 );
 const title = 'Prepare a campaign brief';
 const questionText = 'Which audience should the campaign brief use?';
@@ -71,7 +66,7 @@ async function browser(phase, extra = {}) {
 }
 async function connect(token) {
   const client = new Client({
-    name: 'arkebraid-stage2-verification',
+    name: 'arkebraid-mcp-recovery-verification',
     version: '1.0.0',
   });
   clients.push(client);
@@ -136,7 +131,7 @@ try {
     `Call get_project_context with project_id ${project}. The single test task_id is ${taskId}.`,
   ];
   const before = piRun(
-    'ArkeBraid P2.6 first Pi',
+    'ArkeBraid Pi handoff',
     [
       ...commonPrompt,
       'Call list_ready_tasks for this project and locate the unassigned test task with selection_reason agent_pull.',
@@ -263,13 +258,17 @@ try {
       'First Pi has exited. Type restart to launch a fresh Pi in Rex: ',
       { signal: AbortSignal.timeout(600_000) },
     );
-    assert.equal(choice.trim(), 'restart', 'Stage 2 requires a manual restart');
+    assert.equal(
+      choice.trim(),
+      'restart',
+      'The recovery walkthrough requires a manual restart',
+    );
   } finally {
     terminal.close();
   }
   const manualRestartAt = new Date().toISOString();
   const after = piRun(
-    'ArkeBraid P2.6 manual Pi restart',
+    'ArkeBraid Pi recovery',
     [
       ...commonPrompt,
       'Find the answered question for this task in requested_questions.items, then call get_question with its question_id.',
@@ -320,14 +319,14 @@ try {
 
   const evidence = await mkdtemp(
     join(
-      resolve(process.env.ARKEBRAID_STAGE2_OUTPUT ?? tmpdir()),
-      'stage2-evidence-',
+      resolve(process.env.ARKEBRAID_MCP_RECOVERY_OUTPUT ?? tmpdir()),
+      'mcp-recovery-evidence-',
     ),
   );
   for (const image of [
-    'stage2-question.png',
-    'stage2-answer.png',
-    'stage2-completed.png',
+    'recovery-question.png',
+    'recovery-answer.png',
+    'recovery-completed.png',
   ])
     await copyFile(join(directory, image), join(evidence, image));
   await writeFile(
@@ -355,7 +354,7 @@ try {
     ) + '\n',
     { mode: 0o600 },
   );
-  console.log(`Stage 2 verification passed. Evidence: ${evidence}`);
+  console.log(`MCP recovery walkthrough passed. Evidence: ${evidence}`);
 } finally {
   await Promise.allSettled(clients.map((client) => client.close()));
 }

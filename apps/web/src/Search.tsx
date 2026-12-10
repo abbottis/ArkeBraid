@@ -36,7 +36,7 @@ function SearchResults({
   query: string;
   onTaskOpen: OpenTask;
 }) {
-  const { t } = useTranslation(['p41Home', 'projects']);
+  const { t } = useTranslation(['workspace', 'projects']);
   const results = useCollection(
     api,
     `/search?${new URLSearchParams({ q: query })}`,
@@ -135,7 +135,7 @@ export function Search({
   api: ApiClient;
   onTaskOpen: OpenTask;
 }) {
-  const { t } = useTranslation('p41Home');
+  const { t } = useTranslation('workspace');
   const [value, setValue] = useState('');
   const [run, setRun] = useState<{ query: string; sequence: number } | null>(
     null,

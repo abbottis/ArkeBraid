@@ -11,7 +11,7 @@ export function ProjectViewSaveNotice({
   onRetry: () => void;
   onUseSaved: () => void;
 }) {
-  const { t } = useTranslation('p44View');
+  const { t } = useTranslation('viewPreferences');
   const conflict = state.status === 'conflict';
   const failed =
     state.status === 'save-failed' || state.status === 'load-failed';

@@ -1,4 +1,4 @@
-# Database, execution and collaboration (P1.2–P2.3)
+# Database schema, migrations and recovery
 
 The database package uses PostgreSQL 18.7, `pg@8.23.1`,
 `drizzle-orm@0.45.4` and development-only `drizzle-kit@0.31.11`.
@@ -6,26 +6,9 @@ Use the exact Node/pnpm baseline in the root README.
 
 ## Schema and boundaries
 
-The schema source is `packages/db/src/schema.ts`. The immutable initial
-`0000_foundation.sql`, subsequent `0001_authentication.sql` and custom
-`0002_audit_integrity.sql`, followed by `0003_preference_versions.sql`, with their Drizzle snapshots/journal, are maintained
-under `packages/db/migrations/`. P1.2 merged in
-PR #4 at `9056e36`; P1.3 merged in
-PR #5 at `f1e4f1c`. P1.4 added audit triggers without table/column changes. P1.5 adds a positive own-profile preference version defaulting to 1 while preserving earlier choices and immutable migrations. See [interface preferences](INTERFACE.md) and P1.5 evidence.
-
-P2.1 appends `0004_core_tasks`: flat tasks, scoped idempotency records and the internal per-project visible-number allocator. P2.2 appends `0005_execution_claims` with historical `claims` and durable
-`task_completions`. P2.3 appends `0006_questions_handoffs`. P3.1 appends
-`0007_task_hierarchy`. P3.2 appends `0008_task_readiness`. P3.3 appends
-`0009_idea_inbox`. P3.4 uses that same schema. P3.5 appends
-`0010_comments_activity`, preserving the ten prior migrations byte-for-byte.
-P4.4 appends `0011_project_view_preferences`, preserving the eleven prior
-migrations. P5.1 appends `0012_inbox_notifications` and preserves the twelve
-prior migrations. P5.2 appends `0013_outbox_delivery_state` and preserves the
-thirteen prior migrations. P5.3 appends `0014_notification_delivery_payload`
-and preserves the fourteen prior migrations. P7.6 appends
-`0015_project_saved_views` and preserves the fifteen prior migrations. The
-schema has 27 business tables and sixteen ordered migrations. A scoped parent
-foreign key confines the hierarchy to each workspace/project.
+The schema source is `packages/db/src/schema.ts`. Applied SQL migrations,
+their journal and their snapshots live under `packages/db/migrations/`.
+Scoped foreign keys bind task hierarchies to their workspace and project.
 A grouping completion may have a null generation and still references its
 task and author. IDs and numbers survive soft trash and restore.
 Dependency endpoints and blocker attribution use scoped foreign keys. A
@@ -33,7 +16,7 @@ partial unique index enforces at most one active manual blocker per task.
 Ideas have scoped creator, converter and trash attribution. A scoped task
 origin foreign key and unique index enforce at most one task per idea,
 including a task in trash. The conversion marker survives response ledger
-expiry. See [idea API](IDEAS_API.md) and P3.3 evidence.
+expiry. See the [idea API](IDEAS_API.md).
 The comments table binds exactly one task or question target and the author
 within the project/workspace scope. Database triggers protect comment rows
 from update, delete and truncate. The project timeline index makes historical
@@ -88,31 +71,23 @@ Completions reference the same workspace/project/task generation and keep result
 out of the audit metadata. Explicit owner recovery reasons are retained in the
 append-only audit history as well as claim recovery fields. See [execution](EXECUTION_API.md).
 
-P2.3 adds scoped question/answer/history relationships and claim-bound progress.
-Its SQL helper validates bounded distinct choices; answer, question-event and
+Questions, answers, history and claim-bound progress use scoped relationships.
+A SQL helper validates bounded distinct choices; answer, question-event and
 progress guards reject ordinary update/delete/truncate with SQLSTATE 55000.
 Human inbox records and each eligible channel obligation commit with the
 source mutation. Assignment notifications share the same table, with a
 versioned task source. Private bindings use scoped membership keys and keep
 verified destination, binding UUID and verification time together. Existing
 pending obligations retain a null binding and are ineligible for dispatch.
-P5.2 adds delivery state, bounded attempts, backoff timing, an expiring lease
-token/owner and fenced completion/error updates. The worker claims jobs in a
-short transaction and commits before any provider call; transport packages
-register per-channel adapters in later stages. See the [notification API](NOTIFICATIONS_API.md).
+Delivery records hold state, bounded attempts, a retry schedule and an expiring
+lease. Fenced completion checks the lease token. The worker commits its claim
+transaction before dispatch. See the [notification API](NOTIFICATIONS_API.md).
 
-This is the implemented foundation/authentication, flat execution and collaboration
-schema, not the complete V1 domain. Hierarchy/dependencies/manual blockers and
-notification transports remain their feature packages. P1.4 brings forward minimal scoped project list/detail reads
-and versioned metadata edits from P2.1. Project edits recheck the current
-credential, session generation, membership and ACL inside a transaction under the
-shared project advisory lock and row locks, then commit the update and attributed
-audit record together. Owners are confined to their own workspace and agents
-require explicit project access. Public registration and HTTP credential/access
-administration remain closed. Login/logout/CSRF and the authenticated identity
-read remain available. P1.5 supplies the [four-language browser shell](INTERFACE.md).
-See [authorisation](AUTHORIZATION.md) for the current endpoint and permission
-boundary.
+Project writes check current credentials, session generation, membership and
+project permission inside a transaction, under project advisory and row locks.
+The change and attributed audit event commit together. Owners are confined to
+their own workspace and agents need explicit project grants. See
+[authorisation](AUTHORIZATION.md) for the endpoint and permission boundaries.
 
 Password and token credentials have distinct database shapes. API token secrets
 are stored only as SHA-256 hashes; sessions hash their stable lookup keys and
@@ -132,8 +107,8 @@ and secure cookies. `NODE_ENV` accepts only `development`, `test` or
 `production`; unset defaults to `development` and an unrecognized value fails
 startup. `.env.example` explicitly enables local HTTP development.
 Trusted proxies default to none; list only verified proxy IP addresses/CIDRs.
-App and worker share the `arkebraid:p2.3` image. The example is for local
-development, and changing the published port also requires updating `APP_ORIGIN`.
+App and worker share the local image tagged `arkebraid:local`. The example is for
+local development. If you change the published port, update `APP_ORIGIN` too.
 
 At startup the app migrates before listening. Production deployments can set
 `DATABASE_MIGRATION_MODE=separate` to run migrations beforehand with a dedicated
@@ -142,9 +117,8 @@ to it at start-up. See [database privileges](DATABASE_PRIVILEGES.md).
 `/health/live` checks the process;
 `/health/ready` checks database connectivity and the exact current migration
 ledger. It returns HTTP503 on unavailable/pending/drifted schema state. Responses
-do not expose connection strings or raw database errors. The worker remains an
-idle lifecycle service and has no database credentials. Its private liveness probe
-does not check PostgreSQL or notification readiness; see [runtime](RUNTIME.md).
+do not expose connection strings or raw database errors. The worker runs in
+idle mode by default. Its private liveness probe reports the process state. See the [runtime guide](RUNTIME.md) for notification configuration.
 
 ```bash
 docker compose --env-file .env.example up --build --detach --wait
@@ -174,10 +148,9 @@ The infrastructure ledger is managed by the migration runner, outside Drizzle's
 business schema; use the repository runner rather than `drizzle-kit push/migrate`.
 
 Production migrations remain forward-only. Use expand/contract changes and a
-verified pre-migration backup. P1.6's [local runtime rehearsal](RUNTIME.md) tests
-compatible image/config rollback and a new-database checkpoint restore. Its
-synthetic ahead-ledger fault contains no DDL and does not prove arbitrary schema
-downgrade. Production approval/update/recovery remains P1.7/P8.
+verified pre-migration backup. Before updating a live deployment, rehearse
+checkpoint restoration to a fresh database and start the matching application
+image and configuration. See the [runtime guide](RUNTIME.md).
 
 ### Audit integrity
 
@@ -269,8 +242,8 @@ error-stop, no owner restoration and no ACL restoration. Failed restores remove
 only the database that this invocation created. The source database is untouched.
 Restore trusted archives only: PostgreSQL dumps contain executable SQL.
 
-These local helpers do not implement encryption, approved off-host storage,
-scheduling or retention. Those remain P8.3 deployment/operation work.
+Configure encryption, off-host storage, scheduling and retention
+for your deployment. See the [operations runbook](operations-runbook.md).
 
 Authentication tables are part of the database backup. Archives therefore
 contain credential hashes, session/CSRF state and activity metadata; keep them
@@ -279,33 +252,6 @@ credential/revocation state. Recovery procedures must account for token revocati
 and invalidate restored browser sessions before real use; do not expose a restored
 copy as an additional live service. The session-signing secret belongs to protected
 configuration and is not supplied by the database archive.
-
-### Development-host drill and acceptance boundary
-
-CI exercises the Docker helpers: `pnpm test:runtime` proves an owner-only
-custom-format checkpoint that refuses overwrite, an isolated restore into a new
-database that preserves the source, and a refused second restore;
-`node scripts/smoke-compose.mjs` proves the container health and network
-boundaries. This host has no Docker daemon, so the same raw operations were
-exercised independently with the account-private PostgreSQL 18 tooling under
-`~/.local/state/arkebraid/pg-tools` and a private temporary Unix socket, using the
-existing `check-p5.2-postgres` cluster pattern.
-
-The bounded drill `docs/evidence/p8.2/drill.sh` applies
-the existing 16 migrations to a synthetic source database, inserts a
-representative project, task and append-only audit row, performs one custom-format
-`pg_dump`, restores it into a separate synthetic database with `pg_restore
---single-transaction --exit-on-error --no-owner --no-acl`, and compares the
-restored migration ledger and representative rows. It then repeats the restore
-against a disposable throwaway destination that already exists and verifies the
-refusal leaves that destination unchanged. Exact transcript:
-`docs/evidence/p8.2/drill-output.txt`.
-
-Acceptance boundary: this is synthetic PostgreSQL evidence for the forward-only
-ledger, the custom-format dump/restore path and destination-refusal safety. It
-does not exercise the pinned container wrappers, encryption, an approved off-host
-destination, scheduling, retention, a release-specific compatible image rollback
-or a real staging/P8.3 operation. Those remain owner-controlled.
 
 ## Verification
 
@@ -333,17 +279,6 @@ mutation guards. `test:outbox` builds the candidate image, runs its own disposab
 PostgreSQL project and deterministic fixtures, and exercises eligibility,
 current-binding dispatch, pre-call fencing, crash-after-claim reclaim, crash-after-
 acceptance, destination changes during a live claim, concurrent lease winners and
-channel isolation with local transport doubles. Completed P1.4 outcomes belong in
-P1.4 evidence. Completed foundation results remain in
-P1.2 evidence; authentication results and remaining measurement
-limits are in P1.3 evidence. A local measurement is not proof of
-the actual Plesk/vServer resource or TLS/proxy setup. P1.6 established the integrated
-runtime rehearsal. P2.1's schema4→5 proof remains historical.
-The current P3.5 rehearsal upgrades schema 10 to 11, retains earlier task,
-execution, readiness and idea provenance, and checks HTTP-authored task and
-question comments after process crashes and stack recreation. It restores the pre-upgrade checkpoint
-into a new database with the actual previous image/configuration. Run
-`pnpm test:runtime` separately. `pnpm test:core`, `pnpm test:execution` and
-`pnpm test:questions` verify current task/execution/collaboration behaviour
-against actual production HTTP/PostgreSQL. Runtime SQL fixtures prove retention
-rather than command behaviour. The earlier P2.2 schema5→6 proof remains historical.
+channel isolation with local transport doubles. Run
+`pnpm test:runtime` for the image upgrade and recovery rehearsal. The
+[runtime guide](RUNTIME.md) describes the checks and their scope.

@@ -1,6 +1,6 @@
 {
   "name": "arkebraid",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -28,7 +28,7 @@
     "test:access": "node scripts/test-authorization.mjs",
     "access:admin": "node apps/server/dist/authorization/admin-cli.js",
     "check:password-policy": "node scripts/benchmark-password.mjs",
-    "check": "pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm check:notices",
+    "check": "node scripts/check-release-version.mjs && pnpm build && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm check:notices",
     "test:preferences": "node scripts/test-preferences.mjs",
     "test:interface": "node scripts/test-interface.mjs",
     "test:gallery": "node scripts/test-gallery.mjs",
@@ -40,8 +40,8 @@
     "notification:verify-telegram": "pnpm --filter @arkebraid/server build && node apps/server/dist/notifications/admin-cli.js verify-telegram",
     "test:questions": "node scripts/test-questions.mjs",
     "test:mcp": "node scripts/test-mcp.mjs",
-    "test:stage2": "node scripts/test-mcp.mjs --stage-2",
-    "test:p71": "node scripts/test-p71-integration.mjs"
+    "test:mcp-recovery": "node scripts/test-mcp.mjs --recovery",
+    "test:security": "node scripts/test-security.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

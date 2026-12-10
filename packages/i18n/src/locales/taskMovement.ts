@@ -1,4 +1,4 @@
-export const p42Tasks = {
+export const taskMovement = {
   en: {
     view: 'Task view',
     list: 'List',

@@ -177,6 +177,29 @@ describe('released OpenAPI transport contract', () => {
     ).toBeUndefined();
   });
 
+  it('maps login requests, successes and throttling to the published wire schemas', () => {
+    const { requestBody, responses } =
+      document.paths['/api/v1/auth/login']!.post!;
+    const jsonSchemaRef = (schema: string) => ({
+      'application/json': {
+        schema: { $ref: `#/components/schemas/${schema}` },
+      },
+    });
+    expect(requestBody).toMatchObject({
+      required: true,
+      content: jsonSchemaRef('LoginRequest'),
+    });
+    expect(responses['200']?.content).toEqual(jsonSchemaRef('LoginResponse'));
+    for (const status of ['400', '401', '403', '413', '429']) {
+      expect(responses[status]?.content).toEqual(
+        jsonSchemaRef('ErrorEnvelope'),
+      );
+    }
+    expect(responses['429']?.headers).toMatchObject({
+      'Retry-After': { schema: { type: 'integer', minimum: 1 } },
+    });
+  });
+
   it('describes conditional cookie CSRF, strong versions, and scoped 24-hour idempotency', () => {
     const parameters = document.components.parameters;
     expect(parameters.CsrfToken).toMatchObject({

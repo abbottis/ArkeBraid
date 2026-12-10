@@ -46,7 +46,7 @@ function CommentThread({
   canWrite,
   draft,
 }: Parameters<typeof Comments>[0]) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const field = useId();
   const path = `/${target.kind === 'task' ? 'tasks' : 'questions'}/${target.id}/comments`;
   const [revision, setRevision] = useState(0);
@@ -147,7 +147,7 @@ function CommentList({
   idPrefix: string;
   draft: PreferenceDraft;
 }) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const collection = useCollection(api, path, readComments);
   const timezone = validTimezone(draft.timezone) ? draft.timezone : 'UTC';
   return (

@@ -95,4 +95,4 @@ rejected. For these new blockers an otherwise valid completion returns the
 current blocker even if the prerequisite or blocker write advanced its
 expected version. Existing question-only stale-version behaviour is preserved.
 
-See P3.2 dependency verification and P3.6 queue and pull verification.
+Run `pnpm test:execution` for dependency checks and `pnpm test:mcp` for agent pull verification.

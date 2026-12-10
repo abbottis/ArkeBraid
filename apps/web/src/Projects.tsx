@@ -294,19 +294,19 @@ export function ProjectDetail({
     {
       kind: 'ideas',
       href: `${projectPath}/ideas`,
-      label: t('ideas', { ns: 'p41Project' }),
+      label: t('ideas', { ns: 'projectSettings' }),
       testId: 'project-ideas-open',
     },
     {
       kind: 'activity',
       href: `${projectPath}/activity`,
-      label: t('activity', { ns: 'p41Project' }),
+      label: t('activity', { ns: 'projectSettings' }),
       testId: 'project-activity-open',
     },
     {
       kind: 'manage',
       href: `${projectPath}/manage`,
-      label: t('manage', { ns: 'p41Project' }),
+      label: t('manage', { ns: 'projectSettings' }),
       testId: 'project-manage-open',
     },
     ...(actorKind === 'human'

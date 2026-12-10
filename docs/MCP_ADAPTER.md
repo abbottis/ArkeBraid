@@ -1,6 +1,6 @@
 # Local stdio MCP adapter
 
-P2.5 connects an external agent to ArkeBraid through a local stdio MCP server.
+The local stdio MCP server connects an external agent to ArkeBraid.
 The adapter calls the same versioned JSON API as the browser. It uses the
 authenticated agent's current project access and the API's task versions,
 claim generations and idempotency rules.
@@ -177,13 +177,13 @@ are identity-authenticated but their domain functions require an active human
 workspace owner, while agent memberships carry the `member` role. Exposing
 them would add dead surface without changing rights.
 
-For P3.1 subtasks, `create_task` accepts `parent_id` and `parent_version`
+To create a subtask, `create_task` accepts `parent_id` and `parent_version`
 together. Use the current parent version from `get_task`. Ready selection
 excludes groups. `move_task` preserves the contract rule that `position` and
 `relative` are mutually exclusive, and that `parent_id: null` is paired with an
 absent `parent_version`.
 
-P3.2 ready reads exclude tasks with unsatisfied prerequisites or active manual
+Ready reads exclude tasks with unsatisfied prerequisites or active manual
 blockers. The project summary includes the unsatisfied prerequisite count and
 indicates whether a manual blocker is active. `get_task` returns the blocker
 reason. Dependency and blocker commands retain the task version, idempotency
@@ -203,8 +203,8 @@ receive an explicit forbidden status for ready work. The summary provides
 detail links for truncated authored text and long answers; answer bodies are
 never silently dropped, and a truncated answer carries its revision and a
 detail reference. Current versions come from the detailed reads before
-mutation. The Stage 3–5 domain commands are mapped through the matrix above;
-the documented exclusions are owner-only or operational surfaces.
+mutation. See the route-to-tool matrix for the available operations and
+owner-only exclusions.
 
 A successful tool returns `{data,replayed}`. For reads and unkeyed PATCH,
 `replayed` is null. Keyed writes use the caller's `idempotency_key`, including
@@ -236,13 +236,19 @@ workspace, run `pnpm test:mcp` for an isolated production API and PostgreSQL
 round trip through the actual stdio process. The test issues disposable named
 credentials and removes its containers and data volume afterward.
 
-`pnpm test:mcp --pi` additionally uses the installed Pi session and a private
-fixture config. Set `ARKEBRAID_PI_BIN` and `ARKEBRAID_PI_MODEL` to select the
-installed client and model. When `ARKEBRAID_REX_CLI` and
-`ARKEBRAID_REX_SESSION` are set, the Pi proof runs in a Rex pane. The branch CI
-uses the deterministic SDK client. Local Pi proof is documented separately in the
-P2.5 evidence. Run the interactive browser, Rex and Pi
-workflow using `pnpm test:stage2` and the Stage 2 procedure.
+The standard CI check uses the deterministic SDK client and Docker.
+`pnpm test:mcp --pi` opts into a live model call with a private disposable
+fixture. Set `ARKEBRAID_PI_MODEL` to an available model and optionally set
+`ARKEBRAID_PI_BIN` to override the `pi` executable. To run Pi in an existing
+Rex session, set `ARKEBRAID_REX_CLI` and `ARKEBRAID_REX_SESSION`.
+
+Run `pnpm test:mcp-recovery` from an interactive terminal for the recovery
+walkthrough. It requires the same model and an active Rex session, Docker, and
+Playwright Chromium. The walkthrough creates disposable fixtures, launches Pi
+for a handoff, records the owner’s browser answer, then asks you to type
+`restart` before launching a fresh Pi instance. The optional
+`ARKEBRAID_MCP_RECOVERY_OUTPUT` selects the parent directory for local screenshots
+and the receipt.
 
 The supported operator startup and recovery procedure — protected credentials,
 Pi registration, scoped context interpretation, durable questions/handoff and

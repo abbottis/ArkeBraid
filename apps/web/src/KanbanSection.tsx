@@ -61,7 +61,7 @@ export function KanbanSection({
   onOpen: (id: string) => void;
   draftStore: DraftStore;
 }) {
-  const { t } = useTranslation(['p42Tasks', 'tasks', 'errors']);
+  const { t } = useTranslation(['taskMovement', 'tasks', 'errors']);
   const pending = useProjectDrafts(draftStore)[projectId]?.boardIntent ?? null;
   const [page, setPage] = useState(emptyPage);
   const [optimistic, setOptimistic] = useState<Task[] | null>(null);

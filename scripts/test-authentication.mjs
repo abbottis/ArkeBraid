@@ -8,7 +8,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const project = `arkebraid-p13-auth-${randomBytes(5).toString('hex')}`;
 const env = {
   ...process.env,
-  ARKEBRAID_IMAGE: 'arkebraid:p2.3',
+  ARKEBRAID_IMAGE: 'arkebraid:test-runtime',
   NODE_ENV: 'test',
   APP_ORIGIN: 'http://127.0.0.1:3000',
   SESSION_SECRET: randomBytes(48).toString('base64url'),
@@ -68,7 +68,7 @@ function admin(command, variables = {}, input = '') {
       '--env',
       'DATABASE_URL',
       ...Object.keys(variables).flatMap((key) => ['--env', key]),
-      'arkebraid:p2.3',
+      'arkebraid:test-runtime',
       'node',
       'apps/server/dist/auth/admin-cli.js',
       command,
@@ -79,8 +79,15 @@ function admin(command, variables = {}, input = '') {
 
 try {
   console.log('Building isolated authentication verification images...');
-  docker(['build', '--target', 'build', '--tag', 'arkebraid:p2.3-build', '.']);
-  docker(['build', '--tag', 'arkebraid:p2.3', '.']);
+  docker([
+    'build',
+    '--target',
+    'build',
+    '--tag',
+    'arkebraid:test-runtime-build',
+    '.',
+  ]);
+  docker(['build', '--tag', 'arkebraid:test-runtime', '.']);
   compose(['up', '--detach', '--wait', '--wait-timeout', '90', 'postgres']);
   const result = docker([
     'run',
@@ -94,7 +101,7 @@ try {
     'DATABASE_URL',
     '--env',
     'ARKEBRAID_TEST_DATABASE',
-    'arkebraid:p2.3-build',
+    'arkebraid:test-runtime-build',
     'node',
     'scripts/authentication-assertions.mjs',
   ]);
@@ -105,7 +112,7 @@ try {
     ...label,
     '--label',
     'com.docker.compose.service=auth-benchmark',
-    'arkebraid:p2.3-build',
+    'arkebraid:test-runtime-build',
     'node',
     'scripts/benchmark-password.mjs',
   ]);

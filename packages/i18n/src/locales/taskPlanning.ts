@@ -1,4 +1,4 @@
-export const p41Tasks = {
+export const taskPlanning = {
   en: {
     view: 'Task view',
     taskDetails: 'Task details',

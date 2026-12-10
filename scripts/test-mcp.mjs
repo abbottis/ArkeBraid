@@ -9,8 +9,25 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const stage2 = process.argv.includes('--stage-2');
-const project = `arkebraid-${stage2 ? 'stage2' : 'p25-mcp'}-${randomBytes(5).toString('hex')}`;
+const recovery = process.argv.includes('--recovery');
+const livePi = process.argv.includes('--pi');
+if (livePi || recovery) {
+  assert.ok(
+    process.env.ARKEBRAID_PI_MODEL?.trim(),
+    'Set ARKEBRAID_PI_MODEL to a configured Pi model',
+  );
+}
+if (recovery) {
+  assert.ok(
+    process.env.ARKEBRAID_REX_CLI && process.env.ARKEBRAID_REX_SESSION,
+    'Select a Rex session before running the MCP recovery walkthrough',
+  );
+  assert.ok(
+    process.stdin.isTTY,
+    'Run the MCP recovery walkthrough in an interactive terminal',
+  );
+}
+const project = `arkebraid-${recovery ? 'mcp-recovery' : 'mcp'}-${randomBytes(5).toString('hex')}`;
 const buildImage = `${project}:build`;
 const runtimeImage = `${project}:runtime`;
 const probe = createServer();
@@ -141,13 +158,16 @@ try {
       const other=await agent('Second verification agent');
       const outsider=await agent('Project outsider');
       const revoked=await agent('Revoked verification credential');
-      for(const who of [writer,other]) await setProjectAccess(d.pool,{projectId:project,principalId:who.principalId,level:'write',pullEnabled:!f.stage2 || who === writer});
+      for(const who of [writer,other]) await setProjectAccess(d.pool,{projectId:project,principalId:who.principalId,level:'write',pullEnabled:!f.recovery || who === writer});
       await revokeAgentToken(d.pool,revoked.tokenId);
       process.stdout.write(JSON.stringify({project,isolated,ownerId:INITIAL_OWNER_ID,writer,other,outsider,revoked}));
     } finally {await d.close();}
     `,
     ],
-    { input: JSON.stringify({ username, password, stage2 }), sensitive: true },
+    {
+      input: JSON.stringify({ username, password, recovery }),
+      sensitive: true,
+    },
   );
   let fixture;
   try {
@@ -163,22 +183,22 @@ try {
   ])
     secrets.push(agent.token);
   const snapshot = JSON.stringify({ ...fixture, origin, username, password });
-  if (stage2) {
-    const directory = await mkdtemp(join(tmpdir(), 'arkebraid-stage2-'));
+  if (recovery) {
+    const directory = await mkdtemp(join(tmpdir(), 'arkebraid-mcp-recovery-'));
     try {
       await writeFile(join(directory, 'fixture.json'), snapshot, {
         mode: 0o600,
       });
       const child = spawn(
         process.execPath,
-        [join(root, 'adapters/mcp/stage-2.mjs'), directory],
+        [join(root, 'adapters/mcp/test-fixtures/recovery.mjs'), directory],
         { cwd: root, stdio: 'inherit' },
       );
       const [status] = await once(child, 'close');
       assert.equal(
         status,
         0,
-        'Stage 2 verification did not finish successfully',
+        'MCP recovery walkthrough did not finish successfully',
       );
     } finally {
       await rm(directory, { recursive: true, force: true });
@@ -188,7 +208,7 @@ try {
       process.execPath,
       [
         join(root, 'adapters/mcp/verification.mjs'),
-        ...(process.argv.includes('--pi') ? ['--pi'] : []),
+        ...(livePi ? ['--pi'] : []),
       ],
       { input: snapshot },
     );
