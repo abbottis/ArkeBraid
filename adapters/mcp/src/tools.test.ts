@@ -423,11 +423,41 @@ afterEach(async () => {
 });
 
 describe('P2.5 MCP tool mapping', () => {
+  it('lists project tasks with bounded filters and an opaque continuation', async () => {
+    const { client, seen } = await testPair();
+    const arguments_ = {
+      project_id: projectId,
+      parent_id: 'root',
+      lifecycle: 'open',
+      sort: 'manual',
+      limit: 1,
+      cursor: 'next-page',
+    };
+
+    const result = await client.callTool({
+      name: 'list_project_tasks',
+      arguments: arguments_,
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: { tasks: [{ id: taskId }], next_cursor: 'more-assigned' },
+    });
+    const requested = new URL(
+      seen.mock.calls[0]![0],
+      'https://api.example.test',
+    );
+    expect(requested.pathname).toBe('/tasks');
+    expect(Object.fromEntries(requested.searchParams)).toEqual({
+      ...arguments_,
+      limit: '1',
+    });
+  });
+
   it('advertises strict tool schemas and distinguishes reads, keyed commands and PATCH', async () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(53);
+    expect(tools).toHaveLength(54);
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);
