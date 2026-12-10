@@ -142,6 +142,7 @@ const expectedTools = [
   'list_questions',
   'get_question',
   'list_assigned_tasks',
+  'list_project_tasks',
   'list_task_progress',
   'list_question_answers',
 ];
@@ -266,6 +267,31 @@ try {
     'bounded context, live resources, idempotent creation, subtask and blocked-leaf readiness',
   );
 
+  const taskPageQuery = { project_id: project, sort: 'manual', limit: 1 };
+  const page = (await call(client, 'list_project_tasks', taskPageQuery)).data;
+  assert.equal(page.returned, 1);
+  assert.ok(page.next_cursor);
+  const next = (
+    await call(client, 'list_project_tasks', {
+      ...taskPageQuery,
+      cursor: page.next_cursor,
+    })
+  ).data;
+  assert.notEqual(page.tasks[0].id, next.tasks[0].id);
+  const siblings = (
+    await call(client, 'list_project_tasks', {
+      project_id: project,
+      parent_id: parent.id,
+    })
+  ).data;
+  assert.deepEqual(
+    siblings.tasks.map(({ id }) => id),
+    [child.id],
+  );
+  pass(
+    'project task pages include blocked work and preserve scoped continuations',
+  );
+
   const updated = (
     await call(client, 'update_task', {
       task_id: task.id,
@@ -327,6 +353,13 @@ try {
     client,
     'get_project_context',
     { project_id: fixture.isolated },
+    'not_found',
+    404,
+  );
+  await expectFailure(
+    outsideClient,
+    'list_project_tasks',
+    { project_id: project },
     'not_found',
     404,
   );

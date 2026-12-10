@@ -1,7 +1,7 @@
 # Tool contracts
 
 All calls go through the existing ArkeBraid stdio MCP adapter. The adapter
-exposes 53 tools and 3 resources; the complete route-to-tool matrix is in
+exposes tools and three resource templates. The complete route-to-tool matrix is in
 `docs/MCP_ADAPTER.md`. This reference covers the tools used by the skill
 workflow. Parameter names and error codes are the API's actual contracts.
 

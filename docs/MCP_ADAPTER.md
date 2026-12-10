@@ -46,15 +46,15 @@ principal. Commands that require the human workspace owner are documented as
 source-backed exclusions below rather than exposed as tools that would always
 be denied.
 
-| Group                          | Tools                                                                                                                                                                                                                                  |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Identity and projects          | `get_me`, `get_project`, `get_project_context`, `search_workspace`, `list_projects`, `update_project`, `transition_project`                                                                                                            |
-| Tasks and execution            | `list_assigned_tasks`, `list_ready_tasks`, `get_task`, `create_task`, `update_task`, `start_task`, `release_task`, `complete_task`, `complete_grouping_task`, `delete_task`, `restore_task`, `cancel_task`, `reopen_task`, `move_task` |
-| Dependencies and blockers      | `list_task_dependencies`, `add_task_dependency`, `remove_task_dependency`, `set_task_blocker`, `clear_task_blocker`                                                                                                                    |
-| Questions and revisions        | `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `withdraw_question`, `list_question_history`, `reopen_question`, `reassign_question`, `list_project_question_recipients`                 |
-| Progress, results and comments | `list_task_progress`, `save_result`, `handoff`, `list_comments`, `add_comment`, `list_activity`                                                                                                                                        |
-| Ideas                          | `list_ideas`, `create_idea`, `get_idea`, `update_idea`, `delete_idea`, `restore_idea`, `convert_idea`                                                                                                                                  |
-| Preferences                    | `get_preferences`, `update_preferences`, `get_project_view_preferences`, `update_project_view_preferences`                                                                                                                             |
+| Group                          | Tools                                                                                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Identity and projects          | `get_me`, `get_project`, `get_project_context`, `search_workspace`, `list_projects`, `update_project`, `transition_project`                                                                                                                                  |
+| Tasks and execution            | `list_project_tasks`, `list_assigned_tasks`, `list_ready_tasks`, `get_task`, `create_task`, `update_task`, `start_task`, `release_task`, `complete_task`, `complete_grouping_task`, `delete_task`, `restore_task`, `cancel_task`, `reopen_task`, `move_task` |
+| Dependencies and blockers      | `list_task_dependencies`, `add_task_dependency`, `remove_task_dependency`, `set_task_blocker`, `clear_task_blocker`                                                                                                                                          |
+| Questions and revisions        | `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `withdraw_question`, `list_question_history`, `reopen_question`, `reassign_question`, `list_project_question_recipients`                                       |
+| Progress, results and comments | `list_task_progress`, `save_result`, `handoff`, `list_comments`, `add_comment`, `list_activity`                                                                                                                                                              |
+| Ideas                          | `list_ideas`, `create_idea`, `get_idea`, `update_idea`, `delete_idea`, `restore_idea`, `convert_idea`                                                                                                                                                        |
+| Preferences                    | `get_preferences`, `update_preferences`, `get_project_view_preferences`, `update_project_view_preferences`                                                                                                                                                   |
 
 Resource templates expose the same scoped reads.
 
@@ -87,7 +87,7 @@ Resource templates expose the same scoped reads.
 | `POST /api/v1/projects/:project_id/resume`                | `transition_project` (`action: "resume"`)                       |
 | `POST /api/v1/projects/:project_id/archive`               | `transition_project` (`action: "archive"`)                      |
 | `POST /api/v1/projects/:project_id/unarchive`             | `transition_project` (`action: "unarchive"`, `status` required) |
-| `GET /api/v1/tasks`                                       | `list_assigned_tasks`                                           |
+| `GET /api/v1/tasks`                                       | `list_project_tasks`, `list_assigned_tasks`                     |
 | `GET /api/v1/tasks/ready`                                 | `list_ready_tasks`                                              |
 | `POST /api/v1/tasks`                                      | `create_task`                                                   |
 | `GET /api/v1/tasks/:task_id`                              | `get_task`                                                      |
