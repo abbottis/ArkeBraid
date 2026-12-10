@@ -1,13 +1,12 @@
-# Identity and credentials (P1.3)
+# Identity and credentials
 
-P1.3 adds owner authentication and named agent credentials to the database
-foundation. Registration is closed. Credential administration runs only through
-trusted local commands with database access for setup and recovery; anonymous
-and agent HTTP callers have no registration, credential or access administration,
-and no audit deletion endpoint. A live human owner browser session may
-administer named agents, their token metadata and explicit project grants under
-the same Origin/CSRF enforcement as other owner mutations. Agents receive the
-HTTPS API token, never database or server access. Project permissions and transactional audit enforcement are implemented in P1.4. The accessible browser login, translated errors and four-language shell are implemented in P1.5; see the [interface guide](INTERFACE.md).
+ArkeBraid uses a private owner workspace and named agent credentials.
+Registration is closed. Initial setup, owner password rotation and recovery use
+trusted local commands with database access. A live human owner session can
+administer named agents, token metadata and explicit project grants in the
+browser. Those actions have the same Origin and CSRF controls as other owner
+mutations. Agents use scoped HTTPS API tokens. See the [interface guide](INTERFACE.md)
+for browser login and [authorization](AUTHORIZATION.md) for access and auditing.
 
 ## Runtime configuration
 
@@ -24,8 +23,8 @@ before listening. The metadata seed is separate and creates no credentials.
 
 The Compose example is explicitly local HTTP development. Do not copy its public
 development secret into production. Generate the production value outside Git
-and keep it in protected environment configuration. Plesk/nginx TLS and forwarded
-header behavior must be verified on the real deployment host (P1.7).
+and keep it in protected environment configuration. Verify TLS and proxy
+forwarding on the intended deployment.
 
 Production cookies use `__Host-arkebraid-session`, `Secure`, `HttpOnly`,
 `SameSite=Lax`, `Path=/` and no Domain attribute. Local HTTP uses
@@ -47,11 +46,12 @@ themselves. Compose supplies the container environment.
 For example, from a Bash terminal with the local Compose app running:
 
 ```bash
+read -r -p 'Owner login: ' owner_login
 read -r -s -p 'Owner password: ' owner_password
 printf '\n'
-printf '%s\n' "$owner_password" | docker compose exec -T -e OWNER_LOGIN=owner app \
+printf '%s\n' "$owner_password" | docker compose exec -T -e OWNER_LOGIN="$owner_login" app \
   node apps/server/dist/auth/admin-cli.js provision-owner
-unset owner_password
+unset owner_login owner_password
 ```
 
 Use a protected pipe for the password, as shown above. The command rejects
@@ -101,8 +101,9 @@ forbidden, throttled, storage-unavailable and unexpected failures use stable
 400/403/429/503/500 error codes with `request_id`.
 
 Any Authorization header selects Bearer authentication. An invalid header never
-falls back to an owner cookie. Agent tokens cannot perform owner login/logout or
-local credential administration. No project/domain endpoint exists yet.
+falls back to an owner cookie. Agent tokens can call the project API according
+to their grants. Owner login, logout and credential administration require the
+appropriate owner session or trusted local command.
 
 ## Password storage and measurement
 
@@ -114,10 +115,8 @@ dummy hash to avoid a cheap account-existence timing path.
 
 Run `pnpm check:password-policy` after building. It reports three sequential hash
 times, a two-operation burst and peak process RSS without printing passwords or
-hashes. Actual local/macOS and Linux-container measurements are in
-P1.3 evidence. These are development measurements. Repeat on
-the Plesk host and size every process/replica against available memory before
-deployment; no target-host performance claim is made.
+hashes. Benchmark the intended deployment and size each replica for its available
+memory.
 
 ## Named agent tokens
 
@@ -187,22 +186,24 @@ Limits use atomic PostgreSQL-clock windows and survive process restart:
 | General authentication API, per client IP |                    300 |
 | CSRF bootstrap, per client IP             |                     30 |
 | Login route, per client IP                |                     10 |
-| Login processing, per normalized account  |                     10 |
 | Authenticated agent, per token            |                    120 |
 
-IPv6 client limits group a /64. Route scopes are isolated; spoofed forwarded IP
-headers do not bypass the default limit.429 includes `Retry-After`. Storage
-failures fail closed with a generic error. Request logs omit bodies, headers and
-query values; secrets must never be added to application logs.
+IPv6 client limits group a /64. Route scopes are isolated. Only explicitly
+trusted proxies can supply a forwarded client IP. A login attempt consumes the
+source's allowance independently of the submitted login. A rate-limited response
+includes `Retry-After`. Authentication storage failures fail closed with a
+generic error.
 
-Expired session/rate rows are not automatically deleted in this package. A
-trusted maintenance operation may delete expired rate rows and sessions expired
-for more than 24 hours; retain revocation tombstones for at least 24 hours after
-`revoked_at`. The bounded request/store query lifetime is much shorter than that
-retention. Do not purge live sessions or activity history. Scheduling/retention,
-off-host backups and operational monitoring are later operations work.
+Each running server sweeps expired rate-limit rows and sessions once a minute, at
+most 1,000 rows per table per pass. It skips records locked by another transaction.
+The sweep keeps sessions for at least 24 hours after expiry and keeps revocation
+tombstones for at least 24 hours after revocation. Live sessions and activity
+history are outside the sweep. Cleanup failures produce a warning and the server
+tries again at the next interval.
 
 Provisioning, agent creation, token issuance and revocation write audit records
-in their administration transaction. Login/logout also record events. No password,
-token or credential hash enters audit metadata. This is the authentication audit
-foundation; P1.4 completes shared authorisation and domain audit enforcement.
+in their administration transactions. Successful login and logout also record
+events. Rejected credentials produce a generic operational warning at most once
+per minute per server process. The warning is unattributed and contains no
+submitted login, IP address or secret. No password, token or credential hash
+enters activity metadata.

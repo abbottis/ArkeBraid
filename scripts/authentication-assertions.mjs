@@ -57,8 +57,12 @@ const {
   issueAgentCredentials,
   provisionOwnerCredentials,
 } = await import('../apps/server/dist/auth/credentials.js');
-const { consumeRateLimit, createRateLimitStore, PostgresSessionStore } =
-  await import('../apps/server/dist/auth/stores.js');
+const {
+  consumeRateLimit,
+  createRateLimitStore,
+  PostgresSessionStore,
+  pruneExpiredAuthRecords,
+} = await import('../apps/server/dist/auth/stores.js');
 const { AUTH_LIMITS, errorEnvelopeSchema, identityResponseSchema } =
   await import('../packages/contracts/dist/index.js');
 
@@ -1065,33 +1069,19 @@ try {
   );
 
   await clearRateLimits();
-  await check(
-    'per-account login limits persist across client IPs and application instances',
-    async () => {
-      const missingLogin = `missing-${randomBytes(8).toString('hex')}@example.test`;
-      const browser = await csrfBrowser(appA);
-      for (let index = 0; index < AUTH_LIMITS.loginAccountMax; index += 1) {
-        const app = index % 2 === 0 ? appA : appB;
-        expectError(
-          await loginBrowser(app, browser, ownerPassword, {
-            remoteAddress: `198.51.100.${index + 20}`,
-            payload: { login: missingLogin, password: ownerPassword },
-          }),
-          401,
-          'unauthenticated',
-        );
-      }
-      const denied = await loginBrowser(appB, browser, ownerPassword, {
-        remoteAddress: '198.51.100.250',
-        payload: {
-          login: ` ${missingLogin.toUpperCase()} `,
-          password: ownerPassword,
-        },
-      });
-      expectError(denied, 429, 'rate_limited');
-      assert.ok(Number(denied.headers['retry-after']) >= 1);
-    },
-  );
+  await check('login ignores the retired global account counter', async () => {
+    await pool.query(
+      `INSERT INTO auth_rate_limits (key_hash, hits, expires_at)
+       VALUES ($1, $2, statement_timestamp() + interval '1 minute')`,
+      [sha256(`login-account:${login}`), AUTH_LIMITS.loginIpMax + 1],
+    );
+    const options = { remoteAddress: '198.51.100.250' };
+    const browser = await csrfBrowser(appA, options);
+    expectStatus(
+      await loginBrowser(appB, browser, replacementPassword, options),
+      200,
+    );
+  });
 
   await clearRateLimits();
   await check('CSRF and login route counters remain independent', async () => {
@@ -1362,6 +1352,79 @@ try {
         assert.equal(row.principal_id, null);
         assert.equal(row.credential_version, null);
       }
+    },
+  );
+
+  await check(
+    'auth cleanup skips locked rows and retains live or recent sessions',
+    async () => {
+      const ids = Array.from({ length: 8 }, () => sha256(randomUUID()));
+      const [
+        expiredRate,
+        lockedRate,
+        liveRate,
+        expiredSession,
+        liveSession,
+        recentSession,
+        recentRevocation,
+        expiredRevocation,
+      ] = ids;
+      await pool.query(
+        `INSERT INTO auth_rate_limits (key_hash, hits, expires_at) VALUES
+       ($1, 1, now() - interval '1 minute'),
+       ($2, 1, now() - interval '1 minute'),
+       ($3, 1, now() + interval '1 minute')`,
+        [expiredRate, lockedRate, liveRate],
+      );
+      await pool.query(
+        `INSERT INTO sessions (session_hash, data, expires_at, revoked_at) VALUES
+       ($1, '{}', now() - interval '25 hours', NULL),
+       ($2, '{}', now() + interval '1 hour', NULL),
+       ($3, '{}', now() - interval '1 minute', NULL),
+       ($4, '{}', now() - interval '25 hours', now() - interval '1 minute'),
+       ($5, '{}', now() - interval '25 hours', now() - interval '25 hours')`,
+        [
+          expiredSession,
+          liveSession,
+          recentSession,
+          recentRevocation,
+          expiredRevocation,
+        ],
+      );
+      const lockClient = await competingDatabase.pool.connect();
+      try {
+        await lockClient.query('BEGIN');
+        await lockClient.query(
+          'SELECT 1 FROM auth_rate_limits WHERE key_hash = $1 FOR UPDATE',
+          [lockedRate],
+        );
+        await storeA.withTransaction(pruneExpiredAuthRecords);
+        const remaining = await pool.query(
+          'SELECT key_hash FROM auth_rate_limits WHERE key_hash = ANY($1::text[])',
+          [ids],
+        );
+        assert.deepEqual(
+          new Set(remaining.rows.map((row) => row.key_hash)),
+          new Set([lockedRate, liveRate]),
+        );
+      } finally {
+        await lockClient.query('ROLLBACK');
+        lockClient.release();
+      }
+      await storeA.withTransaction(pruneExpiredAuthRecords);
+      const remaining = await pool.query(
+        'SELECT session_hash FROM sessions WHERE session_hash = ANY($1::text[])',
+        [ids],
+      );
+      assert.deepEqual(
+        new Set(remaining.rows.map((row) => row.session_hash)),
+        new Set([liveSession, recentSession, recentRevocation]),
+      );
+      const retainedRates = await pool.query(
+        'SELECT key_hash FROM auth_rate_limits WHERE key_hash = ANY($1::text[])',
+        [ids],
+      );
+      assert.deepEqual(retainedRates.rows, [{ key_hash: liveRate }]);
     },
   );
 
