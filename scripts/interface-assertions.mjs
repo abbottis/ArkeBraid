@@ -9,10 +9,15 @@ import { chromium, expect as playwrightExpect, webkit } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 
 const expect = playwrightExpect.configure({ timeout: 15_000 });
-const browserType = process.argv.includes('--p43-webkit') ? webkit : chromium;
-const focused = process.argv.some((argument) =>
-  ['--p43-chromium', '--p43-webkit'].includes(argument),
+const webkitMode = process.argv.some((argument) =>
+  ['--webkit', '--p43-webkit'].includes(argument),
 );
+const browserType = webkitMode ? webkit : chromium;
+const focused =
+  webkitMode ||
+  process.argv.some((argument) =>
+    ['--chromium', '--p43-chromium'].includes(argument),
+  );
 let fixture;
 try {
   const path = process.env.ARKEBRAID_BROWSER_FIXTURE;
@@ -227,8 +232,8 @@ async function reportFailure(caught) {
   }
 }
 
-async function check(name, operation, { p43 = false } = {}) {
-  if (focused && !p43) return;
+async function check(name, operation, { responsive = false } = {}) {
+  if (focused && !responsive) return;
   currentCheck = name;
   currentScenario = '';
   await paceApiTraffic();
@@ -4045,7 +4050,7 @@ try {
   );
   let responsiveProject, responsiveAnchor, responsiveTask, responsiveTouch;
   await check(
-    'P4.3 tablet layouts and a narrow Safari-sized window keep the board contained with translated controls',
+    'tablet layouts and a narrow Safari-sized window keep the board contained with translated controls',
     async () => {
       context = await newContext({
         hasTouch: true,
@@ -4058,7 +4063,7 @@ try {
       await page.goto(fixture.origin, { waitUntil: 'domcontentloaded' });
       await signIn();
       responsiveProject = await coreApi('POST', '/projects', {
-        name: 'P4.3 responsive workspace',
+        name: 'responsive workspace',
       });
       const create = (title, position) =>
         coreApi('POST', '/tasks', {
@@ -4177,7 +4182,7 @@ try {
         await expect.poll(() => kanbanColumnInView('done')).toBe(true);
         await noOverflow();
         await selectedLabelsFit();
-        await scanCurrent('P4.3 narrow board at 200% text');
+        await scanCurrent('narrow board at 200% text');
         await screenshot(`p43-${browserType.name()}-board-text-200.png`);
       } finally {
         await page.locator('html').evaluate((element) => {
@@ -4185,10 +4190,10 @@ try {
         });
       }
     },
-    { p43: true },
+    { responsive: true },
   );
   await check(
-    'P4.3 touch opens task detail, the modal contains keyboard focus and restoring the viewport preserves the draft',
+    'touch opens task detail, the modal contains keyboard focus and restoring the viewport preserves the draft',
     async () => {
       await page.setViewportSize({ width: 820, height: 1180 });
       await display('en', 'light');
@@ -4213,7 +4218,7 @@ try {
       await assertModalFocusBoundary(detail, back);
       await title.fill(draft);
       await noOverflow();
-      await scanCurrent('P4.3 tablet detail sheet');
+      await scanCurrent('tablet detail sheet');
       await screenshot(`p43-${browserType.name()}-tablet-detail.png`);
 
       await page.setViewportSize({ width: 540, height: 820 });
@@ -4221,7 +4226,7 @@ try {
       await expect(title).toHaveValue(draft);
       const box = await detail.boundingBox();
       assert.ok(box && box.x <= 1 && box.width >= 539);
-      await scanCurrent('P4.3 narrow fullscreen task detail');
+      await scanCurrent('narrow fullscreen task detail');
       await screenshot(`p43-${browserType.name()}-narrow-detail.png`);
 
       await page.setViewportSize({ width: 1440, height: 960 });
@@ -4253,10 +4258,10 @@ try {
       await expect(drawer).toBeHidden();
       await expect(page.getByTestId('nav-projects')).toBeFocused();
     },
-    { p43: true },
+    { responsive: true },
   );
   await check(
-    'P4.3 keyboard dragging in a narrow window reveals its destination, announces cancellation and persists the move',
+    'keyboard dragging in a narrow window reveals its destination, announces cancellation and persists the move',
     async () => {
       await page.setViewportSize({ width: 540, height: 820 });
       await display('en', 'dark');
@@ -4294,11 +4299,11 @@ try {
       await expect.poll(() => kanbanColumnInView('in_progress')).toBe(true);
       await noOverflow();
     },
-    { p43: true },
+    { responsive: true },
   );
   if (browserType === chromium)
     await check(
-      'P4.3 Chromium touch hold and drag works in the narrow Kanban layout',
+      'Chromium touch hold and drag works in the narrow Kanban layout',
       async () => {
         await kanbanJump('open').tap();
         await expect
@@ -4317,7 +4322,7 @@ try {
           .toEqual([responsiveTouch.id, responsiveAnchor.id]);
         await noOverflow();
       },
-      { p43: true },
+      { responsive: true },
     );
   await check(
     'P4.4 project view, collapse state and ordering survive a fresh sign-in and stay project-scoped',
@@ -4895,7 +4900,7 @@ try {
       assert.equal(runtime.failedAssets, 0);
       assert.equal(runtime.externalRequests, 0);
     },
-    { p43: true },
+    { responsive: true },
   );
   await writeFile(
     join(fixture.screenshotDir, 'accessibility-summary.json'),

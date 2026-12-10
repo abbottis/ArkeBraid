@@ -3,7 +3,8 @@
 ArkeBraid uses [Semantic Versioning](https://semver.org/) for the application,
 published container images and release tags. The packages in this repository
 share one version. A Git tag looks like `v0.1.0` and its matching container
-tag uses the same spelling. Development builds use a local image tag.
+tag uses the same spelling. The workflow publishes a Linux x86-64 image. Build
+locally with Compose for other architectures.
 
 ## Install a published version
 

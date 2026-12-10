@@ -87,7 +87,7 @@ jobs:
       - run: pnpm exec playwright install --with-deps chromium webkit
       - run: pnpm test:gallery
       - run: pnpm test:interface
-      - run: pnpm test:interface --p43-webkit
+      - run: pnpm test:interface --webkit
 
   integration:
     runs-on: ubuntu-24.04

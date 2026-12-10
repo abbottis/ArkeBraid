@@ -342,14 +342,14 @@ contracts and static-route security tests. `pnpm test:preferences` exercises rea
 PostgreSQL/HTTP transactions and auth fences. After installing the pinned browser
 with `pnpm exec playwright install chromium`, `pnpm test:interface` builds the
 production image and checks the actual same-origin browser application, including
-accessibility scans. CI installs Chromium's OS dependencies as well.
+accessibility scans. CI installs the OS dependencies for Chromium and WebKit.
 
 Both integration drivers isolate their fixtures and clean up their own resources.
 Browser fixture credentials pass through private input and a temporary 0600 file,
 then are removed. Install Chromium and WebKit, then run
-`pnpm test:interface --p43-chromium` and `pnpm test:interface --p43-webkit` for the
+`pnpm test:interface --chromium` and `pnpm test:interface --webkit` for the
 focused responsive and accessibility checks. Playwright’s patched WebKit
 complements manual Apple Safari checks. On a Mac, run
-`pnpm test:interface --manual-p43` to start a disposable loopback fixture for
+`pnpm test:interface --manual-browser` to start a disposable loopback fixture for
 Safari or Simulator. Keep its temporary fixture file private and press Enter
 when finished.
