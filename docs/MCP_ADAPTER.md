@@ -1,0 +1,250 @@
+# Local stdio MCP adapter
+
+P2.5 connects an external agent to ArkeBraid through a local stdio MCP server.
+The adapter calls the same versioned JSON API as the browser. It uses the
+authenticated agent's current project access and the API's task versions,
+claim generations and idempotency rules.
+
+## Run from Pi
+
+Install the pinned workspace dependencies and build with Node 26.13.1 and
+pnpm 10.34.9. Start the API and provision a named agent with the trusted local
+[credential CLI](AUTHENTICATION.md). Grant the agent project access through the
+[access CLI](AUTHORIZATION.md). Supply these values in the environment of the Pi
+process from your local secret configuration.
+
+| Variable              | Value                                                                                          |
+| --------------------- | ---------------------------------------------------------------------------------------------- |
+| `ARKEBRAID_API_URL`   | The API origin, e.g. `https://planner.example.com`. Use HTTP only on loopback for development. |
+| `ARKEBRAID_API_TOKEN` | The named agent token issued by the credential CLI.                                            |
+
+Register the built adapter in a trusted project. A user-level registration omits
+`-l`. Use the absolute path to the built entry point and the pinned Node binary
+if Pi runs with a different PATH.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+pi mcp add -l arkebraid \
+  --env ARKEBRAID_API_URL='${ARKEBRAID_API_URL}' \
+  --env ARKEBRAID_API_TOKEN='${ARKEBRAID_API_TOKEN}' \
+  --exposure deferred \
+  -- node /absolute/path/to/arkebraid/adapters/mcp/dist/index.js
+pi mcp list --json
+```
+
+The single quotes store references to environment variables in the MCP config.
+Keep the literal token in your secret configuration. Start or reload Pi in the
+trusted project and use tool discovery to find `get_me` and `get_project_context`.
+Registration lists the server and tools. An authenticated tool call proves the
+connection to the API.
+
+## Tools and resources
+
+The adapter exposes every HTTP domain command available to the authenticated
+principal. Commands that require the human workspace owner are documented as
+source-backed exclusions below rather than exposed as tools that would always
+be denied.
+
+| Group                          | Tools                                                                                                                                                                                                                                  |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity and projects          | `get_me`, `get_project`, `get_project_context`, `search_workspace`, `list_projects`, `update_project`, `transition_project`                                                                                                            |
+| Tasks and execution            | `list_assigned_tasks`, `list_ready_tasks`, `get_task`, `create_task`, `update_task`, `start_task`, `release_task`, `complete_task`, `complete_grouping_task`, `delete_task`, `restore_task`, `cancel_task`, `reopen_task`, `move_task` |
+| Dependencies and blockers      | `list_task_dependencies`, `add_task_dependency`, `remove_task_dependency`, `set_task_blocker`, `clear_task_blocker`                                                                                                                    |
+| Questions and revisions        | `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `withdraw_question`, `list_question_history`, `reopen_question`, `reassign_question`, `list_project_question_recipients`                 |
+| Progress, results and comments | `list_task_progress`, `save_result`, `handoff`, `list_comments`, `add_comment`, `list_activity`                                                                                                                                        |
+| Ideas                          | `list_ideas`, `create_idea`, `get_idea`, `update_idea`, `delete_idea`, `restore_idea`, `convert_idea`                                                                                                                                  |
+| Preferences                    | `get_preferences`, `update_preferences`, `get_project_view_preferences`, `update_project_view_preferences`                                                                                                                             |
+
+Resource templates expose the same scoped reads.
+
+- `arkebraid://context/summary?project_id={id}` returns the canonical bounded project context.
+- `arkebraid://task/{id}` returns current task detail.
+- `arkebraid://question/{id}` returns current question detail and the full latest answer.
+
+### HTTP route-to-tool matrix
+
+| HTTP command                                              | MCP tool / disposition                                          |
+| --------------------------------------------------------- | --------------------------------------------------------------- |
+| `GET /api/v1/auth/csrf`                                   | Excluded: human login flow                                      |
+| `POST /api/v1/auth/login`                                 | Excluded: human owner credential/session                        |
+| `POST /api/v1/auth/logout`                                | Excluded: human owner session                                   |
+| `GET /api/v1/me`                                          | `get_me`                                                        |
+| `GET /api/v1/agents`                                      | Excluded: owner-only agent administration                       |
+| `POST /api/v1/agents`                                     | Excluded: owner-only agent administration                       |
+| `GET /api/v1/agents/:agent_id`                            | Excluded: owner-only agent administration                       |
+| `POST /api/v1/agents/:agent_id/tokens`                    | Excluded: owner-only one-time token disclosure                  |
+| `POST /api/v1/agents/:agent_id/tokens/:token_id/revoke`   | Excluded: owner-only token revocation                           |
+| `PUT /api/v1/projects/:project_id/grants/:agent_id`       | Excluded: owner-only project grant administration               |
+| `DELETE /api/v1/projects/:project_id/grants/:agent_id`    | Excluded: owner-only project grant administration               |
+| `GET /api/v1/search`                                      | `search_workspace`                                              |
+| `POST /api/v1/projects`                                   | Excluded: owner-only project creation                           |
+| `GET /api/v1/projects`                                    | `list_projects`                                                 |
+| `GET /api/v1/projects/:project_id`                        | `get_project`                                                   |
+| `GET /api/v1/projects/:project_id/context`                | `get_project_context`                                           |
+| `PATCH /api/v1/projects/:project_id`                      | `update_project`                                                |
+| `POST /api/v1/projects/:project_id/pause`                 | `transition_project` (`action: "pause"`)                        |
+| `POST /api/v1/projects/:project_id/resume`                | `transition_project` (`action: "resume"`)                       |
+| `POST /api/v1/projects/:project_id/archive`               | `transition_project` (`action: "archive"`)                      |
+| `POST /api/v1/projects/:project_id/unarchive`             | `transition_project` (`action: "unarchive"`, `status` required) |
+| `GET /api/v1/tasks`                                       | `list_assigned_tasks`                                           |
+| `GET /api/v1/tasks/ready`                                 | `list_ready_tasks`                                              |
+| `POST /api/v1/tasks`                                      | `create_task`                                                   |
+| `GET /api/v1/tasks/:task_id`                              | `get_task`                                                      |
+| `PATCH /api/v1/tasks/:task_id`                            | `update_task`                                                   |
+| `DELETE /api/v1/tasks/:task_id`                           | `delete_task`                                                   |
+| `GET /api/v1/tasks/:task_id/dependencies`                 | `list_task_dependencies`                                        |
+| `POST /api/v1/tasks/:task_id/dependencies`                | `add_task_dependency`                                           |
+| `DELETE /api/v1/tasks/:task_id/dependencies`              | `remove_task_dependency`                                        |
+| `PUT /api/v1/tasks/:task_id/blocker`                      | `set_task_blocker`                                              |
+| `DELETE /api/v1/tasks/:task_id/blocker`                   | `clear_task_blocker`                                            |
+| `POST /api/v1/tasks/:task_id/claim`                       | `start_task`                                                    |
+| `POST /api/v1/tasks/:task_id/release`                     | `release_task`                                                  |
+| `POST /api/v1/tasks/:task_id/complete` (`claimed`)        | `complete_task`                                                 |
+| `POST /api/v1/tasks/:task_id/complete` (`grouping`)       | `complete_grouping_task`                                        |
+| `POST /api/v1/tasks/:task_id/complete` (`quick`)          | Excluded: human-only quick completion                           |
+| `POST /api/v1/tasks/:task_id/recover`                     | Excluded: owner-only execution recovery                         |
+| `POST /api/v1/tasks/:task_id/move`                        | `move_task`                                                     |
+| `POST /api/v1/tasks/:task_id/restore`                     | `restore_task`                                                  |
+| `POST /api/v1/tasks/:task_id/cancel`                      | `cancel_task`                                                   |
+| `POST /api/v1/tasks/:task_id/reopen`                      | `reopen_task`                                                   |
+| `GET /api/v1/projects/:project_id/questions`              | `list_questions`                                                |
+| `POST /api/v1/projects/:project_id/questions`             | `ask_question`                                                  |
+| `GET /api/v1/tasks/:task_id/questions`                    | `list_questions`                                                |
+| `POST /api/v1/tasks/:task_id/questions`                   | `ask_question`                                                  |
+| `GET /api/v1/questions/:question_id`                      | `get_question`                                                  |
+| `GET /api/v1/questions/:question_id/answers`              | `list_question_answers`                                         |
+| `POST /api/v1/questions/:question_id/answers`             | `answer_question`                                               |
+| `POST /api/v1/questions/:question_id/withdraw`            | `withdraw_question`                                             |
+| `POST /api/v1/questions/:question_id/reopen`              | `reopen_question`                                               |
+| `POST /api/v1/questions/:question_id/reassign`            | `reassign_question`                                             |
+| `GET /api/v1/questions/:question_id/history`              | `list_question_history`                                         |
+| `GET /api/v1/projects/:project_id/question-recipients`    | `list_project_question_recipients`                              |
+| `GET /api/v1/projects/:project_id/inbox-preview`          | Excluded: owner-only notification preview                       |
+| `POST /api/v1/tasks/:task_id/results`                     | `save_result`                                                   |
+| `POST /api/v1/tasks/:task_id/handoff`                     | `handoff`                                                       |
+| `GET /api/v1/tasks/:task_id/progress`                     | `list_task_progress`                                            |
+| `GET /api/v1/tasks/:task_id/comments`                     | `list_comments`                                                 |
+| `POST /api/v1/tasks/:task_id/comments`                    | `add_comment`                                                   |
+| `GET /api/v1/questions/:question_id/comments`             | `list_comments`                                                 |
+| `POST /api/v1/questions/:question_id/comments`            | `add_comment`                                                   |
+| `GET /api/v1/projects/:project_id/activity`               | `list_activity`                                                 |
+| `GET /api/v1/projects/:project_id/ideas`                  | `list_ideas`                                                    |
+| `POST /api/v1/projects/:project_id/ideas`                 | `create_idea`                                                   |
+| `GET /api/v1/ideas/:idea_id`                              | `get_idea`                                                      |
+| `PATCH /api/v1/ideas/:idea_id`                            | `update_idea`                                                   |
+| `DELETE /api/v1/ideas/:idea_id`                           | `delete_idea`                                                   |
+| `POST /api/v1/ideas/:idea_id/restore`                     | `restore_idea`                                                  |
+| `POST /api/v1/ideas/:idea_id/convert`                     | `convert_idea`                                                  |
+| `GET /api/v1/preferences`                                 | `get_preferences`                                               |
+| `PATCH /api/v1/preferences`                               | `update_preferences`                                            |
+| `GET /api/v1/projects/:project_id/view-preferences`       | `get_project_view_preferences`                                  |
+| `PATCH /api/v1/projects/:project_id/view-preferences`     | `update_project_view_preferences`                               |
+| `GET /api/v1/notifications`                               | Excluded: owner-only notification read                          |
+| `PUT /api/v1/notifications/:notification_id/read`         | Excluded: owner-only notification read                          |
+| `GET /api/v1/notification-preferences`                    | Excluded: owner-only notification read                          |
+| `PATCH /api/v1/notification-preferences/:channel`         | Excluded: owner-only notification recipient binding             |
+| `GET /api/v1/notification-deliveries`                     | Excluded: owner-only delivery ledger                            |
+| `POST /api/v1/notification-deliveries/:delivery_id/retry` | Excluded: owner-only delivery operation                         |
+| `GET /api/v1/openapi.json`                                | Excluded: contract document, not a domain command               |
+| `GET /api/v1/health/live`                                 | Excluded: operational liveness                                  |
+| `GET /api/v1/health/ready`                                | Excluded: operational readiness                                 |
+
+### Personal saved project views (excluded)
+
+The five personal saved-view routes are browser-only per-principal state over
+the existing project scope and are intentionally outside the agent adapter.
+
+| HTTP command                                               | MCP tool / disposition                 |
+| ---------------------------------------------------------- | -------------------------------------- |
+| `GET /api/v1/projects/:project_id/saved-views`             | Excluded: personal browser saved views |
+| `POST /api/v1/projects/:project_id/saved-views`            | Excluded: personal browser saved views |
+| `GET /api/v1/projects/:project_id/saved-views/:view_id`    | Excluded: personal browser saved views |
+| `PATCH /api/v1/projects/:project_id/saved-views/:view_id`  | Excluded: personal browser saved views |
+| `DELETE /api/v1/projects/:project_id/saved-views/:view_id` | Excluded: personal browser saved views |
+
+Agent administration routes are identity-authenticated at the HTTP boundary
+but their domain functions require a live human workspace-owner session inside
+the transaction. Agent principals are always forbidden, and project-domain access
+does not confer administration. Token issuance is excluded because the raw value
+is disclosed exactly once and must never be replayable through an agent tool.
+
+`create_project` and `recover_task` are deliberately absent. Project creation
+is limited to the workspace owner by `createProject`; owner recovery uses the
+`taskCommand` permission against the active claim and is limited to the task
+owner. Agent principals cannot perform either operation. Notification routes
+are identity-authenticated but their domain functions require an active human
+workspace owner, while agent memberships carry the `member` role. Exposing
+them would add dead surface without changing rights.
+
+For P3.1 subtasks, `create_task` accepts `parent_id` and `parent_version`
+together. Use the current parent version from `get_task`. Ready selection
+excludes groups. `move_task` preserves the contract rule that `position` and
+`relative` are mutually exclusive, and that `parent_id: null` is paired with an
+absent `parent_version`.
+
+P3.2 ready reads exclude tasks with unsatisfied prerequisites or active manual
+blockers. The project summary includes the unsatisfied prerequisite count and
+indicates whether a manual blocker is active. `get_task` returns the blocker
+reason. Dependency and blocker commands retain the task version, idempotency
+key and claim fences enforced by the shared API.
+
+Current task reads expose `origin_idea_id` for tasks converted from ideas.
+Idea conversion returns the created task record.
+
+The project summary is the canonical `GET /api/v1/projects/:project_id/context`
+read. It runs in one repeatable-read read-only transaction and reports a
+single `freshness.as_of`, the shared per-section limit and preview budget.
+Each collection supplies the returned count, a cheap total where available, a
+truncation flag and a continuation when available. The context defaults to
+five items per section and accepts up to ten. Other list tools accept up to 25
+records per page. Read-only agents can see the allowed summary sections and
+receive an explicit forbidden status for ready work. The summary provides
+detail links for truncated authored text and long answers; answer bodies are
+never silently dropped, and a truncated answer carries its revision and a
+detail reference. Current versions come from the detailed reads before
+mutation. The Stage 3–5 domain commands are mapped through the matrix above;
+the documented exclusions are owner-only or operational surfaces.
+
+A successful tool returns `{data,replayed}`. For reads and unkeyed PATCH,
+`replayed` is null. Keyed writes use the caller's `idempotency_key`, including
+on retry after an uncertain response. A historical result preserves its original
+version and may differ from the current record. Read the current record before
+a new action. Versions and generations are explicit tool parameters. The
+adapter returns the stable API error and status as `{error:{code,status}}` with
+MCP's error flag. Transport failures use adapter codes and a null status when
+no HTTP status is available.
+
+The API client fixes the origin in configuration, confines paths to `/api/v1`
+and rejects redirects. It uses a 15-second timeout and a 4 MiB response limit.
+Page through large collections with a smaller limit. The server writes JSON-RPC
+over stdout. Startup diagnostics use stderr with no original secret, server
+body or stack.
+
+Tool annotations expose read and write effects to the host: `read` tools are
+read-only, `write` tools use an explicit expected version, and `keyed-write`
+tools also require the caller's idempotency key. Authentication, access checks,
+claim fences and atomic writes remain in ArkeBraid. Owner-only recovery and
+notification recipient binding are not exposed because the shared API denies
+them for agent principals. ArkeBraid starts no agent processes on behalf of a
+project.
+
+## Verification
+
+`pnpm check` includes transport and MCP registration tests. After building the
+workspace, run `pnpm test:mcp` for an isolated production API and PostgreSQL
+round trip through the actual stdio process. The test issues disposable named
+credentials and removes its containers and data volume afterward.
+
+`pnpm test:mcp --pi` additionally uses the installed Pi session and a private
+fixture config. Set `ARKEBRAID_PI_BIN` and `ARKEBRAID_PI_MODEL` to select the
+installed client and model. When `ARKEBRAID_REX_CLI` and
+`ARKEBRAID_REX_SESSION` are set, the Pi proof runs in a Rex pane. The branch CI
+uses the deterministic SDK client. Local Pi proof is documented separately in the
+P2.5 evidence. Run the interactive browser, Rex and Pi
+workflow using `pnpm test:stage2` and the Stage 2 procedure.
+
+The supported operator startup and recovery procedure — protected credentials,
+Pi registration, scoped context interpretation, durable questions/handoff and
+resume after losing a process or claim — is
+[STARTUP_RECOVERY.md](STARTUP_RECOVERY.md).

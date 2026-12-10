@@ -1,0 +1,382 @@
+# Browser interface and localisation
+
+P1.5 adds the accessible login screen and a responsive authenticated shell. The
+Projects screen reads the existing paginated project API and shows project
+details. Settings edits the current principal's language, theme and time zone.
+P2.1 extends this foundation with owner project creation, flat task entry,
+detail/edit/filter/pagination and recoverable trash/restore; see [core API](CORE_API.md).
+P2.2 adds human Start/Release/Done, optional completion results and separate
+reason-bearing owner recovery; see [execution](EXECUTION_API.md). P2.3 adds the
+[question/answer/handoff server API](QUESTIONS_API.md) and a translated
+`blocked_question` message. P2.4 brings project and task questions, Assigned to
+me and the inbox preview into the browser. For P3.1 groups, existing task detail
+offers Done when the live children are all closed or moved and the group is
+otherwise eligible. It submits claim-free grouping completion. P3.2 shows
+each active question, prerequisite or manual blocking reason in task detail.
+Start and Done stay unavailable while a blocker applies. Release of a held
+claim remains available. P4.1 brings the workspace overview, search and
+project workflows into the browser. P4.2 adds Kanban and move controls. P4.3
+adapts the board, navigation and task detail to the available window width.
+Full notification delivery belongs to Stage 5.
+An empty workspace displays an empty state; the normal
+bootstrap does not manufacture sample projects.
+
+Home displays the three **Up next** groups side by side where the content
+width allows. Narrow layouts keep the same reading order in a single column.
+Project navigation and task controls come before the board and list. The
+**Project context** disclosure opens the description, objective and working
+rules without leaving the task view. Kanban lane counts reflect the cards
+currently loaded in that lane.
+
+## Running the interface
+
+`pnpm build` builds workspace dependencies in order, compiles the React/Vite/
+Tailwind application and copies its fresh output to `apps/server/public`.
+The normal server and production Docker image serve that bundle at `/` from the
+same origin as `/api/v1`. The production process needs no Vite server. The
+generated public directory is ignored by Git and excluded from the Docker build
+context; Docker generates its own fresh copy. Missing or unexpected build files
+fail startup.
+
+Follow the [authentication guide](AUTHENTICATION.md) to seed owner metadata and
+provision a private login. Open the configured `APP_ORIGIN` after starting the
+application. No default password or public registration exists.
+
+For development only, `pnpm --filter @arkebraid/web dev` serves the interface at
+`http://127.0.0.1:5173` and proxies `/api` to the server on port 3000. Configure the
+server's `APP_ORIGIN` to that browser origin and explicitly enable local HTTP
+cookies as described in `.env.example`. Origin checks remain enforced. The
+production build always uses same-origin requests.
+
+## Language, appearance and time
+
+- English is the default and fallback, independent of browser language. Complete
+  German, Spanish and French catalogues cover the currently released interface,
+  error messages and accessible labels. Language choices use their autonyms.
+- Each consumer creates its own i18next instance. Bundled namespaces are
+  `common`, `auth`, `projects`, `tasks`, `questions`, `settings`, `agents`,
+  `errors`,
+  `p41Project`, `p41Tasks`, `p41Home`, `p41Content`, `p42Board` and
+  `p42Tasks`, `p44View` and `notifications`. There is no shared
+  mutable locale between jobs.
+- Light, Dark and System use shared semantic CSS tokens. System follows the
+  operating-system preference and responds to changes while the page is open.
+- Before login, browser storage may contain only the explicitly selected
+  language and theme. Storage failure or invalid values fall back to English
+  and System. Credentials, session material and project content are never stored
+  there. Authenticated preferences are authoritative before protected content
+  first appears; a neutral loading gate prevents an incorrect theme flash.
+- Appearance changes preview immediately. Saving Settings persists the draft
+  to the authenticated profile. Language/theme changes preserve form drafts,
+  current navigation and project selection. A concurrent profile change keeps
+  the draft and offers explicit retry or adoption of the saved values.
+- Language and time zone are independent. Instants use the chosen locale and
+  explicit IANA time zone. Date-only values preserve their calendar day without
+  conversion through the viewer's local zone. Unknown legacy time zones display
+  using UTC with a translated notice, without rewriting the stored value on a
+  read or on a language/theme-only update.
+- Names, descriptions, objectives and working rules are user-authored text and
+  remain unchanged when the interface language changes. The detail screen
+  renders them as text, including characters that resemble HTML.
+
+## Home, search and projects
+
+**Home** shows accessible projects with previews of the viewer's unfinished
+assigned tasks and open project questions. It loads up to six projects at a
+time, with up to five tasks and five questions per project. The preview links
+open the main project collections for more detail. **Projects** remains the
+landing view after sign-in.
+
+Home also opens with a single **Up next** section that groups the viewer's
+actionable work across those projects: **Answer** lists open questions
+addressed to the viewer, **Resume** lists eligible tasks already assigned to
+the viewer and in progress, and **Ready to start** lists the remaining eligible
+tasks (assigned or unassigned). Each group shows up to five items per project
+and names the project for every item. Answer links open the question detail;
+Resume and Ready to start open the task detail. Eligibility follows the
+canonical ready selector, so blocked, foreign, claimed and non-active work is
+not offered. Archived projects are not checked for answers because they
+reject writes. If a project cannot be checked for ready work or answers, the
+section reports that project instead of dropping it.
+
+**Search** returns projects, tasks, ideas and questions from currently readable
+projects. It matches project name, description and objective, task or idea title
+and description, and question text. Matches are case-insensitive literal
+substrings. Trashed tasks, trashed ideas and questions on trashed tasks are
+excluded. Results link to canonical records.
+
+`GET /api/v1/search?q=cedar&limit=25` returns `items`, `returned`, and
+`next_cursor`. An item contains `kind`, `id`, `project_id`, `project_title`
+and `title`. The query is required and allows up to 128 Unicode code points.
+Page size defaults to 25 and allows 1–100. Continue with the same query and the
+returned `cursor`. Each page rechecks current authority and applies project
+read scope before matching and pagination. Responses use `Cache-Control: no-store`.
+
+**Manage** edits project metadata and optional repository references. Lifecycle
+controls pause, resume, archive or restore a project using its displayed version.
+Archiving requires explicit confirmation. The API retains authority over active
+claims and the permitted lifecycle actions. See the [core API](CORE_API.md).
+
+**Ideas** supports quick creation, editing, explicit conversion, recoverable
+trash and restoration. A converted idea links to the task created by the
+[conversion command](IDEAS_API.md). **Activity** pages through scoped project
+history. Task and question details show ordinary [comments](COLLABORATION_API.md)
+without acquiring an execution claim.
+
+## Task structure and planning
+
+The task list starts in hierarchy mode. Expand a group to load its direct
+children, or select a flat list. Active filters can find matching subtasks at
+any level. The list mode and expanded groups are saved for the active project.
+List filters remain in browser session memory.
+
+Task detail provides title-first subtask entry, links to parent and child tasks,
+prerequisites and dependents, manual block controls, and saved results and
+handoffs. Eligible project participants appear by name in the assignment field.
+Existing task version and execution protections apply to each edit.
+
+## Kanban and task movement
+
+In a project, choose **Kanban** in the task view selector. The board groups
+live tasks by Open, In progress, Done and Cancelled. Open any card for the
+same task detail used by the list. Quick entry remains available. The view
+and board sort are saved for the active project. List filters apply to the list
+and are restored when returning to it.
+
+- **Mouse and touch:** use the dedicated grip to drag a card. On touch, hold
+  the grip for 250 ms before moving. Scroll the board outside the grip.
+- **Keyboard:** focus the grip and press Space or Enter. Use Left/Right to
+  choose an available column, Up/Down to choose an insertion point, and
+  Space or Enter to drop. Escape cancels the drag.
+- **Explicit moves:** open the card's **Move** controls to choose an available
+  status, move above/below a sibling, indent under the preceding sibling or
+  outdent to its parent's level. Hierarchy actions use the visible parent and
+  sibling records. Load more tasks for additional cards and move targets.
+
+With **Manual position**, relative order is against live siblings in the same
+column. **Priority** keeps priority ordering and disables manual reordering.
+A drop into another column changes lifecycle and retains the stored position.
+The status choices submit the existing Start, Done, Cancel or Reopen
+commands. Start acquires a claim when eligible. Done uses the viewer's
+current generation or the normal quick/group completion rules. Task detail
+remains the place to add a result or perform explicit owner recovery.
+
+The board previews a move while the command is pending. A failed move restores
+the prior display and explains the rollback. A stale move reloads the
+canonical page. An uncertain response keeps the original key, version and
+payload for a retry against the same task. Relative placements and hierarchy changes use the
+[versioned move command](CORE_API.md#hierarchy-commands). The board uses the
+pinned `@dnd-kit/core` mouse and touch sensors and a keyboard flow over the
+same destination policy.
+
+## Responsive layout and focus
+
+Wide windows keep navigation and task detail inline. At 1,199 CSS pixels
+or less, navigation opens in a drawer and task details open in a modal sheet.
+At 680 CSS pixels or less, task detail uses the whole window. Resizing an
+open task preserves its draft. Back and Escape close compact detail and
+return focus to the card or row that opened it. The board stays mounted
+behind the sheet so its scroll position is retained.
+
+The board uses its own available width to show one, two or four columns.
+At compact widths, use the labelled jump controls or swipe outside the drag
+handle. A keyboard drag reveals the chosen target and keeps focus on the
+handle. Escape reveals the source again. The drawer, column jumps, card
+actions and detail Back control have at least 44 CSS-pixel hit areas.
+
+Verify iPad Safari at full portrait and landscape widths, then open a second
+app alongside Safari and repeat with a narrow Safari window. Check touch
+scrolling away from a handle, a deliberate touch drag, keyboard drag and
+Escape, and a detail sheet with the onscreen keyboard. The browser and
+physical-device records are in the P4.3 evidence.
+
+## Task execution
+
+P2.2 uses ordinary Start, Release and Done controls. Done can complete an open
+own/unassigned task directly or complete the owner's active execution; results
+are optional and rendered literally. Foreign assignment/claimed work uses a
+separate owner action with a required reason. The submitted expected execution
+is derived from the displayed task; technical generation IDs are not user controls.
+Paused projects offer release while preventing Start/Done; archived projects are
+read-only. Assignment/pull controls reflect current protected/terminal fields.
+
+Result, recovery reason and action choice live in the session DraftStore across
+locale/Settings navigation. A pending uncertain operation exposes the same Retry
+after remount and keeps its original key/version/generation/body. New execution
+actions wait until that pending intent is resolved. Definitive 4xx responses retire
+it and reload current state for the next explicit action. Successful responses
+also resynchronise detail, so an older recorded outcome cannot revive a newer run.
+Text and choices changed during a request survive matching-snapshot confirmation.
+When completion or takeover closes the original form, newer result/recovery notes
+remain visible as session-only drafts with explicit copy/discard access.
+Session boundaries abort old work and clear private stores.
+
+## Questions and inbox preview
+
+Open **Questions** in a project, or use the question section in a task. Select
+an eligible recipient by name and enter the question and any answer choices.
+An unfinished task can be blocked until its question receives an answer. The
+task list and detail show open blockers. A blocked task can still release its
+current claim.
+
+The protected question detail shows the asker, recipient, state, options and
+current answer. It supports explicit answers and new revisions with text, a
+choice or both. Expand **Question history** to page through answer revisions and
+state changes. Task-linked questions link back to their task. A link nested
+under the wrong project displays an access error. Authored content remains
+literal across languages.
+
+**Assigned to me** lists live assigned tasks and addressed questions in the
+selected project, with separate pagination for each list. The human owner's
+**Inbox preview** lists their persisted question events in that project and
+links to current question detail. It loads on entry, refreshes when the tab
+regains focus and refreshes every minute while visible. Review does not change
+notification read or delivery state.
+
+Question and answer forms store drafts in the browser session memory. An
+uncertain submission retains its original payload, version and idempotency key.
+Retry uses those exact values. A definitive conflict reloads the current record
+and keeps the draft for an explicit resubmission. Confirmation reads current
+state, including after a historical replay. Session changes clear private drafts.
+
+## Own-profile API
+
+This bounded metadata surface makes persisted language/theme choices usable in
+the shell. Broader profile and notification settings remain in their planned
+packages.
+
+`GET /api/v1/preferences` returns the authenticated principal's row:
+
+```json
+{
+  "preferences": {
+    "locale": "en",
+    "theme": "system",
+    "timezone": "UTC",
+    "version": 1,
+    "timezone_fallback": false
+  }
+}
+```
+
+`PATCH /api/v1/preferences` accepts a nonempty strict subset of `locale`,
+`theme` and `timezone`, with `If-Match: "1"` using the current version. Both
+responses carry a matching strong ETag. Time zones are supported IANA names or
+aliases normalised through the pinned runtime's Intl implementation, or UTC;
+arbitrary numeric offsets are rejected. Unknown fields and query selectors are
+rejected. The principal and workspace come only from current authentication.
+
+Owner sessions and agent bearer credentials can read/edit only their own
+profile; personal preferences do not confer project access. Cookie mutations
+require CSRF protection. Each accepted write increments the version and appends
+`preferences_updated` in the same transaction. Audit metadata contains changed
+field names and previous/new versions, without preference values or request
+bodies. Stale versions return `conflict_stale_version`; an audit failure rolls
+back the write. Existing credential/session/membership fences apply.
+
+Migration `0003_preference_versions.sql` adds a positive version with default 1.
+Earlier migrations and previously stored choices remain unchanged.
+
+## Human inbox and notification settings
+
+Open **Inbox** from the workspace navigation. The list contains addressed
+question events and direct task assignments and shows their project, time and
+read state. It refreshes while visible and when the tab regains focus. The
+**Unread** filter and **Load more** use the server's bounded list. Links to
+tasks and questions require the usual signed-in project access. Opening a link
+leaves the item unread. **Mark as read** explicitly updates the inbox record.
+
+Under **Settings**, the human owner can allow each channel independently.
+Each channel displays whether a destination has been verified. A concurrent
+edit reloads the channel settings and gives feedback. The browser uses the
+profile's current language and timezone for the inbox. See the
+[API and trusted binding setup](NOTIFICATIONS_API.md).
+
+## Agent administration settings
+
+Under **Settings → Agents**, a live human owner can administer named agents.
+The section lists agents with their status, token metadata and project grants,
+and shows the canonical `APP_ORIGIN` with connection instructions. Creating an
+agent does not issue a token. Issuing a token opens a transient disclosure
+dialog that shows the raw value once; the browser keeps it only in memory,
+never retries the issuance mutation, and the operator records it in the intended
+secret store. Revoking a token and granting/revoking a project are explicit,
+confirmed actions. New agents start with no project access; pull requires a
+write grant. All four languages, keyboard focus and screen-reader status text
+follow the existing Settings patterns.
+
+## Project view preferences
+
+ArkeBraid saves the task surface, list mode, board sort and expanded task groups
+automatically for each person and project. The browser restores those settings
+before rendering the list or board. Filters, authored drafts and selected
+records remain in session memory. Changing language or theme preserves those
+drafts, the current navigation and the selected record.
+
+If another session saves first, the browser keeps the local edits visible.
+**Apply my changes** applies only the edited fields and group toggles to the
+latest saved settings. **Use saved view** adopts the saved settings and clears
+the local edits. Changes in unrelated fields and groups survive a retry.
+
+`GET /api/v1/projects/:project_id/view-preferences` returns a private
+`{ "preferences": { ... } }` envelope and a strong ETag. Before the first
+write, the defaults are `list`, `tree`, `manual` and an empty expansion list
+with version 0. `PATCH` accepts a nonempty subset of `surface`, `list_mode`,
+`board_order` and `expanded_task_ids`. For example, a first write can send
+`{ "surface": "board" }` with `If-Match: "0"`. A successful write increments
+the version and returns the complete saved view. A stale write returns
+`conflict_stale_version`. Both routes send `Cache-Control: no-store`.
+
+Project read access permits changes to the caller's own view, including for
+archived projects. Cookie writes require CSRF protection. Expanded IDs must
+belong to the same project. The limit is 500 unique IDs, and an expansion can
+be retained while its task is in recoverable trash. The private audit records
+changed field names and versions. Task and project versions do not change.
+See the P4.4 evidence.
+
+## Delivery and accessibility
+
+Only `/`, `/bootstrap.js`, `/favicon.svg` and explicitly enumerated hashed build
+assets receive static GET/HEAD routes. Unknown API, health, source, map and
+private paths remain JSON 404 responses. HTML/bootstrap are not cached; hashed
+assets have immutable caching. Helmet applies to static responses as well as
+API routes. The content security policy allows self-hosted scripts/styles and
+prohibits inline execution, embedded objects and framing.
+The `same-origin` referrer policy preserves WebKit's origin header on
+same-origin writes and suppresses cross-origin referrers. Session writes retain
+their exact-origin and CSRF checks.
+
+The shell provides semantic navigation, a skip link, visible focus, labelled
+forms and a mobile dialog with keyboard focus containment, Escape dismissal and
+focus return. Touch targets and layouts accommodate narrow and expanded text.
+Automated browser checks supplement manual screenshot inspection; emulated
+viewport checks do not establish real iPad/phone acceptance, which remains P7.2.
+
+## Verification
+
+`pnpm check` includes catalogue key, interpolation and CLDR plural checks on the
+pinned Node runtime, four-language rendering/format tests, strict preference
+contracts and static-route security tests. `pnpm test:preferences` exercises real
+PostgreSQL/HTTP transactions and auth fences. After installing the pinned browser
+with `pnpm exec playwright install chromium`, `pnpm test:interface` builds the
+production image and checks the actual same-origin browser application, including
+accessibility scans. CI installs Chromium's OS dependencies as well.
+
+Both integration drivers isolate their fixtures and clean up their own resources.
+Browser fixture credentials pass through private input and a temporary 0600 file,
+then are removed. `pnpm test:interface --capture-evidence` preserves the
+accessibility results and selected question and inbox screenshots under
+`docs/evidence/p2.4/`. See the P2.4 evidence for results.
+For the focused responsive and accessibility matrix, run
+`pnpm test:interface --p43-chromium` and `pnpm test:interface --p43-webkit`.
+Install both pinned browsers with Playwright. The WebKit matrix uses
+Playwright’s patched WebKit, with separate evidence recorded for Apple Safari.
+`pnpm test:interface --manual-p43` starts a disposable, seeded fixture on the
+Mac loopback for Safari and Simulator. Keep its private fixture file out of
+shared logs and press Enter when finished.
+
+See the P4.1 evidence for the workspace views and scoped search.
+Historical task and shell evidence is recorded in
+P2.3 evidence, P2.2 evidence,
+P2.1 evidence and
+P1.5 evidence.

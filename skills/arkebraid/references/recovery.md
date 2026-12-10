@@ -1,0 +1,59 @@
+# Handoff and recovery
+
+## Claim and generation rules
+
+- `start_task {task_id, expected_version, idempotency_key}` returns the claim
+  `generation` and a new task `version`. The generation is bound to the claim
+  holder.
+- Every progress, handoff, release or completion write carries that
+  `generation`, the current `expected_version`, and an `idempotency_key`.
+- `release_task` and `complete_task` invalidate the generation. A later write
+  with the old generation returns `409 claim_invalid_generation`.
+- Another principal's claim returns `409 conflict_foreign_claim`; a claim that
+  already exists returns `409 conflict_existing_claim`.
+- A stale `expected_version` returns `409 conflict_stale_version`. Re-read the
+  task and retry with the current version.
+
+## Resume after a restart or conflict
+
+1. Re-read `get_me` and `get_project_context`.
+2. Re-read `get_task {task_id}`. If `active_claim` is `null`, claim again with
+   `start_task` and use the new generation. If `active_claim` belongs to the
+   caller, reuse its generation.
+3. Re-read `get_question {question_id}` when a blocking question exists. Task-linked
+   question writes bump the task version, so a fresh task read is required
+   before the next write.
+4. Only then write `save_result`, `handoff` or `complete_task`.
+
+Never reuse a generation after a restart without confirming the claim state.
+Never reuse an idempotency key for a different operation or payload.
+
+## Handoff note
+
+Use `handoff` with `note` (and optionally `release: true` and a blocking
+`question`). The note must let another person or agent continue: task
+identifier, reachable artefact, observed result with timestamp, and the next
+action or open question. For code work include the branch or pull request and
+the exact commit tested. Distinguish a running check from a passed check or an
+unverified result.
+
+> Task `<task-id>` · PR `<url>` · commit `<sha>`
+>
+> Markdown checks passed at 14:10 UTC. The runtime smoke check is pending.
+> Next action is to run it in Pi and attach the result to this task.
+
+For parallel writers, include the branch or pull request a reviewer can reach;
+worktree and session names alone are not portable.
+
+## Completion
+
+`complete_task` requires the current `generation` for a claimed task, the
+current `expected_version`, and an `idempotency_key`; `result` is optional.
+After completion the task lifecycle is `done` and the generation is invalid.
+
+## Questions
+
+`get_question` reports `state`, `version`, `answer_revision` and the current
+answer. `list_question_answers` returns the answer history. A blocking
+question makes the task unclaimable until it is answered; report
+`blocked_question` rather than working around it.

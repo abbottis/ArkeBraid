@@ -1,0 +1,81 @@
+services:
+  app:
+    image: ${ARKEBRAID_IMAGE:-arkebraid:p2.3}
+    build: .
+    init: true
+    read_only: true
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+      LOG_LEVEL: info
+      DATABASE_URL: '${DATABASE_URL:?Set DATABASE_URL in .env or pass --env-file .env.example for local testing}'
+      NODE_ENV: '${NODE_ENV:-production}'
+      DATABASE_MIGRATION_MODE: '${DATABASE_MIGRATION_MODE:-startup}'
+      APP_ORIGIN: '${APP_ORIGIN:?Set APP_ORIGIN explicitly}'
+      SESSION_SECRET: '${SESSION_SECRET:?Set SESSION_SECRET explicitly}'
+      SESSION_COOKIE_SECURE: '${SESSION_COOKIE_SECURE:-true}'
+      TRUSTED_PROXIES: '${TRUSTED_PROXIES:-}'
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:${ARKEBRAID_PORT:-3000}:3000'
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health/ready').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 10s
+
+  worker:
+    image: ${ARKEBRAID_IMAGE:-arkebraid:p2.3}
+    command: ['node', 'apps/worker/dist/index.js']
+    init: true
+    read_only: true
+    restart: unless-stopped
+    # Graceful stop waits at most the worst-case transport bound (SMTP
+    # connection+greeting+socket timeouts, default 50s; Telegram timeout,
+    # default 30s) plus a 10s margin, then closes the health server and
+    # database. Keep this grace above that bound plus cleanup time; raise it
+    # when a deployment raises any transport timeout.
+    stop_grace_period: 75s
+    # The worker stays idle unless a complete, valid SMTP_* block and
+    # DATABASE_URL/APP_ORIGIN are supplied by the deployment environment.
+    # No SMTP relay or credential is embedded here. It exposes only a private
+    # loopback liveness endpoint; no sessions or published ports.
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/health/live', { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  postgres:
+    image: postgres:18.7-bookworm
+    user: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: '${POSTGRES_USER:-arkebraid}'
+      POSTGRES_DB: '${POSTGRES_DB:-arkebraid}'
+      POSTGRES_PASSWORD: '${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or pass --env-file .env.example for local testing}'
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test:
+        [CMD-SHELL, 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 10s
+    # Intentionally no published database port.
+
+volumes:
+  postgres-data:

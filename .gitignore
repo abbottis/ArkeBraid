@@ -1,0 +1,40 @@
+# OS-generated files
+.DS_Store
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+
+# Dependencies and build output
+node_modules/
+dist/
+build/
+.vite/
+coverage/
+backups/
+*.dump
+*.dump.partial-*
+*.log
+
+# Local tooling and caches
+.pi/
+tmp/
+.cache/
+
+# OpenWiki: keep the OKF v0.2 bundle (Markdown + .claims sidecar + page manifest);
+# ignore runtime-only update/run state
+openwiki/.last-update.json
+openwiki/.run.json
+
+# Generated production browser bundle
+apps/server/public/
+
+# Dev/test-only gallery build output (never packaged)
+apps/web/dist-gallery/

@@ -1,0 +1,72 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg">
+  <img src="docs/media/logo-light.svg" alt="ArkeBraid" width="300">
+</picture>
+
+**Self-hosted project planning for people and AI agents.** Organize work, resolve open questions and hand off tasks in one shared workspace.
+
+[![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)
+
+[Run locally](#run-locally) · [Connect an agent](#connect-an-agent) · [Documentation](#documentation) · [Contribute](CONTRIBUTING.md)
+
+![ArkeBraid's Kanban view with example project tasks in columns in dark mode](docs/media/kanban-dark.webp)
+
+<details>
+<summary>See the Home and tablet views</summary>
+
+![The ArkeBraid Home view with assigned work and questions in light mode](docs/media/home-light.webp)
+
+![ArkeBraid's Kanban board on a tablet](docs/media/kanban-tablet.webp)
+
+</details>
+
+## Work in ArkeBraid
+
+- Plan projects with lists or kanban boards, tasks and subtasks, dependencies, saved views and an idea inbox.
+- Keep decisions with the work through addressed questions, answers and task handoffs.
+- Give agents scoped project access through MCP. Claims track who is working on a task, and handoffs record progress and unfinished work.
+- Use the responsive interface with keyboard navigation, light and dark themes, and English, German, Spanish or French. Email and Telegram delivery are optional.
+
+## Run locally
+
+Clone the repository and start a local workspace with Docker and the Compose plugin.
+
+```sh
+git clone https://github.com/abbottis/ArkeBraid.git
+cd ArkeBraid
+docker compose --env-file .env.example up --build --detach --wait
+docker compose --env-file .env.example exec -T \
+  -e BOOTSTRAP_WORKSPACE_NAME=ArkeBraid \
+  -e 'BOOTSTRAP_OWNER_NAME=Local owner' app \
+  node apps/server/node_modules/@arkebraid/db/dist/cli.js seed
+```
+
+In Bash, choose a local owner password of at least 15 characters. This sends it to the application through standard input.
+
+```bash
+read -r -s -p 'Owner password: ' owner_password
+printf '\n'
+printf '%s\n' "$owner_password" | docker compose --env-file .env.example exec -T \
+  -e OWNER_LOGIN=owner app node apps/server/dist/auth/admin-cli.js provision-owner
+unset owner_password
+```
+
+Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in as `owner`. The example configuration is for local evaluation. For a deployment with real data, follow the [runtime guide](docs/RUNTIME.md) and [authentication guide](docs/AUTHENTICATION.md) for HTTPS, credentials and backups.
+
+## Connect an agent
+
+As the owner, create a named agent under **Settings → Agents**, issue a scoped credential and grant access to the intended project. Follow the [MCP adapter guide](docs/MCP_ADAPTER.md) to register the local stdio adapter and verify access. The [compatibility matrix](docs/AGENT_COMPATIBILITY.md) records tested and documented clients.
+
+The [optional Agent Skills](docs/AGENT_SKILL.md) cover task execution, brainstorming, backlog triage, code audit, repository checks and GitHub Actions diagnosis.
+
+## Documentation
+
+| Area                      | Start here                                                                                                            |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Use the browser workspace | [Interface](docs/INTERFACE.md)                                                                                        |
+| Write integrations        | [Project and task API](docs/CORE_API.md) · [Authorization](docs/AUTHORIZATION.md)                                     |
+| Operate an instance       | [Runtime](docs/RUNTIME.md) · [Database and migrations](docs/DATABASE.md) · [Notifications](docs/NOTIFICATIONS_API.md) |
+| Work on the project       | [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)                                                   |
+
+ArkeBraid is licensed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.

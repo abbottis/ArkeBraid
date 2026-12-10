@@ -1,0 +1,262 @@
+import { z } from 'zod';
+import {
+  authoredNameSchema,
+  authoredTextSchema,
+  readyTaskSchema,
+  taskLifecycleSchema,
+  taskSchema,
+} from './core.js';
+import { projectSchema } from './projects.js';
+import { questionIdSchema, taskProgressSchema } from './questions.js';
+
+const positiveInteger = z.number().int().min(1).max(2_147_483_647);
+const nonNegativeInteger = z.number().int().min(0).max(2_147_483_647);
+
+const contextCursor = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .refine((value) => !value.includes('\n') && !value.includes('\r'));
+
+export const contextLimitSchema = z
+  .union([z.string().regex(/^(?:[1-9]|10)$/), z.number().int().min(1).max(10)])
+  .transform((value) => (typeof value === 'string' ? Number(value) : value))
+  .default(5);
+
+export const contextQuerySchema = z.strictObject({
+  limit: contextLimitSchema,
+  cursor: contextCursor.optional(),
+  handoff_cursor: contextCursor.optional(),
+});
+
+export type ContextQuery = z.output<typeof contextQuerySchema>;
+
+const contextPrincipalSchema = z.strictObject({
+  id: z.uuid(),
+  workspace_id: z.uuid(),
+  kind: z.enum(['human', 'agent']),
+  display_name: z.string(),
+});
+
+const contextQuestionPrincipalSchema = z.strictObject({
+  id: z.uuid(),
+  kind: z.enum(['human', 'agent']),
+  display_name: z.string(),
+});
+
+const contextContinuationSchema = z.strictObject({
+  path: z.string().min(1),
+  query: z.record(z.string(), z.union([z.string(), z.number()])),
+});
+
+const contextSectionMetaSchema = z.strictObject({
+  limit: z.number().int().min(1).max(10),
+  returned: z.number().int().min(0).max(10),
+  total: nonNegativeInteger.optional(),
+  truncated: z.boolean(),
+  next_cursor: contextCursor.nullable(),
+  continuation: contextContinuationSchema.nullable(),
+});
+
+const contextTaskRefSchema = z.strictObject({
+  id: z.uuid(),
+  number: positiveInteger,
+  title: authoredNameSchema,
+  lifecycle: taskLifecycleSchema,
+  version: positiveInteger,
+  trashed: z.boolean().optional(),
+  detail: z.string().min(1),
+});
+
+export const contextTaskSchema = taskSchema.extend({
+  description_truncated: z.boolean(),
+  acceptance_criteria_truncated: z.boolean(),
+  detail: z.string().min(1),
+});
+
+export const contextReadyTaskSchema = readyTaskSchema.extend({
+  description_truncated: z.boolean(),
+  acceptance_criteria_truncated: z.boolean(),
+  detail: z.string().min(1),
+});
+
+export const contextAnswerPreviewSchema = z
+  .strictObject({
+    revision: positiveInteger,
+    question_version: positiveInteger,
+    author_id: z.uuid(),
+    answer: authoredTextSchema(20_000),
+    truncated: z.boolean(),
+    choice: z.number().int().min(0).max(19).nullable(),
+    choice_text: z.string().max(200).nullable(),
+    created_at: z.iso.datetime(),
+    detail: z.string().min(1),
+  })
+  .refine(
+    (value) =>
+      (value.choice === null) === (value.choice_text === null) &&
+      (/\S/u.test(value.answer) || value.choice !== null),
+  );
+
+export const contextQuestionSchema = z
+  .strictObject({
+    id: questionIdSchema,
+    version: positiveInteger,
+    task_id: z.uuid().nullable(),
+    requester: contextQuestionPrincipalSchema,
+    addressee: contextQuestionPrincipalSchema,
+    text: authoredTextSchema(20_000),
+    text_truncated: z.boolean(),
+    blocking: z.boolean(),
+    state: z.enum(['open', 'answered', 'withdrawn']),
+    answer_revision: nonNegativeInteger,
+    current_answer: contextAnswerPreviewSchema.nullable(),
+    detail: z.string().min(1),
+  })
+  .refine(
+    (value) =>
+      (!value.blocking || value.task_id !== null) &&
+      (value.answer_revision === 0
+        ? value.current_answer === null && value.state !== 'answered'
+        : value.current_answer !== null &&
+          value.current_answer.revision === value.answer_revision &&
+          value.current_answer.question_version <= value.version),
+  );
+
+export const contextHandoffSchema = taskProgressSchema.extend({
+  note_truncated: z.boolean(),
+  task: contextTaskRefSchema,
+});
+
+const contextBlockerQuestionSchema = z.strictObject({
+  id: z.uuid(),
+  version: positiveInteger,
+  answer_revision: nonNegativeInteger,
+  state: z.literal('open'),
+  blocking: z.literal(true),
+  detail: z.string().min(1),
+});
+
+const contextBlockerPrerequisiteSchema = z.strictObject({
+  task: contextTaskRefSchema,
+  satisfied: z.literal(false),
+  detail: z.string().min(1),
+});
+
+const contextBlockerManualSchema = z.strictObject({
+  id: z.uuid(),
+  reason: authoredTextSchema(1_000),
+  set_by_id: z.uuid(),
+  set_at: z.iso.datetime(),
+  detail: z.string().min(1),
+});
+
+export const contextBlockerSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('open_question'),
+    task: contextTaskRefSchema,
+    question: contextBlockerQuestionSchema,
+  }),
+  z.strictObject({
+    kind: z.literal('unsatisfied_prerequisite'),
+    task: contextTaskRefSchema,
+    prerequisite: contextBlockerPrerequisiteSchema,
+  }),
+  z.strictObject({
+    kind: z.literal('manual_blocker'),
+    task: contextTaskRefSchema,
+    manual_blocker: contextBlockerManualSchema,
+  }),
+]);
+
+export const contextIdentitySchema = z.strictObject({
+  principal: contextPrincipalSchema,
+  access: z.strictObject({
+    level: z.enum(['read', 'write']),
+    pull_enabled: z.boolean(),
+  }),
+});
+
+export const contextProjectSchema = projectSchema.extend({
+  detail: z.string().min(1),
+});
+
+export const contextAssignedWorkSectionSchema = z.strictObject({
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextTaskSchema).max(10),
+});
+
+export const contextReadyWorkSectionSchema = z.strictObject({
+  status: z.enum(['available', 'forbidden']),
+  scope: z.literal('eligible_flat_leaf').optional(),
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextReadyTaskSchema).max(10),
+});
+
+export const contextQuestionsSectionSchema = z.strictObject({
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextQuestionSchema).max(10),
+});
+
+export const contextHandoffsSectionSchema = z.strictObject({
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextHandoffSchema).max(10),
+});
+
+export const contextBlockersSectionSchema = z.strictObject({
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextBlockerSchema).max(10),
+});
+
+export const contextTruncationSchema = z.strictObject({
+  sections: z
+    .array(
+      z.strictObject({
+        section: z.enum([
+          'assigned_work',
+          'ready_work',
+          'addressed_questions',
+          'requested_questions',
+          'recent_handoffs',
+          'prerequisites_blockers',
+        ]),
+        limit: z.number().int().min(1).max(10),
+        returned: z.number().int().min(0).max(10),
+        total: nonNegativeInteger.optional(),
+        truncated: z.boolean(),
+        next_cursor: contextCursor.nullable(),
+      }),
+    )
+    .max(6),
+});
+
+export const contextFreshnessSchema = z.strictObject({
+  as_of: z.iso.datetime(),
+  mode: z.literal('repeatable_read_snapshot'),
+  consistency: z.literal('single_read_transaction'),
+  read_only: z.literal(true),
+  guarantees: z.array(z.string().min(1)).min(1),
+  does_not_guarantee: z.array(z.string().min(1)).min(1),
+});
+
+export const projectContextResponseSchema = z.strictObject({
+  identity: contextIdentitySchema,
+  project: contextProjectSchema,
+  assigned_work: contextAssignedWorkSectionSchema,
+  ready_work: contextReadyWorkSectionSchema,
+  addressed_questions: contextQuestionsSectionSchema,
+  requested_questions: contextQuestionsSectionSchema,
+  recent_handoffs: contextHandoffsSectionSchema,
+  prerequisites_blockers: contextBlockersSectionSchema,
+  truncation: contextTruncationSchema,
+  freshness: contextFreshnessSchema,
+});
+
+export type ProjectContext = z.output<typeof projectContextResponseSchema>;
+export type ProjectContextResponse = ProjectContext;
+export type ContextTask = z.output<typeof contextTaskSchema>;
+export type ContextReadyTask = z.output<typeof contextReadyTaskSchema>;
+export type ContextQuestion = z.output<typeof contextQuestionSchema>;
+export type ContextHandoff = z.output<typeof contextHandoffSchema>;
+export type ContextBlocker = z.output<typeof contextBlockerSchema>;

@@ -1,0 +1,328 @@
+import {
+  createAgentPrincipalInTransaction,
+  getAgentDetailInTransaction,
+  issueAgentTokenInTransaction,
+  listAgentsInTransaction,
+  lockAuthAdmin,
+  revokeAgentTokenInTransaction,
+  type AgentDetail,
+  type AgentGrantMetadata,
+  type AgentSummary,
+  type AgentTokenMetadata,
+  type AuthAdminScope,
+} from '@arkebraid/db';
+import {
+  agentGrantLevelSchema,
+  agentNameSchema,
+  agentTokenLabelSchema,
+} from '@arkebraid/contracts';
+import {
+  DomainError,
+  asActor,
+  authorizedProject,
+  exactKeys,
+  uuid,
+  type Actor,
+  type Pool,
+} from './context.js';
+import { audit, parsed } from './core.js';
+
+export interface IssueAgentTokenForOwnerInput {
+  readonly [key: string]: unknown;
+  readonly agentId: string;
+  readonly tokenHash: string;
+  readonly label: string;
+  readonly expiresAt: Date;
+}
+
+export interface ProjectGrantForOwnerInput {
+  readonly [key: string]: unknown;
+  readonly projectId: string;
+  readonly agentId: string;
+  readonly level: 'read' | 'write';
+  readonly pullEnabled: boolean;
+}
+
+function ownerScope(actor: Actor): AuthAdminScope {
+  return {
+    workspaceId: actor.workspaceId,
+    ownerPrincipalId: actor.principalId,
+  };
+}
+
+function requireOwnerSession(
+  owner: boolean,
+  proofKind: Actor['proof']['kind'],
+): void {
+  // The browser flow is limited to a live human owner session. API-token
+  // principals never administer agents, even when they hold project access.
+  if (!owner || proofKind !== 'session') throw new DomainError('forbidden');
+}
+
+function mapAuthError(error: unknown): DomainError {
+  if (error instanceof DomainError) return error;
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'agent name already exists') {
+    return new DomainError('validation_failed');
+  }
+  if (
+    message === 'name must not be empty' ||
+    message === 'name is too long' ||
+    message === 'label is too long' ||
+    message.startsWith('tokenHash must be') ||
+    message.startsWith('expiresAt must be')
+  ) {
+    return new DomainError('validation_failed');
+  }
+  if (message === 'agent principal is not available') {
+    return new DomainError('not_found');
+  }
+  if (message === 'owner is not available') {
+    return new DomainError('forbidden');
+  }
+  return new DomainError('service_unavailable');
+}
+
+async function call<T>(operation: () => Promise<T>): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw mapAuthError(error);
+  }
+}
+
+export async function listAgentsForOwner(
+  pool: Pool,
+  actor: Actor,
+): Promise<{ agents: AgentSummary[] }> {
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    await lockAuthAdmin(client);
+    const agents = await call(() =>
+      listAgentsInTransaction(client, ownerScope(current)),
+    );
+    return { agents };
+  });
+}
+
+export async function getAgentForOwner(
+  pool: Pool,
+  actor: Actor,
+  agentId: string,
+): Promise<{ detail: AgentDetail }> {
+  const id = uuid(agentId);
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    await lockAuthAdmin(client);
+    const detail = await call(() =>
+      getAgentDetailInTransaction(client, ownerScope(current), id),
+    );
+    if (detail === null) throw new DomainError('not_found');
+    return { detail };
+  });
+}
+
+export async function createAgentForOwner(
+  pool: Pool,
+  actor: Actor,
+  name: string,
+): Promise<{ agent: AgentSummary }> {
+  const validated = parsed(agentNameSchema, name);
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    await lockAuthAdmin(client);
+    const principalId = await call(() =>
+      createAgentPrincipalInTransaction(client, ownerScope(current), validated),
+    );
+    const detail = await call(() =>
+      getAgentDetailInTransaction(client, ownerScope(current), principalId),
+    );
+    if (detail === null) throw new DomainError('service_unavailable');
+    return { agent: detail.agent };
+  });
+}
+
+export async function issueAgentTokenForOwner(
+  pool: Pool,
+  actor: Actor,
+  input: IssueAgentTokenForOwnerInput,
+): Promise<{ token: AgentTokenMetadata }> {
+  if (!exactKeys(input, ['agentId', 'tokenHash', 'label', 'expiresAt'])) {
+    throw new DomainError('validation_failed');
+  }
+  const agentId = uuid(input.agentId);
+  const label = parsed(agentTokenLabelSchema, input.label);
+  if (
+    typeof input.tokenHash !== 'string' ||
+    !(input.expiresAt instanceof Date) ||
+    Number.isNaN(input.expiresAt.getTime())
+  ) {
+    throw new DomainError('validation_failed');
+  }
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    await lockAuthAdmin(client);
+    const result = await call(() =>
+      issueAgentTokenInTransaction(client, ownerScope(current), {
+        principalId: agentId,
+        tokenHash: input.tokenHash,
+        label,
+        expiresAt: input.expiresAt,
+      }),
+    );
+    return {
+      token: {
+        id: result.tokenId,
+        agentId: result.principalId,
+        label,
+        expiresAt: result.expiresAt,
+        revokedAt: null,
+        createdAt: result.createdAt,
+      },
+    };
+  });
+}
+
+export async function revokeAgentTokenForOwner(
+  pool: Pool,
+  actor: Actor,
+  agentId: string,
+  tokenId: string,
+): Promise<{ tokenId: string; revoked: boolean }> {
+  const agent = uuid(agentId);
+  const token = uuid(tokenId);
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    await lockAuthAdmin(client);
+    const detail = await call(() =>
+      getAgentDetailInTransaction(client, ownerScope(current), agent),
+    );
+    if (detail === null) throw new DomainError('not_found');
+    const metadata = detail.tokens.find((entry) => entry.id === token);
+    if (metadata === undefined) throw new DomainError('not_found');
+    if (metadata.revokedAt !== null) {
+      return { tokenId: token, revoked: false };
+    }
+    const revoked = await call(() =>
+      revokeAgentTokenInTransaction(client, ownerScope(current), token),
+    );
+    return { tokenId: token, revoked };
+  });
+}
+
+export async function setProjectGrantForOwner(
+  pool: Pool,
+  actor: Actor,
+  input: ProjectGrantForOwnerInput,
+): Promise<{ grant: AgentGrantMetadata; changed: boolean }> {
+  if (!exactKeys(input, ['projectId', 'agentId', 'level', 'pullEnabled'])) {
+    throw new DomainError('validation_failed');
+  }
+  const projectId = uuid(input.projectId);
+  const agentId = uuid(input.agentId);
+  const level = parsed(agentGrantLevelSchema, input.level);
+  if (typeof input.pullEnabled !== 'boolean') {
+    throw new DomainError('validation_failed');
+  }
+  const pullEnabled = input.pullEnabled;
+  if (pullEnabled && level !== 'write') {
+    throw new DomainError('validation_failed');
+  }
+  return asActor(pool, actor, projectId, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    const project = await authorizedProject(
+      client,
+      current,
+      owner,
+      projectId,
+      'read',
+      true,
+    );
+    const detail = await call(() =>
+      getAgentDetailInTransaction(client, ownerScope(current), agentId),
+    );
+    if (detail === null) throw new DomainError('not_found');
+
+    const existing = await client.query<{
+      level: string;
+      pull_enabled: boolean;
+    }>(
+      `SELECT level, pull_enabled
+         FROM public.project_access
+        WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3
+        FOR UPDATE`,
+      [current.workspaceId, projectId, agentId],
+    );
+    const before = existing.rows[0] ?? null;
+    const after = { level, pull_enabled: pullEnabled };
+    const grant: AgentGrantMetadata = {
+      projectId,
+      projectName: project.name,
+      level,
+      pullEnabled,
+    };
+    if (
+      before !== null &&
+      before.level === level &&
+      before.pull_enabled === pullEnabled
+    ) {
+      return { grant, changed: false };
+    }
+
+    await client.query(
+      `INSERT INTO public.project_access
+         (workspace_id, project_id, principal_id, level, pull_enabled)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (project_id, principal_id)
+       DO UPDATE SET level = EXCLUDED.level, pull_enabled = EXCLUDED.pull_enabled`,
+      [current.workspaceId, projectId, agentId, level, pullEnabled],
+    );
+    await audit(client, current, 'project_access_granted', projectId, {
+      target_principal_id: agentId,
+      before,
+      after,
+    });
+    return { grant, changed: true };
+  });
+}
+
+export async function revokeProjectGrantForOwner(
+  pool: Pool,
+  actor: Actor,
+  projectId: string,
+  agentId: string,
+): Promise<{ projectId: string; agentId: string; revoked: boolean }> {
+  const projectUuid = uuid(projectId);
+  const agent = uuid(agentId);
+  return asActor(pool, actor, projectUuid, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    await authorizedProject(client, current, owner, projectUuid, 'read', true);
+
+    const existing = await client.query<{
+      level: string;
+      pull_enabled: boolean;
+    }>(
+      `SELECT level, pull_enabled
+         FROM public.project_access
+        WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3
+        FOR UPDATE`,
+      [current.workspaceId, projectUuid, agent],
+    );
+    const before = existing.rows[0] ?? null;
+    if (before === null) {
+      return { projectId: projectUuid, agentId: agent, revoked: false };
+    }
+
+    await client.query(
+      `DELETE FROM public.project_access
+        WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3`,
+      [current.workspaceId, projectUuid, agent],
+    );
+    await audit(client, current, 'project_access_revoked', projectUuid, {
+      target_principal_id: agent,
+      before,
+      after: null,
+    });
+    return { projectId: projectUuid, agentId: agent, revoked: true };
+  });
+}

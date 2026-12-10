@@ -1,0 +1,301 @@
+# Core projects, tasks and hierarchy
+
+P2.1 supplies project creation/read/metadata editing, flat task CRUD and
+recoverable trash and a simple browser entry surface. P2.2 adds
+[execution commands](EXECUTION_API.md), active claims, durable completion results
+and eligible flat-work selection. P2.3 adds [questions, answers and handoff](QUESTIONS_API.md),
+durable intermediate results and question-blocker eligibility.
+P3.1 adds parent/child relationships and hierarchy-safe transitions. P3.2 adds
+[prerequisites and manual blockers](READINESS_API.md). P3.3 supplies the
+[idea inbox and task origin](IDEAS_API.md). P3.4 adds project lifecycle
+and repository metadata. P3.5 adds [comments, activity and recovery](COLLABORATION_API.md).
+
+The authenticated `GET /api/v1/openapi.json` document describes all implemented
+JSON API operations, shared schemas, security, conditional headers, limits and
+responses. Its inventory is checked against actual server registrations. API
+names, values and error codes are English; the browser presents them in
+en/de/es/fr. Authored content is preserved.
+
+## Routes and permissions
+
+| Route                                              | Behaviour                                                                                 |
+| -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `GET /me`                                          | Current authenticated identity                                                            |
+| `GET /agents`                                      | Owner-session named-agent list and canonical API origin                                   |
+| `POST /agents`                                     | Owner session; create a named agent without a token or grant                              |
+| `GET /agents/{agent_id}`                           | Owner-session agent detail with token and project-grant metadata                          |
+| `POST /agents/{agent_id}/tokens`                   | Owner session; issue one token, raw value disclosed exactly once                          |
+| `POST /agents/{agent_id}/tokens/{token_id}/revoke` | Owner session; revoke one token; idempotent                                               |
+| `PUT /projects/{project_id}/grants/{agent_id}`     | Owner session; explicit `read`/`write` grant with optional pull                           |
+| `DELETE /projects/{project_id}/grants/{agent_id}`  | Owner session; revoke the grant; idempotent                                               |
+| `GET /projects`                                    | Scoped project list, bounded cursor pagination                                            |
+| `POST /projects`                                   | Owner-only creation in the authenticated workspace; active by default                     |
+| `GET /projects/{project_id}`                       | Scoped project detail and ETag                                                            |
+| `PATCH /projects/{project_id}`                     | Versioned project and repository metadata changes                                         |
+| `POST /projects/{project_id}/pause`                | Pause an active project and retain its current claims                                     |
+| `POST /projects/{project_id}/resume`               | Resume a paused project                                                                   |
+| `POST /projects/{project_id}/archive`              | Archive an active or paused project with no active claims                                 |
+| `POST /projects/{project_id}/unarchive`            | Explicitly return an archived project to active or paused                                 |
+| `GET /tasks`                                       | Project-scoped, filtered, paginated tasks; live records by default                        |
+| `POST /tasks`                                      | Create a root task or subtask. A root needs only project_id and title                     |
+| `GET /tasks/ready`                                 | Eligible unclaimed leaves, including permitted pull/resume. Requires current write access |
+| `GET /tasks/{task_id}`                             | Scoped detail, including an authorised trashed record for recovery                        |
+| `PATCH /tasks/{task_id}`                           | Versioned ordinary task fields                                                            |
+| `DELETE /tasks/{task_id}`                          | Versioned recoverable trash, preserving ID/number/content                                 |
+| `POST /tasks/{task_id}/restore`                    | Restore a trashed task after checking its ancestors                                       |
+| `POST /tasks/{task_id}/move`                       | Change parent or position with current versions                                           |
+| `POST /tasks/{task_id}/cancel`                     | Cancel unfinished unclaimed work after its children are closed or moved                   |
+| `POST /tasks/{task_id}/reopen`                     | Reopen a live closed task after checking its ancestors                                    |
+| `POST /tasks/{task_id}/claim`                      | Acquire a generation for an eligible leaf                                                 |
+| `POST /tasks/{task_id}/release`                    | Release the current holder's generation; retain responsibility                            |
+| `POST /tasks/{task_id}/complete`                   | Claimed leaf, human quick or grouping completion                                          |
+| `POST /tasks/{task_id}/recover`                    | Explicit reason-bearing owner recovery                                                    |
+| `GET /openapi.json`                                | Authenticated OpenAPI 3.1 contract                                                        |
+
+All paths use `/api/v1`. Existing login/CSRF/logout and own-profile preferences
+remain unchanged; see [authentication](AUTHENTICATION.md) and
+[interface](INTERFACE.md).
+
+Owners act within their workspace. Agents need explicit project ACLs; read-only
+access cannot mutate or obtain executable-ready work. Agents with write access
+can create/edit/trash/restore tasks and assign work to the human owner or another
+eligible agent. Workspace project creation is owner-only: project-domain rights
+do not allow an agent to create its own access grants. A live human owner
+browser session may administer named agents, token metadata and explicit project
+grants under CSRF/Origin enforcement; agents and anonymous callers have no HTTP
+access, credential, membership or audit administration.
+
+Every direct task selector resolves its actual fixed project, then rechecks
+containment and permissions under that project's lock. A request cannot substitute
+a different project/workspace/actor. Foreign or inaccessible records return 404;
+a known read-only grant returns 403 on writes. Paused projects permit planning.
+Archived projects permit reads and the explicit unarchive command. Already-committed
+idempotent replays return their recorded response after current access checks.
+
+## Project lifecycle
+
+An owner or a named agent with current project write access can invoke the four
+commands. Each requires a strong `If-Match` with the project's version. Cookie
+sessions require CSRF. Pause, resume and archive accept an omitted or empty JSON
+body. Unarchive requires exactly `{"status":"active"}` or `{"status":"paused"}`.
+Each success returns the updated project and a strong `ETag`. Reusing the
+previous version returns `409 conflict_stale_version`. An action from an invalid
+state returns `409 invalid_transition` with a fresh version.
+
+The commands and claim acquisition share the project advisory lock. A pause or
+archive that commits first makes a queued claim fail with `project_paused` or
+`project_archived`. A claim that commits first remains active through a pause
+and prevents archive with `conflict_existing_claim`. While paused, writers can
+plan and answer questions. Current holders can save progress, hand off and release
+using refreshed task versions. Starting and completing execution require an active
+project. An archive is read-only for project content and unarchiving does not
+restore old generations.
+
+Successful transitions increment the project version and every task version in
+that project once, including trashed tasks. The status, task versions and
+actor-attributed audit event commit together. A rejected transition leaves all of
+them unchanged.
+
+## Fields and versions
+
+Project creation accepts name and optional description/objective/working_rules.
+The server derives workspace and active status. Create and ordinary PATCH also
+accept three independent, optional repository fields. Project reads return all
+three, with `null` for absent values. PATCH uses `null` to clear a field and omission
+to preserve it. The fields store descriptive references without network or
+filesystem activity.
+
+| Field                 | Accepted input                                                                                                                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `repo_url`            | Absolute HTTP, HTTPS, SSH or Git URL up to 2,048 UTF-16 units, with no userinfo, query or fragment. Invalid legacy URLs are presented as null. |
+| `repo_default_branch` | A branch name such as `main` or `release/v1`, up to 255 UTF-16 units, using Git branch naming constraints.                                     |
+| `repo_monorepo_dir`   | A slash-separated relative directory such as `apps/web`, up to 1,024 UTF-16 units. Empty, `.` and `..` components are rejected.                |
+
+Project status, access, version and actor fields are server-managed. Creation
+keeps its existing idempotency semantics, including replay of historical project
+responses with missing repository fields represented as null.
+
+A task has an immutable UUID and a positive per-project visible number that is
+never reused after trash/restore. Creation accepts:
+
+- Required project_id and a nonblank title (up to 200 Unicode code points).
+- Description and acceptance_criteria, each up to 20,000 code points, default empty.
+- Optional assignee_id, default null. A target must be active in the same workspace:
+  the human owner or an agent with explicit write access to that project.
+- Pull_enabled, default false; priority low/normal/high/urgent, default normal.
+- Optional nonnegative position; default is the allocated visible number.
+- Optional due_date, default null, as a real calendar `YYYY-MM-DD` in years 0001–9999.
+- Optional `parent_id` and `parent_version`, supplied together to create a
+  subtask under an unfinished live parent in the same project.
+
+Date-only values use PostgreSQL DATE and return calendar text, without timezone
+conversion. NUL/unpaired Unicode surrogates are rejected; authored whitespace,
+accents and Markdown remain literal. IDs and visible numbers survive recovery.
+
+Responses also include workspace_id, lifecycle, version, created_by_id,
+created_at, updated_at, trashed_at/trashed_by_id and an assignee projection
+`{id, kind, display_name}` or null. P2.2 adds nullable `active_claim` and latest
+`completion` projections. P3.1 adds `parent_id`, `child_count` and
+`open_child_count`. `origin_idea_id` links a converted task to its source idea.
+The child counts include live direct children and their unfinished
+subset. See [execution reads](EXECUTION_API.md#current-state-reads). Internal allocation counters, credentials,
+sessions and access configuration are excluded.
+
+PATCH accepts only the ordinary task fields above, excluding project_id. It
+requires at least one defined field. IDs, number, lifecycle, parent, claim,
+generation, actor, audit, version and trash fields are server-managed. A
+descriptive update increments the version and appends attributed audit metadata
+in the same transaction. Active claims reject actual assignee/pull changes.
+Unclaimed in-progress work can be deliberately reassigned; terminal assignment
+changes remain closed. Trash of active or unfinished in-progress work is rejected.
+
+PATCH, DELETE and restore require a current strong header such as
+`If-Match: "3"`. Missing, weak, wildcard, multiple or stale versions fail with 409
+`conflict_stale_version`. DELETE/restore accept an absent body or an empty object.
+Trashed task edits fail `task_trashed`; a fresh trash/restore command in the wrong
+state fails `invalid_transition`. Discovery uses `GET /tasks?project_id=...&trashed=true`;
+detail remains available to authorised readers. No cascade or physical deletion
+is performed.
+
+## Hierarchy commands
+
+Use `POST /tasks/{task_id}/move` with `{parent_id,parent_version,position?}` to
+move a task under another parent. Set `parent_id` to null and omit
+`parent_version` to move to the root. If supplied, `position` is a nonnegative
+integer. A move retains the task's ID, descendants and history. The command
+checks the task's `If-Match` and the target parent's version and refuses moves
+of actively claimed tasks.
+
+For exact ordering, pass
+`relative: { "task_id": "<anchor UUID>", "version": 3, "side": "before" }`
+with the target parent fields. Use either `relative` or `position`. The
+anchor must be a live task in the same destination parent and lifecycle with
+the given version. The project transaction places the subject before or after
+the anchor in manual order. It can shift nearby unclaimed siblings when a
+tie requires it, versioning and auditing each revised position. A stale
+source, destination parent or anchor rejects the move. A placement that
+already matches current order can return the existing task.
+
+Use `cancel` or `reopen` with an empty body. Cancellation preserves assignment
+and requires the direct live children to be closed or moved. Reopening restores
+the task to `open` and requires every ancestor to be live and unfinished.
+Reopen ancestors explicitly from the root down.
+
+Creating, moving or restoring an unfinished subtask requires an unfinished
+ancestor chain. A live terminal child can remain under a live terminal parent.
+The service rejects cross-project targets with `not_found`, and cycles,
+invalid ancestors or trash of a task with live children with
+`conflict_hierarchy`. Trash preserves the parent link. Restore also checks
+that the direct parent has no active claim.
+
+A child attachment, removal, restoration or move invalidates affected parent
+versions. Closing or reopening a live child also advances the direct parent
+version because it changes eligibility. The project lock covers both these
+writes and claim acquisition. The first child either converts the parent to
+a grouping task or loses to a claim on the leaf.
+
+## Retry-sensitive commands
+
+Project/task creation, trash, restore, hierarchy and execution actions require an `Idempotency-Key` of 8–128
+ASCII letters/digits or `._:-`. Generate a fresh random key for a new intent and
+retain it for retries of that same intent. The window is 24 hours by database
+clock. Responses expose `Idempotency-Replayed: true|false`; creations return 201,
+Location and ETag, including on replay; trash/restore and execution actions return
+200 with ETag. Every execution action also requires its original submitted version
+and parsed body on retry; an old generation is never silently replaced.
+
+The database key scope is principal + operation + hashed key. A separate SHA-256
+hash covers canonical parsed intent, including selectors and an action's expected
+version. Field order and omitted/explicit schema defaults do not change intent.
+An omitted position is allocation-dependent and remains distinct from an explicit
+position.
+The mutation, allocation, audit and response record commit atomically. Concurrent
+duplicates execute once. Same key/different intent returns 409
+`idempotency_conflict`; same intent returns the original response even after the
+current record version or trash state changes. No extra number or audit row is
+created. Failed operations roll back without reserving a successful response.
+
+Authentication/session generation, credential lifetime, membership and current
+project rights are rechecked before a recorded response is returned. Revoked
+access never replays private data. Expired rows are removed in bounded separate
+maintenance transactions; a reused expired key is a new operation. Ordinary
+PATCH uses its expected version rather than this replay mechanism.
+
+## Lists and basic readiness
+
+`GET /tasks` requires project_id and supports limit 1–100 (default 25), opaque
+cursor, lifecycle, assignee_id (UUID or `unassigned`), parent_id (UUID for
+direct children or `root` for top-level tasks), trashed=true/false and
+`sort=priority|manual`. Results contain tasks, returned and next_cursor.
+Access and filters precede limits. The default orders urgent/high/normal/low,
+then position, creation time and ID. Manual order uses position, creation
+time and ID. Continuation preserves database timestamp microseconds and is
+bound to caller, workspace, project, filters and manual sort. Reusing a
+cursor for another scope is 400.
+
+`GET /tasks/ready` accepts project_id, limit and cursor, requires write access
+and adds `scope: eligible_flat_leaf` and a `selection_reason` per item. It excludes
+grouping tasks, active claims and tasks with any effective blocker before limits and includes own open/resumable work, human explicit
+unassigned candidates, or unassigned agent pull with both task and ACL flags.
+Paused/archived projects return no candidates. The scope value is retained
+for existing clients of the flat list. See [readiness](READINESS_API.md) for
+dependencies, blockers and the checks repeated under lock at acquisition.
+See the [execution contract](EXECUTION_API.md) for reasons and action rules.
+Task projections include `blocking_question_count`; linked question changes
+increment the task version. [Question/progress detail routes](QUESTIONS_API.md)
+preserve answers and handoffs independently of bounded lists and claim release.
+
+## Transactions and the browser
+
+Task creation and mutations of existing task/project records reuse the canonical
+project advisory lock and current
+credential → principal → membership → session fences. Decisive row/version/state
+checks happen inside the transaction; proof lifetime is checked again before
+commit. Fixed lock order, constraints and unique keys backstop concurrent writes.
+Audit stores bounded field/version/selector metadata. The sole authored-text
+exception is an explicit owner recovery reason retained with its actor and
+generations; task descriptions and completion results stay out of audit metadata.
+
+The browser offers project creation, short title-first task entry, detail/edit,
+filters/pagination and flat trash/restore. It retains authored drafts, selection
+and pending creation intent in session memory across language/settings navigation.
+The same submitted intent retains its key across a failed request; a confirmed
+response clears only the matching draft. New edits made while waiting survive.
+Session changes abort old work and clear private draft stores. Private task text
+is not persisted in localStorage. Stale metadata conflicts rebase only the caller's dirty fields onto the latest
+version after an explicit choice. Uncertain trash/restore retries retain the
+original key and submitted version; a definitive 4xx failure retires that intent,
+so a deliberate retry after reloading uses a fresh key/version. P2.2 adds human
+Start/Release/Done and separate reason-bearing owner recovery. For grouping
+tasks the browser offers Done once the children are closed or moved and the
+task can be completed. Structured hierarchy editing follows in Stage 4. Result/recovery
+drafts and uncertain action intents use the same session-memory boundaries.
+
+## Verification and recovery
+
+```bash
+pnpm check
+pnpm test:core
+pnpm test:execution
+pnpm test:questions
+pnpm test:interface
+pnpm test:runtime
+```
+
+The core suite uses real production HTTP and PostgreSQL in an isolated project,
+including access matrices, SQL constraints, versions/races, idempotency, calendar
+boundaries, microsecond pagination, audit rollback and current-proof tampering.
+The P2.1 core record remains historical evidence; current
+execution/collaboration verification is documented with the
+P2.3 package.
+
+Migration `0004_core_tasks` adds tasks, idempotency records and the internal
+project counter. P2.2 appends `0005_execution_claims` with historical claims and
+durable completion results. P2.3 appends `0006_questions_handoffs`, retaining
+all six earlier migrations. P3.1 appends `0007_task_hierarchy`. P3.2 appends
+`0008_task_readiness`. P3.3 appends `0009_idea_inbox`. The
+[runtime rehearsal](RUNTIME.md) exercises a schema 9 to 10 upgrade,
+rejection by the previous P3.2 image, and recovery of the schema 9
+checkpoint into a new database with that older
+image/configuration. Image selection alone cannot undo
+an applied schema change. Deployment remains gated on P1.7/P8.

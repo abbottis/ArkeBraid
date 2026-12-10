@@ -1,0 +1,81 @@
+-- Run with psql as a cluster administrator on the dedicated ArkeBraid database
+-- after the migration identity, which owns the database and its schema objects,
+-- has applied this release's migrations. Reapply the grants after upgrades.
+-- Configure the runtime login credential separately using a protected method.
+
+BEGIN;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'arkebraid_runtime') THEN
+    CREATE ROLE arkebraid_runtime
+      LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION;
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_roles AS runtime
+    WHERE runtime.rolname = 'arkebraid_runtime'
+      AND (
+        runtime.rolsuper OR runtime.rolcreatedb OR runtime.rolcreaterole
+        OR runtime.rolbypassrls OR runtime.rolreplication OR NOT runtime.rolcanlogin
+        OR EXISTS (SELECT 1 FROM pg_auth_members WHERE member = runtime.oid)
+        OR EXISTS (SELECT 1 FROM pg_database
+                   WHERE datname = current_database() AND datdba = runtime.oid)
+        OR EXISTS (SELECT 1 FROM pg_namespace
+                   WHERE nspname = 'public' AND nspowner = runtime.oid)
+        OR EXISTS (SELECT 1 FROM pg_class AS relation
+                   JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+                   WHERE namespace.nspname = 'public' AND relation.relowner = runtime.oid)
+      )
+  ) THEN
+    RAISE EXCEPTION 'arkebraid_runtime has ownership, role membership, or unsafe attributes';
+  END IF;
+END
+$$;
+
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE ALL PRIVILEGES ON SCHEMA public FROM arkebraid_runtime;
+REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM arkebraid_runtime;
+REVOKE ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public FROM arkebraid_runtime;
+
+GRANT CONNECT ON DATABASE :"DBNAME" TO arkebraid_runtime;
+GRANT USAGE ON SCHEMA public TO arkebraid_runtime;
+
+-- Readiness verification reads the ledger only; it must never write it.
+GRANT SELECT ON TABLE public.arkebraid_migrations TO "arkebraid_runtime";
+
+-- Append-only audit tables: the runtime may insert new records and read them.
+-- UPDATE, DELETE and TRUNCATE are not granted (and audit triggers reject them
+-- even if a deployment later adds a grant).
+GRANT SELECT, INSERT ON TABLE public.activity_log TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.answer_revisions TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.comments TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.question_events TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_progress TO "arkebraid_runtime";
+
+-- Operational tables: normal application DML without TRUNCATE or DDL.
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_accounts TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_rate_limits TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.claims TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idempotency_records TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.ideas TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.manual_blockers TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.memberships TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notification_channels TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notification_deliveries TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notifications TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.preferences TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.principals TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_access TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_saved_views TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_view_preferences TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.projects TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.questions TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sessions TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_completions TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_dependencies TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.workspaces TO "arkebraid_runtime";
+
+COMMIT;

@@ -1,0 +1,46 @@
+# ArkeBraid MCP and Agent Skills compatibility
+
+Use the same ArkeBraid stdio MCP adapter and copy the complete
+[Agent Skill directory](../skills/arkebraid/) onto the host that runs the client.
+The adapter starts locally to that client and connects to the configured
+ArkeBraid HTTPS origin. It uses a project-scoped token. Keep the token in the
+operator's protected environment or secret store. The client configuration can
+reference the variable or a host-local launcher that obtains it from that
+store. Keep launcher and secret-store permissions independent of project
+instructions.
+
+The existing [setup guide](../skills/arkebraid/references/setup.md) describes the
+build, token inputs and Pi and Codex setup. These projects support installing the
+skill directory without changing its instruction files.
+
+## Client setup and evidence
+
+| Client       | Skill discovery root                                                      | Local MCP registration                                                                                                                                              | Evidence                                                                                                                                                                                                                                                                                                                        |
+| ------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pi           | `~/.agents/skills` or project `.agents/skills`                            | `pi mcp add` with a stdio command                                                                                                                                   | Scoped reads, claim and released handoff verified. P6.5 evidence.                                                                                                                                                                                                                                                               |
+| Codex        | `~/.agents/skills` or project `.agents/skills`                            | `mcp_servers.arkebraid` in TOML with `command`, `args` and `env_vars`                                                                                               | Codex 0.175.0 discovered the skill and parsed the MCP registration in an isolated profile. Scoped reads passed previously. Write approval prevented completion of the earlier claim test. [Skills](https://learn.chatgpt.com/docs/build-skills) · [MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) · P6.5 evidence. |
+| OpenCode     | Project `.opencode/skills` or `.agents/skills`                            | In OpenCode V2, `mcp.servers.arkebraid` with `type: "local"`, a command array and `{env:NAME}` references                                                           | OpenCode 2.4.6 loaded the configuration source. Its isolated `mcp list --standalone` returned no configured servers, including for a CLI-generated entry. Tool discovery and a read through this client remain unverified. [Skills](https://opencode.ai/docs/skills/) · [MCP](https://opencode.ai/docs/mcp-servers/).           |
+| Claude Code  | Project `.claude/skills`                                                  | `mcpServers.arkebraid` in `.mcp.json` with `type: "stdio"`, a command, arguments and environment variable references                                                | Claude Code 2.1.337 connected over stdio after explicit local registration in the isolated profile. Its project-scoped entry reported the normal approval requirement. Skill invocation and a scoped read remain unverified. [Skills](https://code.claude.com/docs/en/skills) · [MCP](https://code.claude.com/docs/en/mcp).     |
+| Grok Build   | Project `.grok/skills` or `.agents/skills`                                | `mcp_servers.arkebraid` in TOML with command and arguments                                                                                                          | Documented transport and skill format. Runtime check pending. [Skills](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md) · [MCP](https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/07-mcp-servers.md).                    |
+| Hermes Agent | Profile `skills/` or trusted project `.hermes/skills` or `.agents/skills` | `mcp_servers.arkebraid` in YAML with command and arguments. Use a protected launcher or explicit environment forwarding because Hermes filters inherited variables. | Documented transport and skill format. Runtime check pending. [Skills](https://hermesagent.com/docs/user-guide/features/skills) · [MCP](https://hermesagent.com/docs/user-guide/features/mcp).                                                                                                                                  |
+| OpenClaw     | Agent workspace `skills/` or user `~/.openclaw/skills`                    | `mcp.servers.arkebraid` on the Gateway using stdio. The Gateway host needs the adapter and the protected token setup.                                               | Documented transport and skill format. Gateway and agent policy checks pending. [Skills](https://docs.openclaw.ai/tools/skills) · [MCP](https://docs.openclaw.ai/tools/mcp).                                                                                                                                                    |
+
+The generic MCP SDK client negotiated stdio with the built adapter, discovered
+all 53 tools and called `get_me` against a loopback fixture. The client-specific
+checks above exercise separate discovery, configuration and approval behavior.
+
+## Verify another client
+
+1. Install the same skill directory in the runtime and confirm it is discoverable
+   under the name `arkebraid`. Resolve its referenced files from the installed
+   directory.
+2. Connect the local stdio process, wait for tool discovery and run the skill's
+   read-only connection check with a scoped fixture token. Resolve tool names
+   from the client catalog, which can add a namespace.
+3. Check identity, project context and any permitted ready-list read. Record the
+   client version, ArkeBraid commit and the outcomes for an empty queue, denied
+   access and failed adapter startup.
+4. In a disposable project and under the runtime's normal write approval
+   settings, read a task fresh, claim it and record a handoff that releases the
+   claim. Confirm the result through a fresh context read. Keep these steps
+   separate from read-only compatibility.

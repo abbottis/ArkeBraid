@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: '${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - name: Check schema matches committed migrations
+        run: |
+          pnpm db:generate
+          git diff --exit-code -- packages/db/migrations
+          if [ -n "$(git ls-files --others --exclude-standard -- packages/db/migrations)" ]; then
+            echo 'Schema changes require a committed migration.'
+            exit 1
+          fi
+      - run: pnpm check:argon2
+      - run: pnpm check:password-policy
+      - run: docker compose --env-file .env.example config --quiet
+      - run: pnpm test:db
+      - run: pnpm test:auth
+      - run: pnpm test:access
+      - run: pnpm test:preferences
+      - run: pnpm test:core
+      - run: pnpm test:execution
+      - run: pnpm test:questions
+      - run: pnpm test:mcp
+      - run: pnpm exec playwright install --with-deps chromium webkit
+      - run: pnpm test:interface
+      - run: pnpm test:interface --p43-webkit
+      - run: pnpm test:runtime
+      - run: pnpm test:outbox
+      - run: node scripts/smoke-compose.mjs

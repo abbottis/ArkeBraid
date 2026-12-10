@@ -1,0 +1,737 @@
+import {
+  projectContextResponseSchema,
+  type ContextBlocker,
+  type ContextHandoff,
+  type ContextQuestion,
+  type ContextQuery,
+  type ContextReadyTask,
+  type ContextTask,
+  type ProjectContext,
+  type Question,
+  type ReadyTask,
+  type Task,
+} from '@arkebraid/contracts';
+import {
+  actorInput,
+  authorizedProject,
+  fenceActor,
+  project,
+  readTransaction,
+  uuid,
+  type Actor,
+  type Pool,
+} from './context.js';
+import { taskListIn } from './core.js';
+import { listQuestionsIn } from './questions.js';
+import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
+
+const PREVIEW_LIMIT = 600;
+
+export type {
+  ContextBlocker,
+  ContextHandoff,
+  ContextQuestion,
+  ContextReadyTask,
+  ContextTask,
+  ProjectContext,
+  ProjectContextResponse,
+} from '@arkebraid/contracts';
+
+function previewText(text: string): { text: string; truncated: boolean } {
+  const points = Array.from(text);
+  const truncated = points.length > PREVIEW_LIMIT;
+  return {
+    text: truncated ? points.slice(0, PREVIEW_LIMIT).join('') : text,
+    truncated,
+  };
+}
+
+function contextTask(task: Task): ContextTask {
+  const description = previewText(task.description);
+  const acceptance = previewText(task.acceptance_criteria);
+  return {
+    ...task,
+    description: description.text,
+    description_truncated: description.truncated,
+    acceptance_criteria: acceptance.text,
+    acceptance_criteria_truncated: acceptance.truncated,
+    detail: `/api/v1/tasks/${task.id}`,
+  };
+}
+
+function contextReadyTask(
+  task: Task & { selection_reason: ReadyTask['selection_reason'] },
+): ContextReadyTask {
+  return {
+    ...contextTask(task),
+    selection_reason: task.selection_reason,
+  };
+}
+
+function contextQuestion(question: Question): ContextQuestion {
+  const text = previewText(question.text);
+  const answer = question.current_answer
+    ? previewText(question.current_answer.answer)
+    : null;
+  return {
+    id: question.id,
+    version: question.version,
+    task_id: question.task_id,
+    requester: {
+      id: question.requester.id,
+      kind: question.requester.kind,
+      display_name: question.requester.display_name,
+    },
+    addressee: {
+      id: question.addressee.id,
+      kind: question.addressee.kind,
+      display_name: question.addressee.display_name,
+    },
+    text: text.text,
+    text_truncated: text.truncated,
+    blocking: question.blocking,
+    state: question.state,
+    answer_revision: question.answer_revision,
+    current_answer:
+      question.current_answer && answer
+        ? {
+            revision: question.current_answer.revision,
+            question_version: question.current_answer.question_version,
+            author_id: question.current_answer.author_id,
+            answer: answer.text,
+            truncated: answer.truncated,
+            choice: question.current_answer.choice,
+            choice_text: question.current_answer.choice_text,
+            created_at: question.current_answer.created_at,
+            detail: `/api/v1/questions/${question.id}`,
+          }
+        : null,
+    detail: `/api/v1/questions/${question.id}`,
+  };
+}
+
+type SectionMeta = {
+  limit: number;
+  returned: number;
+  total?: number;
+  truncated: boolean;
+  next_cursor: string | null;
+  continuation: { path: string; query: Record<string, string | number> } | null;
+};
+
+function forbiddenMeta(limit: number): SectionMeta {
+  return {
+    limit,
+    returned: 0,
+    truncated: false,
+    next_cursor: null,
+    continuation: null,
+  };
+}
+
+function sectionMeta(
+  limit: number,
+  returned: number,
+  total: number | undefined,
+  nextCursor: string | null,
+  continuation: SectionMeta['continuation'],
+): SectionMeta {
+  return {
+    limit,
+    returned,
+    ...(total === undefined ? {} : { total }),
+    truncated: nextCursor !== null || (total !== undefined && total > returned),
+    next_cursor: nextCursor,
+    continuation,
+  };
+}
+
+interface BlockerRow {
+  kind: 'open_question' | 'unsatisfied_prerequisite' | 'manual_blocker';
+  task_id: string;
+  task_number: number;
+  task_title: string;
+  task_lifecycle: Task['lifecycle'];
+  task_version: number;
+  question_id: string | null;
+  question_version: number | null;
+  answer_revision: number | null;
+  question_state: string | null;
+  blocking: boolean | null;
+  prerequisite_task_id: string | null;
+  prerequisite_number: number | null;
+  prerequisite_title: string | null;
+  prerequisite_lifecycle: Task['lifecycle'] | null;
+  prerequisite_current_version: number | null;
+  prerequisite_trashed: boolean | null;
+  blocker_id: string | null;
+  reason: string | null;
+  set_by_id: string | null;
+  set_at: Date | null;
+  total: number;
+}
+
+function blockerValue(row: BlockerRow): ContextBlocker {
+  const task = {
+    id: row.task_id,
+    number: row.task_number,
+    title: row.task_title,
+    lifecycle: row.task_lifecycle,
+    version: row.task_version,
+    detail: `/api/v1/tasks/${row.task_id}`,
+  };
+  if (row.kind === 'open_question') {
+    return {
+      kind: 'open_question',
+      task,
+      question: {
+        id: row.question_id ?? '',
+        version: row.question_version ?? 0,
+        answer_revision: row.answer_revision ?? 0,
+        state: 'open',
+        blocking: true,
+        detail: `/api/v1/questions/${row.question_id ?? ''}`,
+      },
+    };
+  }
+  if (row.kind === 'unsatisfied_prerequisite') {
+    const prerequisiteTaskId = row.prerequisite_task_id ?? '';
+    return {
+      kind: 'unsatisfied_prerequisite',
+      task,
+      prerequisite: {
+        task: {
+          id: prerequisiteTaskId,
+          number: row.prerequisite_number ?? 0,
+          title: row.prerequisite_title ?? '',
+          lifecycle: row.prerequisite_lifecycle ?? 'open',
+          version: row.prerequisite_current_version ?? 0,
+          trashed: row.prerequisite_trashed ?? false,
+          detail: `/api/v1/tasks/${prerequisiteTaskId}`,
+        },
+        satisfied: false,
+        detail: `/api/v1/tasks/${prerequisiteTaskId}`,
+      },
+    };
+  }
+  return {
+    kind: 'manual_blocker',
+    task,
+    manual_blocker: {
+      id: row.blocker_id ?? '',
+      reason: row.reason ?? '',
+      set_by_id: row.set_by_id ?? '',
+      set_at: (row.set_at instanceof Date
+        ? row.set_at
+        : row.set_at
+          ? new Date(row.set_at)
+          : new Date(0)
+      ).toISOString(),
+      detail: `/api/v1/tasks/${row.task_id}`,
+    },
+  };
+}
+
+interface HandoffRow {
+  id: string;
+  task_id: string;
+  generation: string;
+  author_id: string;
+  kind: 'handoff';
+  note: string;
+  question_id: string | null;
+  released: boolean;
+  created_at: Date;
+  cursor_created_at: string;
+  task_number: number;
+  task_title: string;
+  task_lifecycle: Task['lifecycle'];
+  task_version: number;
+}
+
+function handoffValue(row: HandoffRow): ContextHandoff {
+  const note = previewText(row.note);
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    generation: row.generation,
+    author_id: row.author_id,
+    kind: 'handoff',
+    note: note.text,
+    note_truncated: note.truncated,
+    question_id: row.question_id,
+    released: row.released,
+    created_at: row.created_at.toISOString(),
+    task: {
+      id: row.task_id,
+      number: row.task_number,
+      title: row.task_title,
+      lifecycle: row.task_lifecycle,
+      version: row.task_version,
+      detail: `/api/v1/tasks/${row.task_id}`,
+    },
+  };
+}
+
+export async function getProjectContext(
+  pool: Pool,
+  actor: Actor,
+  suppliedProjectId: string,
+  query: ContextQuery,
+): Promise<ProjectContext> {
+  actor = actorInput(actor);
+  const projectId = uuid(suppliedProjectId);
+  const limit = query.limit;
+  return readTransaction(pool, async (client) => {
+    const asOfResult = await client.query<{ now: Date }>('SELECT now() AS now');
+    const asOf = asOfResult.rows[0]?.now;
+    if (!(asOf instanceof Date)) throw new Error('context as-of unavailable');
+    const owner = await fenceActor(client, actor);
+    const projectRow = await authorizedProject(
+      client,
+      actor,
+      owner,
+      projectId,
+      'read',
+    );
+    const principal = await client.query<{
+      kind: 'human' | 'agent';
+      display_name: string;
+    }>(
+      `SELECT kind, display_name FROM public.principals
+       WHERE workspace_id=$1 AND id=$2`,
+      [actor.workspaceId, actor.principalId],
+    );
+    const principalRow = principal.rows[0];
+    if (!principalRow) throw new Error('context principal unavailable');
+    const access = owner
+      ? { level: 'write' as const, pull_enabled: false }
+      : await client
+          .query<{
+            level: 'read' | 'write';
+            pull_enabled: boolean;
+          }>(
+            `SELECT level, pull_enabled FROM public.project_access
+           WHERE workspace_id=$1 AND project_id=$2 AND principal_id=$3
+           FOR SHARE`,
+            [actor.workspaceId, projectId, actor.principalId],
+          )
+          .then((result) => result.rows[0]);
+    if (!access) throw new Error('context access unavailable');
+
+    const assignedPage = await taskListIn(
+      client,
+      actor,
+      owner,
+      projectId,
+      {
+        project_id: projectId,
+        limit,
+        trashed: false,
+        assignee_id: actor.principalId,
+      },
+      false,
+    );
+    const assignedTotal = await client
+      .query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM public.tasks
+         WHERE workspace_id=$1 AND project_id=$2 AND assignee_id=$3
+           AND trashed_at IS NULL`,
+        [actor.workspaceId, projectId, actor.principalId],
+      )
+      .then((result) => result.rows[0]?.total ?? 0);
+
+    const ready =
+      access.level === 'write'
+        ? await taskListIn(
+            client,
+            actor,
+            owner,
+            projectId,
+            { project_id: projectId, limit },
+            true,
+          )
+        : null;
+
+    const addressedPage = await listQuestionsIn(
+      client,
+      actor,
+      projectId,
+      null,
+      {
+        limit,
+        addressee_id: 'me',
+      },
+    );
+    const requestedPage = await listQuestionsIn(
+      client,
+      actor,
+      projectId,
+      null,
+      { limit, requester_id: 'me' },
+    );
+    const addressedTotal = await client
+      .query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM public.questions
+         WHERE workspace_id=$1 AND project_id=$2 AND addressee_id=$3`,
+        [actor.workspaceId, projectId, actor.principalId],
+      )
+      .then((result) => result.rows[0]?.total ?? 0);
+    const requestedTotal = await client
+      .query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM public.questions
+         WHERE workspace_id=$1 AND project_id=$2 AND requester_id=$3`,
+        [actor.workspaceId, projectId, actor.principalId],
+      )
+      .then((result) => result.rows[0]?.total ?? 0);
+
+    const handoffBound = fingerprint(
+      actor,
+      projectId,
+      'context_handoffs',
+      null,
+    );
+    const handoffCursor = cursorValue(
+      query.handoff_cursor,
+      handoffBound,
+      'time',
+    ) as { f: string; at: string; id: string } | null;
+    const handoffLimit = limit + 1;
+    const handoffResult = await client.query<HandoffRow>(
+      `SELECT p.id, p.task_id, p.generation, p.author_id, p.kind, p.note,
+              p.question_id, p.released, p.created_at,
+              to_char(p.created_at AT TIME ZONE 'UTC',
+                'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at,
+              t.number AS task_number, t.title AS task_title,
+              t.lifecycle AS task_lifecycle, t.version AS task_version
+       FROM public.task_progress p
+       JOIN public.tasks t
+         ON t.workspace_id=p.workspace_id AND t.project_id=p.project_id
+        AND t.id=p.task_id
+       WHERE p.workspace_id=$1 AND p.project_id=$2 AND p.kind='handoff'
+         AND ($3::timestamptz IS NULL OR (p.created_at,p.id) < ($3,$4::uuid))
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT $5`,
+      [
+        actor.workspaceId,
+        projectId,
+        handoffCursor?.at ?? null,
+        handoffCursor?.id ?? null,
+        handoffLimit,
+      ],
+    );
+    const handoffRows = handoffResult.rows.slice(0, limit);
+    const handoffLast = handoffRows.at(-1);
+    const handoffNext =
+      handoffResult.rows.length > limit && handoffLast
+        ? encode({
+            f: handoffBound,
+            at: handoffLast.cursor_created_at,
+            id: handoffLast.id,
+          })
+        : null;
+    const handoffTotal = await client
+      .query<{ total: number }>(
+        `SELECT count(*)::int AS total FROM public.task_progress
+         WHERE workspace_id=$1 AND project_id=$2 AND kind='handoff'`,
+        [actor.workspaceId, projectId],
+      )
+      .then((result) => result.rows[0]?.total ?? 0);
+
+    const blockerTaskIds = await client
+      .query<{ id: string }>(
+        `SELECT id FROM public.tasks
+         WHERE workspace_id=$1 AND project_id=$2 AND assignee_id=$3
+           AND trashed_at IS NULL AND lifecycle IN ('open','in_progress')`,
+        [actor.workspaceId, projectId, actor.principalId],
+      )
+      .then((result) => result.rows.map((row) => row.id));
+    let blockerRows: BlockerRow[] = [];
+    let blockerTotal = 0;
+    if (blockerTaskIds.length > 0) {
+      const blockerResult = await client.query<BlockerRow>(
+        `SELECT kind, task_id, task_number, task_title, task_lifecycle, task_version,
+                question_id, question_version, answer_revision, question_state, blocking,
+                prerequisite_task_id, prerequisite_number,
+                prerequisite_title, prerequisite_lifecycle, prerequisite_current_version,
+                prerequisite_trashed, blocker_id, reason, set_by_id, set_at,
+                (COUNT(*) OVER ())::int AS total
+         FROM (
+           SELECT 'open_question'::text AS kind,
+                  t.id AS task_id, t.number AS task_number, t.title AS task_title,
+                  t.lifecycle AS task_lifecycle, t.version AS task_version,
+                  q.id AS question_id, q.version AS question_version,
+                  q.answer_revision, q.state AS question_state, q.blocking,
+                  NULL::uuid AS prerequisite_task_id,
+                  NULL::integer AS prerequisite_number,
+                  NULL::text AS prerequisite_title,
+                  NULL::text AS prerequisite_lifecycle,
+                  NULL::integer AS prerequisite_current_version,
+                  NULL::boolean AS prerequisite_trashed,
+                  NULL::uuid AS blocker_id, NULL::text AS reason,
+                  NULL::uuid AS set_by_id, NULL::timestamptz AS set_at
+           FROM public.tasks t
+           JOIN public.questions q
+             ON q.workspace_id=t.workspace_id AND q.project_id=t.project_id
+            AND q.task_id=t.id
+           WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.id = ANY($3::uuid[])
+             AND q.blocking AND q.state='open'
+           UNION ALL
+           SELECT 'unsatisfied_prerequisite'::text,
+                  t.id, t.number, t.title, t.lifecycle, t.version,
+                  NULL::uuid, NULL::integer, NULL::integer, NULL::text, NULL::boolean,
+                  d.prerequisite_task_id, p.number, p.title,
+                  p.lifecycle, p.version, p.trashed_at IS NOT NULL,
+                  NULL::uuid, NULL::text, NULL::uuid, NULL::timestamptz
+           FROM public.tasks t
+           JOIN public.task_dependencies d
+             ON d.workspace_id=t.workspace_id AND d.project_id=t.project_id
+            AND d.dependent_task_id=t.id
+           JOIN public.tasks p
+             ON p.workspace_id=d.workspace_id AND p.project_id=d.project_id
+            AND p.id=d.prerequisite_task_id
+           WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.id = ANY($3::uuid[])
+             AND NOT (p.lifecycle='done' AND p.trashed_at IS NULL)
+           UNION ALL
+           SELECT 'manual_blocker'::text,
+                  t.id, t.number, t.title, t.lifecycle, t.version,
+                  NULL::uuid, NULL::integer, NULL::integer, NULL::text, NULL::boolean,
+                  NULL::uuid, NULL::integer, NULL::text, NULL::text,
+                  NULL::integer, NULL::boolean,
+                  mb.id, mb.reason, mb.set_by_id, mb.set_at
+           FROM public.tasks t
+           JOIN public.manual_blockers mb
+             ON mb.workspace_id=t.workspace_id AND mb.project_id=t.project_id
+            AND mb.task_id=t.id
+           WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.id = ANY($3::uuid[])
+             AND mb.cleared_at IS NULL
+         ) AS b
+         ORDER BY task_number ASC, kind ASC,
+                  COALESCE(blocker_id, question_id, prerequisite_task_id) ASC
+         LIMIT $4`,
+        [actor.workspaceId, projectId, blockerTaskIds, limit + 1],
+      );
+      blockerRows = blockerResult.rows.slice(0, limit);
+      blockerTotal = blockerResult.rows[0]?.total ?? 0;
+    }
+
+    const assignedMeta = sectionMeta(
+      limit,
+      assignedPage.returned,
+      assignedTotal,
+      assignedPage.next_cursor,
+      assignedPage.next_cursor
+        ? {
+            path: '/api/v1/tasks',
+            query: {
+              project_id: projectId,
+              limit: String(limit),
+              assignee_id: actor.principalId,
+              trashed: 'false',
+              cursor: assignedPage.next_cursor,
+            },
+          }
+        : null,
+    );
+    const readyMeta = ready
+      ? sectionMeta(
+          limit,
+          ready.returned,
+          undefined,
+          ready.next_cursor,
+          ready.next_cursor
+            ? {
+                path: '/api/v1/tasks/ready',
+                query: {
+                  project_id: projectId,
+                  limit: String(limit),
+                  cursor: ready.next_cursor,
+                },
+              }
+            : null,
+        )
+      : forbiddenMeta(limit);
+    const addressedMeta = sectionMeta(
+      limit,
+      addressedPage.returned,
+      addressedTotal,
+      addressedPage.next_cursor,
+      addressedPage.next_cursor
+        ? {
+            path: `/api/v1/projects/${projectId}/questions`,
+            query: {
+              limit: String(limit),
+              addressee_id: 'me',
+              cursor: addressedPage.next_cursor,
+            },
+          }
+        : null,
+    );
+    const requestedMeta = sectionMeta(
+      limit,
+      requestedPage.returned,
+      requestedTotal,
+      requestedPage.next_cursor,
+      requestedPage.next_cursor
+        ? {
+            path: `/api/v1/projects/${projectId}/questions`,
+            query: {
+              limit: String(limit),
+              requester_id: 'me',
+              cursor: requestedPage.next_cursor,
+            },
+          }
+        : null,
+    );
+    const handoffMeta = sectionMeta(
+      limit,
+      handoffRows.length,
+      handoffTotal,
+      handoffNext,
+      handoffNext
+        ? {
+            path: `/api/v1/projects/${projectId}/context`,
+            query: {
+              limit: String(limit),
+              handoff_cursor: handoffNext,
+            },
+          }
+        : null,
+    );
+    const blockerMeta = sectionMeta(
+      limit,
+      blockerRows.length,
+      blockerTotal,
+      null,
+      null,
+    );
+
+    const response = {
+      identity: {
+        principal: {
+          id: actor.principalId,
+          workspace_id: actor.workspaceId,
+          kind: principalRow.kind,
+          display_name: principalRow.display_name,
+        },
+        access: {
+          level: access.level,
+          pull_enabled: access.pull_enabled,
+        },
+      },
+      project: {
+        ...project(projectRow),
+        detail: `/api/v1/projects/${projectId}`,
+      },
+      assigned_work: {
+        ...assignedMeta,
+        items: assignedPage.tasks.map(contextTask),
+      },
+      ready_work: ready
+        ? {
+            status: 'available' as const,
+            scope: 'eligible_flat_leaf' as const,
+            ...readyMeta,
+            items: ready.tasks.map((task) =>
+              contextReadyTask(
+                task as Task & {
+                  selection_reason: ReadyTask['selection_reason'];
+                },
+              ),
+            ),
+          }
+        : {
+            status: 'forbidden' as const,
+            ...readyMeta,
+            items: [],
+          },
+      addressed_questions: {
+        ...addressedMeta,
+        items: addressedPage.questions.map(contextQuestion),
+      },
+      requested_questions: {
+        ...requestedMeta,
+        items: requestedPage.questions.map(contextQuestion),
+      },
+      recent_handoffs: {
+        ...handoffMeta,
+        items: handoffRows.map(handoffValue),
+      },
+      prerequisites_blockers: {
+        ...blockerMeta,
+        items: blockerRows.map(blockerValue),
+      },
+      truncation: {
+        sections: [
+          {
+            section: 'assigned_work' as const,
+            limit,
+            returned: assignedMeta.returned,
+            total: assignedMeta.total,
+            truncated: assignedMeta.truncated,
+            next_cursor: assignedMeta.next_cursor,
+          },
+          {
+            section: 'ready_work' as const,
+            limit,
+            returned: readyMeta.returned,
+            ...(readyMeta.total === undefined
+              ? {}
+              : { total: readyMeta.total }),
+            truncated: readyMeta.truncated,
+            next_cursor: readyMeta.next_cursor,
+          },
+          {
+            section: 'addressed_questions' as const,
+            limit,
+            returned: addressedMeta.returned,
+            total: addressedMeta.total,
+            truncated: addressedMeta.truncated,
+            next_cursor: addressedMeta.next_cursor,
+          },
+          {
+            section: 'requested_questions' as const,
+            limit,
+            returned: requestedMeta.returned,
+            total: requestedMeta.total,
+            truncated: requestedMeta.truncated,
+            next_cursor: requestedMeta.next_cursor,
+          },
+          {
+            section: 'recent_handoffs' as const,
+            limit,
+            returned: handoffMeta.returned,
+            total: handoffMeta.total,
+            truncated: handoffMeta.truncated,
+            next_cursor: handoffMeta.next_cursor,
+          },
+          {
+            section: 'prerequisites_blockers' as const,
+            limit,
+            returned: blockerMeta.returned,
+            total: blockerMeta.total,
+            truncated: blockerMeta.truncated,
+            next_cursor: blockerMeta.next_cursor,
+          },
+        ],
+      },
+      freshness: {
+        as_of: asOf.toISOString(),
+        mode: 'repeatable_read_snapshot',
+        consistency: 'single_read_transaction',
+        read_only: true,
+        guarantees: [
+          'All sections, counts, item versions and cursors in this response were read from one REPEATABLE READ transaction that performs no writes, with the single as-of time shown.',
+          'Repeating this read without any mutation returns the same sections, counts, item versions and cursors.',
+          'This read does not acknowledge notifications, mark inbox items read, resolve questions, claim work or change execution state.',
+        ],
+        does_not_guarantee: [
+          'Concurrent commits after the as-of time are not reflected in this snapshot.',
+          'This snapshot does not lock out writers; a later detail read or mutation revalidates the current version and relationships server-side.',
+          'A stale item reference can resolve to a newer version, a moved or trashed record, or a conflict, so the snapshot is not a lock or a mutation precondition.',
+        ],
+      },
+    };
+    return projectContextResponseSchema.parse(response);
+  });
+}

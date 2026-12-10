@@ -1,0 +1,76 @@
+# Tool contracts
+
+All calls go through the existing ArkeBraid stdio MCP adapter. The adapter
+exposes 53 tools and 3 resources; the complete route-to-tool matrix is in
+`docs/MCP_ADAPTER.md`. This reference covers the tools used by the skill
+workflow. Parameter names and error codes are the API's actual contracts.
+
+## Envelope
+
+- Success: `{ "data": ... }` or `{ "data": ..., "replayed": true }` for a
+  repeated idempotency key with the same intent.
+- Failure: `{ "error": { "code": "...", "status": 400 } }`. Transport failures
+  use an adapter code with `status: null`.
+- The caller must preserve `code` and `status` when reporting a failure.
+
+## Identity, project and context
+
+| Tool                  | Parameters                                           | Use                                                                                                                                      |
+| --------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_me`              | `{}`                                                 | Caller principal. First call of the connection check.                                                                                    |
+| `get_project`         | `{ project_id }`                                     | Project existence and caller access.                                                                                                     |
+| `get_project_context` | `{ project_id, limit?: 1..10 = 5, handoff_cursor? }` | Scoped summary: `identity.principal`, `ready_tasks.status`, assigned work, questions, handoffs. Read-only; never acknowledges or claims. |
+| `list_ready_tasks`    | `{ project_id, limit?: 1..25 = 10, cursor? }`        | Eligible flat leaf queue in `scope: "eligible_flat_leaf"`.                                                                               |
+| `list_assigned_tasks` | `{ project_id, limit?, cursor?, lifecycle? }`        | Caller's assigned tasks.                                                                                                                 |
+| `list_projects`       | `{ limit?, cursor? }`                                | Discover accessible projects.                                                                                                            |
+| `search_workspace`    | `{ q, limit?, cursor? }`                             | Search accessible workspace content.                                                                                                     |
+
+## Reading one task
+
+| Tool                    | Parameters                                    | Use                                                                                        |
+| ----------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `get_task`              | `{ task_id }`                                 | Current `version`, `active_claim`, lifecycle, blocking counts. Re-read before every write. |
+| `get_question`          | `{ question_id }`                             | Question `state`, `version`, `answer_revision`, current answer.                            |
+| `list_question_answers` | `{ question_id, limit?, cursor? }`            | Answer history.                                                                            |
+| `list_task_progress`    | `{ task_id, limit?, cursor? }`                | Progress and handoff records.                                                              |
+| `list_comments`         | `{ task_id \| question_id, limit?, cursor? }` | Comments; supply exactly one of `task_id` or `question_id`.                                |
+| `list_activity`         | `{ project_id, limit?, cursor? }`             | Project activity.                                                                          |
+
+## Claim, write and complete
+
+| Tool            | Parameters                                                                                                                             | Use                                                                                                                                             |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start_task`    | `{ task_id, expected_version, idempotency_key }`                                                                                       | Claim. Returns the claim `generation` and a bumped `version`.                                                                                   |
+| `save_result`   | `{ task_id, generation, expected_version, idempotency_key, result }`                                                                   | Atomic progress record. `result` is a string of 1..20000 characters.                                                                            |
+| `handoff`       | `{ task_id, generation, expected_version, idempotency_key, note, release?: true, question?: { addressee_id, text, blocking?: true } }` | Progress plus optional blocking question plus optional release. `release` defaults to `true`; `note` is required unless a question is supplied. |
+| `release_task`  | `{ task_id, generation, expected_version, idempotency_key }`                                                                           | Release the claim and invalidate the generation.                                                                                                |
+| `complete_task` | `{ task_id, generation?, expected_version, idempotency_key, result? }`                                                                 | Complete. `generation` is required for a claimed task; `result` is a string.                                                                    |
+| `update_task`   | `{ task_id, expected_version, patch }`                                                                                                 | Planning edits only when the owner requests or delegates them. `patch` is the API task patch; this tool takes no idempotency key.               |
+
+The `result` payloads and the full tool set are defined by the API contracts;
+do not invent fields. `idempotency_key` is scoped to caller, operation and
+payload for 24 hours. Reusing a key with a different intent returns
+`idempotency_conflict`.
+
+## Connection check mapping
+
+| Observation                                    | Meaning                                            | Next step                                                                         |
+| ---------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Server or tool absent from discovery           | Setup gap: adapter not registered or wrong command | Check `pi mcp list` / `codex mcp list` and the registration in [setup](setup.md). |
+| Transport error, `status: null`                | Unreachable adapter or wrong `ARKEBRAID_API_URL`   | Check the adapter process and URL.                                                |
+| `401 unauthenticated`                          | Missing or invalid token                           | Check `ARKEBRAID_API_TOKEN` and registration.                                     |
+| `404 not_found` or `403 forbidden`             | No project access                                  | Ask the owner to grant project access.                                            |
+| `ready_tasks.status: "forbidden"`              | Connected but not allowed to pull                  | Access is denied; do not treat as an empty queue.                                 |
+| `ready_tasks.status: "available"`, `tasks: []` | Empty ready queue                                  | Report no eligible work; change nothing.                                          |
+| `start_task` success                           | Successful claim                                   | Keep `generation` and the new `version`.                                          |
+
+## Common error codes
+
+`validation_failed` (400), `unauthenticated` (401), `forbidden` (403),
+`not_found` (404), `rate_limited` (429), `service_unavailable` (503),
+`conflict_stale_version` (409), `conflict_existing_claim` (409),
+`conflict_foreign_claim` (409), `claim_required` (409),
+`claim_invalid_generation` (409), `idempotency_conflict` (409),
+`blocked_question`, `blocked_prerequisite`, `blocked_manual`,
+`project_paused`, `project_archived`. The adapter returns the API code and
+status unchanged.

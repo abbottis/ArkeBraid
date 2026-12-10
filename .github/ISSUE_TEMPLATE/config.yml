@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and project discussions
+    url: https://github.com/abbottis/ArkeBraid/discussions
+    about: Ask about installation, workflows or contributing.
+  - name: Report a security vulnerability privately
+    url: https://github.com/abbottis/ArkeBraid/security/advisories/new
+    about: Use the private Security Advisories form for suspected vulnerabilities.

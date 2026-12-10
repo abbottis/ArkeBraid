@@ -1,0 +1,176 @@
+# Human inbox and notification preferences
+
+P5.1 adds the workspace Inbox, explicit read state and independent email and
+Telegram preferences. The active human owner is the inbox recipient in V1.
+External agents use the current task, question and answer APIs. An answer does
+not start an agent or invoke any webhook.
+
+## API
+
+All paths are under `/api/v1`. They require the current owner session and
+respond with `Cache-Control: no-store`. Mutations require the matching Origin
+and `X-CSRF-Token`. Active bearer credentials for agents receive `403`.
+
+| Method and path                                     | Contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /notifications`                                | Own workspace inbox. `state=all` is the default and `state=unread` filters before pagination. `limit` defaults to 25 and has a maximum of 100. Pass the returned opaque `next_cursor` with the same filter to continue.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `PUT /notifications/{notification_id}/read`         | Takes no body. Returns `{notification}` with the first read timestamp. Repeats return the existing timestamp and unknown or foreign IDs return `404`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `GET /notification-preferences`                     | Returns `{channels: {email, telegram}}`. Each channel has `enabled`, `verified` and `version`. An absent stored setting is disabled and unverified at version 0.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `PATCH /notification-preferences/{channel}`         | Takes `{ "enabled": true }` or false with a strong quoted `If-Match`. Use `"0"` for the first save. Returns `{channel, preference}` and a strong ETag. A stale or invalid precondition returns `409 conflict_stale_version`.                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `GET /notification-deliveries`                      | Own workspace delivery ledger. `state` defaults to `all` and accepts one of the five delivery states; `limit` defaults to 100 with maximum 100. Items expose IDs, channel, state, locale, template version, attempt and timing data, never destinations or message bodies.                                                                                                                                                                                                                                                                                                                                                                                     |
+| `POST /notification-deliveries/{delivery_id}/retry` | Takes no body. Explicitly retries one failed or dead-letter obligation after re-checking that the exact captured binding is still the current verified enabled owner destination. Other channels are independent. On success it returns `{delivery}` for the same obligation, queues it as pending, resets the bounded attempt counter and clears the error while preserving the captured locale, template revision, payload snapshot and notification link. A missing or changed binding returns `409 notification_binding_unavailable`; the action is attributed in the activity log. Repeating a retry against an already pending obligation returns `404`. |
+
+## Owner delivery ledger interface
+
+Settings renders the owner-only delivery card below notification preferences.
+It localises titles, filters, states and actions in en/de/es/fr, loads through
+the same trusted session/CSRF contract and shows loading, empty, error and
+pending/retry states. Failed and dead-letter rows offer Retry; the row changes
+state only after the server response confirms it. A single in-flight request
+blocks duplicate clicks and prevents a stale filter/list response from
+overwriting a newer retry result. The card never displays destinations,
+credentials or message bodies.
+
+Operational guidance for safe retry, dead-letter and rebinding decisions is in
+the [operations runbook](operations-runbook.md).
+
+The list returns `{notifications, returned, next_cursor}`. Items contain the
+event, project ID and display name, task/question IDs as applicable, creation
+time and a nullable read time. Question and assignment details load through
+the ordinary protected routes. The list and link navigation leave read state
+unchanged. Marking an item read neither answers a question nor moves an
+external delivery.
+
+## Events and recipient resolution
+
+Question creation, reopening and reassignment notify the current eligible
+human addressee. An answer or new answer revision notifies the eligible human
+requester. Task creation with a direct assignment and a change to a new
+assignee notify the eligible human assignee. Unchanged assignments and
+self-notifications create no records. A task assigned to an agent remains
+available through the agent's normal task reads.
+
+The inbox record and any delivery obligations commit in the same transaction
+as the source change. Each independently enabled and verified channel gets
+one pending obligation with the recipient locale, template version and binding
+identity at creation. An inbox item still exists when zero channels qualify.
+Opening a link requires an ordinary login and current project scope. The
+inbox payload omits authored task/question content and recipient destinations.
+
+## Trusted binding setup
+
+Destinations are private. The browser reports whether each channel has a
+verified binding and can opt in or out. The HTTP API accepts only the opt-in
+choice. A trusted operator can attest an already verified mailbox or an
+already verified private Telegram chat through the packaged local command.
+Provide the workspace ID, the protected database configuration and the single
+destination line on protected standard input.
+
+```sh
+pnpm notification:admin bind-verified email < "$ARK_EMAIL_DESTINATION_FILE"
+pnpm notification:admin bind-verified telegram < "$ARK_TELEGRAM_CHAT_FILE"
+pnpm notification:admin unbind telegram
+```
+
+In the runtime image, use `node apps/server/dist/notifications/admin-cli.js`
+with the same arguments. Attestation stores the binding identity and time.
+A repeated attestation of the same destination is idempotent. Changing or
+unbinding a destination invalidates the previous identity. Enabling a channel
+does not itself verify a destination. The CLI records operator attestation
+based on prior verification. The transport packages add email verification and
+private bot-chat binding flows.
+
+## Delivery execution, retries and recovery
+
+P5.2 adds the durable outbox worker and retry engine. Each pending obligation
+is claimed in a short PostgreSQL transaction under an expiring lease and a
+per-attempt token. The claim commits before any transport call; provider calls
+never hold database locks. A claim resolves the captured binding against the
+current verified, enabled owner channel immediately before dispatch. Legacy
+null-binding rows carry no attestation and are marked `dead_letter`; they are
+never sent or retried. Past inbox events are not backfilled when a channel is
+enabled.
+
+States are `pending`, `processing`, `sent`, `failed` and `dead_letter`. Bounds:
+8 attempts, exponential backoff from 30 seconds capped at 24 hours, and a
+5-minute lease. A crash leaves `processing` fenced until lease expiry, then a
+worker reclaims it. Completion and failure updates are fenced by delivery ID,
+state and lease token, so a stale owner cannot overwrite a newer outcome.
+Transport acceptance followed by a crash is at-least-once and may duplicate on
+reclaim. A job is eligible when its retry time has arrived and its channel
+has a configured transport. Waiting for either condition consumes no attempt.
+An expired lease at the attempt limit leaves a visible failed job. Each channel
+has independent state and failures. Changing or unbinding a destination during
+a live claim marks that obligation `dead_letter` with reason
+`binding_changed`; it is never redirected to the new destination. Human read
+state and agent execution are unchanged by delivery processing. Provider
+acceptance means only that the transport accepted the message for the exact
+captured destination; it is not a recipient read receipt. Inbox read markers
+are a separate human feature.
+
+### SMTP transport (P5.3)
+
+The worker registers exactly one email transport and only when every `SMTP_*`
+value is present, validated and protected. A partial block fails startup; it
+never falls back to an open relay or implicit insecure settings. `secure=true`
+is implicit TLS, `requireTLS=true` with `secure=false` is STARTTLS, and
+certificate verification stays enabled unless explicitly disabled. Connection,
+greeting and socket waits are bounded, file/URL access is disabled in the
+renderer, and debug/logger output remains off by default. `SMTP_DEBUG` and
+`SMTP_LOGGER` are development-only: production always keeps them off even if
+they are set, because enabling them would write message bodies and the SMTP
+dialogue (including AUTH) to the logs. Their syntax is still validated, so a
+misspelled boolean fails startup rather than being silently ignored.
+
+Each obligation stores the captured payload, locale and template version at
+creation. The worker renders localized plain text and escaped HTML from that
+immutable snapshot on every attempt, so retries cannot observe later project,
+task or author renames. Links point at authenticated project/task/question
+routes or the private inbox; they carry no content or credential. Provider
+acceptance counts as success only for the single intended mailbox captured at
+binding; any rejection, extra acceptance or different address is a transport
+failure and is retried under the existing lease/backoff rules. Notifications
+never trigger agent execution.
+
+Only the destination previously verified through the owner's trusted binding
+is sendable. The browser-supplied address is an attestation input, never an
+authority: rebinding, unbinding or disabling the channel dead-letters an
+in-flight job instead of redirecting it. P5.3 tests use deterministic local
+transport doubles; no live provider is called.
+
+### Telegram transport (P5.4)
+
+The worker registers exactly one Telegram transport and only when both
+`TELEGRAM_BOT_TOKEN` and a valid `APP_ORIGIN` are present with a bounded,
+valid `TELEGRAM_TIMEOUT_MS`; any other partial or malformed block fails startup.
+The bot token is validated locally, never logged and never echoed in an error.
+
+Only the chat id captured from the owner's verified binding is sendable. The
+transport posts one short HTML message through an injected fetch boundary to
+the official HTTPS Bot API with `link_preview_options: {is_disabled: true}`.
+Provider acceptance counts as success only when the returned message is in a
+private chat whose id equals the captured destination; a different chat,
+group/private mismatch, rejected HTTP status or malformed response is a
+structured transport failure and follows P5.2 retry/dead-letter rules. There
+are no retries inside the transport, no token-bearing URLs in logs, and email
+and Telegram failures remain independent. With no channel configured the
+worker keeps the P5.2 idle lifecycle.
+
+Owner-operated chat verification uses a one-shot bounded local flow: an
+interactive `verify-telegram` admin command generates a fresh high-entropy
+`/start <code>` challenge only on the local terminal, then anchors a fresh
+`getUpdates` offset with one successful scan and announces the challenge only
+after that anchor. Later ordinary batches are scanned for the exact fresh
+private-chat message whose sender id equals the chat id; a matched reply
+advances the acknowledged offset in order, while a stale, forwarded, group or
+bot-authored message is rejected rather than silently retried. This avoids the
+race where the challenge is shown before the scan and a fast reply arrives in
+the first batch used only to anchor the offset.
+An ordinary acknowledged `offset` confirms and removes earlier inbox updates;
+the flow does not call `drop_pending_updates`, delete a webhook, retain a
+persistent listener, expose an inbound webhook, mutate a queue or write through
+an unauthenticated endpoint. The operator uses a dedicated bot.
+
+See P5.4 evidence.
+
+See P5.1 evidence.

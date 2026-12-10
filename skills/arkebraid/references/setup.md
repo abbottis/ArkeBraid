@@ -1,0 +1,85 @@
+# External setup
+
+The skill package contains instructions and references only. The operator
+performs two external steps: enable the skill in the agent runtime, and
+register the existing ArkeBraid stdio MCP adapter. There is no installer,
+hook, scheduler or credential store in the package.
+
+## Deployment and prerequisites
+
+The operator hosts ArkeBraid and its database independently of all agent
+runtimes. Each agent runs its own stdio MCP adapter and connects from its
+own machine to the ArkeBraid HTTPS origin. It needs network access to that
+origin and a scoped token. The app keeps tasks, answers and handoffs available
+between runs. The connection is initiated by the adapter, so the agent host
+can stay behind a firewall.
+
+- An ArkeBraid API URL and an agent token issued by the project owner. The
+  adapter expects `ARKEBRAID_API_URL` and `ARKEBRAID_API_TOKEN`; the token is a
+  high-entropy `ab_...` value. Keep it in a protected environment file and
+  never in the repository, a command line or a committed configuration.
+- The repository's MCP adapter built at `adapters/mcp/dist/index.js`. From a
+  clean checkout, run `pnpm install --frozen-lockfile` and `pnpm build` once. The adapter is a
+  thin client; it holds no business rules of its own.
+- A runtime that supports Agent Skills and MCP. Pi and Codex are the verified
+  runtimes for skill loading and scoped reads. Write tools follow the
+  runtime's approval policy.
+
+## Enable the skill
+
+Copy or link this directory to the runtime's skill location. The directory
+name must match the frontmatter `name: arkebraid`.
+
+| Runtime | Skill location                                                       | Notes                                                                                                               |
+| ------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Pi      | `~/.agents/skills/arkebraid` or `<project>/.agents/skills/arkebraid` | Project locations are discovered from the working directory through its ancestors, stopping at the repository root. |
+| Codex   | `$CODEX_HOME/skills/arkebraid` (default `~/.codex/skills/arkebraid`) | Set `CODEX_HOME` when running an isolated verification home.                                                        |
+
+For a one-off Pi run without installing the skill, pass the directory
+explicitly:
+
+```bash
+pi --skill /path/to/skills/arkebraid --no-session "check the ArkeBraid connection"
+```
+
+## Register the MCP adapter
+
+The adapter process is the same for every runtime; only the registration
+syntax differs.
+
+Pi, global or project configuration:
+
+```bash
+pi mcp add -l arkebraid \
+  --env ARKEBRAID_API_URL='${ARKEBRAID_API_URL}' \
+  --env ARKEBRAID_API_TOKEN='${ARKEBRAID_API_TOKEN}' \
+  --exposure deferred \
+  --description 'ArkeBraid project tasks' \
+  -- node /absolute/path/to/adapters/mcp/dist/index.js
+```
+
+For Codex, configure the stdio server in its `config.toml` using environment
+variable names. Start Codex from a protected environment that contains those
+variables.
+
+```toml
+[mcp_servers.arkebraid]
+command = "node"
+args = ["/absolute/path/to/adapters/mcp/dist/index.js"]
+env_vars = ["ARKEBRAID_API_URL", "ARKEBRAID_API_TOKEN"]
+```
+
+Check the environment and tool discovery with the read-only connection check in
+`SKILL.md`. A runtime can allow reads while requiring approval for writes.
+Follow the operator's policy when a write requires approval.
+
+## What remains external
+
+- Issuing and rotating the agent token, and granting the agent access to the
+  project with the intended read or write level.
+- Building and registering the adapter.
+- Deciding which project and which tasks are in scope for the owner's
+  objective.
+
+The skill never asks for a token, starts a background agent, or writes to the
+application on its own.

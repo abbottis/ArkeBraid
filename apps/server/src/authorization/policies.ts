@@ -1,0 +1,182 @@
+import type { FastifyInstance } from 'fastify';
+
+export type AccessPolicy =
+  | 'public'
+  | 'ui'
+  | 'identity'
+  | 'workspace'
+  | 'owner'
+  | 'project:read'
+  | 'project:write'
+  | 'idea:read'
+  | 'idea:write'
+  | 'task:read'
+  | 'task:write'
+  | 'question:read'
+  | 'question:write';
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    accessPolicy?: AccessPolicy;
+  }
+}
+const policies = new Set<AccessPolicy>([
+  'public',
+  'ui',
+  'identity',
+  'workspace',
+  'owner',
+  'project:read',
+  'project:write',
+  'idea:read',
+  'idea:write',
+  'task:read',
+  'task:write',
+  'question:read',
+  'question:write',
+]);
+
+/** Released JSON operations; HEAD inherits its corresponding GET policy. */
+export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
+  'GET /api/v1/auth/csrf': 'public',
+  'POST /api/v1/auth/login': 'public',
+  'POST /api/v1/auth/logout': 'identity',
+  'GET /api/v1/me': 'identity',
+  'GET /api/v1/preferences': 'identity',
+  'PATCH /api/v1/preferences': 'identity',
+  'GET /api/v1/notifications': 'identity',
+  'PUT /api/v1/notifications/:notification_id/read': 'identity',
+  'GET /api/v1/notification-preferences': 'identity',
+  'PATCH /api/v1/notification-preferences/:channel': 'identity',
+  'GET /api/v1/notification-deliveries': 'identity',
+  'POST /api/v1/notification-deliveries/:delivery_id/retry': 'identity',
+  'GET /api/v1/projects': 'workspace',
+  'GET /api/v1/search': 'workspace',
+  'POST /api/v1/projects': 'workspace',
+  'GET /api/v1/projects/:project_id': 'project:read',
+  'PATCH /api/v1/projects/:project_id': 'project:write',
+  'GET /api/v1/projects/:project_id/view-preferences': 'project:read',
+  'PATCH /api/v1/projects/:project_id/view-preferences': 'project:read',
+  'GET /api/v1/projects/:project_id/saved-views': 'project:read',
+  'POST /api/v1/projects/:project_id/saved-views': 'project:read',
+  'GET /api/v1/projects/:project_id/saved-views/:view_id': 'project:read',
+  'PATCH /api/v1/projects/:project_id/saved-views/:view_id': 'project:read',
+  'DELETE /api/v1/projects/:project_id/saved-views/:view_id': 'project:read',
+  'POST /api/v1/projects/:project_id/pause': 'project:write',
+  'POST /api/v1/projects/:project_id/resume': 'project:write',
+  'POST /api/v1/projects/:project_id/archive': 'project:write',
+  'POST /api/v1/projects/:project_id/unarchive': 'project:write',
+  'GET /api/v1/projects/:project_id/activity': 'project:read',
+  'GET /api/v1/projects/:project_id/context': 'project:read',
+  'GET /api/v1/projects/:project_id/ideas': 'project:read',
+  'POST /api/v1/projects/:project_id/ideas': 'project:write',
+  'GET /api/v1/ideas/:idea_id': 'idea:read',
+  'PATCH /api/v1/ideas/:idea_id': 'idea:write',
+  'DELETE /api/v1/ideas/:idea_id': 'idea:write',
+  'POST /api/v1/ideas/:idea_id/convert': 'idea:write',
+  'POST /api/v1/ideas/:idea_id/restore': 'idea:write',
+  'GET /api/v1/tasks': 'task:read',
+  'POST /api/v1/tasks': 'task:write',
+  'GET /api/v1/tasks/ready': 'task:write',
+  'GET /api/v1/tasks/:task_id': 'task:read',
+  'GET /api/v1/tasks/:task_id/comments': 'task:read',
+  'POST /api/v1/tasks/:task_id/comments': 'task:write',
+  'PATCH /api/v1/tasks/:task_id': 'task:write',
+  'DELETE /api/v1/tasks/:task_id': 'task:write',
+  'GET /api/v1/tasks/:task_id/dependencies': 'task:read',
+  'POST /api/v1/tasks/:task_id/dependencies': 'task:write',
+  'DELETE /api/v1/tasks/:task_id/dependencies': 'task:write',
+  'PUT /api/v1/tasks/:task_id/blocker': 'task:write',
+  'DELETE /api/v1/tasks/:task_id/blocker': 'task:write',
+  'POST /api/v1/tasks/:task_id/claim': 'task:write',
+  'POST /api/v1/tasks/:task_id/release': 'task:write',
+  'POST /api/v1/tasks/:task_id/complete': 'task:write',
+  'POST /api/v1/tasks/:task_id/recover': 'task:write',
+  'POST /api/v1/tasks/:task_id/restore': 'task:write',
+  'POST /api/v1/tasks/:task_id/move': 'task:write',
+  'POST /api/v1/tasks/:task_id/cancel': 'task:write',
+  'POST /api/v1/tasks/:task_id/reopen': 'task:write',
+  'GET /api/v1/projects/:project_id/question-recipients': 'project:write',
+  'GET /api/v1/projects/:project_id/inbox-preview': 'project:read',
+  'GET /api/v1/projects/:project_id/questions': 'project:read',
+  'POST /api/v1/projects/:project_id/questions': 'project:write',
+  'GET /api/v1/tasks/:task_id/questions': 'task:read',
+  'POST /api/v1/tasks/:task_id/questions': 'task:write',
+  'GET /api/v1/questions/:question_id': 'question:read',
+  'GET /api/v1/questions/:question_id/comments': 'question:read',
+  'POST /api/v1/questions/:question_id/comments': 'question:write',
+  'GET /api/v1/questions/:question_id/answers': 'question:read',
+  'POST /api/v1/questions/:question_id/answers': 'question:write',
+  'GET /api/v1/questions/:question_id/history': 'question:read',
+  'POST /api/v1/questions/:question_id/withdraw': 'question:write',
+  'POST /api/v1/questions/:question_id/reopen': 'question:write',
+  'POST /api/v1/questions/:question_id/reassign': 'question:write',
+  'POST /api/v1/tasks/:task_id/results': 'task:write',
+  'POST /api/v1/tasks/:task_id/handoff': 'task:write',
+  'GET /api/v1/tasks/:task_id/progress': 'task:read',
+  'GET /api/v1/openapi.json': 'identity',
+  'GET /api/v1/agents': 'owner',
+  'POST /api/v1/agents': 'owner',
+  'GET /api/v1/agents/:agent_id': 'owner',
+  'POST /api/v1/agents/:agent_id/tokens': 'owner',
+  'POST /api/v1/agents/:agent_id/tokens/:token_id/revoke': 'owner',
+  'PUT /api/v1/projects/:project_id/grants/:agent_id': 'owner',
+  'DELETE /api/v1/projects/:project_id/grants/:agent_id': 'owner',
+};
+export function isUiPath(path: string): boolean {
+  return (
+    ['/', '/bootstrap.js', '/favicon.svg'].includes(path) ||
+    /^\/assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{8,}\.(?:js|css|svg|woff2)$/.test(
+      path,
+    )
+  );
+}
+const publicRoutes = new Set([
+  'GET /health/live',
+  'HEAD /health/live',
+  'GET /health/ready',
+  'HEAD /health/ready',
+  'GET /api/v1/auth/csrf',
+  'HEAD /api/v1/auth/csrf',
+  'POST /api/v1/auth/login',
+]);
+
+/** A missing or wrongly scoped policy is a startup error, including on child plugins. */
+export function installRoutePolicies(app: FastifyInstance): void {
+  app.addHook('onRoute', function (route) {
+    const policy = route.config?.accessPolicy;
+    if (!policy || !policies.has(policy))
+      throw new Error('Every route requires an explicit access policy');
+    if (
+      policy !== 'public' &&
+      policy !== 'ui' &&
+      !this.hasDecorator('authenticatedScope')
+    )
+      throw new Error('Protected routes must inherit the authentication hooks');
+    for (const method of Array.isArray(route.method)
+      ? route.method
+      : [route.method]) {
+      if (policy === 'public' && !publicRoutes.has(`${method} ${route.url}`))
+        throw new Error('Public access is not allowed on this route');
+      if (
+        policy === 'ui' &&
+        (!['GET', 'HEAD'].includes(method) || !isUiPath(route.url))
+      )
+        throw new Error('UI access requires an explicit static GET/HEAD path');
+      if (route.url.startsWith('/api/v1/')) {
+        const operation = `${method === 'HEAD' ? 'GET' : method} ${route.url}`;
+        if (JSON_API_ROUTE_POLICIES[operation] !== policy)
+          throw new Error(
+            'JSON API routes require their released access policy',
+          );
+      }
+      if (
+        policy !== 'public' &&
+        policy !== 'ui' &&
+        !route.url.startsWith('/api/v1/')
+      )
+        throw new Error(
+          'Protected routes must use the authenticated API scope',
+        );
+    }
+  });
+}

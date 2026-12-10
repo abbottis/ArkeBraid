@@ -1,0 +1,14 @@
+**/node_modules/
+**/dist/
+apps/server/public/
+coverage/
+pnpm-lock.yaml
+openwiki/
+THIRD_PARTY_NOTICES.md
+packages/db/migrations/
+# Existing planning documents retain their established formatting.
+AGENTS.md
+docs/CONCEPT.md
+docs/IMPLEMENTATION_PLAN.md
+docs/HANDOFF.md
+docs/PLANNING_BRIEF.md
