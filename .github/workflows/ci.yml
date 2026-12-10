@@ -66,6 +66,8 @@ jobs:
       - run: pnpm test:core
       - run: pnpm test:execution
       - run: pnpm test:questions
+      - name: Build the host MCP adapter
+        run: pnpm --filter @arkebraid/mcp... build
       - run: pnpm test:mcp
       - run: pnpm test:runtime
       - run: pnpm test:outbox
