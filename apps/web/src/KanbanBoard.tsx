@@ -129,7 +129,7 @@ function KanbanCard({
   onBlur: () => void;
   actions: ReactNode;
 }) {
-  const { t, i18n } = useTranslation(['p42Board', 'tasks', 'errors']);
+  const { t, i18n } = useTranslation(['kanban', 'tasks', 'errors']);
   const { setNodeRef, setActivatorNodeRef, listeners } = useDraggable({
     id: task.id,
     disabled: busy || keyboardActive || !draggable,
@@ -215,7 +215,7 @@ function KanbanColumn({
   count: number;
   children: ReactNode;
 }) {
-  const { t, i18n } = useTranslation(['p42Board', 'tasks']);
+  const { t, i18n } = useTranslation(['kanban', 'tasks']);
   const labelId = useId();
   const destination: KanbanDestination = { lifecycle };
   const id = targetId(destination);
@@ -257,7 +257,7 @@ export function KanbanBoard({
   onOpen,
   renderActions,
 }: Props) {
-  const { t } = useTranslation(['p42Board', 'tasks']);
+  const { t } = useTranslation(['kanban', 'tasks']);
   const helpId = useId();
   const boardId = useId();
   const viewport = useRef<HTMLDivElement>(null);

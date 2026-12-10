@@ -16,20 +16,29 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+const browserModes = new Map([
+  ['--manual-browser', 'manual'],
+  ['--chromium', 'chromium'],
+  ['--webkit', 'webkit'],
+  ['--manual-p43', 'manual'],
+  ['--p43-chromium', 'chromium'],
+  ['--p43-webkit', 'webkit'],
+]);
 const variants = process.argv
   .slice(2)
-  .filter((argument) =>
-    ['--manual-p43', '--p43-chromium', '--p43-webkit'].includes(argument),
-  );
+  .map((argument) => browserModes.get(argument))
+  .filter(Boolean);
 assert.ok(variants.length <= 1, 'Select one browser verification mode.');
 const [variant] = variants;
-const manual = variant === '--manual-p43';
+const manual = variant === 'manual';
 const focused = manual ? undefined : variant;
 const suffix = randomBytes(5).toString('hex');
-const project = `arkebraid-p24-browser-${suffix}`;
-const temporary = mkdtempSync('/tmp/arkebraid-p24-browser-');
+const project = `arkebraid-browser-${suffix}`;
+const temporary = mkdtempSync('/tmp/arkebraid-browser-');
 // Focused and manual runs can coexist with the ordinary Chromium suite.
-const image = variant ? `arkebraid:p4.3-${suffix}` : 'arkebraid:p2.3';
+const image = variant
+  ? `arkebraid:test-browser-${suffix}`
+  : 'arkebraid:test-runtime';
 const buildImage = `${image}-build`;
 let succeeded = false;
 const probe = createServer();
@@ -93,7 +102,7 @@ const compose = (args, options) => docker([...prefix, ...args], options);
 const deliveryLedgerSql = {
   seed: String.raw`
     BEGIN;
-    -- P5.1 can already have created these preference channels for the same owner.
+    -- Earlier fixture checks can create these preference channels for the same owner.
     -- Normalize only the exact fixture channels so the focused ledger scenario is
     -- deterministic whether the database is clean or already seeded.
     DELETE FROM public.notification_channels
@@ -233,7 +242,7 @@ async function runAssertionsWithDeliveryLedger(requestPath, readyPath) {
     process.execPath,
     [
       join(root, 'scripts/interface-assertions.mjs'),
-      ...(focused ? [focused] : []),
+      ...(focused ? [`--${focused}`] : []),
     ],
     { cwd: root, env, stdio: 'inherit' },
   );
@@ -392,7 +401,7 @@ try {
        for(const [id,next] of [[f.executionProjectId,5],[f.pausedProjectId,3],[f.archivedProjectId,3]])
          await d.pool.query('UPDATE projects SET next_task_number=$2 WHERE id=$1',[id,next]);
        if(f.manualProjectId) {
-         await d.pool.query('UPDATE projects SET name=$2,next_task_number=5 WHERE id=$1',[f.manualProjectId,'P4.3 Safari Kanban']);
+         await d.pool.query('UPDATE projects SET name=$2,next_task_number=5 WHERE id=$1',[f.manualProjectId,'Safari Kanban verification']);
          const cards=[
            ['Draft a release note','open',100],
            ['Review the release checklist','open',200],

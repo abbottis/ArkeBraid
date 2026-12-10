@@ -1,25 +1,10 @@
 # Browser interface and localisation
 
-P1.5 adds the accessible login screen and a responsive authenticated shell. The
-Projects screen reads the existing paginated project API and shows project
-details. Settings edits the current principal's language, theme and time zone.
-P2.1 extends this foundation with owner project creation, flat task entry,
-detail/edit/filter/pagination and recoverable trash/restore; see [core API](CORE_API.md).
-P2.2 adds human Start/Release/Done, optional completion results and separate
-reason-bearing owner recovery; see [execution](EXECUTION_API.md). P2.3 adds the
-[question/answer/handoff server API](QUESTIONS_API.md) and a translated
-`blocked_question` message. P2.4 brings project and task questions, Assigned to
-me and the inbox preview into the browser. For P3.1 groups, existing task detail
-offers Done when the live children are all closed or moved and the group is
-otherwise eligible. It submits claim-free grouping completion. P3.2 shows
-each active question, prerequisite or manual blocking reason in task detail.
-Start and Done stay unavailable while a blocker applies. Release of a held
-claim remains available. P4.1 brings the workspace overview, search and
-project workflows into the browser. P4.2 adds Kanban and move controls. P4.3
-adapts the board, navigation and task detail to the available window width.
-Full notification delivery belongs to Stage 5.
-An empty workspace displays an empty state; the normal
-bootstrap does not manufacture sample projects.
+The responsive browser interface provides project navigation, task lists and
+Kanban, task and question details, workspace search, and the owner’s inbox.
+Settings controls language, theme, time zone and [notification
+preferences](NOTIFICATIONS_API.md). The login screen and task forms provide
+labelled fields and keyboard navigation. New workspaces start empty.
 
 Home displays the three **Up next** groups side by side where the content
 width allows. Narrow layouts keep the same reading order in a single column.
@@ -55,10 +40,9 @@ production build always uses same-origin requests.
   error messages and accessible labels. Language choices use their autonyms.
 - Each consumer creates its own i18next instance. Bundled namespaces are
   `common`, `auth`, `projects`, `tasks`, `questions`, `settings`, `agents`,
-  `errors`,
-  `p41Project`, `p41Tasks`, `p41Home`, `p41Content`, `p42Board` and
-  `p42Tasks`, `p44View` and `notifications`. There is no shared
-  mutable locale between jobs.
+  `errors`, `projectSettings`, `taskPlanning`, `workspace`, `collaboration`,
+  `kanban`, `taskMovement`, `viewPreferences` and `notifications`.
+  Each job gets its own locale state.
 - Light, Dark and System use shared semantic CSS tokens. System follows the
   operating-system preference and responds to changes while the page is open.
 - Before login, browser storage may contain only the explicitly selected
@@ -187,12 +171,11 @@ actions and detail Back control have at least 44 CSS-pixel hit areas.
 Verify iPad Safari at full portrait and landscape widths, then open a second
 app alongside Safari and repeat with a narrow Safari window. Check touch
 scrolling away from a handle, a deliberate touch drag, keyboard drag and
-Escape, and a detail sheet with the onscreen keyboard. The browser and
-physical-device records are in the P4.3 evidence.
+Escape, and a detail sheet with the onscreen keyboard.
 
 ## Task execution
 
-P2.2 uses ordinary Start, Release and Done controls. Done can complete an open
+Task details offer Start, Release and Done. Done can complete an open
 own/unassigned task directly or complete the owner's active execution; results
 are optional and rendered literally. Foreign assignment/claimed work uses a
 separate owner action with a required reason. The submitted expected execution
@@ -332,7 +315,6 @@ archived projects. Cookie writes require CSRF protection. Expanded IDs must
 belong to the same project. The limit is 500 unique IDs, and an expansion can
 be retained while its task is in recoverable trash. The private audit records
 changed field names and versions. Task and project versions do not change.
-See the P4.4 evidence.
 
 ## Delivery and accessibility
 
@@ -350,7 +332,7 @@ The shell provides semantic navigation, a skip link, visible focus, labelled
 forms and a mobile dialog with keyboard focus containment, Escape dismissal and
 focus return. Touch targets and layouts accommodate narrow and expanded text.
 Automated browser checks supplement manual screenshot inspection; emulated
-viewport checks do not establish real iPad/phone acceptance, which remains P7.2.
+viewport checks complement acceptance on physical iPads and phones.
 
 ## Verification
 
@@ -360,23 +342,14 @@ contracts and static-route security tests. `pnpm test:preferences` exercises rea
 PostgreSQL/HTTP transactions and auth fences. After installing the pinned browser
 with `pnpm exec playwright install chromium`, `pnpm test:interface` builds the
 production image and checks the actual same-origin browser application, including
-accessibility scans. CI installs Chromium's OS dependencies as well.
+accessibility scans. CI installs the OS dependencies for Chromium and WebKit.
 
 Both integration drivers isolate their fixtures and clean up their own resources.
 Browser fixture credentials pass through private input and a temporary 0600 file,
-then are removed. `pnpm test:interface --capture-evidence` preserves the
-accessibility results and selected question and inbox screenshots under
-`docs/evidence/p2.4/`. See the P2.4 evidence for results.
-For the focused responsive and accessibility matrix, run
-`pnpm test:interface --p43-chromium` and `pnpm test:interface --p43-webkit`.
-Install both pinned browsers with Playwright. The WebKit matrix uses
-Playwright’s patched WebKit, with separate evidence recorded for Apple Safari.
-`pnpm test:interface --manual-p43` starts a disposable, seeded fixture on the
-Mac loopback for Safari and Simulator. Keep its private fixture file out of
-shared logs and press Enter when finished.
-
-See the P4.1 evidence for the workspace views and scoped search.
-Historical task and shell evidence is recorded in
-P2.3 evidence, P2.2 evidence,
-P2.1 evidence and
-P1.5 evidence.
+then are removed. Install Chromium and WebKit, then run
+`pnpm test:interface --chromium` and `pnpm test:interface --webkit` for the
+focused responsive and accessibility checks. Playwright’s patched WebKit
+complements manual Apple Safari checks. On a Mac, run
+`pnpm test:interface --manual-browser` to start a disposable loopback fixture for
+Safari or Simulator. Keep its temporary fixture file private and press Enter
+when finished.

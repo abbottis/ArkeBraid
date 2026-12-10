@@ -17,10 +17,12 @@ import {
 } from '../packages/domain/dist/index.js';
 
 const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const PG_ROOT = `${process.env.HOME}/.local/state/arkebraid/pg-tools`;
-const PG_BIN = `${PG_ROOT}/usr/lib/postgresql/18/bin`;
-const PG_LIB = `${PG_ROOT}/usr/lib/x86_64-linux-gnu`;
-const PG_SHARE = `${PG_ROOT}/usr/share/postgresql/18`;
+const PG_ROOT =
+  process.env.ARKEBRAID_TEST_PG_ROOT ??
+  `${process.env.HOME}/.local/state/arkebraid/pg-tools`;
+const PG_BIN = join(PG_ROOT, 'usr/lib/postgresql/18/bin');
+const PG_LIB = join(PG_ROOT, 'usr/lib/x86_64-linux-gnu');
+const PG_SHARE = join(PG_ROOT, 'usr/share/postgresql/18');
 
 const log = (label, value) =>
   process.stdout.write(`[context] ${label}: ${value}\n`);

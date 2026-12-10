@@ -35,7 +35,7 @@ export function TaskAssignee({
   disabled: boolean;
   onChange: (patch: Partial<TaskEditDraft>) => void;
 }) {
-  const { t } = useTranslation(['tasks', 'p41Tasks']);
+  const { t } = useTranslation(['tasks', 'taskPlanning']);
   // Both task assignment and addressed questions require an active project writer.
   const assignees = useCollection(
     api,
@@ -101,7 +101,7 @@ export function TaskAssignee({
           disabled={assignees.busy}
           onClick={assignees.more}
         >
-          {t(assignees.busy ? 'loadingMore' : 'p41Tasks:moreAssignees')}
+          {t(assignees.busy ? 'loadingMore' : 'taskPlanning:moreAssignees')}
         </button>
       )}
     </div>

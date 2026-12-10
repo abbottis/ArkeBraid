@@ -1,4 +1,4 @@
-// P7.1 defensive integration and concurrency verification.
+// Security integration and concurrency verification.
 //
 // Runs against a disposable PostgreSQL 18 instance and the real server binary,
 // without Docker. It exercises the released HTTP surface with ordinary
@@ -14,8 +14,7 @@
 //   * concurrency regressions: concurrent claim single-winner, pause vs claim,
 //     stale claim generation fencing, idempotency replay/conflict/concurrency
 //
-// This script is evidence, not an exploit: it uses only generated tokens,
-// synthetic ids and public request shapes.
+// All checks use generated credentials and synthetic workspace records.
 
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -39,10 +38,12 @@ import {
 import { JSON_API_ROUTE_POLICIES } from '../apps/server/dist/authorization/policies.js';
 
 const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
-const PG_ROOT = `${process.env.HOME}/.local/state/arkebraid/pg-tools`;
-const PG_BIN = `${PG_ROOT}/usr/lib/postgresql/18/bin`;
-const PG_LIB = `${PG_ROOT}/usr/lib/x86_64-linux-gnu`;
-const PG_SHARE = `${PG_ROOT}/usr/share/postgresql/18`;
+const PG_ROOT =
+  process.env.ARKEBRAID_TEST_PG_ROOT ??
+  `${process.env.HOME}/.local/state/arkebraid/pg-tools`;
+const PG_BIN = join(PG_ROOT, 'usr/lib/postgresql/18/bin');
+const PG_LIB = join(PG_ROOT, 'usr/lib/x86_64-linux-gnu');
+const PG_SHARE = join(PG_ROOT, 'usr/share/postgresql/18');
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const uuid = () => randomUUID();
@@ -52,11 +53,11 @@ let passed = 0;
 const failures = [];
 const ok = (label) => {
   passed += 1;
-  process.stdout.write(`[p71] ok: ${label}\n`);
+  process.stdout.write(`[security] ok: ${label}\n`);
 };
 const fail = (label, detail) => {
   failures.push(`${label}: ${detail}`);
-  process.stdout.write(`[p71] FAIL: ${label}: ${detail}\n`);
+  process.stdout.write(`[security] FAIL: ${label}: ${detail}\n`);
 };
 const check = (label, fn) => {
   try {
@@ -74,14 +75,14 @@ const checkAsync = async (label, fn) => {
     fail(label, error?.message ?? String(error));
   }
 };
-const phase = (name) => process.stdout.write(`\n[p71] --- ${name} ---\n`);
+const phase = (name) => process.stdout.write(`\n[security] --- ${name} ---\n`);
 
 // ---------------------------------------------------------------------------
 // Disposable PostgreSQL and real server (same pattern as scripts/test-context)
 // ---------------------------------------------------------------------------
 
 async function startPostgres() {
-  const directory = await mkdtemp(join(tmpdir(), 'arkebraid-p71-pg.'));
+  const directory = await mkdtemp(join(tmpdir(), 'arkebraid-security-pg.'));
   const socket = join(directory, 'socket');
   const data = join(directory, 'data');
   await mkdir(socket, { mode: 0o700 });
@@ -182,7 +183,8 @@ async function startServer(databaseUrl) {
     stderr += chunk.toString();
   });
   child.on('exit', (code) => {
-    if (code) process.stderr.write(`[p71] server exited ${code}: ${stderr}\n`);
+    if (code)
+      process.stderr.write(`[security] server exited ${code}: ${stderr}\n`);
   });
   await waitForReady(baseUrl);
   return {
@@ -380,12 +382,12 @@ async function insertForeignWorkspace(client) {
   const agentPrincipalId = uuid();
   await client.query(
     `INSERT INTO public.workspaces (id, name) VALUES ($1,$2)`,
-    [workspaceId, 'P7.1 Foreign Workspace'],
+    [workspaceId, 'Security Foreign Workspace'],
   );
   await client.query(
     `INSERT INTO public.principals (id, workspace_id, kind, display_name, status)
      VALUES ($1,$2,'human',$3,'active')`,
-    [ownerId, workspaceId, 'P7.1 Foreign Owner'],
+    [ownerId, workspaceId, 'Security Foreign Owner'],
   );
   await client.query(
     `INSERT INTO public.memberships (workspace_id, principal_id, role) VALUES ($1,$2,'owner')`,
@@ -399,12 +401,12 @@ async function insertForeignWorkspace(client) {
   await client.query(
     `INSERT INTO public.projects (id, workspace_id, name, description, objective, working_rules)
      VALUES ($1,$2,$3,'','','')`,
-    [projectId, workspaceId, 'P7.1 Foreign Project'],
+    [projectId, workspaceId, 'Security Foreign Project'],
   );
   await client.query(
     `INSERT INTO public.principals (id, workspace_id, kind, display_name, status)
      VALUES ($1,$2,'agent',$3,'active')`,
-    [agentPrincipalId, workspaceId, 'P7.1 Foreign Agent'],
+    [agentPrincipalId, workspaceId, 'Security Foreign Agent'],
   );
   await client.query(
     `INSERT INTO public.memberships (workspace_id, principal_id, role) VALUES ($1,$2,'member')`,
@@ -421,7 +423,7 @@ async function insertForeignWorkspace(client) {
   const account = await client.query(
     `INSERT INTO public.auth_accounts
        (workspace_id, principal_id, kind, login, secret_hash, version, label, expires_at, revoked_at, issued_by_id)
-     VALUES ($1,$2,'api_token',NULL,$3,1,'p71-foreign',$4,NULL,$5)
+     VALUES ($1,$2,'api_token',NULL,$3,1,'security-foreign',$4,NULL,$5)
      RETURNING id`,
     [workspaceId, agentPrincipalId, tokenHash, expiresAt, ownerId],
   );
@@ -464,6 +466,8 @@ const PARAMS = {
   notification_id: null,
   delivery_id: null,
   view_id: null,
+  agent_id: null,
+  token_id: null,
   channel: 'email',
 };
 
@@ -494,12 +498,12 @@ async function main() {
       appliedBy: 'p7.1-integration-check',
     });
     process.stdout.write(
-      `[p71] migrations: ${migration.applied} applied of ${migration.total}\n`,
+      `[security] migrations: ${migration.applied} applied of ${migration.total}\n`,
     );
 
     const owner = await bootstrapOwner(database.pool, {
-      workspaceName: 'P7.1 Integration Workspace',
-      ownerDisplayName: 'P7.1 Owner',
+      workspaceName: 'Security Integration Workspace',
+      ownerDisplayName: 'Security Owner',
     });
     const workspaceId = owner.workspaceId;
 
@@ -527,8 +531,12 @@ async function main() {
     let projectProbe;
     let foreign;
     try {
-      projectA = { id: uuid(), workspaceId, name: 'P7.1 Project A' };
-      projectProbe = { id: uuid(), workspaceId, name: 'P7.1 Probe Project' };
+      projectA = { id: uuid(), workspaceId, name: 'Security Project A' };
+      projectProbe = {
+        id: uuid(),
+        workspaceId,
+        name: 'Security Probe Project',
+      };
       for (const project of [projectA, projectProbe]) {
         await client.query(
           `INSERT INTO public.projects (id, workspace_id, name, description, objective, working_rules)
@@ -537,9 +545,9 @@ async function main() {
             project.id,
             project.workspaceId,
             project.name,
-            'P7.1 description',
-            'P7.1 objective',
-            'P7.1 working rules',
+            'Security description',
+            'Security objective',
+            'Security working rules',
           ],
         );
       }
@@ -548,23 +556,29 @@ async function main() {
       client.release();
     }
 
-    const writer = await makeAgent('P7.1 Writer', 'p71-writer', [
+    const writer = await makeAgent('Security Writer', 'security-writer', [
       { projectId: projectA.id, level: 'write', pullEnabled: true },
       { projectId: projectProbe.id, level: 'write', pullEnabled: true },
     ]);
-    const reader = await makeAgent('P7.1 Reader', 'p71-reader', [
+    const reader = await makeAgent('Security Reader', 'security-reader', [
       { projectId: projectA.id, level: 'read', pullEnabled: false },
     ]);
-    const outsider = await makeAgent('P7.1 Outsider', 'p71-outsider', []);
-    const matrixAgent = await makeAgent('P7.1 Matrix', 'p71-matrix', [
+    const outsider = await makeAgent(
+      'Security Outsider',
+      'security-outsider',
+      [],
+    );
+    const matrixAgent = await makeAgent('Security Matrix', 'security-matrix', [
       { projectId: projectProbe.id, level: 'write', pullEnabled: true },
     ]);
 
     const stateAgents = {};
     for (const state of ['revoked', 'expired', 'disabled']) {
-      stateAgents[state] = await makeAgent(`P7.1 ${state}`, `p71-${state}`, [
-        { projectId: projectA.id, level: 'write', pullEnabled: true },
-      ]);
+      stateAgents[state] = await makeAgent(
+        `Security ${state}`,
+        `security-${state}`,
+        [{ projectId: projectA.id, level: 'write', pullEnabled: true }],
+      );
     }
 
     const actorOf = (agent) => ({
@@ -611,7 +625,7 @@ async function main() {
       workspaceId,
       projectId: projectA.id,
       number: 1,
-      title: 'P7.1 authorised task',
+      title: 'Security authorised task',
       createdById: writer.principalId,
       pullEnabled: true,
     };
@@ -619,7 +633,7 @@ async function main() {
       id: uuid(),
       workspaceId,
       projectId: projectA.id,
-      title: 'P7.1 authorised idea',
+      title: 'Security authorised idea',
       createdById: writer.principalId,
     };
     const questionA = {
@@ -629,7 +643,7 @@ async function main() {
       taskId: taskA.id,
       requesterId: writer.principalId,
       addresseeId: writer.principalId,
-      text: 'P7.1 authorised question',
+      text: 'Security authorised question',
     };
     const notificationA = {
       id: uuid(),
@@ -653,7 +667,7 @@ async function main() {
       workspaceId,
       principalId: writer.principalId,
       projectId: projectA.id,
-      name: 'P7.1 writer view',
+      name: 'Security writer view',
     };
 
     // --- Fixtures in the probe project (valid-credential sweep isolation) ---
@@ -662,7 +676,7 @@ async function main() {
       workspaceId,
       projectId: projectProbe.id,
       number: 1,
-      title: 'P7.1 probe task',
+      title: 'Security probe task',
       createdById: matrixAgent.principalId,
       pullEnabled: true,
     };
@@ -670,7 +684,7 @@ async function main() {
       id: uuid(),
       workspaceId,
       projectId: projectProbe.id,
-      title: 'P7.1 probe idea',
+      title: 'Security probe idea',
       createdById: matrixAgent.principalId,
     };
     const questionProbe = {
@@ -680,7 +694,7 @@ async function main() {
       taskId: taskProbe.id,
       requesterId: matrixAgent.principalId,
       addresseeId: matrixAgent.principalId,
-      text: 'P7.1 probe question',
+      text: 'Security probe question',
     };
     const notificationProbe = {
       id: uuid(),
@@ -704,7 +718,7 @@ async function main() {
       workspaceId,
       principalId: matrixAgent.principalId,
       projectId: projectProbe.id,
-      name: 'P7.1 probe view',
+      name: 'Security probe view',
     };
 
     const fixtureClient = await database.pool.connect();
@@ -734,11 +748,13 @@ async function main() {
     PARAMS.notification_id = notificationProbe.id;
     PARAMS.delivery_id = deliveryProbe.id;
     PARAMS.view_id = viewProbe.id;
+    PARAMS.agent_id = matrixAgent.principalId;
+    PARAMS.token_id = matrixAgent.tokenId;
 
     server = await startServer(databaseUrl);
     const base = server.baseUrl;
     process.stdout.write(
-      `[p71] server ready at ${base}; ${OPERATIONS.length} operations (${PUBLIC_OPERATIONS.length} public, ${PROTECTED_OPERATIONS.length} protected)\n`,
+      `[security] server ready at ${base}; ${OPERATIONS.length} operations (${PUBLIC_OPERATIONS.length} public, ${PROTECTED_OPERATIONS.length} protected)\n`,
     );
 
     // -----------------------------------------------------------------------
@@ -865,11 +881,10 @@ async function main() {
     PARAMS.delivery_id = deliveryA.id;
     PARAMS.view_id = viewA.id;
 
-    const scopedOperations = OPERATIONS.filter(
-      (operation) =>
-        /:(project_id|task_id|idea_id|question_id)/.test(operation.path) &&
-        operation.policy !== 'public',
-    );
+    const isDomainResourceScope = (operation) =>
+      /^(project|task|idea|question):/.test(operation.policy) &&
+      /:(project_id|task_id|idea_id|question_id)/.test(operation.path);
+    const scopedOperations = OPERATIONS.filter(isDomainResourceScope);
 
     for (const [label, token] of [
       ['outsider', outsider.token],
@@ -904,8 +919,7 @@ async function main() {
 
     const unscopedOperations = OPERATIONS.filter(
       (operation) =>
-        !/:(project_id|task_id|idea_id|question_id)/.test(operation.path) &&
-        operation.policy !== 'public',
+        !isDomainResourceScope(operation) && operation.policy !== 'public',
     );
 
     for (const [label, token] of [
@@ -942,7 +956,7 @@ async function main() {
     const foreignSearch = await fetchJson(
       base,
       'GET',
-      '/api/v1/search?q=P7.1',
+      '/api/v1/search?q=Security',
       { token: foreign.token },
     );
     check('foreign search does not leak the other workspace project', () => {
@@ -998,7 +1012,7 @@ async function main() {
     const writerSearch = await fetchJson(
       base,
       'GET',
-      '/api/v1/search?q=P7.1%20authorised%20task',
+      '/api/v1/search?q=Security%20authorised%20task',
       { token: writer.token },
     );
     check('writer search returns the matching task', () => {
@@ -1095,7 +1109,7 @@ async function main() {
         workspaceId,
         projectId: projectA.id,
         number: 2,
-        title: 'P7.1 concurrent claim task',
+        title: 'Security concurrent claim task',
         createdById: writer.principalId,
         pullEnabled: true,
       };
@@ -1104,7 +1118,7 @@ async function main() {
         workspaceId,
         projectId: projectA.id,
         number: 3,
-        title: 'P7.1 pause race task',
+        title: 'Security pause race task',
         createdById: writer.principalId,
         pullEnabled: true,
       };
@@ -1343,7 +1357,10 @@ async function main() {
       [workspaceId, projectA.id],
     );
     const idemKey = uuid();
-    const idemBody = { project_id: projectA.id, title: 'P7.1 idempotent task' };
+    const idemBody = {
+      project_id: projectA.id,
+      title: 'Security idempotent task',
+    };
     const firstCreate = await fetchJson(base, 'POST', '/api/v1/tasks', {
       token: writer.token,
       headers: { 'idempotency-key': idemKey },
@@ -1363,7 +1380,7 @@ async function main() {
     const conflictCreate = await fetchJson(base, 'POST', '/api/v1/tasks', {
       token: writer.token,
       headers: { 'idempotency-key': idemKey },
-      body: { project_id: projectA.id, title: 'P7.1 different body' },
+      body: { project_id: projectA.id, title: 'Security different body' },
     });
     check('same idempotency key with a different body conflicts', () => {
       assert.equal(conflictCreate.status, 409);
@@ -1372,7 +1389,7 @@ async function main() {
     const concurrentKey = uuid();
     const concurrentBody = {
       project_id: projectA.id,
-      title: 'P7.1 concurrent idempotent task',
+      title: 'Security concurrent idempotent task',
     };
     const concurrentCreates = await Promise.all(
       Array.from({ length: 4 }, () =>
@@ -1398,7 +1415,7 @@ async function main() {
     });
     const idemRows = await database.pool.query(
       `SELECT id FROM public.tasks WHERE workspace_id=$1 AND project_id=$2 AND title=$3`,
-      [workspaceId, projectA.id, 'P7.1 concurrent idempotent task'],
+      [workspaceId, projectA.id, 'Security concurrent idempotent task'],
     );
     check('concurrent same-key creation stores exactly one task row', () => {
       assert.equal(idemRows.rowCount, 1);
@@ -1407,12 +1424,12 @@ async function main() {
     // -----------------------------------------------------------------------
     phase('summary');
     process.stdout.write(
-      `[p71] passed: ${passed}, failed: ${failures.length}\n`,
+      `[security] passed: ${passed}, failed: ${failures.length}\n`,
     );
     if (failures.length > 0) {
       for (const failure of failures)
-        process.stdout.write(`[p71] failure: ${failure}\n`);
-      throw new Error(`${failures.length} P7.1 check(s) failed`);
+        process.stdout.write(`[security] failure: ${failure}\n`);
+      throw new Error(`${failures.length} Security check(s) failed`);
     }
   } finally {
     if (server) await server.stop();
@@ -1422,6 +1439,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  process.stderr.write(`[p71] fatal: ${error?.stack ?? error}\n`);
+  process.stderr.write(`[security] fatal: ${error?.stack ?? error}\n`);
   process.exit(1);
 });

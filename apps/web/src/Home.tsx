@@ -181,7 +181,7 @@ export function Home({
   onTaskOpen: (projectId: string, taskId: string) => void;
 }) {
   const { t, i18n } = useTranslation([
-    'p41Home',
+    'workspace',
     'projects',
     'tasks',
     'errors',

@@ -1,6 +1,6 @@
 services:
   app:
-    image: ${ARKEBRAID_IMAGE:-arkebraid:p2.3}
+    image: ${ARKEBRAID_IMAGE:-arkebraid:local}
     build: .
     init: true
     read_only: true
@@ -33,7 +33,7 @@ services:
     stop_grace_period: 10s
 
   worker:
-    image: ${ARKEBRAID_IMAGE:-arkebraid:p2.3}
+    image: ${ARKEBRAID_IMAGE:-arkebraid:local}
     command: ['node', 'apps/worker/dist/index.js']
     init: true
     read_only: true
@@ -44,10 +44,8 @@ services:
     # database. Keep this grace above that bound plus cleanup time; raise it
     # when a deployment raises any transport timeout.
     stop_grace_period: 75s
-    # The worker stays idle unless a complete, valid SMTP_* block and
-    # DATABASE_URL/APP_ORIGIN are supplied by the deployment environment.
-    # No SMTP relay or credential is embedded here. It exposes only a private
-    # loopback liveness endpoint; no sessions or published ports.
+    # The base worker is idle and exposes only private loopback liveness.
+    # Add docker-compose.notifications.yml to configure delivery.
     healthcheck:
       test:
         - CMD

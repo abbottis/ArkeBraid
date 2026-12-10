@@ -1,14 +1,7 @@
 # ArkeBraid operations runbook
 
-This runbook covers the owner notification delivery operations added in P5.2–P5.5:
-trusted channel binding, worker health and restart, safe manual retry, dead-letter
-and rebinding decisions, and the difference between provider acceptance and a
-recipient actually reading a message.
-
-It is an operator guide, not deployment evidence. Nothing here was validated
-against a live SMTP provider, Telegram bot or production host. Deployment,
-live credentials and target-host checks remain gated by P1.7 and explicit owner
-authorisation.
+Use this runbook to configure notification delivery, recover terminal deliveries
+and operate backups for a self-hosted workspace.
 
 ## Scope and invariants
 
@@ -32,59 +25,67 @@ authorisation.
 
 ## Setup and binding in the protected runtime
 
-1. Run the app, worker and PostgreSQL through the protected Compose stack with
-   a complete `.env`. Secrets stay in the protected environment; never commit
-   them and never paste them into tickets or chat.
+1. Set a production `.env` with the database URL, public HTTPS origin and
+   session settings. Protect the file and keep provider credentials out of
+   repository history, logs and support tickets.
+2. Add the values for each desired transport to the protected `.env`:
+   - **Email.** Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`
+     and an approved `SMTP_FROM_ADDRESS`. For port 465 use `SMTP_SECURE=true`.
+     For port 587 with STARTTLS use `SMTP_SECURE=false` and
+     `SMTP_REQUIRE_TLS=true`. Keep certificate verification enabled.
+   - **Telegram.** Set the dedicated bot's `TELEGRAM_BOT_TOKEN`.
+     `TELEGRAM_TIMEOUT_MS` is optional and defaults to 30000.
+   - Leave every variable for an unused channel unset. A partial channel
+     configuration fails worker startup. Both transports use `APP_ORIGIN`
+     for links back to ArkeBraid.
 
-   The base `docker-compose.yml` deliberately passes no worker environment:
-   Docker Compose does not inject `.env` values into a service unless the
-   Compose file references them. Complete SMTP/Telegram values in `.env`
-   therefore do not reach the worker container, which stays idle. To enable a
-   transport, supply a protected, non-committed Compose override containing the
-   worker `environment:` block (or `env_file:`), and invoke both files, for
-   example:
+   Load the [notifications Compose file](../docker-compose.notifications.yml)
+   alongside the base file. It passes the selected environment to the worker
+   and waits for app readiness. It publishes no worker port and omits the
+   session secret. Keep this same pair of Compose files on future deployments
+   to retain the transport settings.
 
    ```sh
-   docker compose -f docker-compose.yml -f /protected/docker-compose.outbox.yml \
-     --env-file .env up --build --detach --wait
+   docker compose --env-file .env -f docker-compose.yml -f docker-compose.notifications.yml config --quiet
+   docker compose --env-file .env -f docker-compose.yml -f docker-compose.notifications.yml up --build --detach --wait
+   docker compose --env-file .env -f docker-compose.yml -f docker-compose.notifications.yml exec -T worker \
+     node -e "fetch('http://127.0.0.1:3001/health/live').then(r => r.json()).then(console.log)"
    ```
 
-   The override is part of protected configuration and follows the same rule as
-   `.env`: never commit it. Without it the worker keeps the idle lifecycle even
-   though the host `.env` is complete.
+   The startup command above builds from source. For a [published image](RELEASE.md)
+   set `ARKEBRAID_IMAGE` in `.env` and use `up --no-build --detach --wait` instead.
 
-2. Configure transports only as complete validated blocks:
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_ADDRESS`,
-     plus TLS/timeouts as needed. A partial block fails startup instead of
-     falling back to an open relay or insecure defaults.
-   - `TELEGRAM_BOT_TOKEN`, valid `APP_ORIGIN` and bounded `TELEGRAM_TIMEOUT_MS`.
-     A partial or malformed block fails startup. The token is never logged.
-   - With neither block configured the worker keeps the P5.2 idle lifecycle and
-     obligations remain pending. This is a supported configuration, not a fault.
-3. Establish each binding through the trusted admin path:
-   - Email: the mailbox owner confirms control of the exact address out of
-     band, then record the attestation with
-     ```sh
-     pnpm notification:admin bind-verified email < "$ARK_EMAIL_DESTINATION_FILE"
-     ```
-   - Telegram: on a protected terminal run the dedicated bot's interactive
-     `pnpm notification:verify-telegram` flow. The one-shot challenge/offset flow
-     completes locally and the command records the attestation itself through
-     the same trusted owner-admin binding write used by `bind-verified`; it
-     needs a TTY and prints `{ ok: true }` on success. Use
-     `pnpm notification:admin bind-verified telegram <
-"$ARK_TELEGRAM_CHAT_FILE"` only for a chat already verified out of band
-     (a preverified destination) where the interactive challenge must not be
-     repeated.
+   Expect `outbox_transport` in the worker response when at least one transport
+   loaded. The base Compose file alone leaves the worker idle, and inbox
+   messages stay available in the app. For automated configuration checks,
+   keep `config --quiet` to avoid printing resolved credentials.
 
-   In the runtime image use
-   `node apps/server/dist/notifications/admin-cli.js ...` with the workspace ID
-   and protected database configuration in the environment. For
-   `bind-verified`, provide the single destination line on protected standard
-   input; `verify-telegram` reads the workspace/database configuration from the
-   environment and takes no destination argument. These commands record
-   operator attestation of an out-of-band check; they do not prove live
-   provider deliverability.
+3. Establish each binding through the trusted admin path. Set and export
+   `WORKSPACE_ID` in the operator shell to the owner workspace UUID.
+
+   For email, confirm control of the exact mailbox out of band. Record the
+   attestation from a protected file containing that address on one line.
+
+   ```sh
+   docker compose --env-file .env -f docker-compose.yml -f docker-compose.notifications.yml \
+     exec -T -e WORKSPACE_ID app node apps/server/dist/notifications/admin-cli.js \
+     bind-verified email < "$ARK_EMAIL_DESTINATION_FILE"
+   ```
+
+   For Telegram, open an interactive terminal and use the worker, which
+   already has the configured bot token. Follow the printed challenge in a
+   private chat with the dedicated bot. On success the command records the
+   binding and reports `{ ok: true }`.
+
+   ```sh
+   docker compose --env-file .env -f docker-compose.yml -f docker-compose.notifications.yml \
+     exec -e WORKSPACE_ID worker node apps/server/dist/notifications/admin-cli.js verify-telegram
+   ```
+
+   For a chat verified out of band, the same non-interactive command as
+   email also accepts `bind-verified telegram` and the chat ID on protected
+   standard input. Binding attests control of a destination. Verify live
+   delivery separately.
 
 4. Enabling a channel in Settings is separate from verification. The channel
    must be enabled and have the captured binding before the worker will send.
@@ -102,15 +103,14 @@ authorisation.
 - All Compose services use `restart: unless-stopped`. An unexpected process exit
   restarts; an explicit stop stays stopped. A failed health probe alone does not
   trigger a restart.
-- Stop order matters during maintenance: stop writers first, then take a
-  checkpoint, upgrade, migrate, start PostgreSQL and verify readiness, then
-  start app and worker. See [RUNTIME.md](RUNTIME.md) for the checked upgrade and
-  checkpoint recovery procedure.
+- Stop app and worker before a pre-upgrade checkpoint and leave PostgreSQL
+  available for the dump. Start the new worker after the app verifies schema
+  readiness. Follow the [upgrade and recovery procedure](RUNTIME.md).
 - After any restart, obligations left `processing` stay fenced until their
-  5-minute lease expires; a later worker reclaims them under a fresh attempt
-  token. Do not manually rewrite delivery rows to “fix” a stuck job; use the
-  documented restart and reclaim path or an explicit manual retry where the
-  binding is unchanged.
+  lease expires. The default lease is at least five minutes. A later worker
+  reclaims the obligation under a fresh attempt token. Use the documented
+  restart and reclaim path or an explicit manual retry where the binding is
+  unchanged.
 
 ## Safe retry versus dead-letter and rebinding
 
@@ -156,18 +156,65 @@ destination. This is intentional: captured bindings prevent silent retargeting.
   destination. Such conditions are outside the delivery state machine and
   require owner-run live verification.
 
-## Evidence and limits
+## Schedule and verify backups
 
-- Automated regression evidence uses deterministic provider doubles and a
-  disposable PostgreSQL fixture. It proves independent channel failure,
-  captured-locale survival across retry, fenced completion, reclaim and the
-  owner API/browser retry behaviour.
-- It does not prove live provider acceptance, DNS/TLS reputation, deliverability,
-  Telegram privacy configuration or any production deployment.
-- Live acceptance and deliverability must be verified by the owner against a
-  dedicated test mailbox/bot chat in the protected runtime before production
-  reliance. Target-host feasibility, production secrets and rollout remain
-  gated by P1.7 and an explicit deployment decision.
+The [backup and restore helpers](DATABASE.md#backup-and-isolated-restore)
+create a consistent PostgreSQL archive and restore it transactionally into a
+new database. The archive includes private application data. Store it in an
+account-private directory and encrypt its off-host copy. Keep the matching
+Compose configuration, database administration settings, image version and
+secret material in protected storage separately. The database archive does
+not include that configuration or cluster roles.
 
-See P5.5 evidence, [NOTIFICATIONS_API.md](NOTIFICATIONS_API.md)
-and [RUNTIME.md](RUNTIME.md).
+A daily job at 02:15 operator local time with 18 days of retention is one
+starting policy. Choose the schedule and expiry window for the amount of data
+loss your workspace can tolerate. Run the job as the operator account with
+access to the intended Docker project. Give the scheduler the paths for the
+pinned Node binary and Docker CLI, set its working directory to the deployment
+checkout and configure failure alerts.
+
+For example, use the following as the daily job from that checkout. Replace
+the archive path with an absolute path on protected storage. Add the same
+Compose project options used to start the deployment if they differ.
+
+```sh
+set -eu
+umask 077
+backup_dir=/srv/arkebraid-backups
+mkdir -p "$backup_dir"
+container=$(docker compose --env-file .env -f docker-compose.yml ps -q postgres)
+node scripts/backup-database.mjs --container "$container" \
+  --output "$backup_dir/arkebraid-$(date -u +%Y%m%dT%H%M%SZ).dump"
+```
+
+Save the job outside the checkout and schedule it with your service manager
+or cron. An example crontab entry is `15 2 * * * /bin/sh /srv/ops/arkebraid-backup.sh`.
+Ensure the wrapper sets its working directory and tool paths before the
+commands above.
+
+After the backup succeeds, replicate it to encrypted off-host storage and
+verify the replica. Expire old copies only after a successful backup and
+replication. On a Linux host with GNU find, the following lists files eligible
+for the example policy. Review the list before changing `-print` to `-delete`
+in the scheduled job. Apply the same retention window at the off-host storage
+provider.
+
+```sh
+find /srv/arkebraid-backups -maxdepth 1 -type f -name 'arkebraid-*.dump' -mtime +17 -print
+```
+
+Restore a downloaded, decrypted copy into an isolated PostgreSQL instance and
+a fresh database name. Verify the migration ledger and representative projects,
+tasks and audit rows with the matching image. Repeat the drill on a fixed
+schedule and before major upgrades. If a restore becomes the live database,
+reconcile revocations and invalidate restored sessions first. Keep the
+original database until recovery is accepted.
+
+## Verify delivery
+
+The [outbox integration suite](RUNTIME.md#upgrade-rehearsal-fixture) uses local
+provider doubles. Before relying on external delivery, trigger an ordinary
+notification to a dedicated test mailbox or bot chat in the target environment.
+Check that the ledger shows the correct channel and acceptance state, then
+confirm receipt in that destination. See [the notification API](NOTIFICATIONS_API.md)
+for delivery and retry behavior.

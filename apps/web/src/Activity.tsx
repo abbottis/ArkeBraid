@@ -30,7 +30,7 @@ export function ActivityView({
   draft: PreferenceDraft;
   onTaskOpen: (id: string) => void;
 }) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const collection = useCollection(
     api,
     `/projects/${projectId}/activity`,

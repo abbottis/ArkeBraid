@@ -16,10 +16,10 @@ await new Promise((resolve, reject) =>
   probe.close((error) => (error ? reject(error) : resolve())),
 );
 
-const project = `arkebraid-p11-smoke-${randomBytes(4).toString('hex')}`;
+const project = `arkebraid-compose-smoke-${randomBytes(4).toString('hex')}`;
 const env = {
   ...process.env,
-  ARKEBRAID_IMAGE: 'arkebraid:p2.3',
+  ARKEBRAID_IMAGE: process.env.ARKEBRAID_IMAGE ?? 'arkebraid:test-runtime',
   ARKEBRAID_PORT: String(port),
   NODE_ENV: 'test',
   SESSION_SECRET: randomBytes(48).toString('base64url'),
@@ -110,7 +110,7 @@ try {
     'Compose smoke passed: database/schema health, non-root users, loopback app port, private database, clean app/worker shutdown.',
   );
   console.log(
-    'Integrated restart/rollback/restore proof runs in test:runtime; notification delivery remains Stage 5.',
+    'Integrated restart/rollback/restore proof runs in test:runtime; notification delivery is checked separately.',
   );
 } catch (error) {
   const logs = compose(['logs', '--no-color', '--tail', '80'], true);

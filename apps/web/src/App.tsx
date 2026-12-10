@@ -113,7 +113,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
     'auth',
     'projects',
     'settings',
-    'p41Home',
+    'workspace',
     'notifications',
   ]);
   const [api] = useState(() => new ApiClient());
@@ -485,7 +485,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
         }}
       >
         <House size={20} aria-hidden="true" />
-        {t('home', { ns: 'p41Home' })}
+        {t('home', { ns: 'workspace' })}
       </a>
       <a
         href="#projects"
@@ -507,7 +507,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
         }}
       >
         <SearchIcon size={20} aria-hidden="true" />
-        {t('search', { ns: 'p41Home' })}
+        {t('search', { ns: 'workspace' })}
       </a>
       {principal.kind === 'human' && (
         <a

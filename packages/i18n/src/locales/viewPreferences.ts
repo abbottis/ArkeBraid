@@ -1,4 +1,4 @@
-export const p44View = {
+export const viewPreferences = {
   en: {
     saving: 'Saving task view…',
     saved: 'Task view saved.',

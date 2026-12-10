@@ -306,4 +306,4 @@ const fr: typeof en = {
   },
 };
 
-export const p41Content = { en, de, es, fr };
+export const collaboration = { en, de, es, fr };

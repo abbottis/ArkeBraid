@@ -1,14 +1,10 @@
 # Authorisation and audit enforcement
 
-P1.4 establishes the shared server-side permission boundary in `packages/domain`
-and applies it to a small real project API. Project list/detail reads and ordinary
-metadata edits were brought forward from P2.1 so the boundary can be exercised
-over HTTP. P2.1 adds owner project creation and scoped flat task operations.
-P3.4 adds [project lifecycle and repository metadata](CORE_API.md#project-lifecycle)
-under the same scoped authority. P1.5 supplied the initial read-only browser project surface and separate own-profile preferences. P2.1 extends it with the [flat-task core](CORE_API.md); see [interface](INTERFACE.md). This
-does not claim that the complete AC-09 route matrix exists yet. P2.2 adds
-[execution commands](EXECUTION_API.md) under the same current-access fences;
-project write access does not grant owner recovery of another execution.
+The server applies shared permission rules in `packages/domain`. The workspace
+owner manages credentials and project access. Named agents receive explicit
+read or write grants per project. Project write access covers scoped domain
+operations but does not confer access administration or owner recovery of
+another participant’s execution.
 
 ## Current project API
 
@@ -126,9 +122,9 @@ Targets must be named agents in the initial workspace. New grants require an
 active agent; existing access can be revoked while the agent is disabled without
 reactivating it. Repeating an identical grant/revoke returns `changed:false` and
 does not append another event. Access changes take effect on the next request
-and are serialised with domain writes. The foundation does not seed sample
-projects or grants; P2.1 supplies separate owner-only HTTP project creation without automatic agent grants. These administrative commands
-are not the external domain adapter planned for Stage 2.
+and are serialised with domain writes. Workspace setup creates no sample
+projects or grants. The owner creates projects, then grants agent access
+explicitly.
 
 ## Audit integrity
 
@@ -145,7 +141,7 @@ Project events store the actual actor, subject project, timestamp, changed-field
 names and previous/new versions. ACL events store the target principal and
 allowlisted before/after level/pull state. Audit metadata does not copy descriptions,
 project rules, request bodies, credentials, token hashes or signing secrets.
-P2.2 explicitly records a bounded owner recovery reason with its actor and
+Owner execution recovery records a bounded reason with its actor and
 invalidated/new generations. This narrow exception preserves every intervention
 in append-only history; completion results and other task content remain separate.
 This is attribution/version evidence, not a full content-undo store.
@@ -157,7 +153,7 @@ modify audit history. A trusted privileged database administrator can explicitly
 disable/drop guards for maintenance; this is not protection from a compromised
 database administrator. No audit write/delete HTTP endpoint is exposed.
 
-## P2.1 task boundary
+## Task permissions
 
 The [core API](CORE_API.md) adds owner-only workspace project creation and scoped
 flat task CRUD/trash/restore. Agents with write access can assign work to the
@@ -168,7 +164,7 @@ write access. Cached idempotent responses recheck current credentials, session
 and project rights. Archive denies new task writes; pause permits planning.
 Generic task lifecycle/claim/parent/actor/version/access fields stay closed.
 
-## P2.2 execution boundary
+## Execution permissions
 
 All four [execution actions](EXECUTION_API.md) use task write scope plus current
 version and idempotency headers. Generation checks bind claimed release and
@@ -184,7 +180,7 @@ this performs no new mutation. Final credential expiry checks run on both new
 commands and replays. Scoped SQL and foreign keys retain containment independently
 of the unsigned read cursor.
 
-## P2.3 collaboration boundary
+## Collaboration permissions
 
 [Question and progress operations](QUESTIONS_API.md) use the same current
 project/access fences. Question selectors resolve their actual project inside
@@ -201,24 +197,21 @@ progress, an optional question/blocker, optional release, human inbox/two pendin
 channel obligations, audit and ledger together; release preserves assignment.
 New authored content remains in dedicated history records, with no additional
 authored-text audit exception. Current proof runs after lock waits and replay.
-No notification transport or automatic agent execution is introduced.
+Notification delivery operates independently of agent execution.
 
-P2.4 exposes two read-only collaboration lists under the selected project.
+Two read-only collaboration lists are scoped to the selected project.
 `question-recipients` requires project write access and returns the active owner
 and eligible agent writers with display names. `inbox-preview` requires current
 project read access and the human owner, and filters by the authenticated
 recipient. Both recheck current credentials, membership and project authority.
 
-## Verification and remaining work
+## Verification
 
 Run `pnpm check`, `pnpm test:db`, `pnpm test:auth`, `pnpm test:access` and the
 documented Compose smoke. The access suite exercises real PostgreSQL and HTTP,
 permission/privacy matrices, row/advisory-lock races, stale versions, audit failure
-rollback, immutable audit rows and the deployed local CLI. Exact executed outcomes,
-clean-checkout evidence and remote CI are in P1.4 evidence.
-
-P1.5 implements the [four-language browser/design shell](INTERFACE.md), including independently versioned own-profile preferences. Project ACLs do not grant preference access to other principals. Future project/task/search/
-export/context commands must use these shared rules and extend their real
-route/principal matrix; their absence today is not an AC-09 completion claim.
-[P1.6 runtime/restart/recovery](RUNTIME.md) is implemented separately from
-P1.7 actual-host/proxy/secret validation. No production deployment is implied by package tests.
+rollback, immutable audit rows and the deployed local CLI. The
+[browser interface](INTERFACE.md#own-profile-api) also exposes independently
+versioned own-profile preferences. Project grants do not permit editing another
+participant’s preferences. For deployment safety checks, see the [runtime
+guide](RUNTIME.md).

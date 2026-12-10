@@ -31,7 +31,7 @@ export function ProjectSettings({
   item: Project;
   onChange: (project: Project) => void;
 }) {
-  const { t } = useTranslation('p41Project');
+  const { t } = useTranslation('projectSettings');
   const [edit, setEdit] = useState<Draft>(
     () =>
       drafts.get(api)?.get(item.id) ?? { version: item.version, changes: {} },

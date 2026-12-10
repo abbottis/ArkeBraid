@@ -38,7 +38,7 @@ function SearchResults({
   onTaskOpen: (projectId: string, taskId: string) => void;
   onNavigate: (hash: string) => void;
 }) {
-  const { t } = useTranslation('p41Home');
+  const { t } = useTranslation('workspace');
   const path = `/search?${new URLSearchParams({ q: query })}`;
   const results = useCollection(api, path, readResults, {
     limit: searchLimit,
@@ -121,7 +121,7 @@ export function QuickSwitcher({
   onNavigate,
   onNewTask,
 }: QuickSwitcherProps) {
-  const { t } = useTranslation(['p41Home', 'common']);
+  const { t } = useTranslation(['workspace', 'common']);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');

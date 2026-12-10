@@ -71,5 +71,4 @@ V1 retains trashed records, comments, activity, answers, and results until an
 explicit protected operational retention policy is adopted. There is no
 automatic purge or permanent-delete API. The 24-hour response ledger expiry
 does not expire domain history. The [database recovery guide](DATABASE.md#backup-and-isolated-restore)
-describes isolated restoration. Operational retention and backup scheduling
-belong to P8.3.
+describes isolated restoration. For backup scheduling and retention, see the [operations runbook](operations-runbook.md).
