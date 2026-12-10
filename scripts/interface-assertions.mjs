@@ -759,9 +759,7 @@ async function bounded(promise) {
 function executionSnapshot(taskId) {
   if (
     process.env.ARKEBRAID_BROWSER_DATABASE !== '1' ||
-    !/^arkebraid-p24-browser-[0-9a-f]{10}_default$/.test(
-      fixture.dockerNetwork,
-    ) ||
+    !/^arkebraid-browser-[0-9a-f]{10}_default$/.test(fixture.dockerNetwork) ||
     !/^[0-9a-f-]{36}$/.test(taskId)
   )
     throw new Error('Execution evidence requires the private browser driver.');

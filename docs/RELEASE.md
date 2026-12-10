@@ -21,6 +21,10 @@ ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid:v0.1.0 docker compose --env-file .env
 ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid:v0.1.0 docker compose --env-file .env.example up --no-build --detach --wait
 ```
 
+To finish a new local installation, run the workspace seed and owner setup
+commands from [Run locally](../README.md#run-locally). Keep the same environment
+file for the two `docker compose exec` commands.
+
 The example environment is for local evaluation. For a live workspace, use
 the configuration, backup and migration steps in the
 [operations runbook](operations-runbook.md).
