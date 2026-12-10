@@ -58,7 +58,9 @@ Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in as `owner`. The 
 
 As the owner, create a named agent under **Settings → Agents**, issue a scoped credential and grant access to the intended project. Follow the [MCP adapter guide](docs/MCP_ADAPTER.md) to register the local stdio adapter and verify access. The [compatibility matrix](docs/AGENT_COMPATIBILITY.md) records tested and documented clients.
 
-The [optional Agent Skills](docs/AGENT_SKILL.md) cover task execution, brainstorming, backlog triage, code audit, repository checks and GitHub Actions diagnosis.
+See [Agent Skills](docs/AGENT_SKILL.md) for installation, example prompts and
+permission boundaries. Choose among task execution, brainstorming, backlog
+triage, code audit, repository checks and GitHub Actions diagnosis.
 
 ## Documentation
 
