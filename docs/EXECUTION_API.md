@@ -1,19 +1,17 @@
 # Task execution and grouping completion
 
-P2.2 adds claim, release, completion and explicit owner recovery to the
-[project/task core](CORE_API.md). The API and browser share these domain
-transactions. A claim reserves a saved execution generation for a participant;
-assignment remains responsibility. It does not report whether a process is
-online, stop an external process or isolate a Git worktree.
+Execution commands claim work, release a claim, complete a task or explicitly
+recover a claim as the owner. The API and browser share these domain
+transactions. A claim reserves a saved execution generation for a participant.
+Assignment records responsibility. A claim does not control an agent process or
+isolate a Git worktree.
 
-P2.3 adds [questions, intermediate results
-and atomic handoff](QUESTIONS_API.md). Open blocking questions now exclude ready
-work and reject Start/Done, including owner start/complete; newly blocked claims
-can still save progress, hand off or release. Task reads expose
+[Questions and progress](QUESTIONS_API.md) allow claimed work to save progress
+or hand off after a blocker appears. Open blocking questions exclude ready
+work and prevent start or completion. [Prerequisites and manual
+blockers](READINESS_API.md) participate in the same checks. Task reads expose
 `blocking_question_count`, and linked question changes bump the task version.
-P3.1 adds direct child counts and claim-free grouping completion.
-P3.2 enforces [prerequisites and manual blockers](READINESS_API.md) alongside
-question blockers.
+Grouping tasks use a separate claim-free completion path.
 
 ## Command contract
 
@@ -78,8 +76,7 @@ implicitly reopen terminal work or enable unreleased cancel/trash transitions.
 
 Paused projects permit release and planning, but reject new execution and
 completion. Archived projects reject new writes. Historical idempotent outcomes
-remain replayable after current access checks. The lifecycle routes themselves
-remain P3.4; these states are exercised by private integration fixtures.
+remain replayable after current access checks. See the [project lifecycle actions](CORE_API.md#project-lifecycle).
 
 Ordinary PATCH cannot write lifecycle, claim, generation, actor or audit fields.
 Descriptive planning edits remain possible with normal versions. An active
@@ -102,8 +99,8 @@ Every Task response now includes:
 Generation values are bound to the authenticated holder and are not access
 credentials. Knowing a foreign generation does not authorise release or
 completion. Browser controls show participant names and ordinary actions rather
-than technical generation IDs. Historical P2.1 cached Task projections still
-parse with both new fields defaulting to null.
+than technical generation IDs. Older cached task responses without these fields still parse with both defaulting
+to null.
 
 `GET /tasks/ready` now returns `scope: eligible_flat_leaf` and a
 `selection_reason` per task: `assigned_open`, `assigned_resume`,
@@ -158,15 +155,10 @@ messages. New execution conflicts use HTTP 409: `project_paused`,
 existing codes. Agent quick mode and non-owner recovery return 403. Stale or
 foreign generations cannot act even when the submitted task version is current.
 
-Migration `0005_execution_claims` adds historical `claims` and durable
-`task_completions` (14 tables/six migrations at the P2.2 checkpoint). P2.3 adds
-`0006_questions_handoffs` and its six collaboration tables: 20 tables/seven
-migrations. All six earlier SQL/snapshots/journal entries remain unchanged. Scoped foreign keys
-bind claims and results to the same workspace/project/task/generation and
-principals. P3.1 appends `0007_task_hierarchy` with a scoped parent key and
-permits a null generation for grouping results. The task and author foreign
-keys still apply to those results. One completion per non-null generation
-continues to prevent duplicate claim-backed results.
+Scoped foreign keys bind claims and completion results to the same workspace,
+project, task and generation. Grouping results have a null generation and
+retain task and author references. Each non-null generation permits one
+completion result.
 
 Verification commands:
 
@@ -181,8 +173,5 @@ pnpm test:runtime
 
 The execution suite uses real PostgreSQL and production HTTP for races,
 generation/actor/version fences, current access before replay, expiry during
-locks/commit, strict input, durable results/reasons and rollback. The runtime
-rehearsal exercises schema 9 to 10, retained execution, collaboration,
-hierarchy and readiness state through the introduction of idea provenance.
-It restores the schema 9 checkpoint into a new database with the matching
-previous image/config. See P3.3 evidence.
+locks/commit, strict input, durable results/reasons and rollback. See the
+[runtime guide](RUNTIME.md) for the migration and recovery rehearsal.

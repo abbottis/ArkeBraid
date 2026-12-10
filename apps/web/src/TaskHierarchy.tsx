@@ -65,7 +65,7 @@ export function TaskTreeEntry({
   tree,
   ...props
 }: TreeProps & { task: Task; tree: boolean }) {
-  const { t } = useTranslation(['tasks', 'p41Tasks']);
+  const { t } = useTranslation(['tasks', 'taskPlanning']);
   const id = useId();
   const expandable = tree && task.child_count > 0;
   const open = expandable && props.expanded[task.id] === true;
@@ -78,7 +78,7 @@ export function TaskTreeEntry({
             type="button"
             aria-expanded={open}
             aria-controls={id}
-            aria-label={t('p41Tasks:toggleChildren', { title: task.title })}
+            aria-label={t('taskPlanning:toggleChildren', { title: task.title })}
             data-testid={`task-expand-${task.id}`}
             onClick={() => props.onExpand(task.id, !open)}
           >
@@ -135,7 +135,7 @@ export function TaskChildren({
   parent,
   ...props
 }: TreeProps & { parent: Task }) {
-  const { t } = useTranslation(['p41Tasks', 'tasks']);
+  const { t } = useTranslation(['taskPlanning', 'tasks']);
   const query = new URLSearchParams({
     project_id: parent.project_id,
     parent_id: parent.id,
@@ -162,7 +162,7 @@ export function SubtaskForm({
   draftStore: DraftStore;
   onChanged: () => void;
 }) {
-  const { t } = useTranslation(['p41Tasks', 'tasks']);
+  const { t } = useTranslation(['taskPlanning', 'tasks']);
   const draft =
     useProjectDrafts(draftStore)[parent.project_id]?.subtasks[parent.id] ??
     emptySubtask;

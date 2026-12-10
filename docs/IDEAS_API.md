@@ -66,4 +66,4 @@ Replay requires current access to the project. The conversion marker persists
 after the 24-hour response ledger expires. A failed transaction rolls back
 the whole operation, including its task number and key.
 
-See P3.3 evidence.
+Run `pnpm test:runtime` for migration and recovery checks.

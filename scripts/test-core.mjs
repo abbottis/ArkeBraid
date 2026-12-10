@@ -18,7 +18,7 @@ await new Promise((resolve, reject) =>
 );
 const env = {
   ...process.env,
-  ARKEBRAID_IMAGE: 'arkebraid:p2.3',
+  ARKEBRAID_IMAGE: 'arkebraid:test-runtime',
   ARKEBRAID_PORT: String(port),
   NODE_ENV: 'test',
   APP_ORIGIN: `http://127.0.0.1:${port}`,
@@ -63,8 +63,15 @@ function docker(args, allowFailure = false) {
 }
 try {
   console.log('Building isolated core API production and assertion images...');
-  docker(['build', '--target', 'build', '--tag', 'arkebraid:p2.3-build', '.']);
-  docker(['build', '--tag', 'arkebraid:p2.3', '.']);
+  docker([
+    'build',
+    '--target',
+    'build',
+    '--tag',
+    'arkebraid:test-runtime-build',
+    '.',
+  ]);
+  docker(['build', '--tag', 'arkebraid:test-runtime', '.']);
   docker([
     ...prefix,
     'up',
@@ -98,7 +105,7 @@ try {
       'CORE_HTTP_ORIGIN',
       'APP_ORIGIN',
     ].flatMap((key) => ['--env', key]),
-    'arkebraid:p2.3-build',
+    'arkebraid:test-runtime-build',
     'node',
     'scripts/core-assertions.mjs',
   ]);

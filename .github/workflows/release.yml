@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  checks: read
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Verify the version and CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+          git merge-base --is-ancestor HEAD origin/main
+          commit=$(git rev-parse HEAD)
+          gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" \
+            -f check_name=baseline --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion' \
+            | grep -Fx success
+      - name: Build and verify the runtime image
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          docker build \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+            --tag "$image" .
+          ARKEBRAID_IMAGE="$image" node scripts/smoke-compose.mjs
+      - name: Publish the image and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$image"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --notes "Container image: \`$image\` (immutable reference: \`$digest\`)."

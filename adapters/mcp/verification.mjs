@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { verifyPi } from './verify-pi.mjs';
 
 let input = '';
 for await (const chunk of process.stdin) input += chunk;
@@ -590,6 +589,7 @@ try {
   );
 
   if (process.argv.includes('--pi')) {
+    const { verifyPi } = await import('../../scripts/verify-pi-mcp.mjs');
     const piTask = (
       await call(client, 'create_task', {
         project_id: project,
@@ -615,7 +615,7 @@ try {
         startKey: key(),
         handoffKey: key(),
       },
-      'ArkeBraid P3.6 Pi pull proof',
+      'ArkeBraid Pi pull verification',
     );
     assert.ok(proof.calls >= 3);
     assert.ok(

@@ -774,7 +774,7 @@ function executionSnapshot(taskId) {
       'com.docker.compose.service=browser-evidence',
       '--env',
       'DATABASE_URL',
-      'arkebraid:p2.3-build',
+      'arkebraid:test-runtime-build',
       'node',
       '--input-type=module',
       '-e',

@@ -29,7 +29,7 @@ const suffix = randomBytes(5).toString('hex');
 const project = `arkebraid-p24-browser-${suffix}`;
 const temporary = mkdtempSync('/tmp/arkebraid-p24-browser-');
 // Focused and manual runs can coexist with the ordinary Chromium suite.
-const image = variant ? `arkebraid:p4.3-${suffix}` : 'arkebraid:p2.3';
+const image = variant ? `arkebraid:p4.3-${suffix}` : 'arkebraid:test-runtime';
 const buildImage = `${image}-build`;
 let succeeded = false;
 const probe = createServer();

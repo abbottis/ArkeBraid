@@ -1,14 +1,11 @@
 # Core projects, tasks and hierarchy
 
-P2.1 supplies project creation/read/metadata editing, flat task CRUD and
-recoverable trash and a simple browser entry surface. P2.2 adds
-[execution commands](EXECUTION_API.md), active claims, durable completion results
-and eligible flat-work selection. P2.3 adds [questions, answers and handoff](QUESTIONS_API.md),
-durable intermediate results and question-blocker eligibility.
-P3.1 adds parent/child relationships and hierarchy-safe transitions. P3.2 adds
-[prerequisites and manual blockers](READINESS_API.md). P3.3 supplies the
-[idea inbox and task origin](IDEAS_API.md). P3.4 adds project lifecycle
-and repository metadata. P3.5 adds [comments, activity and recovery](COLLABORATION_API.md).
+ArkeBraid projects group tasks, subtasks and recoverable trash. This reference
+covers project and task fields, lifecycle transitions, hierarchy and request
+retry semantics. Related workflows have dedicated references for
+[execution claims](EXECUTION_API.md), [readiness](READINESS_API.md),
+[questions and handoffs](QUESTIONS_API.md), [idea conversion](IDEAS_API.md),
+and [comments and activity](COLLABORATION_API.md).
 
 The authenticated `GET /api/v1/openapi.json` document describes all implemented
 JSON API operations, shared schemas, security, conditional headers, limits and
@@ -134,9 +131,9 @@ accents and Markdown remain literal. IDs and visible numbers survive recovery.
 
 Responses also include workspace_id, lifecycle, version, created_by_id,
 created_at, updated_at, trashed_at/trashed_by_id and an assignee projection
-`{id, kind, display_name}` or null. P2.2 adds nullable `active_claim` and latest
-`completion` projections. P3.1 adds `parent_id`, `child_count` and
-`open_child_count`. `origin_idea_id` links a converted task to its source idea.
+`{id, kind, display_name}` or null. The response includes nullable `active_claim`
+and `completion` projections plus the hierarchy fields `parent_id`, `child_count`
+and `open_child_count`. `origin_idea_id` links a converted task to its source idea.
 The child counts include live direct children and their unfinished
 subset. See [execution reads](EXECUTION_API.md#current-state-reads). Internal allocation counters, credentials,
 sessions and access configuration are excluded.
@@ -265,10 +262,10 @@ Session changes abort old work and clear private draft stores. Private task text
 is not persisted in localStorage. Stale metadata conflicts rebase only the caller's dirty fields onto the latest
 version after an explicit choice. Uncertain trash/restore retries retain the
 original key and submitted version; a definitive 4xx failure retires that intent,
-so a deliberate retry after reloading uses a fresh key/version. P2.2 adds human
-Start/Release/Done and separate reason-bearing owner recovery. For grouping
-tasks the browser offers Done once the children are closed or moved and the
-task can be completed. Structured hierarchy editing follows in Stage 4. Result/recovery
+so a deliberate retry after reloading uses a fresh key and version. The owner
+can use Start, Release and Done or invoke a separate recovery action with a
+reason. For grouping tasks the browser offers Done once the children are
+closed or moved and the group is eligible for completion. Result and recovery
 drafts and uncertain action intents use the same session-memory boundaries.
 
 ## Verification and recovery
@@ -285,17 +282,5 @@ pnpm test:runtime
 The core suite uses real production HTTP and PostgreSQL in an isolated project,
 including access matrices, SQL constraints, versions/races, idempotency, calendar
 boundaries, microsecond pagination, audit rollback and current-proof tampering.
-The P2.1 core record remains historical evidence; current
-execution/collaboration verification is documented with the
-P2.3 package.
-
-Migration `0004_core_tasks` adds tasks, idempotency records and the internal
-project counter. P2.2 appends `0005_execution_claims` with historical claims and
-durable completion results. P2.3 appends `0006_questions_handoffs`, retaining
-all six earlier migrations. P3.1 appends `0007_task_hierarchy`. P3.2 appends
-`0008_task_readiness`. P3.3 appends `0009_idea_inbox`. The
-[runtime rehearsal](RUNTIME.md) exercises a schema 9 to 10 upgrade,
-rejection by the previous P3.2 image, and recovery of the schema 9
-checkpoint into a new database with that older
-image/configuration. Image selection alone cannot undo
-an applied schema change. Deployment remains gated on P1.7/P8.
+For image compatibility and database restore, see the [runtime guide](RUNTIME.md)
+and [migration policy](DATABASE.md#ordered-migrations).

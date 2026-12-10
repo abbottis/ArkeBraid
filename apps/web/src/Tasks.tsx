@@ -97,7 +97,7 @@ export function TaskSection({
   revision: number;
   linkedTaskId?: string | undefined;
 }) {
-  const { t } = useTranslation(['tasks', 'p41Tasks', 'p42Tasks']);
+  const { t } = useTranslation(['tasks', 'taskPlanning', 'taskMovement']);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -243,7 +243,7 @@ export function TaskSection({
   const detail = openTaskId && (
     <TaskDetailPanel
       compact={compactDetail}
-      label={t('p41Tasks:taskDetails')}
+      label={t('taskPlanning:taskDetails')}
       taskId={openTaskId}
       onDismiss={closeTask}
     >
@@ -352,7 +352,7 @@ export function TaskSection({
       )}
       <div className="task-filters">
         <div className="control-field">
-          <label htmlFor="task-surface">{t('p42Tasks:view')}</label>
+          <label htmlFor="task-surface">{t('taskMovement:view')}</label>
           <div className="select-wrap">
             <select
               ref={surfaceControl}
@@ -365,14 +365,14 @@ export function TaskSection({
                 })
               }
             >
-              <option value="list">{t('p42Tasks:list')}</option>
-              <option value="board">{t('p42Tasks:board')}</option>
+              <option value="list">{t('taskMovement:list')}</option>
+              <option value="board">{t('taskMovement:board')}</option>
             </select>
           </div>
         </div>
         {surface === 'board' ? (
           <div className="control-field">
-            <label htmlFor="kanban-sort">{t('p42Tasks:sort')}</label>
+            <label htmlFor="kanban-sort">{t('taskMovement:sort')}</label>
             <div className="select-wrap">
               <select
                 id="kanban-sort"
@@ -385,8 +385,8 @@ export function TaskSection({
                   })
                 }
               >
-                <option value="manual">{t('p42Tasks:manual')}</option>
-                <option value="priority">{t('p42Tasks:priority')}</option>
+                <option value="manual">{t('taskMovement:manual')}</option>
+                <option value="priority">{t('taskMovement:priority')}</option>
               </select>
             </div>
           </div>
@@ -457,7 +457,7 @@ export function TaskSection({
               </div>
             </div>
             <div className="control-field">
-              <label htmlFor="task-list-mode">{t('p41Tasks:view')}</label>
+              <label htmlFor="task-list-mode">{t('taskPlanning:view')}</label>
               <div className="select-wrap">
                 <select
                   id="task-list-mode"
@@ -470,8 +470,8 @@ export function TaskSection({
                     })
                   }
                 >
-                  <option value="tree">{t('p41Tasks:tree')}</option>
-                  <option value="flat">{t('p41Tasks:flat')}</option>
+                  <option value="tree">{t('taskPlanning:tree')}</option>
+                  <option value="flat">{t('taskPlanning:flat')}</option>
                 </select>
               </div>
             </div>
@@ -506,7 +506,7 @@ export function TaskSection({
       ) : (
         <>
           {mode === 'tree' && !tree && (
-            <p className="field-help">{t('p41Tasks:filterMatches')}</p>
+            <p className="field-help">{t('taskPlanning:filterMatches')}</p>
           )}
           {busy && tasks.length === 0 ? (
             <div className="content-loading">
@@ -762,7 +762,7 @@ function TaskDetail({
   onTrashed: () => void;
   onRestored: () => void;
 }) {
-  const { t } = useTranslation(['tasks', 'p41Tasks']);
+  const { t } = useTranslation(['tasks', 'taskPlanning']);
   const [task, setTask] = useState<Task | null>(null);
   const [latest, setLatest] = useState<Task | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1861,7 +1861,7 @@ function TaskDetail({
           className="task-related"
           aria-labelledby="task-hierarchy-title"
         >
-          <h3 id="task-hierarchy-title">{t('p41Tasks:hierarchy')}</h3>
+          <h3 id="task-hierarchy-title">{t('taskPlanning:hierarchy')}</h3>
           {parentId && (
             <button
               type="button"
@@ -1869,7 +1869,7 @@ function TaskDetail({
               data-testid="task-open-parent"
               onClick={() => onTaskOpen(parentId)}
             >
-              {t('p41Tasks:openParent')}
+              {t('taskPlanning:openParent')}
             </button>
           )}
           {grouping && (

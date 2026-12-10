@@ -145,7 +145,7 @@ async function answer(page, fixture) {
   assert.equal(before.state, 'open');
   assert.equal(before.blocking, true);
   assert.equal(before.current_answer, null);
-  await screenshot(page, 'stage2-question.png');
+  await screenshot(page, 'recovery-question.png');
 
   step = 'submit the browser answer and verify the persisted answer';
   await choice.selectOption('0');
@@ -183,7 +183,7 @@ async function answer(page, fixture) {
   await expect(current.locator('strong')).toHaveText(fixture.choiceText);
   const persisted = await readState(page, origin, questionPath);
   assert.deepEqual(persisted, question);
-  await screenshot(page, 'stage2-answer.png');
+  await screenshot(page, 'recovery-answer.png');
   return {
     questionId: persisted.id,
     version: persisted.version,
@@ -211,7 +211,7 @@ async function completion(page, fixture) {
   assert.equal(task.lifecycle, 'done');
   assert.equal(task.active_claim, null);
   assert.equal(task.completion.result, expectedResult);
-  await screenshot(page, 'stage2-completed.png');
+  await screenshot(page, 'recovery-completed.png');
   return {
     taskId: task.id,
     lifecycle: task.lifecycle,
@@ -244,7 +244,7 @@ try {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 } catch (error) {
   const kind = error instanceof Error ? error.name : 'Unknown failure';
-  process.stderr.write(`Stage 2 browser: could not ${step} (${kind}).\n`);
+  process.stderr.write(`MCP recovery browser: could not ${step} (${kind}).\n`);
   process.exitCode = 1;
 } finally {
   await browser?.close();

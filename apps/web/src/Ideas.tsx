@@ -52,7 +52,7 @@ function IdeaFields({
   form: Form;
   disabled: boolean;
 }) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const id = useId();
   return (
     <fieldset className="question-fields" disabled={disabled}>
@@ -97,7 +97,7 @@ function IdeaCreate({
   writable: boolean;
   saved: () => void;
 }) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const form = useContentForm(api, `${projectId}:idea:create`);
   const pending = form.value.pending;
   function write(intent: Extract<Intent, { action: 'createIdea' }>) {
@@ -170,7 +170,7 @@ function IdeaList({
   projectId: string;
   state: State;
 }) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const collection = useCollection(
     api,
     `/projects/${projectId}/ideas?state=${state}`,
@@ -215,7 +215,7 @@ export function IdeasView(props: IdeasProps) {
 }
 
 function IdeaInbox({ api, projectId, projectStatus }: IdeasProps) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const field = useId();
   const [state, setState] = useState<State>('open');
   const [refresh, setRefresh] = useState(0);
@@ -269,7 +269,7 @@ function IdeaDetail({
   draft,
   onTaskOpen,
 }: IdeasProps & { ideaId: string }) {
-  const { t } = useTranslation('p41Content');
+  const { t } = useTranslation('collaboration');
   const heading = useId();
   const [idea, setIdea] = useState<Idea | null>(null);
   const [loading, setLoading] = useState(true);

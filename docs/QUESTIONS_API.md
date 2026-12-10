@@ -3,12 +3,11 @@
 Questions also support [ordinary comments](COLLABORATION_API.md#ordinary-comments).
 Commenting leaves answers, blocking and claim state intact.
 
-P2.3 extends the flat-task core and execution commands with durable questions,
-explicit answer revisions, intermediate results and atomic handoff. P2.4 adds a
-[browser question and inbox surface](INTERFACE.md) and two bounded reads for the
-recipient picker and inbox preview. The first adapter is P2.5. The inbox and channel preferences are documented in the
-[notification API](NOTIFICATIONS_API.md). The worker still runs its idle
-lifecycle.
+The API provides durable questions, answer revisions, intermediate results and
+atomic handoff. The [browser interface](INTERFACE.md#questions-and-inbox-preview)
+uses bounded reads for the recipient picker and project inbox preview. The
+[notification API](NOTIFICATIONS_API.md) covers the workspace inbox and
+channel preferences.
 
 Repository source and tests are authoritative. See [core API](CORE_API.md),
 [execution API](EXECUTION_API.md), [authorisation](AUTHORIZATION.md) and the
@@ -92,8 +91,9 @@ answer, history or progress edit/delete route exists.
 
 An open blocking question contributes one effective question blocker. Answering
 or withdrawing removes only that question's blocker; reopening restores it. Task
-reads expose `blocking_question_count`. Historical P2.1/P2.2 cached task responses
-parse with this new field defaulting to zero; they remain historical outcomes.
+reads expose `blocking_question_count`. Older cached task responses without
+this field default it to zero. Query current task details for the latest
+blocker state.
 Task question detail queries recover the actual question records.
 
 The ready query excludes open question blockers before ordering and pagination.
@@ -159,11 +159,11 @@ Each relevant change stores one deduplicated inbox record. Each current verified
 and enabled channel gets a pending obligation in the same transaction. Recipient
 locale, template version and binding identity are captured. Records reference
 scoped source IDs and versions. Provider acceptance is a separate delivery state.
-The P2.4 inbox preview reads the authenticated human owner's own question
+The project inbox preview reads the authenticated human owner's own question
 notifications within the selected authorised project. It returns identifiers,
 event and creation time for a link to the current protected question detail.
-The preview remains a side-effect-free question-only read. P5.1 adds the
-workspace Inbox and explicit read markers. See the [inbox API](NOTIFICATIONS_API.md).
+The preview remains a side-effect-free question-only read. The workspace Inbox
+supports explicit read markers. See the [inbox API](NOTIFICATIONS_API.md).
 
 ## Fences, bounded reads and retention
 

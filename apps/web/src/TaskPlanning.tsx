@@ -56,7 +56,7 @@ function Dependencies({
   locale: string;
   onTaskOpen: (id: string) => void;
 }) {
-  const { t } = useTranslation(['p41Tasks', 'tasks']);
+  const { t } = useTranslation(['taskPlanning', 'tasks']);
   const collection = useCollection(
     api,
     `/tasks/${task.id}/dependencies?direction=${direction}`,
@@ -106,7 +106,7 @@ function Progress({
   task: Task;
   draft: PreferenceDraft;
 }) {
-  const { t } = useTranslation(['p41Tasks', 'tasks']);
+  const { t } = useTranslation(['taskPlanning', 'tasks']);
   const collection = useCollection(
     api,
     `/tasks/${task.id}/progress`,
@@ -156,7 +156,7 @@ function ManualBlocker({
   disabled: boolean;
   onChanged: () => void;
 }) {
-  const { t } = useTranslation(['p41Tasks', 'tasks']);
+  const { t } = useTranslation(['taskPlanning', 'tasks']);
   const draft =
     useProjectDrafts(draftStore)[task.project_id]?.blockers[task.id] ??
     emptyBlocker;
@@ -303,7 +303,7 @@ export function TaskPlanning({
   onTaskOpen: (id: string) => void;
   onChanged: () => void;
 }) {
-  const { t } = useTranslation('p41Tasks');
+  const { t } = useTranslation('taskPlanning');
   const [planningOpen, setPlanningOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   return (

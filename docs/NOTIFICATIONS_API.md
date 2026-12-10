@@ -1,6 +1,6 @@
 # Human inbox and notification preferences
 
-P5.1 adds the workspace Inbox, explicit read state and independent email and
+The workspace Inbox provides explicit read state and independent email and
 Telegram preferences. The active human owner is the inbox recipient in V1.
 External agents use the current task, question and answer APIs. An answer does
 not start an agent or invoke any webhook.
@@ -82,9 +82,8 @@ private bot-chat binding flows.
 
 ## Delivery execution, retries and recovery
 
-P5.2 adds the durable outbox worker and retry engine. Each pending obligation
-is claimed in a short PostgreSQL transaction under an expiring lease and a
-per-attempt token. The claim commits before any transport call; provider calls
+The durable outbox worker claims each pending obligation in a short PostgreSQL
+transaction under an expiring lease and a per-attempt token. The claim commits before any transport call; provider calls
 never hold database locks. A claim resolves the captured binding against the
 current verified, enabled owner channel immediately before dispatch. Legacy
 null-binding rows carry no attestation and are marked `dead_letter`; they are
@@ -108,7 +107,7 @@ acceptance means only that the transport accepted the message for the exact
 captured destination; it is not a recipient read receipt. Inbox read markers
 are a separate human feature.
 
-### SMTP transport (P5.3)
+### SMTP transport
 
 The worker registers exactly one email transport and only when every `SMTP_*`
 value is present, validated and protected. A partial block fails startup; it
@@ -135,10 +134,10 @@ never trigger agent execution.
 Only the destination previously verified through the owner's trusted binding
 is sendable. The browser-supplied address is an attestation input, never an
 authority: rebinding, unbinding or disabling the channel dead-letters an
-in-flight job instead of redirecting it. P5.3 tests use deterministic local
-transport doubles; no live provider is called.
+in-flight job instead of redirecting it. `pnpm test:outbox` uses deterministic
+local transport doubles.
 
-### Telegram transport (P5.4)
+### Telegram transport
 
 The worker registers exactly one Telegram transport and only when both
 `TELEGRAM_BOT_TOKEN` and a valid `APP_ORIGIN` are present with a bounded,
@@ -151,10 +150,10 @@ the official HTTPS Bot API with `link_preview_options: {is_disabled: true}`.
 Provider acceptance counts as success only when the returned message is in a
 private chat whose id equals the captured destination; a different chat,
 group/private mismatch, rejected HTTP status or malformed response is a
-structured transport failure and follows P5.2 retry/dead-letter rules. There
-are no retries inside the transport, no token-bearing URLs in logs, and email
+structured transport failure and follows the outbox retry and dead-letter rules.
+There are no retries inside the transport, no token-bearing URLs in logs, and email
 and Telegram failures remain independent. With no channel configured the
-worker keeps the P5.2 idle lifecycle.
+worker runs in idle mode.
 
 Owner-operated chat verification uses a one-shot bounded local flow: an
 interactive `verify-telegram` admin command generates a fresh high-entropy
@@ -171,6 +170,4 @@ the flow does not call `drop_pending_updates`, delete a webhook, retain a
 persistent listener, expose an inbound webhook, mutate a queue or write through
 an unauthenticated endpoint. The operator uses a dedicated bot.
 
-See P5.4 evidence.
-
-See P5.1 evidence.
+For setup and operations, see the [notification runbook](operations-runbook.md).
