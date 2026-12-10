@@ -1,0 +1,1777 @@
+import { z } from 'zod';
+import type { FastifyPluginAsync } from 'fastify';
+import {
+  AUTH_LIMITS,
+  activityListQuerySchema,
+  activityListResponseSchema,
+  answerListResponseSchema,
+  answerRevisionSchema,
+  commentCreateSchema,
+  commentListQuerySchema,
+  commentListResponseSchema,
+  commentSchema,
+  errorEnvelopeSchema,
+  idempotencyKeySchema,
+  ideaConvertSchema,
+  ideaCreateSchema,
+  ideaIdSchema,
+  ideaListQuerySchema,
+  ideaListResponseSchema,
+  ideaPatchSchema,
+  ideaSchema,
+  identityResponseSchema,
+  inboxPreviewResponseSchema,
+  loginRequestSchema,
+  notificationChannelSchema,
+  notificationIdSchema,
+  notificationInboxQuerySchema,
+  notificationListResponseSchema,
+  notificationDeliveryListQuerySchema,
+  notificationDeliveryListResponseSchema,
+  notificationDeliveryRetryResponseSchema,
+  notificationPreferencePatchSchema,
+  notificationPreferenceResponseSchema,
+  notificationPreferencesResponseSchema,
+  notificationReadResponseSchema,
+  preferencePatchSchema,
+  preferencesResponseSchema,
+  projectCreateSchema,
+  projectLifecycleActions,
+  projectListQuerySchema,
+  projectListResponseSchema,
+  projectPatchSchema,
+  projectSchema,
+  projectUnarchiveSchema,
+  projectViewPreferencesPatchSchema,
+  projectViewPreferencesResponseSchema,
+  projectQuestionCreateSchema,
+  questionAnswerSchema,
+  questionHistoryQuerySchema,
+  questionHistoryResponseSchema,
+  questionHistorySchema,
+  questionIdSchema,
+  questionListQuerySchema,
+  questionListResponseSchema,
+  questionReasonSchema,
+  questionReassignSchema,
+  questionRecipientListResponseSchema,
+  questionSchema,
+  questionWriteResponseSchema,
+  readyTaskQuerySchema,
+  readyTaskResponseSchema,
+  searchQuerySchema,
+  searchResponseSchema,
+  taskClaimSchema,
+  taskCompleteSchema,
+  taskCreateSchema,
+  taskDependenciesQuerySchema,
+  taskDependencyListResponseSchema,
+  taskDependencyWriteSchema,
+  taskHandoffResponseSchema,
+  taskHandoffSchema,
+  taskIdSchema,
+  taskListQuerySchema,
+  taskListResponseSchema,
+  taskManualBlockerWriteSchema,
+  taskMoveSchema,
+  taskPatchSchema,
+  taskProgressListResponseSchema,
+  taskProgressResponseSchema,
+  taskProgressSchema,
+  taskQuestionCreateSchema,
+  taskRecoverSchema,
+  taskReleaseSchema,
+  taskResultSchema,
+  taskSchema,
+} from '@arkebraid/contracts';
+import { sessionCookieName, type AuthConfig } from './auth/config.js';
+
+type Json = Record<string, unknown>;
+interface Operation {
+  operationId: string;
+  summary: string;
+  description?: string;
+  security?: Json[];
+  parameters?: Json[];
+  requestBody?: Json;
+  responses: Record<string, Json>;
+  [extension: `x-${string}`]: unknown;
+}
+export interface OpenApiDocument {
+  openapi: '3.1.0';
+  info: { title: string; version: string; description: string };
+  servers: { url: string }[];
+  security: Json[];
+  paths: Record<string, Record<string, Operation>>;
+  components: {
+    schemas: Record<string, Json>;
+    securitySchemes: Record<string, Json>;
+    parameters: Record<string, Json>;
+  };
+}
+
+function jsonSchema(
+  schema: z.ZodType,
+  io: 'input' | 'output' = 'output',
+): Json {
+  const value = z.toJSONSchema(schema, { io, target: 'draft-2020-12' });
+  delete value.$schema;
+  return value;
+}
+const ref = (name: string): Json => ({ $ref: `#/components/schemas/${name}` });
+const parameter = (name: string): Json => ({
+  $ref: `#/components/parameters/${name}`,
+});
+const jsonBody = (name: string): Json => ({
+  required: true,
+  content: { 'application/json': { schema: ref(name) } },
+});
+const versionHeader = {
+  description: 'The current strong quoted record version.',
+  schema: { type: 'string', pattern: '^"[1-9][0-9]*"$' },
+};
+const projectViewVersionHeader = {
+  description:
+    'The current strong quoted preference version, including "0" for defaults that have not been saved.',
+  schema: { type: 'string', pattern: '^"(?:0|[1-9][0-9]{0,9})"$' },
+};
+const replayHeader = {
+  description:
+    'True only when the stored result was replayed for the same key and normalized request.',
+  schema: { type: 'string', enum: ['true', 'false'] },
+};
+function response(name: string, description: string, headers: Json = {}): Json {
+  return {
+    description,
+    headers: {
+      'Cache-Control': { schema: { type: 'string', const: 'no-store' } },
+      ...headers,
+    },
+    content: { 'application/json': { schema: ref(name) } },
+  };
+}
+function errors(conflict = false, body = false): Record<string, Json> {
+  const descriptions: Record<number, string> = {
+    400: 'Invalid request, selector, pagination, or idempotency key.',
+    401: 'Missing, expired, revoked, or otherwise invalid credentials.',
+    403: 'Access denied, mismatched Origin, or invalid CSRF protection.',
+    404: 'Resource absent or outside the authenticated actor’s access.',
+    409: 'Stale version, conflicting idempotency payload, existing/foreign claim, missing/invalid generation, hierarchy or dependency conflict, an already converted idea, a blocking question, an unsatisfied prerequisite, a manual blocker, or prohibited current state.',
+    413: 'The request body exceeds the route limit.',
+    429: 'A current IP, account, or token rate limit was exceeded.',
+    500: 'Unexpected operation failure; details are not exposed.',
+    503: 'Authentication or transactional storage is temporarily unavailable.',
+  };
+  return Object.fromEntries(
+    [
+      400,
+      401,
+      403,
+      404,
+      ...(conflict ? [409] : []),
+      ...(body ? [413] : []),
+      429,
+      500,
+      503,
+    ].map((code) => [
+      String(code),
+      response(
+        'ErrorEnvelope',
+        descriptions[code]!,
+        code === 429
+          ? {
+              'Retry-After': {
+                description:
+                  'Remaining delay in seconds when provided by the limiter.',
+                schema: { type: 'integer', minimum: 1 },
+              },
+            }
+          : {},
+      ),
+    ]),
+  );
+}
+function queryParameters(schema: z.ZodType, limitDefault = '25'): Json[] {
+  const input = jsonSchema(schema, 'input');
+  const properties = input.properties as Record<string, Json>;
+  const required = input.required as string[] | undefined;
+  return Object.entries(properties).map(([name, schema]) => ({
+    name,
+    in: 'query',
+    required: required?.includes(name) ?? false,
+    schema:
+      name === 'limit'
+        ? {
+            type: 'string',
+            pattern: '^(?:[1-9]|[1-9][0-9]|100)$',
+            default: limitDefault,
+          }
+        : schema,
+    ...(name === 'cursor'
+      ? {
+          description:
+            'Opaque continuation returned by this list operation. Cursors are scoped to caller, operation, resource selectors and filters.',
+        }
+      : {}),
+  }));
+}
+function operation(
+  operationId: string,
+  summary: string,
+  success: Record<string, Json>,
+  extra: Omit<Partial<Operation>, 'responses'> = {},
+  conflict = false,
+  body = false,
+): Operation {
+  return {
+    operationId,
+    summary,
+    responses: { ...errors(conflict, body), ...success },
+    ...extra,
+  };
+}
+
+/** Describes only the implemented JSON API; health and build assets are separate. */
+export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
+  // The response has already canonicalized its timezone; a transform has no JSON Schema output type.
+  const savedPreferences = preferencesResponseSchema.extend({
+    preferences: preferencesResponseSchema.shape.preferences.extend({
+      timezone: z
+        .string()
+        .max(128)
+        .describe(
+          'Canonical IANA time zone, or UTC when a legacy unsupported value needs presentation fallback.',
+        ),
+    }),
+  });
+  const projectViewPatch = jsonSchema(
+    projectViewPreferencesPatchSchema,
+    'input',
+  );
+  const projectViewFields = projectViewPatch.properties as Record<string, Json>;
+  const schemas: Record<string, Json> = {
+    Principal: jsonSchema(identityResponseSchema.shape.principal),
+    IdentityResponse: jsonSchema(identityResponseSchema),
+    LoginRequest: jsonSchema(loginRequestSchema, 'input'),
+    CsrfResponse: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['csrf_token'],
+      properties: { csrf_token: { type: 'string', minLength: 1 } },
+    },
+    LoginResponse: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['principal', 'csrf_token'],
+      properties: {
+        principal: ref('Principal'),
+        csrf_token: { type: 'string', minLength: 1 },
+      },
+    },
+    PreferencesResponse: jsonSchema(savedPreferences),
+    PreferencesPatch: {
+      ...jsonSchema(preferencePatchSchema, 'input'),
+      minProperties: 1,
+    },
+    ProjectViewPreferencesResponse: jsonSchema(
+      projectViewPreferencesResponseSchema,
+    ),
+    ProjectViewPreferencesPatch: {
+      ...projectViewPatch,
+      minProperties: 1,
+      properties: {
+        ...projectViewFields,
+        expanded_task_ids: {
+          ...projectViewFields.expanded_task_ids,
+          uniqueItems: true,
+        },
+      },
+    },
+    Project: jsonSchema(projectSchema),
+    ProjectCreate: jsonSchema(projectCreateSchema, 'input'),
+    ProjectPatch: {
+      ...jsonSchema(projectPatchSchema, 'input'),
+      minProperties: 1,
+    },
+    ProjectLifecycleEmpty: jsonSchema(taskClaimSchema, 'input'),
+    ProjectUnarchive: jsonSchema(projectUnarchiveSchema, 'input'),
+    ProjectListResponse: jsonSchema(projectListResponseSchema),
+    ActivityListResponse: jsonSchema(activityListResponseSchema),
+    SearchResponse: jsonSchema(searchResponseSchema),
+    Comment: jsonSchema(commentSchema),
+    CommentCreate: jsonSchema(commentCreateSchema, 'input'),
+    CommentListResponse: jsonSchema(commentListResponseSchema),
+    Idea: jsonSchema(ideaSchema),
+    IdeaCreate: jsonSchema(ideaCreateSchema, 'input'),
+    IdeaPatch: { ...jsonSchema(ideaPatchSchema, 'input'), minProperties: 1 },
+    IdeaConvert: jsonSchema(ideaConvertSchema, 'input'),
+    IdeaListResponse: jsonSchema(ideaListResponseSchema),
+    Task: jsonSchema(taskSchema),
+    TaskCreate: {
+      ...jsonSchema(taskCreateSchema, 'input'),
+      dependentRequired: {
+        parent_id: ['parent_version'],
+        parent_version: ['parent_id'],
+      },
+    },
+    TaskPatch: { ...jsonSchema(taskPatchSchema, 'input'), minProperties: 1 },
+    TaskMove: {
+      ...jsonSchema(taskMoveSchema, 'input'),
+      if: { properties: { parent_id: { type: 'null' } } },
+      then: { not: { required: ['parent_version'] } },
+      else: { required: ['parent_version'] },
+      not: { required: ['position', 'relative'] },
+    },
+    TaskClaim: jsonSchema(taskClaimSchema, 'input'),
+    TaskRelease: jsonSchema(taskReleaseSchema, 'input'),
+    TaskComplete: jsonSchema(taskCompleteSchema, 'input'),
+    TaskRecover: jsonSchema(taskRecoverSchema, 'input'),
+    TaskListResponse: jsonSchema(taskListResponseSchema),
+    TaskDependencyWrite: jsonSchema(taskDependencyWriteSchema, 'input'),
+    TaskDependencyListResponse: jsonSchema(taskDependencyListResponseSchema),
+    TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
+    TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
+    ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
+    QuestionAnswer: {
+      ...jsonSchema(questionAnswerSchema, 'input'),
+      anyOf: [
+        {
+          required: ['answer'],
+          properties: { answer: { type: 'string', pattern: '\\S' } },
+        },
+        { required: ['choice'], properties: { choice: { type: 'integer' } } },
+      ],
+    },
+    QuestionReason: jsonSchema(questionReasonSchema, 'input'),
+    QuestionReassign: jsonSchema(questionReassignSchema, 'input'),
+    TaskResult: jsonSchema(taskResultSchema, 'input'),
+    TaskHandoff: {
+      ...jsonSchema(taskHandoffSchema, 'input'),
+      anyOf: [
+        {
+          required: ['note'],
+          properties: { note: { type: 'string', pattern: '\\S' } },
+        },
+        { required: ['question'] },
+      ],
+    },
+    Question: jsonSchema(questionSchema),
+    AnswerRevision: jsonSchema(answerRevisionSchema),
+    QuestionHistory: jsonSchema(questionHistorySchema),
+    TaskProgress: jsonSchema(taskProgressSchema),
+    QuestionWriteResponse: jsonSchema(questionWriteResponseSchema),
+    TaskProgressResponse: jsonSchema(taskProgressResponseSchema),
+    TaskHandoffResponse: jsonSchema(taskHandoffResponseSchema),
+    QuestionListResponse: jsonSchema(questionListResponseSchema),
+    QuestionRecipientListResponse: jsonSchema(
+      questionRecipientListResponseSchema,
+    ),
+    InboxPreviewResponse: jsonSchema(inboxPreviewResponseSchema),
+    NotificationListResponse: jsonSchema(notificationListResponseSchema),
+    NotificationReadResponse: jsonSchema(notificationReadResponseSchema),
+    NotificationDeliveryListResponse: jsonSchema(
+      notificationDeliveryListResponseSchema,
+    ),
+    NotificationDeliveryRetryResponse: jsonSchema(
+      notificationDeliveryRetryResponseSchema,
+    ),
+    NotificationPreferencesResponse: jsonSchema(
+      notificationPreferencesResponseSchema,
+    ),
+    NotificationPreferenceResponse: jsonSchema(
+      notificationPreferenceResponseSchema,
+    ),
+    NotificationPreferencePatch: jsonSchema(
+      notificationPreferencePatchSchema,
+      'input',
+    ),
+    AnswerListResponse: jsonSchema(answerListResponseSchema),
+    QuestionHistoryResponse: jsonSchema(questionHistoryResponseSchema),
+    TaskProgressListResponse: jsonSchema(taskProgressListResponseSchema),
+    ReadyTaskResponse: jsonSchema(readyTaskResponseSchema),
+    EmptyCommand: {
+      type: 'object',
+      maxProperties: 0,
+      additionalProperties: false,
+    },
+    ErrorEnvelope: jsonSchema(errorEnvelopeSchema),
+    OpenApiDocument: {
+      type: 'object',
+      required: ['openapi', 'info', 'servers', 'paths', 'components'],
+      properties: {
+        openapi: { const: '3.1.0' },
+        info: { type: 'object' },
+        servers: { type: 'array', items: { type: 'object' } },
+        paths: { type: 'object' },
+        components: { type: 'object' },
+      },
+    },
+  };
+  // JSON Schema cannot encode post-trim login bounds or byte/codepoint refinements.
+  const loginProperties = schemas.LoginRequest!.properties as Record<
+    string,
+    Json
+  >;
+  loginProperties.login = {
+    type: 'string',
+    description:
+      'Trimmed and lowercased before validation; the result must contain 3..128 ASCII letters/digits or . _ @ + -.',
+  };
+  loginProperties.password = {
+    type: 'string',
+    format: 'password',
+    writeOnly: true,
+    minLength: 15,
+    maxLength: 128,
+    description:
+      '15..128 Unicode code points, at most 512 UTF-8 bytes. Whitespace and Unicode normalization are preserved; malformed Unicode is rejected.',
+    'x-max-utf8-bytes': 512,
+  };
+  for (const name of [
+    'ProjectCreate',
+    'ProjectPatch',
+    'IdeaCreate',
+    'IdeaPatch',
+    'TaskCreate',
+    'TaskPatch',
+  ])
+    schemas[name]!.description =
+      'Strict authored fields only. Text preserves whitespace and Unicode; NUL/unpaired surrogates are rejected. Names/titles must contain non-whitespace text. Authored text limits count Unicode code points. Server-managed identity, lifecycle, claim, audit and version fields are rejected.';
+  for (const name of [
+    'ProjectCreate',
+    'ProjectPatch',
+    'Idea',
+    'IdeaCreate',
+    'IdeaPatch',
+    'TaskCreate',
+    'TaskPatch',
+    'Task',
+  ]) {
+    const properties = schemas[name]!.properties as Record<string, Json>;
+    for (const field of [
+      'name',
+      'title',
+      'description',
+      'objective',
+      'working_rules',
+      'acceptance_criteria',
+    ]) {
+      if (properties[field])
+        properties[field]!.description =
+          `At most ${field === 'name' || field === 'title' ? 200 : 20_000} Unicode code points, preserved without trimming or normalization; NUL and unpaired surrogates are rejected.`;
+    }
+  }
+  schemas.TaskCreate!.description +=
+    ' Supply parent_id and parent_version together to create a child under an existing task in the selected project. Omit both for a root task.';
+  schemas.TaskMove!.description =
+    'Use a destination parent UUID and its current version to attach or move a task. Use null and omit parent_version for the project root. Optionally supply an absolute position or relative placement before/after a live same-lifecycle sibling at its current version.';
+  schemas.TaskDependencyWrite!.description =
+    'Strict dependency command naming the prerequisite task and its current version. The path selects the dependent task; If-Match supplies its current version.';
+  schemas.TaskDependencyListResponse!.description =
+    'A page of scoped dependency edges. Each task projection represents the counterpart in the requested direction. An edge is satisfied only when its prerequisite is done and outside the trash.';
+  schemas.TaskManualBlockerWrite!.description =
+    'A nonblank reason of at most 1000 Unicode code points. Authored text is preserved exactly; NUL and unpaired surrogates are rejected.';
+  schemas.TaskClaim!.description =
+    'Strict empty object. An omitted request body is normalized to the same empty intent.';
+  schemas.TaskRelease!.description =
+    'Strict command requiring the caller’s current claim generation UUID.';
+  schemas.TaskComplete!.description =
+    'Strict mode union. Claimed completion requires a generation UUID. Human quick completion and grouping completion omit generation. Result defaults to the empty string and preserves authored text exactly, up to 20000 Unicode code points; NUL and unpaired surrogates are rejected.';
+  schemas.TaskRecover!.description =
+    'Strict action union. Release requires an active generation UUID. Start/complete require the expected generation UUID or explicit null for no active claim. Reason must contain non-whitespace text, at most 1000 Unicode code points. Complete result defaults to the empty string, at most 20000 Unicode code points. Authored text is preserved exactly; NUL and unpaired surrogates are rejected.';
+
+  schemas.TaskQuestionCreate!.description =
+    'Strict task-scoped planning question. Addressee must be an active authorised project writer or the human owner. Text is nonblank, at most 20000 Unicode code points; choices are at most 20 distinct nonblank strings of at most 200 code points. Blocking defaults false. No caller-supplied author, task/project, state, claim or generation fields.';
+  schemas.ProjectQuestionCreate!.description =
+    'Strict project-level question with no originating task. Blocking can only be false; task_id and managed fields are rejected. Authored text and choice limits match task questions.';
+  schemas.QuestionAnswer!.description =
+    'Explicit answer or append-only revision. Supply nonblank answer text (at most 20000 Unicode code points), a valid zero-based choice index from the question, or both. Empty text without a choice is rejected. The selected choice label is retained with the revision.';
+  schemas.QuestionReason!.description =
+    'A nonblank reason of at most 1000 Unicode code points, preserved in question history.';
+  schemas.QuestionReassign!.description =
+    'A different currently authorised addressee and a nonblank reason of at most 1000 Unicode code points. Reassignment preserves the question state and prior answers.';
+  schemas.TaskResult!.description =
+    'Current claim generation and nonblank result text of at most 20000 Unicode code points. Stores intermediate progress without completing or releasing the task.';
+  schemas.TaskHandoff!.description =
+    'Current generation and a nonblank note or a nested task question are required. Note defaults empty; release defaults true. Progress, optional question/blocker, inbox/channel obligations and requested release commit together with one task version increment, preserving assignment/in_progress. Authored text preserves whitespace/Unicode; NUL and unpaired surrogates are rejected.';
+  schemas.Question!.description =
+    'Current durable question, participant projections and full latest answer. Reopening retains the latest answer/revision but leaves state open. All answer revisions and question changes remain available through the bounded answers and history routes.';
+  schemas.Task!.description =
+    'Current task, active execution, completion, parent_id (null for root), live direct child_count and unfinished live direct open_child_count. A grouping completion has a null generation. Open blocking questions and unsatisfied prerequisites have independent counts. manual_blocker contains the active blocker and its attribution, or null. origin_idea_id is the server-managed source of a converted task. Historical cached task projections default missing counts to zero and missing parent/blocker/origin fields to null. They cannot authorise a new mutation.';
+  schemas.Idea!.description =
+    'A stored project idea with server-managed author and version. Conversion records the converter and conversion time and retains the original text. converted_task_id identifies the originating task even after task trash. Trash and conversion have separate, mutually exclusive attribution markers.';
+  schemas.IdeaConvert!.description =
+    'Strict conversion options. Priority defaults to normal and due_date defaults to null. An omitted request body normalizes to the same defaults. Task title and description come from the idea.';
+
+  const cookie = [{ cookieAuth: [] }];
+  const csrf = [parameter('CsrfToken')];
+  const keyed = [parameter('IdempotencyKey'), ...csrf];
+  const projectId = parameter('ProjectId');
+  const ideaId = parameter('IdeaId');
+  const taskId = parameter('TaskId');
+  const questionId = parameter('QuestionId');
+  const versioned = [parameter('IfMatch'), ...csrf];
+  const etag = { ETag: versionHeader };
+  const projectViewEtag = { ETag: projectViewVersionHeader };
+  const lifecycleDescription = {
+    pause:
+      'Active to paused. Keeps existing claims. Planning, answering, saving progress, handing off and releasing remain available. Starting and completing work are blocked.',
+    resume:
+      'Paused to active. Work still requires current task versions and eligibility.',
+    archive:
+      'Active or paused to archived. Rejects with conflict_existing_claim while any active claim remains. Project content becomes read-only.',
+    unarchive:
+      'Archived to the explicitly chosen active or paused status. Closed claim generations remain closed.',
+  };
+  const creation = (name: string) =>
+    response(
+      name,
+      'Created result, or the identical stored result on replay. Both return HTTP 201.',
+      {
+        ...etag,
+        Location: { schema: { type: 'string', format: 'uri-reference' } },
+        'Idempotency-Replayed': replayHeader,
+      },
+    );
+  const command = response(
+    'Task',
+    'Updated task with its strong version, or the stored successful result on replay.',
+    { ...etag, 'Idempotency-Replayed': replayHeader },
+  );
+  const execution = response(
+    'Task',
+    'Execution result with the incremented version, or the original historical result/version on replay.',
+    { ...etag, 'Idempotency-Replayed': replayHeader },
+  );
+  const commandBody = {
+    required: false,
+    content: { 'application/json': { schema: ref('EmptyCommand') } },
+  };
+  const mutation = { 'x-csrf-required-for-cookie-auth': true };
+  const idempotency =
+    'Idempotency-Key is scoped to the authenticated caller and operation and retained for 24 hours. Reuse with a different normalized request conflicts. Versioned command intent includes the resource/project, expected version and parsed body. Replays recheck current credentials and resource access; they return the original result/version before current state, version or generation checks.';
+
+  const comments = (kind: 'Task' | 'Question', selector: Json) => ({
+    get: operation(
+      `list${kind}Comments`,
+      `List comments on a ${kind.toLowerCase()}`,
+      {
+        200: response(
+          'CommentListResponse',
+          'Scoped comment page ordered newest first.',
+        ),
+      },
+      {
+        parameters: [selector, ...queryParameters(commentListQuerySchema)],
+        description:
+          'Project read access required. Comment history remains readable in archived projects and on trashed tasks.',
+      },
+    ),
+    post: operation(
+      `create${kind}Comment`,
+      `Add a comment to a ${kind.toLowerCase()}`,
+      {
+        201: response(
+          'Comment',
+          'Stored comment, or the original historical comment on replay.',
+          { 'Idempotency-Replayed': replayHeader },
+        ),
+      },
+      {
+        parameters: [selector, ...keyed],
+        requestBody: jsonBody('CommentCreate'),
+        ...mutation,
+        description: `${idempotency} A new comment requires project write access and a live target in an active or paused project. Writer attribution comes from authentication. No If-Match or execution generation is required. The comment leaves target versions, claims and question state intact. Body limit: 262144 bytes.`,
+      },
+      true,
+      true,
+    ),
+  });
+
+  const questionWrite = response(
+    'QuestionWriteResponse',
+    'Current question plus its updated originating task, or the historical recorded envelope on replay. ETag is the question version.',
+    { ...etag, 'Idempotency-Replayed': replayHeader },
+  );
+  const questionAction = (
+    operationId: string,
+    summary: string,
+    schema: string,
+    description: string,
+  ) =>
+    operation(
+      operationId,
+      summary,
+      { 200: questionWrite },
+      {
+        parameters: [questionId, parameter('IfMatch'), ...keyed],
+        requestBody: jsonBody(schema),
+        ...mutation,
+        description: `${idempotency} Write ACL and current question version required. ${description}`,
+      },
+      true,
+      true,
+    );
+
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: 'ArkeBraid JSON API',
+      version: '0.0.0',
+      description: `Implemented surface under /api/v1. Ordinary task and question comments and project activity are scoped to current access. Trashed ideas and tasks have explicit restore commands. Every GET also supports an automatic HEAD with the same access checks and no response body. HEAD operations are omitted here. Browser sessions require X-CSRF-Token for mutations; bearer tokens do not. An Authorization header always takes precedence and never falls back to a cookie. Declared collection queries and authored JSON bodies reject unknown fields. Leaf execution includes claim/release/complete/recover, current-generation results and atomic question/handoff/release. Project-scoped hierarchy supports child creation, moves, claim-free grouping completion, cancellation and reopening. Project-scoped dependencies and attributed manual blockers participate in the same project transaction as execution. Unsatisfied prerequisites, active manual blockers and open blocking questions gate ready selection, claims and completion. Project ideas support explicit, single-task conversion with source attribution. Durable task/project questions have explicit answers, revision history and withdraw/reopen/reassign actions. The human inbox stores question events and direct assignments. Current per-channel preferences and verified bindings govern independent email/Telegram obligations stored in the same transaction. Listing never marks items read. The human owner can explicitly mark an inbox record read. Delivery is a later package. The global IP limit is 300/minute; login is ${AUTH_LIMITS.loginIpMax}/minute per IP and ${AUTH_LIMITS.loginAccountMax}/minute per normalized account, CSRF setup is ${AUTH_LIMITS.csrfMax}/minute per IP, and agent reads/writes are ${AUTH_LIMITS.agentTokenMax}/minute per token. Health endpoints and static build assets are documented separately.`,
+    },
+    servers: [{ url: config.origin }],
+    security: [{ bearerAuth: [] }, { cookieAuth: [] }],
+    components: {
+      schemas,
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          description:
+            'Separately named, expiring, revocable agent credential. Project access remains explicit.',
+        },
+        cookieAuth: {
+          type: 'apiKey',
+          in: 'cookie',
+          name: sessionCookieName(config),
+          description:
+            'Signed server-side session cookie; Secure in production, HttpOnly, SameSite=Lax and Path=/. Obtain an anonymous session and CSRF token before login. Anonymous sessions last at most 10 minutes; authenticated sessions at most 12 hours from creation.',
+        },
+      },
+      parameters: {
+        ProjectId: {
+          name: 'project_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(taskIdSchema),
+          description:
+            'Selector only; foreign/inaccessible identifiers are indistinguishable from missing records.',
+        },
+        TaskId: {
+          name: 'task_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(taskIdSchema),
+        },
+        IdeaId: {
+          name: 'idea_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(ideaIdSchema),
+          description:
+            'Selector only. Current access is checked against the stored project of the idea.',
+        },
+        QuestionId: {
+          name: 'question_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(questionIdSchema),
+          description:
+            'Selector only; current project rights are checked for the stored question.',
+        },
+        IfMatch: {
+          name: 'If-Match',
+          in: 'header',
+          required: true,
+          schema: { type: 'string', pattern: '^"[1-9][0-9]{0,9}"$' },
+          description:
+            'One strong quoted positive decimal version, at most 2147483647. Missing, weak, wildcard, malformed, multi-valued or stale preconditions return 409 conflict_stale_version.',
+        },
+        ProjectViewIfMatch: {
+          ...projectViewVersionHeader,
+          name: 'If-Match',
+          in: 'header',
+          required: true,
+          description:
+            'One strong quoted decimal version, at most 2147483647. Version "0" creates the caller’s first saved project preferences. Missing, weak, wildcard, malformed, multi-valued or stale preconditions return 409 conflict_stale_version.',
+        },
+        IdempotencyKey: {
+          name: 'Idempotency-Key',
+          in: 'header',
+          required: true,
+          schema: jsonSchema(idempotencyKeySchema, 'input'),
+          description:
+            '8..128 ASCII letters/digits or . _ : -. Required for project/task/question/idea creation, idea conversion, trash, restore and all execution, question and progress commands. Retained for 24 hours. Different input under the same caller/operation/key returns 409 idempotency_conflict.',
+        },
+        CsrfToken: {
+          name: 'X-CSRF-Token',
+          in: 'header',
+          required: false,
+          schema: { type: 'string', minLength: 1 },
+          description:
+            'Required for cookie-authenticated mutations, including login/logout. Obtain from GET /auth/csrf or successful login. Bearer-authenticated mutations are exempt.',
+          'x-required-for-cookie-auth': true,
+        },
+      },
+    },
+    paths: {
+      '/api/v1/auth/csrf': {
+        get: operation(
+          'getCsrf',
+          'Obtain session-bound CSRF protection',
+          {
+            200: response(
+              'CsrfResponse',
+              'Anonymous/current session CSRF token; may set the session cookie.',
+            ),
+          },
+          {
+            security: [],
+            description:
+              'Does not authenticate an owner. Public registration is disabled.',
+          },
+        ),
+      },
+      '/api/v1/auth/login': {
+        post: operation(
+          'login',
+          'Sign in to the existing owner account',
+          {
+            200: response(
+              'LoginResponse',
+              'Owner identity and a fresh CSRF token; the public session generation rotates.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('LoginRequest'),
+            ...mutation,
+            description:
+              'Cookie/CSRF only; Authorization is rejected. Login and its audit event commit atomically. Body limit: 4096 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/logout': {
+        post: operation(
+          'logout',
+          'Revoke the authenticated browser session',
+          {
+            204: {
+              description:
+                'Session revoked atomically with its audit record; the browser cookie is cleared.',
+            },
+          },
+          {
+            security: cookie,
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            ...mutation,
+            description:
+              'Cookie/CSRF only; Authorization is rejected. Revocation prevents stale request saves from restoring the session.',
+          },
+        ),
+      },
+      '/api/v1/me': {
+        get: operation(
+          'getIdentity',
+          'Read the current authenticated identity',
+          {
+            200: response('IdentityResponse', 'Public authenticated identity.'),
+          },
+        ),
+      },
+      '/api/v1/preferences': {
+        get: operation(
+          'getPreferences',
+          'Read only the authenticated actor’s preferences',
+          {
+            200: response(
+              'PreferencesResponse',
+              'Saved preferences with an honest legacy timezone fallback flag.',
+              etag,
+            ),
+          },
+          {
+            description:
+              'No selectors or query fields. Unsupported legacy timezones are presented as UTC without rewriting storage.',
+          },
+        ),
+        patch: operation(
+          'updatePreferences',
+          'Update the authenticated actor’s preferences',
+          {
+            200: response(
+              'PreferencesResponse',
+              'Updated preferences and incremented version.',
+              etag,
+            ),
+          },
+          {
+            parameters: versioned,
+            requestBody: jsonBody('PreferencesPatch'),
+            ...mutation,
+            description:
+              'No client identity selectors. Locale/theme changes preserve a legacy raw timezone unless timezone is explicitly supplied. Body limit: 4096 bytes.',
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/notifications': {
+        get: operation(
+          'listNotifications',
+          'List the human owner’s private workspace inbox',
+          { 200: response('NotificationListResponse', 'Visible inbox page.') },
+          {
+            security: cookie,
+            parameters: queryParameters(notificationInboxQuerySchema),
+            description:
+              'Current owner session only. Filtering precedes pagination. GET and HEAD leave read state unchanged.',
+          },
+        ),
+      },
+      '/api/v1/notifications/{notification_id}/read': {
+        put: operation(
+          'markNotificationRead',
+          'Mark one notification read for the current human owner',
+          {
+            200: response(
+              'NotificationReadResponse',
+              'Inbox record with its first read timestamp.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              {
+                name: 'notification_id',
+                in: 'path',
+                required: true,
+                schema: jsonSchema(notificationIdSchema),
+              },
+              { ...createCsrfParameter(), required: true },
+            ],
+            ...mutation,
+            description:
+              'Accepts no body or query fields. Repeating the command preserves the first read timestamp. A read marker does not answer a question or alter external delivery.',
+          },
+        ),
+      },
+      '/api/v1/notification-preferences': {
+        get: operation(
+          'getNotificationPreferences',
+          'Read the human owner’s independent channel preferences',
+          {
+            200: response(
+              'NotificationPreferencesResponse',
+              'Channel choices and verification status.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'An absent channel returns enabled=false, verified=false and version zero. Destination values and binding IDs stay private.',
+          },
+        ),
+      },
+      '/api/v1/notification-preferences/{channel}': {
+        patch: operation(
+          'updateNotificationPreference',
+          'Set the human owner’s preference for one notification channel',
+          {
+            200: response(
+              'NotificationPreferenceResponse',
+              'Saved channel with incremented version.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              {
+                name: 'channel',
+                in: 'path',
+                required: true,
+                schema: jsonSchema(notificationChannelSchema),
+              },
+              {
+                ...projectViewVersionHeader,
+                name: 'If-Match',
+                in: 'header',
+                required: true,
+                description:
+                  'Single strong quoted version up to 2147483647. Use "0" before the channel has a saved setting.',
+              },
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('NotificationPreferencePatch'),
+            ...mutation,
+            description:
+              'Only the enabled choice is writable. Separate verified destination attestation is required before jobs are created. The other channel is unaffected.',
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/notification-deliveries': {
+        get: operation(
+          'listNotificationDeliveries',
+          'List the human owner’s notification delivery attempts',
+          {
+            200: response(
+              'NotificationDeliveryListResponse',
+              'Delivery state without destination or provider content.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: queryParameters(
+              notificationDeliveryListQuerySchema,
+              '100',
+            ),
+            description:
+              'Terminal failures and dead-letter jobs remain visible. Destination values, binding IDs and message bodies are never exposed.',
+          },
+        ),
+      },
+      '/api/v1/notification-deliveries/{delivery_id}/retry': {
+        post: operation(
+          'retryNotificationDelivery',
+          'Manually retry one terminal delivery with its captured binding',
+          {
+            200: response(
+              'NotificationDeliveryRetryResponse',
+              'Revived pending delivery with attempts reset.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              {
+                name: 'delivery_id',
+                in: 'path',
+                required: true,
+                schema: jsonSchema(notificationIdSchema),
+              },
+              { ...createCsrfParameter(), required: true },
+            ],
+            ...mutation,
+            description:
+              'Only failed or dead-letter deliveries are eligible, and only when the exact verified binding captured for the job is still current. The stored locale and template version are preserved; a destination change is never silently followed.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/projects': {
+        get: operation(
+          'listProjects',
+          'List projects filtered by workspace and access before pagination',
+          { 200: response('ProjectListResponse', 'Accessible project page.') },
+          { parameters: queryParameters(projectListQuerySchema) },
+        ),
+        post: operation(
+          'createProject',
+          'Create a project as the active owner',
+          { 201: creation('Project') },
+          {
+            parameters: keyed,
+            requestBody: jsonBody('ProjectCreate'),
+            ...mutation,
+            description: `${idempotency} Active owner only; named agents cannot create projects. Optional repository fields are descriptive data and cause no remote access. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/search': {
+        get: operation(
+          'searchWorkspace',
+          'Search readable projects, tasks, ideas and questions',
+          {
+            200: response(
+              'SearchResponse',
+              'Bounded results with an opaque continuation.',
+            ),
+          },
+          {
+            parameters: queryParameters(searchQuerySchema),
+            description:
+              'Literal case-insensitive substring search up to 128 code points. Project read scope and recoverable trash are filtered before pagination. Uses kind and ID ordering. Cursors bind the caller and query.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}': {
+        get: operation(
+          'getProject',
+          'Read accessible project metadata',
+          { 200: response('Project', 'Accessible project.', etag) },
+          { parameters: [projectId] },
+        ),
+        patch: operation(
+          'updateProject',
+          'Edit ordinary project metadata with write access',
+          {
+            200: response(
+              'Project',
+              'Updated project with incremented version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, ...versioned],
+            requestBody: jsonBody('ProjectPatch'),
+            ...mutation,
+            description:
+              'Paused planning is allowed; archived projects reject metadata writes. Optional repository fields accept null to clear. Lifecycle and access fields are managed separately. Body limit: 1048576 bytes.',
+          },
+          true,
+          true,
+        ),
+      },
+      ...Object.fromEntries(
+        projectLifecycleActions.map((action) => [
+          `/api/v1/projects/{project_id}/${action}`,
+          {
+            post: operation(
+              `${action}Project`,
+              `${action[0]!.toUpperCase()}${action.slice(1)} a project`,
+              {
+                200: response(
+                  'Project',
+                  'Updated project with incremented version.',
+                  etag,
+                ),
+              },
+              {
+                parameters: [projectId, ...versioned],
+                requestBody:
+                  action === 'unarchive'
+                    ? jsonBody('ProjectUnarchive')
+                    : { ...jsonBody('ProjectLifecycleEmpty'), required: false },
+                ...mutation,
+                description: `${lifecycleDescription[action]} The project and all its task versions advance together. Project write access required. Body limit: 4096 bytes.`,
+              },
+              true,
+              true,
+            ),
+          },
+        ]),
+      ),
+      '/api/v1/projects/{project_id}/ideas': {
+        get: operation(
+          'listIdeas',
+          'List project ideas by state',
+          { 200: response('IdeaListResponse', 'Scoped page of ideas.') },
+          {
+            parameters: [projectId, ...queryParameters(ideaListQuerySchema)],
+            description:
+              'Project read ACL required. state=open is the default inbox. Use converted or trashed to inspect either history. Ideas themselves do not enter the task queue.',
+          },
+        ),
+        post: operation(
+          'createIdea',
+          'Save a new idea in the project inbox',
+          { 201: creation('Idea') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('IdeaCreate'),
+            ...mutation,
+            description: `${idempotency} Project write ACL required. The author comes from current authentication. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/activity': {
+        get: operation(
+          'listProjectActivity',
+          'List attributable project activity',
+          {
+            200: response(
+              'ActivityListResponse',
+              'Scoped domain activity ordered newest first.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(activityListQuerySchema),
+            ],
+            description:
+              'Project read access required. This history includes public domain events and excludes authentication, access administration and raw audit metadata.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/view-preferences': {
+        get: operation(
+          'getProjectViewPreferences',
+          'Read the caller’s view preferences for one project',
+          {
+            200: response(
+              'ProjectViewPreferencesResponse',
+              'Saved preferences, or defaults with version zero.',
+              projectViewEtag,
+            ),
+          },
+          {
+            parameters: [projectId],
+            description:
+              'Project read access is required, including for archived projects. The authenticated caller selects the personal preferences. Query fields are rejected.',
+          },
+        ),
+        patch: operation(
+          'updateProjectViewPreferences',
+          'Save the caller’s view preferences for one project',
+          {
+            200: response(
+              'ProjectViewPreferencesResponse',
+              'Saved preferences with an incremented version.',
+              projectViewEtag,
+            ),
+          },
+          {
+            parameters: [projectId, parameter('ProjectViewIfMatch'), ...csrf],
+            requestBody: jsonBody('ProjectViewPreferencesPatch'),
+            ...mutation,
+            description:
+              'Project read access suffices, including for archived projects. Only the authenticated caller’s preferences are changed. Query fields are rejected. Expanded task IDs must be unique and belong to the selected project. Body limit: 32768 bytes.',
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/ideas/{idea_id}': {
+        get: operation(
+          'getIdea',
+          'Read an accessible idea and any conversion attribution',
+          { 200: response('Idea', 'Accessible idea.', etag) },
+          { parameters: [ideaId] },
+        ),
+        patch: operation(
+          'updateIdea',
+          'Update the title or description of an open idea',
+          {
+            200: response(
+              'Idea',
+              'Updated idea with its strong version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [ideaId, ...versioned],
+            requestBody: jsonBody('IdeaPatch'),
+            ...mutation,
+            description:
+              'Project write ACL and current idea version required. Converted ideas retain their source text and reject new edits. Ideas in trash or archived projects reject new edits. Body limit: 262144 bytes.',
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'trashIdea',
+          'Move an open idea to the trash',
+          {
+            200: response(
+              'Idea',
+              'Trashed idea with its new version, or the stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [ideaId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Project write ACL and current idea version required. A new trash operation on a converted idea returns conflict_idea_converted. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/ideas/{idea_id}/convert': {
+        post: operation(
+          'convertIdea',
+          'Convert an open idea to exactly one task in its project',
+          { 201: creation('Task') },
+          {
+            parameters: [ideaId, parameter('IfMatch'), ...keyed],
+            requestBody: { ...jsonBody('IdeaConvert'), required: false },
+            ...mutation,
+            description: `${idempotency} Project write ACL and current idea version required for a new conversion. The transaction copies the idea text to one open task and links the source idea with durable authorship. Location and ETag describe the created task. A fresh intent on an already converted idea returns conflict_idea_converted, including when the task is in the trash. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/ideas/{idea_id}/restore': {
+        post: operation(
+          'restoreIdea',
+          'Restore an unconverted idea from the trash',
+          {
+            200: response(
+              'Idea',
+              'Restored idea with its new version, or the stored original result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [ideaId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Project write access and a current idea version are required. Restores the text and original attribution as an open idea. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/comments': comments('Task', taskId),
+      '/api/v1/questions/{question_id}/comments': comments(
+        'Question',
+        questionId,
+      ),
+      '/api/v1/tasks': {
+        get: operation(
+          'listTasks',
+          'List accessible tasks in one selected project',
+          {
+            200: response(
+              'TaskListResponse',
+              'Task page with an opaque, scope-bound continuation cursor.',
+            ),
+          },
+          {
+            parameters: queryParameters(taskListQuerySchema),
+            description:
+              'Read ACL required. Trash is excluded by default; trashed=true selects trashed records for recovery. Use parent_id=root for top-level tasks or a task UUID for its direct children. Omit parent_id to list all levels. Default sort is priority, then position, creation time and ID. Use sort=manual to omit priority from ordering. Continuation cursors bind the selected order. Filters and pagination never grant access.',
+          },
+        ),
+        post: operation(
+          'createTask',
+          'Create an open task with project write access',
+          { 201: creation('Task') },
+          {
+            parameters: keyed,
+            requestBody: jsonBody('TaskCreate'),
+            ...mutation,
+            description: `${idempotency} Title is required. Optional parent_id and parent_version select a live parent in the same project with current version and unfinished ancestors. Adding a child increments the parent version. Adding the first live child conflicts with an active claim. Task lifecycle/version/creator/audit/claim fields are server-managed. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/ready': {
+        get: operation(
+          'listReadyTasks',
+          'Read the current actor’s eligible unclaimed leaf tasks',
+          {
+            200: response(
+              'ReadyTaskResponse',
+              'Eligible open or own resumable in-progress tasks in an active project, including selection reasons.',
+            ),
+          },
+          {
+            parameters: queryParameters(readyTaskQuerySchema),
+            description:
+              'Write ACL required. An inactive project returns an empty page. The compatible scope label eligible_flat_leaf covers eligible unclaimed leaves. Grouping tasks, active claims, foreign assignments, exhausted task versions and tasks with unsatisfied prerequisites, manual blockers or open blocking questions are excluded before ordering and pagination. Own assigned open/resumable work is eligible with either pull flag disabled. An unassigned open task is eligible for human self-assignment or for an agent with both task.pull_enabled and the current project write grant’s pull_enabled. Ordering is priority, position, exact creation time and ID. This read does not claim work.',
+          },
+        ),
+      },
+      '/api/v1/tasks/{task_id}': {
+        get: operation(
+          'getTask',
+          'Read an accessible task, including authorized trashed detail',
+          { 200: response('Task', 'Accessible current task.', etag) },
+          { parameters: [taskId] },
+        ),
+        patch: operation(
+          'updateTask',
+          'Edit only ordinary task planning fields',
+          {
+            200: response(
+              'Task',
+              'Updated task with incremented version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [taskId, ...versioned],
+            requestBody: jsonBody('TaskPatch'),
+            ...mutation,
+            description:
+              'Write ACL required. Workspace/project/lifecycle/creator/version/claim/completion/hierarchy/audit/trash fields are rejected. Descriptive edits preserve claims; active claims prevent assignee/pull changes. Body limit: 262144 bytes.',
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'trashTask',
+          'Move an accessible task to recoverable trash',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Write ACL required. Active claims, in-progress state and live children prevent trash. Children must be moved or individually trashed before trashing a parent. Body must be absent or a strict empty object; no cascade or physical deletion occurs. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/dependencies': {
+        get: operation(
+          'listTaskDependencies',
+          'Read current prerequisites or dependents in the task’s project',
+          {
+            200: response(
+              'TaskDependencyListResponse',
+              'Scoped dependency page.',
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              ...queryParameters(taskDependenciesQuerySchema),
+            ],
+            description:
+              'Read ACL required. Default direction prerequisites lists what this task requires; dependents lists tasks that require this task. The task projection is the counterpart in that direction. Rows are ordered by counterpart ID with a direction- and task-scoped continuation. Existing edges retain a trashed counterpart. Only a done prerequisite outside the trash satisfies its dependents.',
+          },
+        ),
+        post: operation(
+          'addTaskDependency',
+          'Add a prerequisite to unfinished work in the same project',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskDependencyWrite'),
+            ...mutation,
+            description: `${idempotency} Write ACL and both current task versions required. The dependent is live and unfinished. The prerequisite may be open, in progress, done or cancelled but must be outside the trash. Edges that already exist return conflict_dependency_exists. Self-dependencies, cycles and hierarchy completion deadlocks return conflict_dependency_cycle. Both task versions increment atomically and active claims are preserved. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'removeTaskDependency',
+          'Remove an existing prerequisite from unfinished work',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskDependencyWrite'),
+            ...mutation,
+            description: `${idempotency} Write ACL and both current task versions required. The dependent is live and unfinished. An existing edge to a trashed prerequisite can be removed. Both task versions increment atomically and active claims are preserved. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/blocker': {
+        put: operation(
+          'setTaskManualBlocker',
+          'Set or replace the active manual blocker on unfinished work',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskManualBlockerWrite'),
+            ...mutation,
+            description: `${idempotency} Write ACL and current task version required. The task is live and unfinished. Setting a blocker clears the previous active record if present and stores an attributed reason. It increments the task version and preserves active claims. Body limit: 16384 bytes.`,
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'clearTaskManualBlocker',
+          'Clear the active manual blocker and retain its history',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Write ACL and current task version required. Clearing records the current actor and time and increments the task version. A new command without an active blocker returns invalid_transition. Other blockers and active claims are preserved. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/restore': {
+        post: operation(
+          'restoreTask',
+          'Restore an accessible trashed task',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Write ACL required. Restore the ancestors first if they are in trash. Unfinished tasks require unfinished ancestors. Bringing back the first live child is incompatible with an active parent claim. Restoration rechecks the dependency and hierarchy completion graph. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/move': {
+        post: operation(
+          'moveTask',
+          'Move a task within its project',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskMove'),
+            ...mutation,
+            description: `${idempotency} Write ACL and current task version required. Use parent_id with parent_version to attach the subtree to a live destination in this project, or parent_id null to move to the root. A versioned relative placement uses a live sibling in the destination parent and the subject’s lifecycle. It can adjust nearby positions while preserving the other siblings’ order. Cycles, dependency deadlocks, invalid ancestors and active claims on tasks whose positions would change prevent the move. Adding the first live child conflicts with an active claim. A move increments the task, affected parent and adjusted sibling versions. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/cancel': {
+        post: operation(
+          'cancelTask',
+          'Cancel an unfinished unclaimed task',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Write ACL and current task version required. Close or move unfinished children first. Cancellation needs no generation and can proceed with unresolved blockers or prerequisites. Cancelling a prerequisite leaves its dependents blocked. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/reopen': {
+        post: operation(
+          'reopenTask',
+          'Reopen a done or cancelled task',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Write ACL and current task version required. Reopen closed ancestors before reopening a child. Reopening moves the task to open after checking the dependency and hierarchy completion graph. It preserves assignment and historical results without creating a claim. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/claim': {
+        post: operation(
+          'claimTask',
+          'Start or resume eligible own or unassigned leaf work',
+          { 200: execution },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: { ...jsonBody('TaskClaim'), required: false },
+            ...mutation,
+            description: `${idempotency} Write ACL required. Requires an active project and live open or own unclaimed in-progress leaf with satisfied prerequisites and no manual or open question blockers. A task with live children rejects execution with task_grouping. Humans may explicitly self-assign unassigned work; agents require task and write-access pull permission. No foreign assignment takeover. Creates a fresh active generation, sets assignee/in_progress and increments the task version once. Concurrent acquisition losers receive conflict_existing_claim. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/release': {
+        post: operation(
+          'releaseTask',
+          'Release the caller’s current execution generation',
+          { 200: execution },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskRelease'),
+            ...mutation,
+            description: `${idempotency} Write ACL required. Requires the caller’s current generation and task version. Invalidates that generation, preserves assignee/in_progress and increments the task version once. Paused projects permit release; archived projects reject new writes. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/complete': {
+        post: operation(
+          'completeTask',
+          'Complete a claimed leaf, a human quick leaf or a grouping task',
+          { 200: execution },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskComplete'),
+            ...mutation,
+            description: `${idempotency} Write ACL required. Active project and live eligible task with satisfied prerequisites and no manual or open question blockers required. Claimed mode requires the caller’s current generation and an in-progress leaf. Quick leaf mode requires a human session and unclaimed own/unassigned open or own resumable work; agents receive 403 forbidden and must claim first. Foreign leaf assignments/claims require explicit owner recovery. Grouping mode requires all live direct children done or cancelled. It preserves assignment and stores an immutable completion with null generation. Every successful mode sets done and increments the task version atomically. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/recover': {
+        post: operation(
+          'recoverTask',
+          'Explicitly recover execution as the owner',
+          { 200: execution },
+          {
+            security: cookie,
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskRecover'),
+            ...mutation,
+            description: `${idempotency} Owner session only; even full-write agents receive 403 forbidden. Requires a nonblank reason and explicit expected generation (or null for no active claim) plus the current task version. Invalidates the old generation and records the actual owner/reason. Release requires an active claim, preserves assignee/in_progress and permits paused projects. Start/complete require a leaf in an active project with satisfied prerequisites and no manual or open question blockers. They assign the owner and create a fresh generation. Complete stores a result and closes it immediately. All actions increment the task version once. Recovery does not stop an external process. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/question-recipients': {
+        get: operation(
+          'listQuestionRecipients',
+          'List eligible recipients for a project question',
+          {
+            200: response(
+              'QuestionRecipientListResponse',
+              'Page of recipient identities available for question creation and reassignment.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(questionHistoryQuerySchema),
+            ],
+            description:
+              'Project write ACL required. Returns the active human workspace owner and active agent members with a project write grant. Ordered by principal ID with a caller- and project-scoped continuation. Writes recheck the selected recipient.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/inbox-preview': {
+        get: operation(
+          'listInboxPreview',
+          'Preview the owner’s own question notifications in an accessible project',
+          {
+            200: response(
+              'InboxPreviewResponse',
+              'Stored question notification references and creation times.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              projectId,
+              ...queryParameters(questionHistoryQuerySchema),
+            ],
+            description:
+              'Current human owner session and project read access required. Returns only notifications addressed to the caller, newest first, using a caller- and project-scoped continuation. Reading preserves notification read state. Items include question and optional task references. Agents with project access receive 403 forbidden.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/questions': {
+        get: operation(
+          'listProjectQuestions',
+          'List accessible project and task questions with addressed/requester filters',
+          {
+            200: response(
+              'QuestionListResponse',
+              'Scoped question page with a full latest answer per question.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(questionListQuerySchema),
+            ],
+            description:
+              'Read ACL required. Includes project-level and task-linked questions. addressee_id=me provides the project-scoped addressed-to-me view. Current access and filters precede ordering/limit; cursors preserve exact creation-time precision and grant no authority.',
+          },
+        ),
+        post: operation(
+          'createProjectQuestion',
+          'Create an informative project question without an originating task',
+          { 201: creation('QuestionWriteResponse') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('ProjectQuestionCreate'),
+            ...mutation,
+            description: `${idempotency} Project write ACL required. No existing task is selected and no If-Match is required for this creation. Blocking=true and task_id are rejected. Paused planning is permitted; archived new writes are rejected. The response task is null and ETag is question.version. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/questions': {
+        get: operation(
+          'listTaskQuestions',
+          'List questions for the accessible originating task',
+          {
+            200: response(
+              'QuestionListResponse',
+              'Task-scoped question page with durable latest answers.',
+            ),
+          },
+          { parameters: [taskId, ...queryParameters(questionListQuerySchema)] },
+        ),
+        post: operation(
+          'createTaskQuestion',
+          'Ask a task question and optionally block its execution',
+          { 201: creation('QuestionWriteResponse') },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskQuestionCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL and current TASK version required. This is a planning action: no generation is accepted and it cannot save execution progress or release a claim. A blocker requires live unfinished work and may be added during an active claim without revoking it. The task version increments once; response ETag is question.version, and the envelope contains the updated task. Paused planning is permitted; archived new writes are rejected. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/questions/{question_id}': {
+        get: operation(
+          'getQuestion',
+          'Read an accessible question and its full latest answer',
+          {
+            200: response(
+              'Question',
+              'Current question including retained latest answer/revision.',
+              etag,
+            ),
+          },
+          { parameters: [questionId] },
+        ),
+      },
+      '/api/v1/questions/{question_id}/answers': {
+        get: operation(
+          'listQuestionAnswers',
+          'Read immutable answer revisions in ascending revision order',
+          {
+            200: response(
+              'AnswerListResponse',
+              'Bounded, scoped answer history; next_cursor continues old answers explicitly.',
+            ),
+          },
+          {
+            parameters: [
+              questionId,
+              ...queryParameters(questionHistoryQuerySchema),
+            ],
+          },
+        ),
+        post: questionAction(
+          'answerQuestion',
+          'Answer explicitly or append an answer revision',
+          'QuestionAnswer',
+          'Only the CURRENT addressed participant or human owner may answer/revise, including before replay. Open becomes answered; answered appends a revision; withdrawn rejects. Revisions are never overwritten. Linked task version increments once. Body limit: 262144 bytes.',
+        ),
+      },
+      '/api/v1/questions/{question_id}/history': {
+        get: operation(
+          'listQuestionHistory',
+          'Read attributed question changes and reasons in ascending question-version order',
+          {
+            200: response(
+              'QuestionHistoryResponse',
+              'Immutable scoped question history including withdraw/reopen/reassign reasons.',
+            ),
+          },
+          {
+            parameters: [
+              questionId,
+              ...queryParameters(questionHistoryQuerySchema),
+            ],
+          },
+        ),
+      },
+      '/api/v1/questions/{question_id}/withdraw': {
+        post: questionAction(
+          'withdrawQuestion',
+          'Withdraw an open question with a reason',
+          'QuestionReason',
+          'Only the current requester or human owner may withdraw, including before replay. Open becomes withdrawn and only this question blocker is removed. Other blockers remain. Linked task version increments once. Body limit: 16384 bytes.',
+        ),
+      },
+      '/api/v1/questions/{question_id}/reopen': {
+        post: questionAction(
+          'reopenQuestion',
+          'Reopen an answered or withdrawn question with a reason',
+          'QuestionReason',
+          'Only the current requester or human owner may reopen, including before replay. The latest answer remains traceable while state becomes open; reopening a blocker requires a live unfinished originating task. No old generation is restored. Linked task version increments once. Body limit: 16384 bytes.',
+        ),
+      },
+      '/api/v1/questions/{question_id}/reassign': {
+        post: questionAction(
+          'reassignQuestion',
+          'Deliberately readdress a question with a reason',
+          'QuestionReassign',
+          'Only the current requester or human owner may reassign, including before replay. The target must be a different currently authorised participant; existing state/answer history is preserved and answer authority follows the current addressee. Linked task version increments once. Body limit: 16384 bytes.',
+        ),
+      },
+      '/api/v1/tasks/{task_id}/results': {
+        post: operation(
+          'saveTaskResult',
+          'Save intermediate execution progress without completion or release',
+          {
+            200: response(
+              'TaskProgressResponse',
+              'Durable attributed progress and updated task, or the recorded historical envelope.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskResult'),
+            ...mutation,
+            description: `${idempotency} Current task version, assignment, in-progress lifecycle and caller-bound active generation are required. Paused and newly question-blocked work permit progress; archived/trashed work rejects new writes. The task version increments once and ETag is task.version. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/handoff': {
+        post: operation(
+          'handoffTask',
+          'Save progress, optionally ask a blocking question and release atomically',
+          {
+            200: response(
+              'TaskHandoffResponse',
+              'Durable progress, optional new question and updated task, or the historical recorded envelope.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskHandoff'),
+            ...mutation,
+            description: `${idempotency} Current task version, assignment, in-progress lifecycle and caller-bound active generation are required. A nonblank note or nested question is required. Progress/question/blocker/human inbox/two independent channel obligations/requested release commit together with one task version increment. Release preserves assignment/in_progress; it does not renew the generation. Paused/newly blocked work permits handoff; archived/trashed work rejects new writes. No external message or agent execution is started. ETag is task.version. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/progress': {
+        get: operation(
+          'listTaskProgress',
+          'Read durable execution progress and handoffs for an accessible task',
+          {
+            200: response(
+              'TaskProgressListResponse',
+              'Bounded task-scoped progress in descending exact creation-time/ID order.',
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              ...queryParameters(questionHistoryQuerySchema),
+            ],
+          },
+        ),
+      },
+      '/api/v1/openapi.json': {
+        get: operation(
+          'getOpenApi',
+          'Read the implemented authenticated API description',
+          { 200: response('OpenApiDocument', 'This OpenAPI 3.1 document.') },
+        ),
+      },
+    },
+  };
+}
+
+function createCsrfParameter(): Json {
+  return {
+    name: 'X-CSRF-Token',
+    in: 'header',
+    schema: { type: 'string', minLength: 1 },
+    description: 'Session-bound token obtained from GET /api/v1/auth/csrf.',
+  };
+}
+
+export const openApiRoutes: FastifyPluginAsync<{ config: AuthConfig }> = async (
+  app,
+  { config },
+) => {
+  const document = createOpenApiDocument(config);
+  app.get(
+    '/openapi.json',
+    { config: { accessPolicy: 'identity' } },
+    async () => document,
+  );
+};

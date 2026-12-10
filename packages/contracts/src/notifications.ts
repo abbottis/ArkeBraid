@@ -1,0 +1,159 @@
+import { z } from 'zod';
+import { authoredNameSchema, taskIdSchema } from './core.js';
+import { questionHistoryQuerySchema, questionIdSchema } from './questions.js';
+
+const maxVersion = 2_147_483_647;
+const count = z.number().int().min(0).max(maxVersion);
+
+/**
+ * Payload captured when a delivery is created. Templates render this exact
+ * snapshot on every retry, so later project/task edits cannot change an
+ * already-queued email.
+ */
+export const notificationDeliveryPayloadSchema = z.strictObject({
+  projectName: authoredNameSchema,
+  actorName: authoredNameSchema,
+  taskId: taskIdSchema.nullable(),
+  taskNumber: z.number().int().positive().max(maxVersion).nullable(),
+  taskTitle: authoredNameSchema.nullable(),
+  questionId: questionIdSchema.nullable(),
+});
+export type NotificationDeliveryPayload = z.infer<
+  typeof notificationDeliveryPayloadSchema
+>;
+
+export const notificationIdSchema = z.uuid();
+export const notificationChannelSchema = z.enum(['email', 'telegram']);
+export const notificationPreferenceSchema = z.strictObject({
+  enabled: z.boolean(),
+  verified: z.boolean(),
+  version: count,
+});
+export const notificationPreferencesResponseSchema = z.strictObject({
+  channels: z.strictObject({
+    email: notificationPreferenceSchema,
+    telegram: notificationPreferenceSchema,
+  }),
+});
+export const notificationPreferencePatchSchema = z.strictObject({
+  enabled: z.boolean(),
+});
+export const notificationPreferenceResponseSchema = z.strictObject({
+  channel: notificationChannelSchema,
+  preference: notificationPreferenceSchema,
+});
+
+export const notificationInboxQuerySchema = questionHistoryQuerySchema.extend({
+  state: z.enum(['all', 'unread']).default('all'),
+});
+const fields = {
+  id: notificationIdSchema,
+  project_id: z.uuid(),
+  project_name: authoredNameSchema,
+  created_at: z.iso.datetime(),
+  read_at: z.iso.datetime().nullable(),
+};
+export const notificationItemSchema = z.discriminatedUnion('event', [
+  z.strictObject({
+    ...fields,
+    event: z.literal('task_assigned'),
+    task_id: taskIdSchema,
+    question_id: z.null(),
+  }),
+  z.strictObject({
+    ...fields,
+    event: z.enum([
+      'question_created',
+      'question_reopened',
+      'question_reassigned',
+      'question_answered',
+    ]),
+    task_id: taskIdSchema.nullable(),
+    question_id: questionIdSchema,
+  }),
+]);
+export const notificationListResponseSchema = z.strictObject({
+  notifications: z.array(notificationItemSchema).max(100),
+  returned: count,
+  next_cursor: questionHistoryQuerySchema.shape.cursor.unwrap().nullable(),
+});
+export const notificationReadResponseSchema = z.strictObject({
+  notification: notificationItemSchema,
+});
+
+export const notificationDeliveryStateSchema = z.enum([
+  'pending',
+  'processing',
+  'sent',
+  'failed',
+  'dead_letter',
+]);
+// HTTP query values are strings. Reuse the strict decimal-text limit contract
+// and convert it to the numeric domain value.
+export const notificationDeliveryListQuerySchema = z.strictObject({
+  limit: questionHistoryQuerySchema.shape.limit.default(100),
+  state: z
+    .enum(['all', 'pending', 'processing', 'sent', 'failed', 'dead_letter'])
+    .default('all'),
+});
+const deliveryFields = {
+  id: notificationIdSchema,
+  notification_id: notificationIdSchema,
+  channel: notificationChannelSchema,
+  state: notificationDeliveryStateSchema,
+  locale: z.enum(['en', 'de', 'es', 'fr']),
+  template_version: count,
+  attempts: count,
+  created_at: z.iso.datetime(),
+  last_attempt_at: z.iso.datetime().nullable(),
+  next_attempt_at: z.iso.datetime().nullable(),
+  sent_at: z.iso.datetime().nullable(),
+  last_error_code: z.string().max(64).nullable(),
+};
+export const notificationDeliveryItemSchema = z.strictObject(deliveryFields);
+export const notificationDeliveryListResponseSchema = z.strictObject({
+  deliveries: z.array(notificationDeliveryItemSchema).max(100),
+  returned: count,
+});
+export const notificationDeliveryRetryResponseSchema = z.strictObject({
+  delivery: notificationDeliveryItemSchema,
+});
+
+export type NotificationChannel = z.infer<typeof notificationChannelSchema>;
+export type NotificationPreference = z.infer<
+  typeof notificationPreferenceSchema
+>;
+export type NotificationPreferencesResponse = z.infer<
+  typeof notificationPreferencesResponseSchema
+>;
+export type NotificationPreferencePatch = z.infer<
+  typeof notificationPreferencePatchSchema
+>;
+export type NotificationPreferenceResponse = z.infer<
+  typeof notificationPreferenceResponseSchema
+>;
+export type NotificationInboxQuery = z.infer<
+  typeof notificationInboxQuerySchema
+>;
+export type NotificationItem = z.infer<typeof notificationItemSchema>;
+export type NotificationListResponse = z.infer<
+  typeof notificationListResponseSchema
+>;
+export type NotificationReadResponse = z.infer<
+  typeof notificationReadResponseSchema
+>;
+export type NotificationDeliveryState = z.infer<
+  typeof notificationDeliveryStateSchema
+>;
+export type NotificationDeliveryListQuery = z.infer<
+  typeof notificationDeliveryListQuerySchema
+>;
+export type NotificationDeliveryItem = z.infer<
+  typeof notificationDeliveryItemSchema
+>;
+export type NotificationDeliveryListResponse = z.infer<
+  typeof notificationDeliveryListResponseSchema
+>;
+export type NotificationDeliveryRetryResponse = z.infer<
+  typeof notificationDeliveryRetryResponseSchema
+>;

@@ -1,0 +1,358 @@
+export const notifications = {
+  en: {
+    title: 'Inbox',
+    pageTitle: 'Inbox · ArkeBraid',
+    filter: 'Show notifications',
+    all: 'All',
+    unread: 'Unread',
+    unreadItem: 'Unread',
+    read: 'Read',
+    markRead: 'Mark as read',
+    marking: 'Marking as read…',
+    marked: 'Notification marked as read.',
+    empty: 'No notifications yet.',
+    emptyUnread: 'No unread notifications.',
+    loadMore: 'Load more notifications',
+    question_created: 'A question was addressed to you',
+    question_reopened: 'A question addressed to you was reopened',
+    question_reassigned: 'A question was reassigned to you',
+    question_answered: 'Your question received an answer',
+    task_assigned: 'A task was assigned to you',
+    email_subject: '[ArkeBraid] {{title}}',
+    email_summary_question_created:
+      '{{actorName}} addressed a question to you in {{projectName}}.',
+    email_summary_question_reopened:
+      '{{actorName}} reopened a question assigned to you in {{projectName}}.',
+    email_summary_question_reassigned:
+      '{{actorName}} assigned a question to you in {{projectName}}.',
+    email_summary_question_answered:
+      '{{actorName}} answered your question in {{projectName}}.',
+    email_summary_task_assigned:
+      '{{actorName}} assigned a task to you in {{projectName}}.',
+    email_project: 'Project',
+    email_requester: 'From',
+    email_task: 'Task',
+    email_link: 'Open this notification in ArkeBraid',
+    email_security:
+      'This automated message was sent to your verified ArkeBraid email address. Do not reply; replies are not monitored.',
+    telegram_summary_question_created:
+      '{{actorName}} addressed a question to you in {{projectName}}.',
+    telegram_summary_question_reopened:
+      '{{actorName}} reopened a question assigned to you in {{projectName}}.',
+    telegram_summary_question_reassigned:
+      '{{actorName}} assigned a question to you in {{projectName}}.',
+    telegram_summary_question_answered:
+      '{{actorName}} answered your question in {{projectName}}.',
+    telegram_summary_task_assigned:
+      '{{actorName}} assigned a task to you in {{projectName}}.',
+    telegram_task: 'Task',
+    telegram_link: 'Open this notification in ArkeBraid',
+    telegram_security:
+      'Automated ArkeBraid message · verified destination · do not reply',
+    settingsTitle: 'Notification channels',
+    settingsDescription:
+      'Choose which verified channels can send you notifications.',
+    verified: 'Destination verified',
+    unverified: 'No verified destination',
+    email: 'Email',
+    telegram: 'Telegram',
+    allow_email: 'Allow email notifications',
+    allow_telegram: 'Allow Telegram notifications',
+    settingsConflict:
+      'These preferences changed elsewhere. Review the latest settings before making another change.',
+    saving: 'Saving notification preferences…',
+    saved: 'Notification preferences saved.',
+    deliveryTitle: 'Notification deliveries',
+    deliveryDescription:
+      'Review the delivery state of your notifications. Retry a failed delivery only while its verified destination still exists.',
+    filterLabel: 'Filter deliveries',
+    stateAll: 'All states',
+    statePending: 'Pending',
+    stateProcessing: 'Processing',
+    stateSent: 'Sent',
+    stateFailed: 'Failed',
+    stateDeadLetter: 'Dead letter',
+    channel: 'Channel',
+    state: 'State',
+    locale: 'Locale',
+    attempts: 'Attempts',
+    lastError: 'Last error',
+    createdAt: 'Created',
+    lastAttemptAt: 'Last attempt',
+    nextAttemptAt: 'Next attempt',
+    retryDelivery: 'Retry delivery',
+    retrying: 'Retrying…',
+    retryQueued: 'Retry queued. The delivery will run again.',
+    deliveryEmpty: 'No notification deliveries match this filter.',
+    deliveryLoading: 'Loading notification deliveries…',
+    deliveryPrivacy:
+      'Notification destinations and credentials are never shown here.',
+  },
+  de: {
+    title: 'Postfach',
+    pageTitle: 'Postfach · ArkeBraid',
+    filter: 'Benachrichtigungen anzeigen',
+    all: 'Alle',
+    unread: 'Ungelesen',
+    unreadItem: 'Ungelesen',
+    read: 'Gelesen',
+    markRead: 'Als gelesen markieren',
+    marking: 'Wird als gelesen markiert …',
+    marked: 'Benachrichtigung als gelesen markiert.',
+    empty: 'Noch keine Benachrichtigungen.',
+    emptyUnread: 'Keine ungelesenen Benachrichtigungen.',
+    loadMore: 'Weitere Benachrichtigungen laden',
+    question_created: 'Eine Frage wurde an dich gerichtet',
+    question_reopened: 'Eine Frage an dich wurde wieder geöffnet',
+    question_reassigned: 'Eine Frage wurde dir neu zugewiesen',
+    question_answered: 'Deine Frage wurde beantwortet',
+    task_assigned: 'Dir wurde eine Aufgabe zugewiesen',
+    email_subject: '[ArkeBraid] {{title}}',
+    email_summary_question_created:
+      '{{actorName}} hat eine Frage an dich in {{projectName}} gerichtet.',
+    email_summary_question_reopened:
+      '{{actorName}} hat eine dir zugewiesene Frage in {{projectName}} wieder geöffnet.',
+    email_summary_question_reassigned:
+      '{{actorName}} hat dir eine Frage in {{projectName}} zugewiesen.',
+    email_summary_question_answered:
+      '{{actorName}} hat deine Frage in {{projectName}} beantwortet.',
+    email_summary_task_assigned:
+      '{{actorName}} hat dir eine Aufgabe in {{projectName}} zugewiesen.',
+    email_project: 'Projekt',
+    email_requester: 'Absender',
+    email_task: 'Aufgabe',
+    email_link: 'Diese Benachrichtigung in ArkeBraid öffnen',
+    email_security:
+      'Diese automatische Nachricht wurde an deine bestätigte ArkeBraid-E-Mail-Adresse gesendet. Antworte nicht; Antworten werden nicht gelesen.',
+    telegram_summary_question_created:
+      '{{actorName}} hat eine Frage an dich in {{projectName}} gerichtet.',
+    telegram_summary_question_reopened:
+      '{{actorName}} hat eine dir zugewiesene Frage in {{projectName}} wieder geöffnet.',
+    telegram_summary_question_reassigned:
+      '{{actorName}} hat dir eine Frage in {{projectName}} zugewiesen.',
+    telegram_summary_question_answered:
+      '{{actorName}} hat deine Frage in {{projectName}} beantwortet.',
+    telegram_summary_task_assigned:
+      '{{actorName}} hat dir eine Aufgabe in {{projectName}} zugewiesen.',
+    telegram_task: 'Aufgabe',
+    telegram_link: 'Diese Benachrichtigung in ArkeBraid öffnen',
+    telegram_security:
+      'Automatische ArkeBraid-Nachricht · bestätigtes Empfangsziel · nicht antworten',
+    settingsTitle: 'Benachrichtigungskanäle',
+    settingsDescription:
+      'Wähle, über welche bestätigten Kanäle du Benachrichtigungen erhältst.',
+    verified: 'Empfangsziel bestätigt',
+    unverified: 'Kein bestätigtes Empfangsziel',
+    email: 'E-Mail',
+    telegram: 'Telegram',
+    allow_email: 'E-Mail-Benachrichtigungen erlauben',
+    allow_telegram: 'Telegram-Benachrichtigungen erlauben',
+    settingsConflict:
+      'Diese Einstellungen wurden an anderer Stelle geändert. Prüfe den aktuellen Stand, bevor du etwas änderst.',
+    saving: 'Benachrichtigungseinstellungen werden gespeichert …',
+    saved: 'Benachrichtigungseinstellungen gespeichert.',
+    deliveryTitle: 'Benachrichtigungszustellungen',
+    deliveryDescription:
+      'Prüfe den Zustellstatus deiner Benachrichtigungen. Wiederhole eine fehlgeschlagene Zustellung nur, solange ihr verifiziertes Ziel noch existiert.',
+    filterLabel: 'Zustellungen filtern',
+    stateAll: 'Alle Zustände',
+    statePending: 'Ausstehend',
+    stateProcessing: 'Wird verarbeitet',
+    stateSent: 'Gesendet',
+    stateFailed: 'Fehlgeschlagen',
+    stateDeadLetter: 'Unzustellbar',
+    channel: 'Kanal',
+    state: 'Zustand',
+    locale: 'Sprache',
+    attempts: 'Versuche',
+    lastError: 'Letzter Fehler',
+    createdAt: 'Erstellt',
+    lastAttemptAt: 'Letzter Versuch',
+    nextAttemptAt: 'Nächster Versuch',
+    retryDelivery: 'Zustellung wiederholen',
+    retrying: 'Wird wiederholt…',
+    retryQueued: 'Wiederholung eingereiht. Die Zustellung läuft erneut.',
+    deliveryEmpty: 'Keine Benachrichtigungszustellungen für diesen Filter.',
+    deliveryLoading: 'Benachrichtigungszustellungen werden geladen…',
+    deliveryPrivacy: 'Ziele und Zugangsdaten werden hier niemals angezeigt.',
+  },
+  es: {
+    title: 'Bandeja de entrada',
+    pageTitle: 'Bandeja de entrada · ArkeBraid',
+    filter: 'Mostrar notificaciones',
+    all: 'Todas',
+    unread: 'Sin leer',
+    unreadItem: 'Sin leer',
+    read: 'Leída',
+    markRead: 'Marcar como leída',
+    marking: 'Marcando como leída…',
+    marked: 'Notificación marcada como leída.',
+    empty: 'Aún no hay notificaciones.',
+    emptyUnread: 'No hay notificaciones sin leer.',
+    loadMore: 'Cargar más notificaciones',
+    question_created: 'Te han dirigido una pregunta',
+    question_reopened: 'Se ha reabierto una pregunta dirigida a ti',
+    question_reassigned: 'Te han reasignado una pregunta',
+    question_answered: 'Han respondido a tu pregunta',
+    task_assigned: 'Te han asignado una tarea',
+    email_subject: '[ArkeBraid] {{title}}',
+    email_summary_question_created:
+      '{{actorName}} te ha dirigido una pregunta en {{projectName}}.',
+    email_summary_question_reopened:
+      '{{actorName}} ha reabierto una pregunta asignada a ti en {{projectName}}.',
+    email_summary_question_reassigned:
+      '{{actorName}} te ha asignado una pregunta en {{projectName}}.',
+    email_summary_question_answered:
+      '{{actorName}} ha respondido a tu pregunta en {{projectName}}.',
+    email_summary_task_assigned:
+      '{{actorName}} te ha asignado una tarea en {{projectName}}.',
+    email_project: 'Proyecto',
+    email_requester: 'Remitente',
+    email_task: 'Tarea',
+    email_link: 'Abrir esta notificación en ArkeBraid',
+    email_security:
+      'Este mensaje automático se ha enviado a tu dirección de correo verificada de ArkeBraid. No respondas; las respuestas no se supervisan.',
+    telegram_summary_question_created:
+      '{{actorName}} te ha dirigido una pregunta en {{projectName}}.',
+    telegram_summary_question_reopened:
+      '{{actorName}} ha reabierto una pregunta asignada a ti en {{projectName}}.',
+    telegram_summary_question_reassigned:
+      '{{actorName}} te ha asignado una pregunta en {{projectName}}.',
+    telegram_summary_question_answered:
+      '{{actorName}} ha respondido a tu pregunta en {{projectName}}.',
+    telegram_summary_task_assigned:
+      '{{actorName}} te ha asignado una tarea en {{projectName}}.',
+    telegram_task: 'Tarea',
+    telegram_link: 'Abrir esta notificación en ArkeBraid',
+    telegram_security:
+      'Mensaje automático de ArkeBraid · destino verificado · no responder',
+    settingsTitle: 'Canales de notificación',
+    settingsDescription:
+      'Elige por qué canales verificados quieres recibir notificaciones.',
+    verified: 'Destino verificado',
+    unverified: 'Sin destino verificado',
+    email: 'Correo electrónico',
+    telegram: 'Telegram',
+    allow_email: 'Permitir notificaciones por correo electrónico',
+    allow_telegram: 'Permitir notificaciones por Telegram',
+    settingsConflict:
+      'Estos ajustes se han modificado en otro lugar. Revisa los ajustes actuales antes de hacer otro cambio.',
+    saving: 'Guardando los ajustes de notificaciones…',
+    saved: 'Ajustes de notificaciones guardados.',
+    deliveryTitle: 'Entregas de notificaciones',
+    deliveryDescription:
+      'Revisa el estado de entrega de tus notificaciones. Reintenta una entrega fallida solo mientras su destino verificado siga existiendo.',
+    filterLabel: 'Filtrar entregas',
+    stateAll: 'Todos los estados',
+    statePending: 'Pendiente',
+    stateProcessing: 'Procesando',
+    stateSent: 'Enviada',
+    stateFailed: 'Fallida',
+    stateDeadLetter: 'No entregable',
+    channel: 'Canal',
+    state: 'Estado',
+    locale: 'Idioma',
+    attempts: 'Intentos',
+    lastError: 'Último error',
+    createdAt: 'Creada',
+    lastAttemptAt: 'Último intento',
+    nextAttemptAt: 'Próximo intento',
+    retryDelivery: 'Reintentar entrega',
+    retrying: 'Reintentando…',
+    retryQueued: 'Reintento en cola. La entrega se ejecutará de nuevo.',
+    deliveryEmpty: 'Ninguna entrega de notificación coincide con este filtro.',
+    deliveryLoading: 'Cargando entregas de notificaciones…',
+    deliveryPrivacy:
+      'Los destinos y las credenciales de notificación nunca se muestran aquí.',
+  },
+  fr: {
+    title: 'Boîte de réception',
+    pageTitle: 'Boîte de réception · ArkeBraid',
+    filter: 'Afficher les notifications',
+    all: 'Toutes',
+    unread: 'Non lues',
+    read: 'Lue',
+    unreadItem: 'Non lue',
+    markRead: 'Marquer comme lue',
+    marking: 'Marquage comme lue…',
+    marked: 'Notification marquée comme lue.',
+    empty: 'Pas encore de notifications.',
+    emptyUnread: 'Aucune notification non lue.',
+    loadMore: 'Charger plus de notifications',
+    question_created: 'Une question vous a été adressée',
+    question_reopened: 'Une question qui vous était adressée a été rouverte',
+    question_reassigned: 'Une question vous a été réattribuée',
+    question_answered: 'Votre question a reçu une réponse',
+    task_assigned: 'Une tâche vous a été attribuée',
+    email_subject: '[ArkeBraid] {{title}}',
+    email_summary_question_created:
+      '{{actorName}} vous a adressé une question dans {{projectName}}.',
+    email_summary_question_reopened:
+      '{{actorName}} a rouvert une question qui vous était attribuée dans {{projectName}}.',
+    email_summary_question_reassigned:
+      '{{actorName}} vous a attribué une question dans {{projectName}}.',
+    email_summary_question_answered:
+      '{{actorName}} a répondu à votre question dans {{projectName}}.',
+    email_summary_task_assigned:
+      '{{actorName}} vous a attribué une tâche dans {{projectName}}.',
+    email_project: 'Projet',
+    email_requester: 'Expéditeur',
+    email_task: 'Tâche',
+    email_link: 'Ouvrir cette notification dans ArkeBraid',
+    email_security:
+      'Ce message automatique a été envoyé à votre adresse e-mail ArkeBraid vérifiée. Ne répondez pas ; les réponses ne sont pas surveillées.',
+    telegram_summary_question_created:
+      '{{actorName}} vous a adressé une question dans {{projectName}}.',
+    telegram_summary_question_reopened:
+      '{{actorName}} a rouvert une question qui vous était attribuée dans {{projectName}}.',
+    telegram_summary_question_reassigned:
+      '{{actorName}} vous a attribué une question dans {{projectName}}.',
+    telegram_summary_question_answered:
+      '{{actorName}} a répondu à votre question dans {{projectName}}.',
+    telegram_summary_task_assigned:
+      '{{actorName}} vous a attribué une tâche dans {{projectName}}.',
+    telegram_task: 'Tâche',
+    telegram_link: 'Ouvrir cette notification dans ArkeBraid',
+    telegram_security:
+      'Message automatique ArkeBraid · destination vérifiée · ne pas répondre',
+    settingsTitle: 'Canaux de notification',
+    settingsDescription:
+      'Choisissez les canaux vérifiés par lesquels recevoir vos notifications.',
+    verified: 'Destination vérifiée',
+    unverified: 'Aucune destination vérifiée',
+    email: 'E-mail',
+    telegram: 'Telegram',
+    allow_email: 'Autoriser les notifications par e-mail',
+    allow_telegram: 'Autoriser les notifications par Telegram',
+    settingsConflict:
+      'Ces préférences ont été modifiées ailleurs. Consultez les réglages actuels avant de faire un autre changement.',
+    saving: 'Enregistrement des préférences de notification…',
+    saved: 'Préférences de notification enregistrées.',
+    deliveryTitle: 'Livraisons de notifications',
+    deliveryDescription:
+      'Consultez l’état de livraison de vos notifications. Réessayez une livraison échouée uniquement si sa destination vérifiée existe encore.',
+    filterLabel: 'Filtrer les livraisons',
+    stateAll: 'Tous les états',
+    statePending: 'En attente',
+    stateProcessing: 'En cours',
+    stateSent: 'Envoyée',
+    stateFailed: 'Échouée',
+    stateDeadLetter: 'Non distribuable',
+    channel: 'Canal',
+    state: 'État',
+    locale: 'Langue',
+    attempts: 'Tentatives',
+    lastError: 'Dernière erreur',
+    createdAt: 'Créée',
+    lastAttemptAt: 'Dernière tentative',
+    nextAttemptAt: 'Prochaine tentative',
+    retryDelivery: 'Réessayer la livraison',
+    retrying: 'Nouvelle tentative…',
+    retryQueued: 'Nouvelle tentative en file. La livraison reprendra.',
+    deliveryEmpty:
+      'Aucune livraison de notification ne correspond à ce filtre.',
+    deliveryLoading: 'Chargement des livraisons de notifications…',
+    deliveryPrivacy:
+      'Les destinations et les identifiants de notification ne sont jamais affichés ici.',
+  },
+} as const;

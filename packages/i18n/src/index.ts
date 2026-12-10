@@ -1,0 +1,44 @@
+import i18next from 'i18next';
+import type { i18n } from 'i18next';
+import { resources } from './locales/index.js';
+import type { Locale } from './locale.js';
+
+export { locales } from './locale.js';
+export type { Locale } from './locale.js';
+export { formatDateOnly, formatInstant } from './format.js';
+
+const namespaces = [
+  'common',
+  'auth',
+  'projects',
+  'settings',
+  'errors',
+  'tasks',
+  'questions',
+  'p41Project',
+  'p41Tasks',
+  'p41Home',
+  'p41Content',
+  'p42Board',
+  'p42Tasks',
+  'p44View',
+  'notifications',
+] as const;
+
+/**
+ * Creates an isolated i18next instance with the bundled ArkeBraid catalogues.
+ * There is no browser language detection: the caller supplies the locale.
+ */
+export async function createI18n(locale: Locale = 'en'): Promise<i18n> {
+  const instance = i18next.createInstance();
+  await instance.init({
+    resources: structuredClone(resources),
+    lng: locale,
+    fallbackLng: 'en',
+    defaultNS: 'common',
+    ns: [...namespaces],
+    initAsync: false,
+    interpolation: { escapeValue: false },
+  });
+  return instance;
+}

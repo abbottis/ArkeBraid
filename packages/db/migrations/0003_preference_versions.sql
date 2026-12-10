@@ -1,0 +1,2 @@
+ALTER TABLE "preferences" ADD COLUMN "version" integer DEFAULT 1 NOT NULL;--> statement-breakpoint
+ALTER TABLE "preferences" ADD CONSTRAINT "preferences_version_positive" CHECK ("preferences"."version" > 0);

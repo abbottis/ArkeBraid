@@ -1,0 +1,26 @@
+{
+  "name": "@arkebraid/worker",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "files": [
+    "dist"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=26.0.0 <27"
+  },
+  "dependencies": {
+    "@arkebraid/contracts": "workspace:*",
+    "@arkebraid/db": "workspace:*",
+    "@arkebraid/domain": "workspace:*",
+    "@arkebraid/i18n": "workspace:*",
+    "nodemailer": "10.5.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node dist/index.js",
+    "test": "vitest run"
+  }
+}

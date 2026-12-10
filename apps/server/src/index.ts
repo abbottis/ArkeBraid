@@ -1,0 +1,47 @@
+import { buildApp } from './app.js';
+import { loadConfig, loadDatabaseUrl } from './config.js';
+import { createDatabase, runMigrations, checkDatabase } from '@arkebraid/db';
+import { loadAuthConfig } from './auth/config.js';
+import { fileURLToPath } from 'node:url';
+
+const config = loadConfig();
+const database = createDatabase(loadDatabaseUrl());
+const authConfig = loadAuthConfig();
+const app = buildApp({
+  config,
+  auth: { pool: database.pool, config: authConfig },
+  web: { root: fileURLToPath(new URL('../public/', import.meta.url)) },
+  database: {
+    check: () => checkDatabase(database.pool),
+    close: () => database.close(),
+  },
+});
+let stopping = false;
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    if (stopping) return;
+    stopping = true;
+    app.log.info({ signal }, 'shutdown signal received');
+    void app.close().then(
+      () => process.exit(0),
+      () => {
+        app.log.error('Database/server shutdown failed');
+        process.exit(1);
+      },
+    );
+  });
+}
+
+try {
+  await runMigrations(database.pool, { appliedBy: 'arkebraid-server' });
+  if (!stopping) await app.listen({ host: config.host, port: config.port });
+} catch {
+  app.log.error(
+    'Server startup failed; verify configuration, database migrations and the browser build',
+  );
+  await app
+    .close()
+    .catch(() => app.log.error('Database/server cleanup failed'));
+  process.exitCode = 1;
+}

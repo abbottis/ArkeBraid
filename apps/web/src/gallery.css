@@ -1,0 +1,138 @@
+.gallery-shell {
+  min-height: 100dvh;
+  background: var(--canvas);
+  color: var(--text);
+}
+
+.gallery-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 18px 28px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.gallery-main {
+  width: 100%;
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: 32px 28px 65px;
+}
+
+.gallery-heading h1 {
+  margin: 0 0 8px;
+  font-size: 1.55rem;
+  line-height: 1.25;
+}
+
+.gallery-heading p {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.gallery-fixture-note {
+  margin-top: 8px !important;
+  color: var(--faint) !important;
+  font-size: 0.8125rem;
+}
+
+.gallery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 20px;
+  margin-top: 23px;
+}
+
+.gallery-panel {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gallery-panel > h2 {
+  margin: 0;
+  font-size: 1rem;
+  line-height: 1.4;
+}
+
+.gallery-empty {
+  min-height: 210px;
+}
+
+.gallery-empty-title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 650;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.gallery-empty-copy {
+  margin: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.gallery-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.gallery-retry-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  padding: 12px 14px;
+  background: var(--subtle);
+}
+
+.gallery-retry-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gallery-retry-state-idle {
+  color: var(--text);
+}
+
+.gallery-retry-state-retrying {
+  color: var(--muted);
+}
+
+.gallery-retry-state-queued {
+  color: var(--accent-ink);
+}
+
+@media (max-width: 680px) {
+  .gallery-topbar {
+    padding: 16px;
+  }
+
+  .gallery-main {
+    padding: 24px 16px 48px;
+  }
+}
+
+@media (max-width: 360px) {
+  .gallery-main {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

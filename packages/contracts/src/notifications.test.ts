@@ -1,0 +1,150 @@
+import { describe, expect, it } from 'vitest';
+import {
+  notificationDeliveryItemSchema,
+  notificationDeliveryListQuerySchema,
+  notificationDeliveryListResponseSchema,
+  notificationDeliveryRetryResponseSchema,
+} from './index.js';
+
+const deliveryId = 'dddddddd-0000-4000-8000-000000000001';
+const notificationId = '77777777-1111-4111-8111-000000000001';
+const item = {
+  id: deliveryId,
+  notification_id: notificationId,
+  channel: 'email',
+  state: 'failed',
+  locale: 'de',
+  template_version: 1,
+  attempts: 3,
+  created_at: '2026-11-25T19:00:00.000Z',
+  last_attempt_at: '2026-11-25T19:01:00.000Z',
+  next_attempt_at: '2026-11-25T19:02:00.000Z',
+  sent_at: null,
+  last_error_code: 'transport_timeout',
+};
+
+describe('notification delivery contracts', () => {
+  it('accepts the explicit manual retry response without a body field', () => {
+    const parsed = notificationDeliveryRetryResponseSchema.parse({
+      delivery: item,
+    });
+    expect(parsed.delivery.state).toBe('failed');
+    expect(
+      notificationDeliveryRetryResponseSchema.safeParse({
+        delivery: item,
+        body: {},
+      }).success,
+    ).toBe(false);
+  });
+
+  it('defaults the ledger query to all states and bounded page size', () => {
+    expect(notificationDeliveryListQuerySchema.parse({})).toEqual({
+      limit: 100,
+      state: 'all',
+    });
+    expect(
+      notificationDeliveryListQuerySchema.safeParse({ state: 'unknown' })
+        .success,
+    ).toBe(false);
+  });
+
+  it('accepts strict HTTP decimal-text limit values for the ledger query', () => {
+    expect(
+      notificationDeliveryListQuerySchema.parse({
+        limit: '1',
+        state: 'failed',
+      }),
+    ).toEqual({ limit: 1, state: 'failed' });
+    expect(notificationDeliveryListQuerySchema.parse({ limit: '100' })).toEqual(
+      { limit: 100, state: 'all' },
+    );
+  });
+
+  it('rejects ledger query limit values without coercion', () => {
+    const invalid = [
+      '0',
+      '101',
+      '01',
+      '-1',
+      '1.5',
+      ' 5',
+      '5 ',
+      '',
+      'true',
+      'false',
+      '1e2',
+      'NaN',
+    ];
+    for (const limit of invalid) {
+      expect(
+        notificationDeliveryListQuerySchema.safeParse({ limit }).success,
+      ).toBe(false);
+    }
+    for (const limit of [['5'], ['5', '6'], true, false, null]) {
+      expect(
+        notificationDeliveryListQuerySchema.safeParse({ limit }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('exposes delivery state only, never a destination or message body', () => {
+    const parsed = notificationDeliveryItemSchema.parse(item);
+    expect(Object.keys(parsed).sort()).toEqual([
+      'attempts',
+      'channel',
+      'created_at',
+      'id',
+      'last_attempt_at',
+      'last_error_code',
+      'locale',
+      'next_attempt_at',
+      'notification_id',
+      'sent_at',
+      'state',
+      'template_version',
+    ]);
+    expect(
+      notificationDeliveryItemSchema.safeParse({
+        ...item,
+        destination: 'a@example.test',
+      }).success,
+    ).toBe(false);
+    expect(
+      notificationDeliveryItemSchema.safeParse({ ...item, body: 'secret' })
+        .success,
+    ).toBe(false);
+  });
+
+  it('enumerates every durable delivery state', () => {
+    for (const state of [
+      'pending',
+      'processing',
+      'sent',
+      'failed',
+      'dead_letter',
+    ]) {
+      expect(
+        notificationDeliveryItemSchema.safeParse({ ...item, state }).success,
+      ).toBe(true);
+    }
+    expect(
+      notificationDeliveryItemSchema.safeParse({ ...item, state: 'archived' })
+        .success,
+    ).toBe(false);
+  });
+
+  it('wraps ledger rows in the bounded response envelope', () => {
+    const parsed = notificationDeliveryListResponseSchema.parse({
+      deliveries: [item],
+      returned: 1,
+    });
+    expect(parsed.returned).toBe(1);
+    expect(
+      notificationDeliveryListResponseSchema.safeParse({
+        deliveries: [],
+        returned: 0,
+        limit: 101,
+      }).success,
+    ).toBe(false);
+  });
+});

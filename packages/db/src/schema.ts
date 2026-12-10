@@ -1,0 +1,1564 @@
+import type { NotificationDeliveryPayload } from '@arkebraid/contracts';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  date,
+  foreignKey,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  unique,
+  uniqueIndex,
+  uuid,
+  varchar,
+} from 'drizzle-orm/pg-core';
+
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    name: text('name').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    check('workspaces_name_nonblank', sql`${table.name} ~ '[^[:space:]]'`),
+  ],
+);
+
+export const principals = pgTable(
+  'principals',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    kind: text('kind', { enum: ['human', 'agent'] }).notNull(),
+    displayName: text('display_name').notNull(),
+    status: text('status', { enum: ['active', 'disabled'] })
+      .default('active')
+      .notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique('principals_workspace_id_id_unique').on(table.workspaceId, table.id),
+    uniqueIndex('principals_workspace_agent_name_unique')
+      .on(table.workspaceId, sql`lower(${table.displayName})`)
+      .where(sql`${table.kind} = 'agent'`),
+    check('principals_kind_valid', sql`${table.kind} in ('human', 'agent')`),
+    check(
+      'principals_display_name_nonblank',
+      sql`${table.displayName} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'principals_status_valid',
+      sql`${table.status} in ('active', 'disabled')`,
+    ),
+  ],
+);
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    role: text('role', { enum: ['owner', 'member'] }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.principalId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'memberships_workspace_principal_fk',
+    }),
+    check('memberships_role_valid', sql`${table.role} in ('owner', 'member')`),
+    uniqueIndex('memberships_one_owner_per_workspace')
+      .on(table.workspaceId)
+      .where(sql`${table.role} = 'owner'`),
+  ],
+);
+
+export const preferences = pgTable(
+  'preferences',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    locale: text('locale', { enum: ['en', 'de', 'es', 'fr'] })
+      .default('en')
+      .notNull(),
+    timezone: text('timezone').default('UTC').notNull(),
+    theme: text('theme', { enum: ['system', 'light', 'dark'] })
+      .default('system')
+      .notNull(),
+    version: integer('version').default(1).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.principalId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'preferences_workspace_membership_fk',
+    }),
+    check(
+      'preferences_locale_valid',
+      sql`${table.locale} in ('en', 'de', 'es', 'fr')`,
+    ),
+    check(
+      'preferences_timezone_nonblank',
+      sql`${table.timezone} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'preferences_theme_valid',
+      sql`${table.theme} in ('system', 'light', 'dark')`,
+    ),
+    check('preferences_version_positive', sql`${table.version} > 0`),
+  ],
+);
+
+export const projects = pgTable(
+  'projects',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    name: text('name').notNull(),
+    description: text('description').default('').notNull(),
+    objective: text('objective').default('').notNull(),
+    workingRules: text('working_rules').default('').notNull(),
+    status: text('status', { enum: ['active', 'paused', 'archived'] })
+      .default('active')
+      .notNull(),
+    version: integer('version').default(1).notNull(),
+    nextTaskNumber: integer('next_task_number').default(1).notNull(),
+    repoUrl: text('repo_url'),
+    repoDefaultBranch: text('repo_default_branch'),
+    repoMonorepoDir: text('repo_monorepo_dir'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique('projects_workspace_id_id_unique').on(table.workspaceId, table.id),
+    index('projects_workspace_status_idx').on(table.workspaceId, table.status),
+    check('projects_name_nonblank', sql`${table.name} ~ '[^[:space:]]'`),
+    check(
+      'projects_status_valid',
+      sql`${table.status} in ('active', 'paused', 'archived')`,
+    ),
+    check('projects_version_positive', sql`${table.version} > 0`),
+    check(
+      'projects_next_task_number_positive',
+      sql`${table.nextTaskNumber} > 0`,
+    ),
+  ],
+);
+
+export const projectAccess = pgTable(
+  'project_access',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    level: text('level', { enum: ['read', 'write'] }).notNull(),
+    pullEnabled: boolean('pull_enabled').default(false).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.principalId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'project_access_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'project_access_workspace_membership_fk',
+    }),
+    check(
+      'project_access_level_valid',
+      sql`${table.level} in ('read', 'write')`,
+    ),
+    check(
+      'project_access_pull_requires_write',
+      sql`not ${table.pullEnabled} or ${table.level} = 'write'`,
+    ),
+  ],
+);
+
+export const projectViewPreferences = pgTable(
+  'project_view_preferences',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    surface: text('surface', { enum: ['list', 'board'] })
+      .default('list')
+      .notNull(),
+    listMode: text('list_mode', { enum: ['tree', 'flat'] })
+      .default('tree')
+      .notNull(),
+    boardOrder: text('board_order', { enum: ['manual', 'priority'] })
+      .default('manual')
+      .notNull(),
+    expandedTaskIds: uuid('expanded_task_ids')
+      .array()
+      .default(sql`'{}'::uuid[]`)
+      .notNull(),
+    version: integer('version').default(1).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.principalId, table.projectId],
+      name: 'project_view_preferences_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'project_view_preferences_workspace_membership_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'project_view_preferences_workspace_project_fk',
+    }),
+    check(
+      'project_view_preferences_surface_valid',
+      sql`${table.surface} in ('list', 'board')`,
+    ),
+    check(
+      'project_view_preferences_list_mode_valid',
+      sql`${table.listMode} in ('tree', 'flat')`,
+    ),
+    check(
+      'project_view_preferences_board_order_valid',
+      sql`${table.boardOrder} in ('manual', 'priority')`,
+    ),
+    check(
+      'project_view_preferences_expanded_tasks_valid',
+      sql`cardinality(${table.expandedTaskIds}) <= 500 and array_position(${table.expandedTaskIds}, null) is null`,
+    ),
+    check(
+      'project_view_preferences_version_positive',
+      sql`${table.version} > 0`,
+    ),
+  ],
+);
+
+export const authAccounts = pgTable(
+  'auth_accounts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    kind: text('kind', { enum: ['password', 'api_token'] }).notNull(),
+    login: text('login'),
+    secretHash: text('secret_hash').notNull(),
+    version: integer('version').default(1).notNull(),
+    label: text('label').default('').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    issuedById: uuid('issued_by_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'auth_accounts_workspace_membership_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.issuedById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'auth_accounts_workspace_issuer_fk',
+    }),
+    index('auth_accounts_workspace_principal_idx').on(
+      table.workspaceId,
+      table.principalId,
+    ),
+    index('auth_accounts_principal_idx').on(table.principalId),
+    uniqueIndex('auth_accounts_password_principal_unique')
+      .on(table.principalId)
+      .where(sql`${table.kind} = 'password'`),
+    uniqueIndex('auth_accounts_password_login_unique')
+      .on(sql`lower(${table.login})`)
+      .where(sql`${table.kind} = 'password'`),
+    uniqueIndex('auth_accounts_api_token_hash_unique')
+      .on(table.secretHash)
+      .where(sql`${table.kind} = 'api_token'`),
+    check(
+      'auth_accounts_kind_valid',
+      sql`${table.kind} in ('password', 'api_token')`,
+    ),
+    check('auth_accounts_version_positive', sql`${table.version} > 0`),
+    check(
+      'auth_accounts_credential_shape',
+      sql`(
+        ${table.kind} = 'password'
+        and ${table.login} is not null
+        and ${table.login} ~ '[^[:space:]]'
+        and ${table.secretHash} ~ '^[$]argon2id[$]v=19[$]m=[1-9][0-9]*,t=[1-9][0-9]*,p=[1-9][0-9]*[$][A-Za-z0-9+/]+[$][A-Za-z0-9+/]+$'
+        and ${table.expiresAt} is null
+      ) or (
+        ${table.kind} = 'api_token'
+        and ${table.login} is null
+        and ${table.expiresAt} is not null
+        and ${table.secretHash} ~ '^[0-9a-f]{64}$'
+      )`,
+    ),
+  ],
+);
+
+export const sessions = pgTable(
+  'sessions',
+  {
+    sessionHash: text('session_hash').primaryKey(),
+    workspaceId: uuid('workspace_id'),
+    principalId: uuid('principal_id'),
+    credentialVersion: integer('credential_version'),
+    data: jsonb('data').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'sessions_workspace_membership_fk',
+    }),
+    index('sessions_expires_at_idx').on(table.expiresAt),
+    index('sessions_principal_idx').on(table.principalId),
+    check('sessions_hash_valid', sql`${table.sessionHash} ~ '^[0-9a-f]{64}$'`),
+    check('sessions_data_object', sql`jsonb_typeof(${table.data}) = 'object'`),
+    check(
+      'sessions_identity_shape',
+      sql`(
+        ${table.workspaceId} is null
+        and ${table.principalId} is null
+        and ${table.credentialVersion} is null
+      ) or (
+        ${table.workspaceId} is not null
+        and ${table.principalId} is not null
+        and ${table.credentialVersion} is not null
+        and ${table.credentialVersion} > 0
+      )`,
+    ),
+  ],
+);
+
+export const authRateLimits = pgTable(
+  'auth_rate_limits',
+  {
+    keyHash: text('key_hash').primaryKey(),
+    hits: integer('hits').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    index('auth_rate_limits_expires_at_idx').on(table.expiresAt),
+    check(
+      'auth_rate_limits_key_hash_valid',
+      sql`${table.keyHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check('auth_rate_limits_hits_positive', sql`${table.hits} > 0`),
+  ],
+);
+
+export const activityLog = pgTable(
+  'activity_log',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    actorId: uuid('actor_id'),
+    event: text('event').notNull(),
+    subjectId: uuid('subject_id'),
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.actorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'activity_log_workspace_actor_fk',
+    }),
+    index('activity_log_workspace_created_at_idx').on(
+      table.workspaceId,
+      table.createdAt,
+    ),
+    index('activity_log_workspace_project_timeline_idx').on(
+      table.workspaceId,
+      sql`(case when left(${table.event}, 8) = 'project_' then ${table.subjectId}::text else left(${table.metadata}->>'project_id', 37) end)`,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check('activity_log_event_nonblank', sql`${table.event} ~ '[^[:space:]]'`),
+    check(
+      'activity_log_metadata_object',
+      sql`jsonb_typeof(${table.metadata}) = 'object'`,
+    ),
+  ],
+);
+
+export const ideas = pgTable(
+  'ideas',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    title: text('title').notNull(),
+    description: text('description').default('').notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    version: integer('version').default(1).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    convertedAt: timestamp('converted_at', { withTimezone: true }),
+    convertedById: uuid('converted_by_id'),
+    trashedAt: timestamp('trashed_at', { withTimezone: true }),
+    trashedById: uuid('trashed_by_id'),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'ideas_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'ideas_workspace_creator_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.convertedById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'ideas_workspace_converter_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.trashedById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'ideas_workspace_trash_actor_fk',
+    }),
+    unique('ideas_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    check(
+      'ideas_title_valid',
+      sql`char_length(${table.title}) between 1 and 200 and ${table.title} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'ideas_description_length',
+      sql`char_length(${table.description}) <= 20000`,
+    ),
+    check('ideas_version_positive', sql`${table.version} > 0`),
+    check(
+      'ideas_conversion_pair',
+      sql`(${table.convertedAt} is null) = (${table.convertedById} is null)`,
+    ),
+    check(
+      'ideas_trash_pair',
+      sql`(${table.trashedAt} is null) = (${table.trashedById} is null)`,
+    ),
+    check(
+      'ideas_conversion_excludes_trash',
+      sql`${table.convertedAt} is null or ${table.trashedAt} is null`,
+    ),
+  ],
+);
+
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    parentId: uuid('parent_id'),
+    originIdeaId: uuid('origin_idea_id'),
+    number: integer('number').notNull(),
+    title: text('title').notNull(),
+    description: text('description').default('').notNull(),
+    acceptanceCriteria: text('acceptance_criteria').default('').notNull(),
+    lifecycle: text('lifecycle', {
+      enum: ['open', 'in_progress', 'done', 'cancelled'],
+    })
+      .default('open')
+      .notNull(),
+    assigneeId: uuid('assignee_id'),
+    pullEnabled: boolean('pull_enabled').default(false).notNull(),
+    priority: text('priority', { enum: ['low', 'normal', 'high', 'urgent'] })
+      .default('normal')
+      .notNull(),
+    position: integer('position').notNull(),
+    dueDate: date('due_date', { mode: 'string' }),
+    version: integer('version').default(1).notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    trashedAt: timestamp('trashed_at', { withTimezone: true }),
+    trashedById: uuid('trashed_by_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'tasks_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.parentId],
+      foreignColumns: [table.workspaceId, table.projectId, table.id],
+      name: 'tasks_workspace_project_parent_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.originIdeaId],
+      foreignColumns: [ideas.workspaceId, ideas.projectId, ideas.id],
+      name: 'tasks_workspace_project_origin_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.assigneeId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'tasks_workspace_assignee_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'tasks_workspace_creator_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.trashedById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'tasks_workspace_trash_actor_fk',
+    }),
+    unique('tasks_project_number_unique').on(table.projectId, table.number),
+    unique('tasks_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    uniqueIndex('tasks_origin_idea_unique')
+      .on(table.originIdeaId)
+      .where(sql`${table.originIdeaId} is not null`),
+    index('tasks_project_lifecycle_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.lifecycle,
+      table.position,
+      table.createdAt,
+      table.id,
+    ),
+    index('tasks_project_assignee_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.assigneeId,
+    ),
+    index('tasks_project_parent_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.parentId,
+      table.trashedAt,
+    ),
+    check('tasks_parent_not_self', sql`${table.parentId} <> ${table.id}`),
+    check('tasks_number_positive', sql`${table.number} > 0`),
+    check('tasks_title_nonblank', sql`${table.title} ~ '[^[:space:]]'`),
+    check(
+      'tasks_lifecycle_valid',
+      sql`${table.lifecycle} in ('open', 'in_progress', 'done', 'cancelled')`,
+    ),
+    check(
+      'tasks_priority_valid',
+      sql`${table.priority} in ('low', 'normal', 'high', 'urgent')`,
+    ),
+    check('tasks_position_nonnegative', sql`${table.position} >= 0`),
+    check('tasks_version_positive', sql`${table.version} > 0`),
+    check(
+      'tasks_trash_shape',
+      sql`(${table.trashedAt} is null and ${table.trashedById} is null) or (${table.trashedAt} is not null and ${table.trashedById} is not null)`,
+    ),
+  ],
+);
+
+export const taskDependencies = pgTable(
+  'task_dependencies',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    prerequisiteTaskId: uuid('prerequisite_task_id').notNull(),
+    dependentTaskId: uuid('dependent_task_id').notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.dependentTaskId,
+        table.prerequisiteTaskId,
+      ],
+      name: 'task_dependencies_pair_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.prerequisiteTaskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_dependencies_prerequisite_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.dependentTaskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_dependencies_dependent_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_dependencies_creator_fk',
+    }),
+    index('task_dependencies_prerequisite_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.prerequisiteTaskId,
+      table.dependentTaskId,
+    ),
+    check(
+      'task_dependencies_not_self',
+      sql`${table.prerequisiteTaskId} <> ${table.dependentTaskId}`,
+    ),
+  ],
+);
+
+export const manualBlockers = pgTable(
+  'manual_blockers',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    reason: text('reason').notNull(),
+    setById: uuid('set_by_id').notNull(),
+    setAt: timestamp('set_at', { withTimezone: true }).defaultNow().notNull(),
+    clearedById: uuid('cleared_by_id'),
+    clearedAt: timestamp('cleared_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'manual_blockers_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.setById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'manual_blockers_set_author_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.clearedById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'manual_blockers_clear_author_fk',
+    }),
+    index('manual_blockers_task_history_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.setAt,
+      table.id,
+    ),
+    uniqueIndex('manual_blockers_one_active_per_task')
+      .on(table.workspaceId, table.projectId, table.taskId)
+      .where(sql`${table.clearedAt} is null`),
+    check(
+      'manual_blockers_reason_valid',
+      sql`char_length(${table.reason}) between 1 and 1000 and ${table.reason} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'manual_blockers_clear_pair',
+      sql`(${table.clearedAt} is null) = (${table.clearedById} is null)`,
+    ),
+  ],
+);
+
+export const claims = pgTable(
+  'claims',
+  {
+    generation: uuid('generation').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    acquiredAt: timestamp('acquired_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    state: text('state', {
+      enum: ['active', 'released', 'completed', 'invalidated'],
+    })
+      .default('active')
+      .notNull(),
+    closedAt: timestamp('closed_at', { withTimezone: true }),
+    closedById: uuid('closed_by_id'),
+    recoveryReason: text('recovery_reason'),
+    recoveredById: uuid('recovered_by_id'),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'claims_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'claims_workspace_principal_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.closedById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'claims_workspace_closing_principal_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.recoveredById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'claims_workspace_recovering_principal_fk',
+    }),
+    unique('claims_workspace_project_task_generation_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.generation,
+    ),
+    uniqueIndex('claims_one_active_per_task')
+      .on(table.taskId)
+      .where(sql`${table.state} = 'active'`),
+    check(
+      'claims_state_valid',
+      sql`${table.state} in ('active', 'released', 'completed', 'invalidated')`,
+    ),
+    check(
+      'claims_closure_shape',
+      sql`(
+        ${table.state} = 'active'
+        and ${table.closedAt} is null
+        and ${table.closedById} is null
+      ) or (
+        ${table.state} <> 'active'
+        and ${table.closedAt} is not null
+        and ${table.closedById} is not null
+      )`,
+    ),
+    check(
+      'claims_recovery_shape',
+      sql`(
+        ${table.recoveryReason} is null
+        and ${table.recoveredById} is null
+      ) or (
+        ${table.recoveryReason} is not null
+        and ${table.recoveredById} is not null
+      )`,
+    ),
+    check(
+      'claims_recovery_reason_valid',
+      sql`${table.recoveryReason} is null or (
+        ${table.recoveryReason} ~ '[^[:space:]]'
+        and char_length(${table.recoveryReason}) <= 1000
+      )`,
+    ),
+    check(
+      'claims_invalidation_attributed',
+      sql`${table.state} <> 'invalidated' or (
+        ${table.recoveryReason} is not null
+        and ${table.recoveredById} is not null
+      )`,
+    ),
+  ],
+);
+
+export const taskCompletions = pgTable(
+  'task_completions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    generation: uuid('generation'),
+    authorId: uuid('author_id').notNull(),
+    result: text('result').default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_completions_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.generation,
+      ],
+      foreignColumns: [
+        claims.workspaceId,
+        claims.projectId,
+        claims.taskId,
+        claims.generation,
+      ],
+      name: 'task_completions_workspace_project_task_generation_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_completions_workspace_author_fk',
+    }),
+    unique('task_completions_generation_unique').on(table.generation),
+    index('task_completions_task_latest_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'task_completions_result_bounded',
+      sql`char_length(${table.result}) <= 20000`,
+    ),
+  ],
+);
+
+export const idempotencyRecords = pgTable(
+  'idempotency_records',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    operation: text('operation').notNull(),
+    keyHash: text('key_hash').notNull(),
+    requestHash: text('request_hash').notNull(),
+    projectId: uuid('project_id').notNull(),
+    resourceId: uuid('resource_id').notNull(),
+    responseStatus: integer('response_status').notNull(),
+    response: jsonb('response').$type<Record<string, unknown>>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.principalId, table.operation, table.keyHash],
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'idempotency_records_workspace_membership_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'idempotency_records_workspace_project_fk',
+    }),
+    index('idempotency_records_expires_at_idx').on(table.expiresAt),
+    check(
+      'idempotency_records_operation_nonblank',
+      sql`${table.operation} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'idempotency_records_key_hash_valid',
+      sql`${table.keyHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'idempotency_records_request_hash_valid',
+      sql`${table.requestHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'idempotency_records_response_status_valid',
+      sql`${table.responseStatus} in (200, 201)`,
+    ),
+    check(
+      'idempotency_records_response_object',
+      sql`jsonb_typeof(${table.response}) = 'object'`,
+    ),
+  ],
+);
+
+export const questions = pgTable(
+  'questions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id'),
+    requesterId: uuid('requester_id').notNull(),
+    addresseeId: uuid('addressee_id').notNull(),
+    text: text('text').notNull(),
+    choices: jsonb('choices').$type<string[]>().default([]).notNull(),
+    blocking: boolean('blocking').default(false).notNull(),
+    state: text('state', { enum: ['open', 'answered', 'withdrawn'] })
+      .default('open')
+      .notNull(),
+    version: integer('version').default(1).notNull(),
+    answerRevision: integer('answer_revision').default(0).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'questions_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'questions_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.requesterId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'questions_workspace_requester_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.addresseeId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'questions_workspace_addressee_fk',
+    }),
+    unique('questions_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    unique('questions_workspace_project_task_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.id,
+    ),
+    index('questions_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    index('questions_addressee_state_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.addresseeId,
+      table.state,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    index('questions_task_blocker_idx')
+      .on(table.workspaceId, table.projectId, table.taskId)
+      .where(sql`${table.blocking} and ${table.state} = 'open'`),
+    check(
+      'questions_text_valid',
+      sql`${table.text} ~ '[^[:space:]]' and char_length(${table.text}) <= 20000`,
+    ),
+    check(
+      'questions_choices_valid',
+      sql`public.question_choices_valid(${table.choices})`,
+    ),
+    check(
+      'questions_blocking_task_required',
+      sql`not ${table.blocking} or ${table.taskId} is not null`,
+    ),
+    check(
+      'questions_state_valid',
+      sql`${table.state} in ('open', 'answered', 'withdrawn')`,
+    ),
+    check(
+      'questions_versions_valid',
+      sql`${table.version} > 0 and ${table.answerRevision} >= 0 and ${table.answerRevision} < ${table.version}`,
+    ),
+    check(
+      'questions_answered_revision_required',
+      sql`${table.state} <> 'answered' or ${table.answerRevision} > 0`,
+    ),
+  ],
+);
+
+export const comments = pgTable(
+  'comments',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id'),
+    questionId: uuid('question_id'),
+    authorId: uuid('author_id').notNull(),
+    text: text('text').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'comments_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.questionId],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.id,
+      ],
+      name: 'comments_workspace_project_question_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'comments_workspace_author_fk',
+    }),
+    index('comments_task_order_idx')
+      .on(
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.createdAt.desc(),
+        table.id.desc(),
+      )
+      .where(sql`${table.taskId} is not null`),
+    index('comments_question_order_idx')
+      .on(
+        table.workspaceId,
+        table.projectId,
+        table.questionId,
+        table.createdAt.desc(),
+        table.id.desc(),
+      )
+      .where(sql`${table.questionId} is not null`),
+    check(
+      'comments_target_shape',
+      sql`(${table.taskId} is null) <> (${table.questionId} is null)`,
+    ),
+    check(
+      'comments_text_valid',
+      sql`${table.text} ~ '[^[:space:]]' and char_length(${table.text}) <= 20000`,
+    ),
+  ],
+);
+
+export const answerRevisions = pgTable(
+  'answer_revisions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    questionId: uuid('question_id').notNull(),
+    revision: integer('revision').notNull(),
+    questionVersion: integer('question_version').notNull(),
+    authorId: uuid('author_id').notNull(),
+    answer: text('answer').default('').notNull(),
+    choice: integer('choice'),
+    choiceText: text('choice_text'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.questionId],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.id,
+      ],
+      name: 'answer_revisions_workspace_project_question_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'answer_revisions_workspace_author_fk',
+    }),
+    unique('answer_revisions_question_revision_unique').on(
+      table.questionId,
+      table.revision,
+    ),
+    unique('answer_revisions_question_version_unique').on(
+      table.questionId,
+      table.questionVersion,
+    ),
+    index('answer_revisions_question_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.questionId,
+      table.revision,
+    ),
+    check(
+      'answer_revisions_versions_valid',
+      sql`${table.revision} > 0 and ${table.questionVersion} > ${table.revision}`,
+    ),
+    check(
+      'answer_revisions_answer_bounded',
+      sql`char_length(${table.answer}) <= 20000`,
+    ),
+    check(
+      'answer_revisions_choice_shape',
+      sql`(
+      ${table.choice} is null and ${table.choiceText} is null and ${table.answer} ~ '[^[:space:]]'
+    ) or (
+      ${table.choice} is not null and ${table.choice} >= 0 and ${table.choice} < 20 and ${table.choiceText} is not null
+      and ${table.choiceText} ~ '[^[:space:]]' and char_length(${table.choiceText}) <= 200
+    )`,
+    ),
+  ],
+);
+
+export const questionEvents = pgTable(
+  'question_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    questionId: uuid('question_id').notNull(),
+    questionVersion: integer('question_version').notNull(),
+    event: text('event', {
+      enum: [
+        'created',
+        'answered',
+        'revised',
+        'withdrawn',
+        'reopened',
+        'reassigned',
+      ],
+    }).notNull(),
+    authorId: uuid('author_id').notNull(),
+    reason: text('reason').default('').notNull(),
+    state: text('state', { enum: ['open', 'answered', 'withdrawn'] }).notNull(),
+    addresseeId: uuid('addressee_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.questionId],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.id,
+      ],
+      name: 'question_events_workspace_project_question_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'question_events_workspace_author_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.addresseeId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'question_events_workspace_addressee_fk',
+    }),
+    unique('question_events_question_version_unique').on(
+      table.questionId,
+      table.questionVersion,
+    ),
+    index('question_events_question_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.questionId,
+      table.questionVersion,
+    ),
+    check(
+      'question_events_version_positive',
+      sql`${table.questionVersion} > 0`,
+    ),
+    check(
+      'question_events_state_valid',
+      sql`${table.state} in ('open', 'answered', 'withdrawn')`,
+    ),
+    check(
+      'question_events_reason_bounded',
+      sql`char_length(${table.reason}) <= 1000`,
+    ),
+    check(
+      'question_events_shape',
+      sql`(
+      ${table.event} = 'created' and ${table.questionVersion} = 1 and ${table.state} = 'open' and ${table.reason} = ''
+    ) or (
+      ${table.event} in ('answered', 'revised') and ${table.state} = 'answered' and ${table.reason} = ''
+    ) or (
+      ${table.event} = 'withdrawn' and ${table.state} = 'withdrawn' and ${table.reason} ~ '[^[:space:]]'
+    ) or (
+      ${table.event} = 'reopened' and ${table.state} = 'open' and ${table.reason} ~ '[^[:space:]]'
+    ) or (
+      ${table.event} = 'reassigned' and ${table.reason} ~ '[^[:space:]]'
+    )`,
+    ),
+  ],
+);
+
+export const taskProgress = pgTable(
+  'task_progress',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    generation: uuid('generation').notNull(),
+    authorId: uuid('author_id').notNull(),
+    kind: text('kind', { enum: ['result', 'handoff'] }).notNull(),
+    note: text('note').default('').notNull(),
+    questionId: uuid('question_id'),
+    released: boolean('released').default(false).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.generation,
+      ],
+      foreignColumns: [
+        claims.workspaceId,
+        claims.projectId,
+        claims.taskId,
+        claims.generation,
+      ],
+      name: 'task_progress_workspace_project_task_generation_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'task_progress_workspace_author_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.questionId,
+      ],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.taskId,
+        questions.id,
+      ],
+      name: 'task_progress_workspace_project_task_question_fk',
+    }),
+    index('task_progress_task_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'task_progress_note_bounded',
+      sql`char_length(${table.note}) <= 20000`,
+    ),
+    check(
+      'task_progress_kind_shape',
+      sql`(
+      ${table.kind} = 'result' and ${table.note} ~ '[^[:space:]]' and ${table.questionId} is null and not ${table.released}
+    ) or (
+      ${table.kind} = 'handoff' and (${table.note} ~ '[^[:space:]]' or ${table.questionId} is not null)
+    )`,
+    ),
+  ],
+);
+
+export const notificationChannels = pgTable(
+  'notification_channels',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    channel: text('channel', { enum: ['email', 'telegram'] }).notNull(),
+    enabled: boolean('enabled').default(false).notNull(),
+    version: integer('version').default(1).notNull(),
+    destination: text('destination'),
+    bindingId: uuid('binding_id'),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.principalId, table.channel],
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'notification_channels_workspace_member_fk',
+    }),
+    check(
+      'notification_channels_channel_valid',
+      sql`${table.channel} in ('email', 'telegram')`,
+    ),
+    check('notification_channels_version_positive', sql`${table.version} > 0`),
+    check(
+      'notification_channels_binding_shape',
+      sql`(
+        (${table.destination} is null and ${table.bindingId} is null and ${table.verifiedAt} is null)
+        or
+        (
+          ${table.destination} is not null and ${table.bindingId} is not null and ${table.verifiedAt} is not null
+          and octet_length(${table.destination}) between 1 and 254
+          and ${table.destination} !~ '[[:space:][:cntrl:]]'
+          and (
+            (${table.channel} = 'email' and ${table.destination} ~ '^[^@]+@[^@]+$')
+            or
+            (${table.channel} = 'telegram' and ${table.destination} ~ '^[1-9][0-9]{0,15}$')
+          )
+        )
+      )`,
+    ),
+  ],
+);
+
+export const notifications = pgTable(
+  'notifications',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    questionId: uuid('question_id'),
+    taskId: uuid('task_id'),
+    recipientId: uuid('recipient_id').notNull(),
+    actorId: uuid('actor_id').notNull(),
+    event: text('event', {
+      enum: [
+        'question_created',
+        'question_reopened',
+        'question_reassigned',
+        'question_answered',
+        'task_assigned',
+      ],
+    }).notNull(),
+    questionVersion: integer('question_version'),
+    taskVersion: integer('task_version'),
+    locale: text('locale', { enum: ['en', 'de', 'es', 'fr'] }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    readAt: timestamp('read_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.questionId],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.id,
+      ],
+      name: 'notifications_workspace_project_question_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'notifications_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.questionId,
+      ],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.taskId,
+        questions.id,
+      ],
+      name: 'notifications_workspace_project_task_question_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.recipientId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'notifications_workspace_recipient_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.actorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'notifications_workspace_actor_fk',
+    }),
+    unique('notifications_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    unique('notifications_source_recipient_unique').on(
+      table.questionId,
+      table.questionVersion,
+      table.event,
+      table.recipientId,
+    ),
+    unique('notifications_task_source_recipient_unique').on(
+      table.taskId,
+      table.taskVersion,
+      table.event,
+      table.recipientId,
+    ),
+    index('notifications_recipient_order_idx').on(
+      table.workspaceId,
+      table.recipientId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'notifications_event_source_shape',
+      sql`(
+        (
+          ${table.event} in ('question_created', 'question_reopened', 'question_reassigned', 'question_answered')
+          and ${table.questionId} is not null and ${table.questionVersion} is not null and ${table.questionVersion} > 0
+          and ${table.taskVersion} is null
+        )
+        or
+        (
+          ${table.event} = 'task_assigned'
+          and ${table.taskId} is not null and ${table.taskVersion} is not null and ${table.taskVersion} > 0
+          and ${table.questionId} is null and ${table.questionVersion} is null
+        )
+      )`,
+    ),
+    check(
+      'notifications_locale_valid',
+      sql`${table.locale} in ('en', 'de', 'es', 'fr')`,
+    ),
+    check(
+      'notifications_not_self',
+      sql`${table.recipientId} <> ${table.actorId}`,
+    ),
+  ],
+);
+
+export const notificationDeliveries = pgTable(
+  'notification_deliveries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    notificationId: uuid('notification_id').notNull(),
+    channel: text('channel', { enum: ['email', 'telegram'] }).notNull(),
+    bindingId: uuid('binding_id'),
+    state: text('state', {
+      enum: ['pending', 'processing', 'sent', 'failed', 'dead_letter'],
+    })
+      .default('pending')
+      .notNull(),
+    locale: text('locale', { enum: ['en', 'de', 'es', 'fr'] }).notNull(),
+    templateVersion: integer('template_version').default(1).notNull(),
+    // Snapshot captured at creation; retries render this exact value.
+    payload: jsonb('payload').$type<NotificationDeliveryPayload>(),
+    attempts: integer('attempts').default(0).notNull(),
+    leaseToken: uuid('lease_token'),
+    leaseOwner: varchar('lease_owner', { length: 64 }),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    lastErrorCode: varchar('last_error_code', { length: 64 }),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.notificationId],
+      foreignColumns: [
+        notifications.workspaceId,
+        notifications.projectId,
+        notifications.id,
+      ],
+      name: 'notification_deliveries_workspace_project_notification_fk',
+    }),
+    unique('notification_deliveries_notification_channel_unique').on(
+      table.notificationId,
+      table.channel,
+    ),
+    index('notification_deliveries_pending_idx').on(
+      table.workspaceId,
+      table.state,
+      table.createdAt,
+      table.id,
+    ),
+    index('notification_deliveries_claim_idx').on(
+      table.state,
+      table.nextAttemptAt,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      'notification_deliveries_channel_valid',
+      sql`${table.channel} in ('email', 'telegram')`,
+    ),
+    check(
+      'notification_deliveries_state_valid',
+      sql`${table.state} in ('pending', 'processing', 'sent', 'failed', 'dead_letter')`,
+    ),
+    check(
+      'notification_deliveries_locale_valid',
+      sql`${table.locale} in ('en', 'de', 'es', 'fr')`,
+    ),
+    check(
+      'notification_deliveries_template_version_positive',
+      sql`${table.templateVersion} > 0`,
+    ),
+    check(
+      'notification_deliveries_attempts_bounded',
+      sql`${table.attempts} between 0 and 255`,
+    ),
+    check(
+      'notification_deliveries_lease_shape',
+      sql`(
+        ${table.state} = 'processing'
+        and ${table.leaseToken} is not null
+        and ${table.leaseOwner} is not null
+        and ${table.leaseUntil} is not null
+      ) or (
+        ${table.state} <> 'processing'
+        and ${table.leaseToken} is null
+        and ${table.leaseOwner} is null
+        and ${table.leaseUntil} is null
+      )`,
+    ),
+    check(
+      'notification_deliveries_sent_shape',
+      sql`(
+        ${table.state} = 'sent' and ${table.sentAt} is not null
+      ) or (
+        ${table.state} <> 'sent' and ${table.sentAt} is null
+      )`,
+    ),
+  ],
+);

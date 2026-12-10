@@ -1,0 +1,11 @@
+packages:
+  - apps/*
+  - packages/*
+  - adapters/*
+
+injectWorkspacePackages: true
+syncInjectedDepsAfterScripts:
+  - build
+
+onlyBuiltDependencies:
+  - argon2@0.45.2
