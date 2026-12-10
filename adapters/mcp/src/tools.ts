@@ -98,6 +98,15 @@ const questionScope = {
 };
 
 const readyQuery = readyTaskQuerySchema.extend({ limit });
+const projectTasksQuery = taskListQuerySchema
+  .pick({
+    project_id: true,
+    cursor: true,
+    lifecycle: true,
+    parent_id: true,
+    sort: true,
+  })
+  .extend({ limit });
 const assignedQuery = taskListQuerySchema
   .pick({ project_id: true, cursor: true, lifecycle: true })
   .extend({ limit });
@@ -505,6 +514,14 @@ export function registerArkeBraidTools(
       data: await projectContext(client, query),
       replayed: null,
     }),
+  );
+  register(
+    'list_project_tasks',
+    'List live tasks in a project you can read, including work outside your assignments and ready queue. Use the same filters with next_cursor.',
+    projectTasksQuery,
+    'read',
+    (query) =>
+      client.request(queryPath('/tasks', query), taskListResponseSchema),
   );
   register(
     'list_assigned_tasks',

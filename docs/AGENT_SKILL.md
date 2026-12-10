@@ -1,6 +1,6 @@
 # ArkeBraid Agent Skills
 
-ArkeBraid includes six independent [Agent Skills](https://agentskills.io/specification).
+ArkeBraid includes seven independent [Agent Skills](https://agentskills.io/specification).
 Install the directories that fit your workflow. Each directory contains its own
 `SKILL.md`, and the execution skill includes references with tool contracts.
 
@@ -11,6 +11,7 @@ Install the directories that fit your workflow. Each directory contains its own
 | [`arkebraid`](../skills/arkebraid/)                               | Start or resume eligible work, record results and hand off a task.                                | ArkeBraid MCP and the appropriate project permissions.                 |
 | [`arkebraid-brainstorm`](../skills/arkebraid-brainstorm/)         | Compare ideas and design small experiments. Save selected proposals to the idea inbox when asked. | Conversation works on its own. Project context or saving requires MCP. |
 | [`arkebraid-backlog-triage`](../skills/arkebraid-backlog-triage/) | Find duplicate ideas, blockers and open decisions. Propose a work order.                          | ArkeBraid MCP and project read access.                                 |
+| [`arkebraid-task-order`](../skills/arkebraid-task-order/)         | Sequence equal-priority work, then apply requested order or priority changes.                     | ArkeBraid MCP or API, with write access only for applying edits.       |
 | [`arkebraid-code-audit`](../skills/arkebraid-code-audit/)         | Review a pinned revision or change and report evidence-backed code findings.                      | Read access to the repository or diff.                                 |
 | [`arkebraid-repo-check`](../skills/arkebraid-repo-check/)         | Check branch, upstream, worktree state and test evidence before a handoff.                        | Access to the checkout to review.                                      |
 | [`arkebraid-github-actions`](../skills/arkebraid-github-actions/) | Diagnose the first actionable CI failure for an exact pull request head.                          | Read access to the GitHub workflow and run logs.                       |
@@ -42,6 +43,9 @@ locations, MCP registration and verified runtime coverage.
 > Use `arkebraid-brainstorm` to suggest three ways to shorten our release
 > handoff. Give each idea a trade-off and a small experiment.
 
+> Use `arkebraid-task-order` to propose an implementation sequence for the
+> normal-priority tasks in Checkout. Show prerequisites and safe parallel work.
+
 > Use `arkebraid-github-actions` to review this PR run and identify the first
 > actionable failure at its current head.
 
@@ -65,7 +69,7 @@ See [startup and recovery](STARTUP_RECOVERY.md) for the complete execution loop.
 ## Verification coverage
 
 The execution skill's scoped reads and claim-to-handoff workflow were
-verified in Pi. The five optional skills were discovered in Codex and
+verified in Pi. The five originally shipped optional skills were discovered in Codex and
 exercised in Pi with fictional scenarios. The simulation did not write to
 ArkeBraid or change a GitHub run. Client-specific limitations are recorded in
 the [compatibility matrix](AGENT_COMPATIBILITY.md).

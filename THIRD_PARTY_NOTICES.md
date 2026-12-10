@@ -124,7 +124,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/accept-negotiator@2.1.2
+## @fastify/accept-negotiator@2.1.3
 
 Licence: MIT
 
@@ -337,6 +337,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
+## @fastify/error@4.3.0
+
+Licence: MIT
+
+### LICENSE
+
+~~~~text
+MIT License
+
+Copyright (c) 2020-present The Fastify team <https://github.com/fastify/fastify#team>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~
+
 ## @fastify/fast-json-stringify-compiler@5.2.0
 
 Licence: MIT
@@ -398,7 +428,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/helmet@13.2.0
+## @fastify/helmet@13.2.1
 
 Licence: MIT
 
@@ -514,7 +544,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/rate-limit@11.2.2
+## @fastify/rate-limit@11.3.0
 
 Licence: MIT
 
@@ -576,7 +606,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/session@11.1.6
+## @fastify/session@11.2.1
 
 Licence: MIT
 
@@ -607,7 +637,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/static@10.1.11
+## @fastify/static@11.0.0
 
 Licence: MIT
 
@@ -839,7 +869,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @types/node@26.6.6
+## @types/node@26.6.11
 
 Licence: MIT
 
@@ -899,7 +929,7 @@ MIT License
     SOFTWARE
 ~~~~
 
-## @types/react@19.3.0
+## @types/react@19.3.3
 
 Licence: MIT
 
@@ -1206,7 +1236,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## brace-expansion@5.0.13
+## brace-expansion@5.1.4
 
 Licence: MIT
 
@@ -1361,7 +1391,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## content-disposition@3.0.0
+## content-disposition@3.1.0
 
 Licence: MIT
 
@@ -1639,7 +1669,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## csstype@3.2.3
+## csstype@3.2.4
 
 Licence: MIT
 
@@ -2834,7 +2864,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## glob@14.0.6
+## glob@14.0.8
 
 Licence: BlueOak-1.0.0
 
@@ -3119,7 +3149,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## i18next@27.1.2
+## i18next@27.2.11
 
 Licence: MIT
 
@@ -3202,7 +3232,7 @@ OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
 PERFORMANCE OF THIS SOFTWARE.
 ~~~~
 
-## ip-address@10.7.6
+## ip-address@10.7.7
 
 Licence: MIT
 
@@ -3535,7 +3565,7 @@ The complete list of contributors can be found at:
 - https://github.com/fastify/light-my-request/graphs/contributors
 ~~~~
 
-## lru-cache@11.5.3
+## lru-cache@11.5.4
 
 Licence: BlueOak-1.0.0
 
@@ -3599,7 +3629,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 ~~~~
 
-## lucide-react@1.73.0
+## lucide-react@1.88.0
 
 Licence: ISC
 
@@ -4065,7 +4095,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## nodemailer@10.5.0
+## nodemailer@10.6.4
 
 Licence: MIT-0
 
@@ -4286,7 +4316,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## path-scurry@3.0.0
+## path-scurry@3.0.3
 
 Licence: BlueOak-1.0.0
 
@@ -5046,7 +5076,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## react-i18next@18.0.1
+## react-i18next@18.0.3
 
 Licence: MIT
 
@@ -5313,6 +5343,36 @@ SOFTWARE.
 ~~~~
 
 ## safe-stable-stringify@2.5.0
+
+Licence: MIT
+
+### LICENSE
+
+~~~~text
+The MIT License (MIT)
+
+Copyright (c) Ruben Bridgewater
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+~~~~
+
+## safe-stable-stringify@3.0.1
 
 Licence: MIT
 

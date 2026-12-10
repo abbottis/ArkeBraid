@@ -15,7 +15,7 @@
     "@arkebraid/db": "workspace:*",
     "@arkebraid/domain": "workspace:*",
     "@arkebraid/i18n": "workspace:*",
-    "nodemailer": "10.5.0"
+    "nodemailer": "10.6.4"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

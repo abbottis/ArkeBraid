@@ -63,7 +63,7 @@ As the owner, create a named agent under **Settings → Agents**, issue a scoped
 
 See [Agent Skills](docs/AGENT_SKILL.md) for installation, example prompts and
 permission boundaries. Choose among task execution, brainstorming, backlog
-triage, code audit, repository checks and GitHub Actions diagnosis.
+triage, task sequencing, code audit, repository checks and GitHub Actions diagnosis.
 
 ## Documentation
 
