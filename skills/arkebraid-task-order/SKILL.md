@@ -6,7 +6,7 @@ description: >-
   a project's tasks, or propose and apply deliberate priority changes.
 license: MIT
 metadata:
-  version: '1.0.0'
+  version: '1.0.1'
 ---
 
 # ArkeBraid Task Order
@@ -34,9 +34,14 @@ changes when the user explicitly delegates reordering or reprioritization.
 
 ## Propose the sequence
 
-1. Place unfinished prerequisites ahead of dependents in the implementation
-   plan. Mark tasks waiting on a blocker, decision or another assignee. Keep
-   claimed work in place and show where it fits.
+1. Mark a task **blocked by a prerequisite** when a recorded prerequisite has
+   `satisfied: false` or the task has a positive `blocking_prerequisite_count`.
+   Name the prerequisite by task number or title when known. Place it before
+   the dependent in the plan and list the dependent as startable only after
+   its recorded prerequisites are satisfied. Cancelled or trashed prerequisites
+   remain unsatisfied. Report prerequisite blockers separately from manual
+   blockers and blocking questions. A project with any of these blockers needs
+   a summary that names them. Keep claimed work with its current holder.
 2. Keep the existing priority tiers for stored order. The API uses `normal`
    for both default and deliberately chosen normal priority. Within a tier,
    prefer a small change that unlocks other tasks, shared setup before its
@@ -47,9 +52,9 @@ changes when the user explicitly delegates reordering or reprioritization.
 3. Distinguish recorded prerequisites from inferred sequencing. If a
    prerequisite has lower priority than its dependent, explain the planning
    order and optionally propose a specific priority change. A priority-sorted
-   view can show the dependent first while the prerequisite gates readiness. When proposing reprioritization, show the current
-   and suggested values and ground each change in a user objective, deadline
-   or delivery impact.
+   view can show the dependent first while the prerequisite gates readiness.
+   When proposing reprioritization, show the current and suggested values and
+   ground each change in a user objective, deadline or delivery impact.
 
 Return task identifiers, the proposed sequence with short reasons, and work
 that is ready, waiting or safe to parallelize.
