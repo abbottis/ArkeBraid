@@ -17,6 +17,18 @@ including access boundaries and notification ownership.
 Recurring work, reminders, calendar and timeline views, milestones and
 estimates are candidates for later work.
 
+## Later candidate
+
+**Opt-in execution leases with heartbeats.** Consider this when unattended
+agents leave enough stale claims to make manual recovery a recurring problem.
+Start by making the last renewal and claim expiry visible to the owner.
+Allow renewal only by the authenticated claimant for its current generation,
+use server time and allow for short connectivity outages. Expiry should fence
+late writes while preserving assignment and saved progress. Keep explicit
+recovery and reassignment available. A lease cannot stop an external process,
+so test lost connectivity, late renewal and concurrent takeover before
+enabling expiry-based recovery.
+
 ## Engineering follow-ups
 
 - Extract parts of the task view around stable user interactions. Add

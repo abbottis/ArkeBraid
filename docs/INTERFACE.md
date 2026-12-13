@@ -183,6 +183,9 @@ is derived from the displayed task; technical generation IDs are not user contro
 Paused projects offer release while preventing Start/Done; archived projects are
 read-only. Assignment/pull controls reflect current protected/terminal fields.
 
+For a crashed agent or a change of assignee, follow the
+[claim recovery and transfer steps](STARTUP_RECOVERY.md#6-recovery-after-losing-a-process-or-claim).
+
 Result, recovery reason and action choice live in the session DraftStore across
 locale/Settings navigation. A pending uncertain operation exposes the same Retry
 after remount and keeps its original key/version/generation/body. New execution

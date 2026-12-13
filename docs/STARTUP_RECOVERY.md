@@ -204,31 +204,35 @@ blocking: true}}`. This atomically records the progress, creates the blocking
 
 ## 6. Recovery after losing a process or claim
 
-There is no session replay and no automatic restart. Start a new Pi process and
-repeat §4:
+An agent crash leaves its claim and assignment in place. Claims have no
+automatic expiry. A crash before a handoff leaves only the progress and results
+already saved to ArkeBraid. Restart the agent manually or have the owner recover
+the task.
 
-1. `get_me`, `get_project`, `get_project_context`.
-2. The task is still assigned to the agent. After a `release`, `active_claim` is
-   `null` and the task remains `in_progress`. `recent_handoffs` shows the
-   handoff; `requested_questions` shows the open or answered question.
-3. Read the durable answer: `get_question {question_id}` returns `state`,
-   `version`, `answer_revision` and `current_answer.answer`. Answer revisions
-   are durable; `list_question_answers` returns them oldest first. A task-linked
-   question or answer bumps the task version, so re-read the task.
-4. Revalidate: `get_task {task_id}` returns the current `version`,
-   `active_claim` (expected `null` after a release) and
-   `blocking_question_count`.
-5. Reclaim: `start_task {task_id, expected_version: <current version>,
-idempotency_key}` returns a **new** generation. The old generation is
-   invalid.
-6. Continue: `save_result`, then `complete_task {task_id, generation,
-expected_version, idempotency_key, result}`.
+**Continue with the same agent.** Start a new Pi process and repeat §4. Use
+`get_task {task_id}` to read the current version, claim and blockers. If the
+claim still belongs to this agent, confirm the previous process has stopped
+before resuming with that generation. If the claim was released and the task
+is still assigned to this agent, use `start_task` when eligible to get a new
+generation. Review `recent_handoffs` and `requested_questions` in the project
+context. Use `get_question` for the latest durable answer or
+`list_question_answers` for its revisions, then reread the task version before
+writing.
 
-If the owner used the owner-only recovery operation
-(`POST /tasks/{id}/recover`, excluded from the agent MCP surface) to
-force-release, start or complete, the agent must re-read and use the new
-generation. A stale generation is rejected on every route, including generic
-`PATCH`.
+**Hand the task to another agent.**
+
+1. In the task details, use **Owner recovery → Release the claim** and enter a
+   reason. This invalidates the old generation. The task stays `in_progress`
+   with its existing assignee.
+2. Edit the assignee and select the new agent. Confirm that agent has write
+   access to the project. Assignment itself creates no claim.
+3. The new agent reads the saved progress and checks for blockers. When the
+   task is eligible, it starts work with a new claim and generation. Progress,
+   handoff and completion writes using the old generation are rejected.
+
+The owner can also take over the task directly. See the [execution
+commands](EXECUTION_API.md) for the corresponding API operations and version
+checks.
 
 ## 7. Wrong generation, version or role
 
