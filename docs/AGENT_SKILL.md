@@ -1,20 +1,22 @@
 # ArkeBraid Agent Skills
 
-ArkeBraid includes seven independent [Agent Skills](https://agentskills.io/specification).
+ArkeBraid includes nine independent [Agent Skills](https://agentskills.io/specification).
 Install the directories that fit your workflow. Each directory contains its own
 `SKILL.md`, and the execution skill includes references with tool contracts.
 
 ## Choose a skill
 
-| Skill                                                             | Use it to                                                                                         | What it needs                                                          |
-| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [`arkebraid`](../skills/arkebraid/)                               | Start or resume eligible work, record results and hand off a task.                                | ArkeBraid MCP and the appropriate project permissions.                 |
-| [`arkebraid-brainstorm`](../skills/arkebraid-brainstorm/)         | Compare ideas and design small experiments. Save selected proposals to the idea inbox when asked. | Conversation works on its own. Project context or saving requires MCP. |
-| [`arkebraid-backlog-triage`](../skills/arkebraid-backlog-triage/) | Find duplicate ideas, blockers and open decisions. Propose a work order.                          | ArkeBraid MCP and project read access.                                 |
-| [`arkebraid-task-order`](../skills/arkebraid-task-order/)         | Sequence equal-priority work, then apply requested order or priority changes.                     | ArkeBraid MCP or API, with write access only for applying edits.       |
-| [`arkebraid-code-audit`](../skills/arkebraid-code-audit/)         | Review a pinned revision or change and report evidence-backed code findings.                      | Read access to the repository or diff.                                 |
-| [`arkebraid-repo-check`](../skills/arkebraid-repo-check/)         | Check branch, upstream, worktree state and test evidence before a handoff.                        | Access to the checkout to review.                                      |
-| [`arkebraid-github-actions`](../skills/arkebraid-github-actions/) | Diagnose the first actionable CI failure for an exact pull request head.                          | Read access to the GitHub workflow and run logs.                       |
+| Skill                                                             | Use it to                                                                                         | What it needs                                                                             |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| [`arkebraid`](../skills/arkebraid/)                               | Start or resume eligible work, record results and hand off a task.                                | ArkeBraid MCP and the appropriate project permissions.                                    |
+| [`arkebraid-brainstorm`](../skills/arkebraid-brainstorm/)         | Compare ideas and design small experiments. Save selected proposals to the idea inbox when asked. | Conversation works on its own. Project context or saving requires MCP.                    |
+| [`arkebraid-roadmap`](../skills/arkebraid-roadmap/)               | Draft or update a repository ROADMAP.md from repo evidence and optional project context.          | Read access to the repo; write access only for approved edits. ArkeBraid MCP is optional. |
+| [`arkebraid-task-breakdown`](../skills/arkebraid-task-breakdown/) | Break an idea, goal or large task into executable leaf tasks, prerequisites and questions.        | ArkeBraid MCP, with write access only for creating approved records.                      |
+| [`arkebraid-backlog-triage`](../skills/arkebraid-backlog-triage/) | Find duplicate ideas, blockers and open decisions. Propose a work order.                          | ArkeBraid MCP and project read access.                                                    |
+| [`arkebraid-task-order`](../skills/arkebraid-task-order/)         | Sequence equal-priority work, then apply requested order or priority changes.                     | ArkeBraid MCP or API, with write access only for applying edits.                          |
+| [`arkebraid-code-audit`](../skills/arkebraid-code-audit/)         | Review a pinned revision or change and report evidence-backed code findings.                      | Read access to the repository or diff.                                                    |
+| [`arkebraid-repo-check`](../skills/arkebraid-repo-check/)         | Check branch, upstream, worktree state and test evidence before a handoff.                        | Access to the checkout to review.                                                         |
+| [`arkebraid-github-actions`](../skills/arkebraid-github-actions/) | Diagnose the first actionable CI failure for an exact pull request head.                          | Read access to the GitHub workflow and run logs.                                          |
 
 ## Install
 
@@ -49,6 +51,10 @@ template](BUILD_A_SKILL.md).
 
 > Use `arkebraid-task-order` to propose an implementation sequence for the
 > normal-priority tasks in Checkout. Show prerequisites and safe parallel work.
+
+> Use `arkebraid-roadmap` to refresh the roadmap from current repository
+> evidence and the Checkout project context. Propose the diff first and leave
+> the file unchanged.
 
 > Use `arkebraid-github-actions` to review this PR run and identify the first
 > actionable failure at its current head.
