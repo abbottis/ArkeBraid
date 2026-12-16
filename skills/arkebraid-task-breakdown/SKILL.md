@@ -68,9 +68,12 @@ authorizes creating tasks, dependencies or questions.
   child increments the parent's version, so track or re-read the parent's version
   before creating the next sibling.
 - Add prerequisites with `add_task_dependency` (`task_id`, `expected_version`,
-  `prerequisite_task_id`, `prerequisite_version`, `idempotency_key`). Adding an
-  edge increments both endpoints' versions, so use fresh versions for subsequent
-  writes on either task.
+  `prerequisite_task_id`, `prerequisite_version`, `idempotency_key`). Links stay
+  within one project, so multi-agent work that needs automatic prerequisite
+  unblocking belongs in a single project; a cross-project target returns
+  `conflict_cross_project_dependency` when the caller can read it and
+  `not_found` otherwise. Adding an edge increments both endpoints' versions, so
+  use fresh versions for subsequent writes on either task.
 - When authorized to ask clarifying questions, resolve an eligible recipient
   with `list_project_question_recipients` and call `ask_question` (`task_id` plus
   the current `expected_version` for task or blocking questions, or `project_id`

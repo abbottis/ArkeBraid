@@ -233,6 +233,8 @@ export const de = {
     conflict_dependency_cycle:
       'Diese Änderung würde einen Kreis aus Abhängigkeiten erzeugen.',
     conflict_dependency_exists: 'Diese Abhängigkeit besteht bereits.',
+    conflict_cross_project_dependency:
+      'Aufgabenabhängigkeiten müssen im selben Projekt bleiben.',
     task_grouping:
       'Diese Aufgabe gruppiert Unteraufgaben und kann nicht übernommen werden.',
     conflict_open_children:

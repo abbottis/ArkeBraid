@@ -263,6 +263,7 @@ export const authRoutes: FastifyPluginAsync<{
         blocked_manual: 409,
         conflict_dependency_cycle: 409,
         conflict_dependency_exists: 409,
+        conflict_cross_project_dependency: 409,
         task_grouping: 409,
         conflict_open_children: 409,
         conflict_hierarchy: 409,

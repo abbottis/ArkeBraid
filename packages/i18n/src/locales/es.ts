@@ -226,6 +226,8 @@ export const es = {
     blocked_manual: 'Esta tarea tiene un bloqueo manual.',
     conflict_dependency_cycle: 'Este cambio crearía un ciclo entre tareas.',
     conflict_dependency_exists: 'Esta dependencia ya existe.',
+    conflict_cross_project_dependency:
+      'Las dependencias de tareas deben pertenecer al mismo proyecto.',
     task_grouping: 'Esta tarea agrupa subtareas y no se puede tomar.',
     conflict_open_children:
       'Completa, cancela o mueve primero las subtareas abiertas.',

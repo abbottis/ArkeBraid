@@ -17,7 +17,7 @@ including access boundaries and notification ownership.
 Recurring work, reminders, calendar and timeline views, milestones and
 estimates are candidates for later work.
 
-## Later candidate
+## Later candidates
 
 **Opt-in execution leases with heartbeats.** Consider this when unattended
 agents leave enough stale claims to make manual recovery a recurring problem.
@@ -28,6 +28,15 @@ late writes while preserving assignment and saved progress. Keep explicit
 recovery and reassignment available. A lease cannot stop an external process,
 so test lost connectivity, late renewal and concurrent takeover before
 enabling expiry-based recovery.
+
+**Cross-project task dependencies.** Consider this when multi-agent workflows
+need separate projects for least-privilege write isolation while automatically
+unblocking downstream tasks once an upstream task finishes. Before allowing
+edges across projects in the same workspace, define workspace-wide cycle
+detection and canonical multi-project locking, preserve archived-project
+immutability when upstream tasks change state, enforce read-scoped privacy on
+dependency lists so one-sided project grants do not leak peer titles or state,
+and account for cross-project references in project-scoped exports.
 
 ## Engineering follow-ups
 

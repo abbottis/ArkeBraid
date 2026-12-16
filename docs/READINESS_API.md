@@ -31,6 +31,16 @@ and unfinished. Projects in the paused state allow planning changes.
 A fresh add with a trashed prerequisite is rejected. The prerequisite version
 is checked inside the same transaction as the dependent's version.
 
+Both the dependent task and the prerequisite must belong to the same project.
+Linking or removing an edge against a task in another project of the same
+workspace that the caller can read returns
+`409 conflict_cross_project_dependency`. Unknown tasks, tasks in projects the
+caller cannot read, and tasks in other workspaces remain `404 not_found`, so
+the conflict response never reveals that an inaccessible task exists.
+
+A manual blocker is independent free text. It does not clear automatically when
+another task completes and must be cleared explicitly with `DELETE /blocker`.
+
 The service stores the server-derived author and timestamps. Replacing a
 blocker clears its earlier row and inserts a new row in one transaction.
 The same idempotency intent returns the original Task after current access

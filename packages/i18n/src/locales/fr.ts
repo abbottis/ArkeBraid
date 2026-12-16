@@ -231,6 +231,8 @@ export const fr = {
     conflict_dependency_cycle:
       'Cette modification créerait une boucle entre les tâches.',
     conflict_dependency_exists: 'Cette dépendance existe déjà.',
+    conflict_cross_project_dependency:
+      'Les dépendances entre tâches doivent rester dans le même projet.',
     task_grouping:
       'Cette tâche regroupe des sous-tâches et ne peut pas être prise en charge.',
     conflict_open_children:

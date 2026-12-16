@@ -70,6 +70,7 @@ export const errorEnvelopeSchema = z.strictObject({
       'blocked_manual',
       'conflict_dependency_cycle',
       'conflict_dependency_exists',
+      'conflict_cross_project_dependency',
       'task_grouping',
       'conflict_open_children',
       'conflict_hierarchy',
