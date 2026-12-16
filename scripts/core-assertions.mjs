@@ -3770,14 +3770,44 @@ try {
       assert.equal(dependent.blocking_prerequisite_count, 0);
       assert.equal(dependent.manual_blocker, null);
       const crossProject = await createTask(owner, projects.second.id);
-      for (const prerequisite of [crossProject, foreignTask]) {
+      for (const method of ['POST', 'DELETE']) {
         for (const who of [owner, writer])
           error(
-            await dependencyWrite(who, 'POST', dependent, prerequisite),
-            404,
-            'not_found',
+            await dependencyWrite(who, method, dependent, crossProject),
+            409,
+            'conflict_cross_project_dependency',
           );
       }
+      const hidden = await createTask(owner, projects.hidden.id);
+      error(
+        await dependencyWrite(owner, 'POST', dependent, hidden),
+        409,
+        'conflict_cross_project_dependency',
+      );
+      error(
+        await dependencyWrite(writer, 'POST', dependent, hidden),
+        404,
+        'not_found',
+      );
+      const readOnly = await makeProject('Read-only upstream');
+      await domain.setProjectAccess(pool, {
+        projectId: readOnly.id,
+        principalId: writer.principalId,
+        level: 'read',
+        pullEnabled: false,
+      });
+      const readOnlyUpstream = await createTask(owner, readOnly.id);
+      error(
+        await dependencyWrite(writer, 'POST', dependent, readOnlyUpstream),
+        409,
+        'conflict_cross_project_dependency',
+      );
+      for (const who of [owner, writer])
+        error(
+          await dependencyWrite(who, 'POST', dependent, foreignTask),
+          404,
+          'not_found',
+        );
       assert.deepEqual(await getTask(writer, dependent.id), dependent);
       error(
         await request(null, 'GET', dependencyPath(dependent.id)),

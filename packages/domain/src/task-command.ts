@@ -49,6 +49,7 @@ export async function taskCommand(
     current: Actor,
     project: ProjectRow,
     previous: Task,
+    owner: boolean,
   ) => Promise<Task>,
 ): Promise<WriteResult<Task>> {
   if (!positiveVersion(expectedVersion))
@@ -80,7 +81,7 @@ export async function taskCommand(
         },
         200,
         taskSchema,
-        () => execute(client, current, project, previous),
+        () => execute(client, current, project, previous, owner),
       );
     },
   );

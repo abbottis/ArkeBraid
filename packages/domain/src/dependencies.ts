@@ -4,6 +4,7 @@ import {
   taskDependencyListResponseSchema,
   taskDependencyWriteSchema,
   taskManualBlockerWriteSchema,
+  type Task,
   type TaskDependenciesQuery,
   type TaskDependencyListResponse,
   type TaskDependencyWrite,
@@ -130,16 +131,43 @@ async function changeDependency(
     add ? 'dependency.add' : 'dependency.remove',
     input,
     'writer',
-    async (client, current, project, previous) => {
+    async (client, current, project, previous, owner) => {
       liveTask(project, previous);
       if (!unfinished(previous.lifecycle))
         throw new DomainError('invalid_transition');
-      const prerequisite = await taskRow(
-        client,
-        current,
-        input.prerequisite_task_id,
-        project.id,
-      );
+      let prerequisite: Task;
+      try {
+        prerequisite = await taskRow(
+          client,
+          current,
+          input.prerequisite_task_id,
+          project.id,
+        );
+      } catch (error) {
+        if (!(error instanceof DomainError) || error.code !== 'not_found')
+          throw error;
+        // An accessible task in another project of this workspace is a
+        // distinct conflict; inaccessible or foreign targets stay not_found.
+        const crossProject = await client.query(
+          `SELECT 1 FROM public.tasks t
+          WHERE t.workspace_id=$1 AND t.id=$2 AND t.project_id<>$3
+            AND ($4::boolean OR EXISTS (
+              SELECT 1 FROM public.project_access a
+              WHERE a.workspace_id=t.workspace_id AND a.project_id=t.project_id AND a.principal_id=$5
+            ))
+          LIMIT 1`,
+          [
+            current.workspaceId,
+            input.prerequisite_task_id,
+            project.id,
+            owner,
+            current.principalId,
+          ],
+        );
+        if (crossProject.rowCount)
+          throw new DomainError('conflict_cross_project_dependency');
+        throw error;
+      }
       if (add) {
         if (prerequisite.trashed_at !== null)
           throw new DomainError('task_trashed');

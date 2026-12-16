@@ -561,6 +561,7 @@ describe('execution HTTP integration', () => {
     'blocked_manual',
     'conflict_dependency_cycle',
     'conflict_dependency_exists',
+    'conflict_cross_project_dependency',
   ] as const)(
     'maps domain %s to the stable 409 error envelope',
     async (code) => {

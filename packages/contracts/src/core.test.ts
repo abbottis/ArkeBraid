@@ -574,6 +574,7 @@ describe('idempotency and core errors', () => {
     'blocked_manual',
     'conflict_dependency_cycle',
     'conflict_dependency_exists',
+    'conflict_cross_project_dependency',
   ])('exposes stable error code %s', (code) => {
     const value = {
       error: { code, message: 'Operation failed.', request_id: 'request-1' },

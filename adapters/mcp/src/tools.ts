@@ -878,7 +878,7 @@ export function registerArkeBraidTools(
 
   register(
     'add_task_dependency',
-    'Add a prerequisite task using the dependent task version and dependency version.',
+    'Add a prerequisite task in the same project using the dependent task version and prerequisite task version.',
     taskDependencyWriteSchema.extend(taskWrite.shape),
     'keyed-write',
     ({
@@ -897,7 +897,7 @@ export function registerArkeBraidTools(
 
   register(
     'remove_task_dependency',
-    'Remove a prerequisite or dependent link using both current task versions.',
+    'Remove a prerequisite link in the same project using both current task versions.',
     taskDependencyWriteSchema.extend(taskWrite.shape),
     'keyed-write',
     ({
