@@ -6,13 +6,14 @@ including access boundaries and notification ownership.
 
 ## Proposed improvements
 
-| Priority | Proposal                    | Intended outcome                                                                                                      |
-| -------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| First    | Task labels                 | Filter and organize tasks across list and Kanban views.                                                               |
-| First    | Workspace export and import | Start with a versioned JSON export with clear project scope, then evaluate round-trip imports, CSV and GitHub Issues. |
-| First    | Outgoing webhooks           | Deliver selected project events to opt-in destinations, with signed delivery and observable retries.                  |
-| Next     | Stronger owner sign-in      | Evaluate TOTP and OIDC with recovery, account ownership and self-hosted setup in mind.                                |
-| Next     | GitHub links                | Start with explicit task links to pull requests and commits using the existing project repository metadata.           |
+| Priority | Proposal                    | Intended outcome                                                                                                                                      |
+| -------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| First    | Task labels                 | Filter and organize tasks across list and Kanban views.                                                                                               |
+| First    | Workspace export and import | Start with a versioned JSON export with clear project scope, then evaluate round-trip imports, CSV and GitHub Issues.                                 |
+| First    | Outgoing webhooks           | Deliver selected project events to opt-in destinations, with signed delivery and observable retries.                                                  |
+| Next     | Stronger owner sign-in      | Evaluate TOTP and OIDC with recovery, account ownership and self-hosted setup in mind.                                                                |
+| Next     | GitHub links                | Start with explicit task links to pull requests and commits using the existing project repository metadata.                                           |
+| Next     | Active claim visibility     | Show when an active claim started and when progress was last saved on board cards and task detail so stalled claims stand out without needing leases. |
 
 Recurring work, reminders, calendar and timeline views, milestones and
 estimates are candidates for later work.
