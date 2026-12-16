@@ -75,6 +75,7 @@ export const errorEnvelopeSchema = z.strictObject({
       'conflict_open_children',
       'conflict_hierarchy',
       'conflict_label_exists',
+      'conflict_link_exists',
       'webhook_not_configured',
     ]),
     message: z.string(),
@@ -137,6 +138,7 @@ export * from './preferences.js';
 export * from './project-view-preferences.js';
 export * from './saved-views.js';
 export * from './core.js';
+export * from './links.js';
 export * from './projects.js';
 export * from './context.js';
 export * from './ideas.js';

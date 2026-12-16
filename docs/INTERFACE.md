@@ -125,6 +125,11 @@ prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.
 Existing task version and execution protections apply to each edit.
 
+Task detail also lists lightweight GitHub pull request and commit links. Write
+participants can add a link from a pull request URL, `owner/repo#number`, bare
+`#number` or commit SHA, remove a link, and refresh cached pull request state.
+Links are informational metadata and do not affect task execution or readiness.
+
 ## Kanban and task movement
 
 In a project, choose **Kanban** in the task view selector. The board groups

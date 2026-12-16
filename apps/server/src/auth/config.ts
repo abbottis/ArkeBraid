@@ -10,6 +10,8 @@ export interface AuthConfig {
   readonly origin: string;
   readonly trustedProxies: readonly string[];
   readonly webhookSecretKey?: Buffer | null;
+  /** Optional GitHub token for read-only external link synchronization. */
+  readonly githubReadonlyToken?: string | undefined;
 }
 
 export function loadAuthConfig(
@@ -77,6 +79,7 @@ export function loadAuthConfig(
       'WEBHOOK_SECRET_KEY must be at least 32 bytes or 64 hex characters',
     );
   }
+  const githubReadonlyToken = env.GITHUB_READONLY_TOKEN?.trim() || undefined;
   return {
     nodeEnv,
     sessionSecret,
@@ -84,6 +87,7 @@ export function loadAuthConfig(
     origin: parsed.origin,
     trustedProxies,
     webhookSecretKey,
+    githubReadonlyToken,
   };
 }
 

@@ -27,6 +27,8 @@ export const activityEventSchema = z.enum([
   'task_dependency_removed',
   'task_blocker_set',
   'task_blocker_cleared',
+  'task_link_added',
+  'task_link_removed',
   'task_comment_created',
   'idea_created',
   'idea_updated',

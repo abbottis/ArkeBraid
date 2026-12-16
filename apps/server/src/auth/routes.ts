@@ -44,6 +44,7 @@ import { portabilityRoutes } from '../portability/routes.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
+import { linkRoutes } from '../links/routes.js';
 import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
 
@@ -76,6 +77,7 @@ export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
   conflict_dependency_exists: 409,
   conflict_cross_project_dependency: 409,
   conflict_label_exists: 409,
+  conflict_link_exists: 409,
   task_grouping: 409,
   conflict_open_children: 409,
   conflict_hierarchy: 409,
@@ -497,6 +499,10 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(agentRoutes, { pool, config });
   await app.register(preferencesRoutes, { pool });
   await app.register(taskRoutes, { pool });
+  await app.register(linkRoutes, {
+    pool,
+    githubToken: config.githubReadonlyToken,
+  });
   await app.register(ideaRoutes, { pool });
   await app.register(labelRoutes, { pool });
   await app.register(portabilityRoutes, { pool });

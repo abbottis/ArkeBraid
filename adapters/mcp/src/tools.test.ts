@@ -16,6 +16,7 @@ const questionId = '10000000-0000-4000-8000-000000000004';
 const ideaId = '10000000-0000-4000-8000-00000000000a';
 const prerequisiteId = '10000000-0000-4000-8000-00000000000b';
 const labelId = '10000000-0000-4000-8000-00000000000d';
+const linkId = '10000000-0000-4000-8000-00000000000e';
 const ownerId = '10000000-0000-4000-8000-000000000005';
 const workspaceId = '10000000-0000-4000-8000-000000000006';
 const generation = '10000000-0000-4000-8000-000000000007';
@@ -70,6 +71,7 @@ const task = {
   },
   completion: null,
   blocking_question_count: 0,
+  external_link_count: 0,
 } as const;
 const question = {
   id: questionId,
@@ -142,6 +144,24 @@ const label = {
   version: 1,
   created_at: instant,
   updated_at: instant,
+} as const;
+const link = {
+  id: linkId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  task_id: taskId,
+  progress_id: null,
+  provider: 'github',
+  kind: 'pull_request',
+  repo_owner: 'acme',
+  repo_name: 'api',
+  external_ref: '123',
+  url: 'https://github.com/acme/api/pull/123',
+  title: 'Fixture link',
+  cached_state: 'open',
+  cached_synced_at: instant,
+  created_by_id: actorId,
+  created_at: instant,
 } as const;
 const comment = {
   id: '10000000-0000-4000-8000-00000000000c',
@@ -385,6 +405,9 @@ const defaultRoute: Handler = (path, options) => {
       : { labels: [label], returned: 1 };
   if (endpoint === `/projects/${projectId}/labels/${labelId}`) return label;
   if (endpoint === `/tasks/${taskId}/labels`) return task;
+  if (endpoint === `/tasks/${taskId}/links`)
+    return options?.method === 'POST' ? link : { links: [link], returned: 1 };
+  if (endpoint === `/tasks/${taskId}/links/${linkId}`) return link;
   if (endpoint === `/tasks/${taskId}/dependencies`)
     return !options || options.method === 'GET'
       ? { items: [], returned: 0, next_cursor: null }
@@ -475,7 +498,7 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(57);
+    expect(tools).toHaveLength(59);
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);
@@ -1416,5 +1439,61 @@ describe('P2.5 MCP tool mapping', () => {
       isError: true,
       structuredContent: { error: { code: 'unauthenticated', status: 401 } },
     });
+  });
+
+  it('routes task link listing and add/remove commands', async () => {
+    const { client, seen } = await testPair();
+    const results = [
+      await client.callTool({
+        name: 'list_task_links',
+        arguments: { task_id: taskId },
+      }),
+      await client.callTool({
+        name: 'manage_task_link',
+        arguments: {
+          task_id: taskId,
+          action: 'add',
+          ref: 'https://github.com/acme/api/pull/123',
+          progress_id: null,
+          title: 'Fixture link',
+          expected_version: version,
+          idempotency_key: key,
+        },
+      }),
+      await client.callTool({
+        name: 'manage_task_link',
+        arguments: {
+          task_id: taskId,
+          action: 'remove',
+          link_id: linkId,
+          expected_version: version,
+          idempotency_key: key,
+        },
+      }),
+    ];
+    expect(results.every((result) => result.isError !== true)).toBe(true);
+    expect(results[0]?.structuredContent).toMatchObject({
+      data: { links: [{ id: linkId }], returned: 1 },
+    });
+    expect(seen.mock.calls).toEqual([
+      [`/tasks/${taskId}/links`, undefined],
+      [
+        `/tasks/${taskId}/links`,
+        {
+          method: 'POST',
+          body: {
+            ref: 'https://github.com/acme/api/pull/123',
+            progress_id: null,
+            title: 'Fixture link',
+          },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+      [
+        `/tasks/${taskId}/links/${linkId}`,
+        { method: 'DELETE', version, idempotencyKey: key },
+      ],
+    ]);
   });
 });

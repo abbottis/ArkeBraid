@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(100);
+    expect(operations()).toHaveLength(104);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -377,6 +377,7 @@ describe('released OpenAPI transport contract', () => {
         'completion',
         'blocking_question_count',
         'blocking_prerequisite_count',
+        'external_link_count',
         'manual_blocker',
         'parent_id',
         'origin_idea_id',
@@ -1199,6 +1200,143 @@ describe('released OpenAPI transport contract', () => {
     );
   });
 
+  it('documents lightweight GitHub task link routes and schemas', () => {
+    const routes = document.paths;
+    const collection = routes['/api/v1/tasks/{task_id}/links']!;
+    expect(Object.keys(collection)).toEqual(['get', 'post']);
+    expect(collection.get!.operationId).toBe('listTaskLinks');
+    expect(collection.get!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+    ]);
+    expect(collection.get!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLinkListResponse' },
+        },
+      },
+    });
+    expect(collection.get!.description).toMatch(
+      /never affect execution, claims or readiness/,
+    );
+
+    expect(collection.post!.operationId).toBe('addTaskLink');
+    expect(collection.post!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+      { $ref: '#/components/parameters/IfMatch' },
+      { $ref: '#/components/parameters/IdempotencyKey' },
+      { $ref: '#/components/parameters/CsrfToken' },
+    ]);
+    expect(collection.post!.requestBody).toMatchObject({
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLinkCreate' },
+        },
+      },
+    });
+    expect(collection.post!.responses['201']).toMatchObject({
+      headers: {
+        Location: { description: 'Canonical URL of the link resource.' },
+        'Idempotency-Replayed': expect.any(Object),
+      },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLink' },
+        },
+      },
+    });
+    expect(collection.post!.description).toMatch(/conflict_link_exists/);
+    expect(collection.post!.description).toMatch(/4096 bytes/);
+    expect(collection.post!['x-csrf-required-for-cookie-auth']).toBe(true);
+    expect(collection.post!.responses).toHaveProperty('409');
+    expect(collection.post!.responses).toHaveProperty('413');
+
+    const detail = routes['/api/v1/tasks/{task_id}/links/{link_id}']!;
+    expect(Object.keys(detail)).toEqual(['delete']);
+    expect(detail.delete!.operationId).toBe('removeTaskLink');
+    expect(detail.delete!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+      { $ref: '#/components/parameters/LinkId' },
+      { $ref: '#/components/parameters/IfMatch' },
+      { $ref: '#/components/parameters/IdempotencyKey' },
+      { $ref: '#/components/parameters/CsrfToken' },
+    ]);
+    expect(detail.delete!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(detail.delete!.responses['200']).toMatchObject({
+      headers: { 'Idempotency-Replayed': expect.any(Object) },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLink' },
+        },
+      },
+    });
+    expect(detail.delete!.responses).toHaveProperty('409');
+    expect(detail.delete!.responses).toHaveProperty('413');
+
+    const sync = routes['/api/v1/tasks/{task_id}/links/{link_id}/sync']!;
+    expect(Object.keys(sync)).toEqual(['post']);
+    expect(sync.post!.operationId).toBe('syncTaskLinkStatus');
+    expect(sync.post!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+      { $ref: '#/components/parameters/LinkId' },
+    ]);
+    expect(sync.post!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(sync.post!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLink' },
+        },
+      },
+    });
+    expect(sync.post!.description).toMatch(/cached_state and cached_synced_at/);
+    expect(sync.post!.responses).toHaveProperty('409');
+    expect(sync.post!.responses).toHaveProperty('413');
+
+    expect(document.components.parameters.LinkId).toMatchObject({
+      name: 'link_id',
+      in: 'path',
+      required: true,
+    });
+    const schemas = document.components.schemas;
+    expect(schemas.TaskExternalLink).toMatchObject({
+      additionalProperties: false,
+      required: expect.arrayContaining([
+        'id',
+        'task_id',
+        'provider',
+        'kind',
+        'url',
+      ]),
+      properties: { provider: { const: 'github' } },
+    });
+    expect(schemas.TaskExternalLinkCreate).toMatchObject({
+      additionalProperties: false,
+      required: ['ref'],
+      properties: {
+        progress_id: { default: null },
+        title: { default: '' },
+      },
+    });
+    expect(schemas.TaskExternalLinkListResponse).toMatchObject({
+      additionalProperties: false,
+      required: ['links', 'returned'],
+    });
+  });
+
   it('documents versioned project export and conservative import routes', () => {
     const routes = document.paths;
     const exportOperation =
@@ -1523,6 +1661,7 @@ describe('automated OpenAPI contract matrix', () => {
       'createProjectLabel',
       'createIdea',
       'createTask',
+      'addTaskLink',
       'convertIdea',
       'createSavedView',
       'createProjectQuestion',

@@ -48,6 +48,7 @@ const addedMigrationTags = [
   '0015_project_saved_views',
   '0016_project_labels',
   '0017_outgoing_webhooks',
+  '0018_task_external_links',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -273,6 +274,7 @@ const businessTables = [
   'idea_labels',
   'webhook_endpoints',
   'webhook_deliveries',
+  'task_external_links',
 ];
 function snapshotQuery({
   normalized = true,
@@ -1617,6 +1619,7 @@ try {
         'idea_labels',
         'webhook_endpoints',
         'webhook_deliveries',
+        'task_external_links',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

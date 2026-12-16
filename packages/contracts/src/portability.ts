@@ -5,6 +5,7 @@ import {
   repoUrlSchema,
   taskLifecycleSchema,
 } from './core.js';
+import { exportExternalLinkSchema } from './links.js';
 import {
   labelColorSchema,
   labelDescriptionSchema,
@@ -217,10 +218,7 @@ export const projectExportSchema = z.strictObject({
   question_events: z.array(exportQuestionEventSchema).max(5_000),
   task_progress: z.array(exportTaskProgressSchema).max(5_000),
   comments: z.array(exportCommentSchema).max(5_000),
-  external_links: z
-    .array(z.record(z.string(), z.unknown()))
-    .max(2_000)
-    .default([]),
+  external_links: z.array(exportExternalLinkSchema).max(2_000).default([]),
 });
 
 export const projectImportCreateRequestSchema = z.strictObject({
@@ -248,6 +246,7 @@ export const projectImportCountsSchema = z.strictObject({
   question_events: nonNegInt,
   task_progress: nonNegInt,
   comments: nonNegInt,
+  external_links: nonNegInt.default(0),
 });
 
 export const projectImportResponseSchema = z.strictObject({
@@ -324,6 +323,7 @@ export function validateProjectExportBundle(
     ['question_event', bundle.question_events.map((item) => item.id)],
     ['task_progress', bundle.task_progress.map((item) => item.id)],
     ['comment', bundle.comments.map((item) => item.id)],
+    ['external_link', bundle.external_links.map((item) => item.id)],
   ];
   for (const [collection, ids] of uniqueIdChecks) {
     const seen = new Set<string>();
@@ -356,6 +356,7 @@ export function validateProjectExportBundle(
   const ideaIds = new Set(bundle.ideas.map((idea) => idea.id));
   const labelIds = new Set(bundle.labels.map((label) => label.id));
   const questionIds = new Set(bundle.questions.map((question) => question.id));
+  const progressIds = new Set(bundle.task_progress.map((p) => p.id));
 
   for (const task of bundle.tasks) {
     if (task.parent_id !== null) {
@@ -508,6 +509,21 @@ export function validateProjectExportBundle(
       return {
         ok: false,
         reason: `task completion ${completion.id} references unknown task ${completion.task_id}`,
+      };
+    }
+  }
+
+  for (const link of bundle.external_links) {
+    if (!taskIds.has(link.task_id)) {
+      return {
+        ok: false,
+        reason: `external_link ${link.id} references unknown task ${link.task_id}`,
+      };
+    }
+    if (link.progress_id !== null && !progressIds.has(link.progress_id)) {
+      return {
+        ok: false,
+        reason: `external_link ${link.id} references unknown progress ${link.progress_id}`,
       };
     }
   }

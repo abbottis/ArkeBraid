@@ -1970,3 +1970,93 @@ export const webhookDeliveries = pgTable(
     ),
   ],
 );
+
+export const taskExternalLinks = pgTable(
+  'task_external_links',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    progressId: uuid('progress_id'),
+    provider: text('provider', { enum: ['github'] })
+      .default('github')
+      .notNull(),
+    kind: text('kind', { enum: ['pull_request', 'commit'] }).notNull(),
+    repoOwner: text('repo_owner').notNull(),
+    repoName: text('repo_name').notNull(),
+    externalRef: text('external_ref').notNull(),
+    url: text('url').notNull(),
+    title: text('title').default('').notNull(),
+    cachedState: text('cached_state', {
+      enum: ['open', 'draft', 'merged', 'closed'],
+    }),
+    cachedSyncedAt: timestamp('cached_synced_at', { withTimezone: true }),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_external_links_task_fk',
+    }),
+    foreignKey({
+      columns: [table.progressId],
+      foreignColumns: [taskProgress.id],
+      name: 'task_external_links_progress_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_external_links_creator_fk',
+    }),
+    uniqueIndex('task_external_links_unique_ref').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.provider,
+      table.kind,
+      table.repoOwner,
+      table.repoName,
+      table.externalRef,
+    ),
+    index('task_external_links_task_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'task_external_links_provider_valid',
+      sql`${table.provider} = 'github'`,
+    ),
+    check(
+      'task_external_links_kind_valid',
+      sql`${table.kind} in ('pull_request', 'commit')`,
+    ),
+    check(
+      'task_external_links_repo_nonblank',
+      sql`char_length(${table.repoOwner}) between 1 and 100 and char_length(${table.repoName}) between 1 and 100`,
+    ),
+    check(
+      'task_external_links_ref_nonblank',
+      sql`char_length(${table.externalRef}) between 1 and 64`,
+    ),
+    check(
+      'task_external_links_url_valid',
+      sql`char_length(${table.url}) between 18 and 2048 and ${table.url} ~ '^https://github\\.com/'`,
+    ),
+    check(
+      'task_external_links_title_bounded',
+      sql`char_length(${table.title}) <= 300`,
+    ),
+    check(
+      'task_external_links_cached_state_valid',
+      sql`${table.cachedState} is null or ${table.cachedState} in ('open', 'draft', 'merged', 'closed')`,
+    ),
+  ],
+);

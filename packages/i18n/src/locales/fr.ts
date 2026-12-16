@@ -237,6 +237,7 @@ export const fr = {
       'Les dépendances entre tâches doivent rester dans le même projet.',
     conflict_label_exists:
       'Une étiquette portant ce nom existe déjà dans ce projet.',
+    conflict_link_exists: 'Ce lien GitHub est déjà associé à cette tâche.',
     task_grouping:
       'Cette tâche regroupe des sous-tâches et ne peut pas être prise en charge.',
     conflict_open_children:

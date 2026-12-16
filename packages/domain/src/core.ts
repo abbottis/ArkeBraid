@@ -66,6 +66,9 @@ const TASK_COLUMNS = `t.id,t.workspace_id,t.project_id,t.number,t.title,t.descri
   (SELECT count(*)::integer FROM public.questions AS b
     WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id
       AND b.task_id=t.id AND b.blocking AND b.state='open') AS blocking_question_count,
+  (SELECT count(*)::integer FROM public.task_external_links AS l
+    WHERE l.workspace_id=t.workspace_id AND l.project_id=t.project_id
+      AND l.task_id=t.id) AS external_link_count,
   children.child_count,children.open_child_count,deps.blocking_prerequisite_count,
   mb.id AS manual_blocker_id,mb.reason AS manual_blocker_reason,
   mb.set_by_id AS manual_blocker_author_id,mb.set_at AS manual_blocker_set_at,
@@ -124,6 +127,7 @@ const PATCH_FIELDS = [
 ] as const;
 type TaskRow = Omit<
   Task,
+  | 'external_link_count'
   | 'labels'
   | 'assignee'
   | 'active_claim'
@@ -153,6 +157,7 @@ type TaskRow = Omit<
   manual_blocker_reason: string | null;
   manual_blocker_author_id: string | null;
   manual_blocker_set_at: Date | string | null;
+  external_link_count?: number;
   labels?: unknown;
 };
 
@@ -182,6 +187,7 @@ function task(row: TaskRow): Task {
     updated_at: new Date(row.updated_at).toISOString(),
     blocking_question_count: row.blocking_question_count,
     blocking_prerequisite_count: row.blocking_prerequisite_count,
+    external_link_count: row.external_link_count ?? 0,
     manual_blocker:
       row.manual_blocker_id === null
         ? null

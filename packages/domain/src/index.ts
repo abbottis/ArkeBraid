@@ -111,6 +111,12 @@ export type {
   WebhookOutboxOptions,
 } from './webhook-outbox.js';
 export { createComment, listComments } from './comments.js';
+export {
+  listTaskLinks,
+  addTaskLink,
+  removeTaskLink,
+  syncTaskLinkStatus,
+} from './links.js';
 export { searchWorkspace } from './search.js';
 export type {
   Actor,

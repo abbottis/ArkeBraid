@@ -49,6 +49,10 @@ import {
   taskDependencyListResponseSchema,
   taskDependenciesQuerySchema,
   taskDependencyWriteSchema,
+  taskExternalLinkCreateSchema,
+  taskExternalLinkIdSchema,
+  taskExternalLinkListResponseSchema,
+  taskExternalLinkSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskIdSchema,
@@ -246,6 +250,27 @@ const manageLabelInput = z
     },
     'Create requires idempotency_key and name; update requires label_id, expected_version and at least one field; delete requires label_id, expected_version and idempotency_key.',
   );
+const manageLinkInput = z
+  .strictObject({
+    task_id: taskIdSchema,
+    action: z.enum(['add', 'remove']),
+    expected_version: expectedVersion,
+    idempotency_key: idempotencyKeySchema,
+    ref: taskExternalLinkCreateSchema.shape.ref.optional(),
+    progress_id: z.uuid().nullable().optional(),
+    title: taskExternalLinkCreateSchema.shape.title.removeDefault().optional(),
+    link_id: taskExternalLinkIdSchema.optional(),
+  })
+  .refine(
+    ({ action, ref, link_id, progress_id, title }) =>
+      action === 'add'
+        ? ref !== undefined && link_id === undefined
+        : link_id !== undefined &&
+          ref === undefined &&
+          progress_id === undefined &&
+          title === undefined,
+    'Add requires ref; remove requires link_id.',
+  );
 
 const contextualTextLimit = 600;
 const mimeType = 'application/json';
@@ -316,6 +341,7 @@ function taskSummary(task: Task | ReadyTask) {
     active_claim,
     blocking_question_count,
     blocking_prerequisite_count,
+    external_link_count,
     manual_blocker,
   } = task;
   return {
@@ -332,6 +358,7 @@ function taskSummary(task: Task | ReadyTask) {
     active_claim,
     blocking_question_count,
     blocking_prerequisite_count,
+    external_link_count,
     manual_blocker_active: manual_blocker !== null,
     ...('selection_reason' in task
       ? { selection_reason: task.selection_reason }
@@ -1342,6 +1369,56 @@ export function registerArkeBraidTools(
         version,
         idempotencyKey,
       }),
+  );
+
+  register(
+    'list_task_links',
+    'List the external GitHub links recorded on a task.',
+    taskSelector,
+    'read',
+    ({ task_id }) =>
+      client.request(
+        `/tasks/${task_id}/links`,
+        taskExternalLinkListResponseSchema,
+      ),
+  );
+
+  register(
+    'manage_task_link',
+    'Add or remove an external GitHub link on a task using its current version.',
+    manageLinkInput,
+    'keyed-write',
+    ({
+      task_id,
+      action,
+      expected_version: version,
+      idempotency_key: idempotencyKey,
+      ref,
+      progress_id,
+      title,
+      link_id,
+    }) => {
+      if (action === 'add')
+        return client.request(
+          `/tasks/${task_id}/links`,
+          taskExternalLinkSchema,
+          {
+            method: 'POST',
+            body: {
+              ref,
+              ...(progress_id !== undefined ? { progress_id } : {}),
+              ...(title !== undefined ? { title } : {}),
+            },
+            version,
+            idempotencyKey,
+          },
+        );
+      return client.request(
+        `/tasks/${task_id}/links/${link_id}`,
+        taskExternalLinkSchema,
+        { method: 'DELETE', version, idempotencyKey },
+      );
+    },
   );
 }
 

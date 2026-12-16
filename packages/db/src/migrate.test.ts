@@ -218,6 +218,7 @@ describe('loadMigrationManifest', () => {
       '0015_project_saved_views',
       '0016_project_labels',
       '0017_outgoing_webhooks',
+      '0018_task_external_links',
     ]);
   });
 

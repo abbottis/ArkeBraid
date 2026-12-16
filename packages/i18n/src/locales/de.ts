@@ -239,6 +239,8 @@ export const de = {
       'Aufgabenabhängigkeiten müssen im selben Projekt bleiben.',
     conflict_label_exists:
       'Ein Label mit diesem Namen existiert in diesem Projekt bereits.',
+    conflict_link_exists:
+      'Dieser GitHub-Link ist bereits mit dieser Aufgabe verknüpft.',
     task_grouping:
       'Diese Aufgabe gruppiert Unteraufgaben und kann nicht übernommen werden.',
     conflict_open_children:

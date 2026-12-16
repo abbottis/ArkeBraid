@@ -232,6 +232,7 @@ export const es = {
       'Las dependencias de tareas deben pertenecer al mismo proyecto.',
     conflict_label_exists:
       'Ya existe una etiqueta con este nombre en el proyecto.',
+    conflict_link_exists: 'Este enlace de GitHub ya está vinculado a la tarea.',
     task_grouping: 'Esta tarea agrupa subtareas y no se puede tomar.',
     conflict_open_children:
       'Completa, cancela o mueve primero las subtareas abiertas.',

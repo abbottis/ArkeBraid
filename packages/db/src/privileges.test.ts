@@ -40,6 +40,7 @@ const operationalTables = [
   'questions',
   'sessions',
   'task_dependencies',
+  'task_external_links',
   'task_labels',
   'tasks',
   'webhook_deliveries',

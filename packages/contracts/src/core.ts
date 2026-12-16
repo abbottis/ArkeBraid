@@ -264,6 +264,7 @@ export const taskSchema = z.strictObject({
   completion: taskCompletionSchema.nullable().default(null),
   blocking_question_count: integer.default(0),
   blocking_prerequisite_count: integer.default(0),
+  external_link_count: integer.default(0),
   manual_blocker: manualBlockerSchema.nullable().default(null),
   parent_id: taskIdSchema.nullable().default(null),
   origin_idea_id: z.uuid().nullable().default(null),

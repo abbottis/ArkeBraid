@@ -33,6 +33,7 @@ workflow. Parameter names and error codes are the API's actual contracts.
 | `get_question`          | `{ question_id }`                             | Question `state`, `version`, `answer_revision`, current answer.                            |
 | `list_question_answers` | `{ question_id, limit?, cursor? }`            | Answer history.                                                                            |
 | `list_task_progress`    | `{ task_id, limit?, cursor? }`                | Progress and handoff records.                                                              |
+| `list_task_links`       | `{ task_id }`                                 | External GitHub pull request and commit links recorded on the task. Informational only.    |
 | `list_comments`         | `{ task_id \| question_id, limit?, cursor? }` | Comments; supply exactly one of `task_id` or `question_id`.                                |
 | `list_activity`         | `{ project_id, limit?, cursor? }`             | Project activity.                                                                          |
 
@@ -51,6 +52,12 @@ The `result` payloads and the full tool set are defined by the API contracts;
 do not invent fields. `idempotency_key` is scoped to caller, operation and
 payload for 24 hours. Reusing a key with a different intent returns
 `idempotency_conflict`.
+
+## Planning and links
+
+| Tool               | Parameters                                                                                  | Use                                                                                                                                                                                                     |
+| ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `manage_task_link` | `{ task_id, action: 'add' \| 'remove', expected_version, idempotency_key, ref?, link_id? }` | Add or remove an external GitHub pull request or commit link on a task. `ref` is required for `add`, `link_id` for `remove`. Bumps `version`; informational only and never affects claims or readiness. |
 
 ## Connection check mapping
 
@@ -72,7 +79,8 @@ payload for 24 hours. Reusing a key with a different intent returns
 `conflict_foreign_claim` (409), `claim_required` (409),
 `claim_invalid_generation` (409), `idempotency_conflict` (409),
 `conflict_dependency_cycle` (409), `conflict_dependency_exists` (409),
-`conflict_cross_project_dependency` (409), `blocked_question`,
+`conflict_cross_project_dependency` (409), `conflict_link_exists` (409),
+`blocked_question`,
 `blocked_prerequisite`, `blocked_manual`, `project_paused`,
 `project_archived`. Dependencies are same-project only: `add_task_dependency`
 and `remove_task_dependency` return `409 conflict_cross_project_dependency`

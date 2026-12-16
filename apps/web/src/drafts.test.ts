@@ -53,6 +53,7 @@ function task(overrides: Partial<Task> = {}): Task {
     completion: null,
     blocking_question_count: 0,
     blocking_prerequisite_count: 0,
+    external_link_count: 0,
     manual_blocker: null,
     labels: [],
     ...overrides,

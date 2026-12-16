@@ -97,6 +97,7 @@ export function emptyImportCounts(): ProjectImportCounts {
     question_events: 0,
     task_progress: 0,
     comments: 0,
+    external_links: 0,
   };
 }
 
@@ -129,6 +130,7 @@ function bundleCounts(bundle: ProjectExport): ProjectImportCounts {
     question_events: bundle.question_events.length,
     task_progress: bundle.task_progress.length,
     comments: bundle.comments.length,
+    external_links: bundle.external_links.length,
   };
 }
 
@@ -220,6 +222,9 @@ function previewPrincipalWarnings(
   }
   for (const comment of bundle.comments) {
     map.required(comment.author_id);
+  }
+  for (const link of bundle.external_links) {
+    map.required(link.created_by_id);
   }
   for (const dependency of bundle.external_dependencies) {
     warn(
@@ -597,6 +602,37 @@ async function createImport(
     );
   }
 
+  for (const link of bundle.external_links) {
+    const taskId = taskIdOf.get(link.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.task_external_links
+      (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+       repo_owner, repo_name, external_ref, url, title, cached_state,
+       cached_synced_at, created_by_id, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [
+        idOf('externalLink', link.id),
+        current.workspaceId,
+        newProjectId,
+        taskId,
+        link.progress_id === null ? null : idOf('progress', link.progress_id),
+        link.provider,
+        link.kind,
+        link.repo_owner,
+        link.repo_name,
+        link.external_ref,
+        link.url,
+        link.title,
+        link.cached_state,
+        link.cached_synced_at,
+        map.required(link.created_by_id),
+        link.created_at,
+      ],
+    );
+  }
+
   if (write) {
     await currentProof(client, current);
     await audit(client, current, 'project_imported', newProjectId, {
@@ -699,6 +735,19 @@ async function mergeImport(
     'SELECT id FROM public.comments WHERE workspace_id=$1 AND project_id=$2',
     [workspaceId, projectId],
   );
+  const existingExternalLinks = await client.query<{
+    id: string;
+    task_id: string;
+    provider: string;
+    kind: string;
+    repo_owner: string;
+    repo_name: string;
+    external_ref: string;
+  }>(
+    `SELECT id, task_id, provider, kind, repo_owner, repo_name, external_ref
+     FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
   const nextRow = await client.query<{ next_task_number: number }>(
     'SELECT next_task_number FROM public.projects WHERE workspace_id=$1 AND id=$2',
     [workspaceId, projectId],
@@ -739,6 +788,15 @@ async function mergeImport(
   );
   const progressIds = new Set(existingProgress.rows.map((row) => row.id));
   const commentIds = new Set(existingComments.rows.map((row) => row.id));
+  const externalLinkIds = new Set(
+    existingExternalLinks.rows.map((row) => row.id),
+  );
+  const externalLinkKeys = new Set(
+    existingExternalLinks.rows.map(
+      (row) =>
+        `${row.task_id}:${row.provider}:${row.kind}:${row.repo_owner}:${row.repo_name}:${row.external_ref}`,
+    ),
+  );
 
   const labelIdOf = new Map<string, string>();
   const ideaIdOf = new Map<string, string>();
@@ -1206,6 +1264,53 @@ async function mergeImport(
           map.required(comment.author_id),
           comment.text,
           comment.created_at,
+        ],
+      );
+    }
+  }
+
+  for (const link of bundle.external_links) {
+    const taskId = taskIdOf.get(link.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    const candidate = detId('externalLink', link.id);
+    const key = `${taskId}:${link.provider}:${link.kind}:${link.repo_owner}:${link.repo_name}:${link.external_ref}`;
+    const matched =
+      externalLinkIds.has(link.id) ||
+      externalLinkIds.has(candidate) ||
+      externalLinkKeys.has(key);
+    if (matched) {
+      skipped.external_links++;
+      continue;
+    }
+    externalLinkIds.add(candidate);
+    externalLinkKeys.add(key);
+    created.external_links++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.task_external_links
+        (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+         repo_owner, repo_name, external_ref, url, title, cached_state,
+         cached_synced_at, created_by_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          taskId,
+          link.progress_id === null
+            ? null
+            : detId('progress', link.progress_id),
+          link.provider,
+          link.kind,
+          link.repo_owner,
+          link.repo_name,
+          link.external_ref,
+          link.url,
+          link.title,
+          link.cached_state,
+          link.cached_synced_at,
+          map.required(link.created_by_id),
+          link.created_at,
         ],
       );
     }

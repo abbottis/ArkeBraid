@@ -47,6 +47,7 @@ const errorCodes = new Set([
   'conflict_dependency_exists',
   'conflict_cross_project_dependency',
   'conflict_label_exists',
+  'conflict_link_exists',
   'task_grouping',
   'conflict_open_children',
   'conflict_hierarchy',

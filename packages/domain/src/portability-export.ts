@@ -152,6 +152,23 @@ interface ExportCommentRow {
   created_at: Date | string;
 }
 
+interface ExportExternalLinkRow {
+  id: string;
+  task_id: string;
+  progress_id: string | null;
+  provider: 'github';
+  kind: 'pull_request' | 'commit';
+  repo_owner: string;
+  repo_name: string;
+  external_ref: string;
+  url: string;
+  title: string;
+  cached_state: 'open' | 'draft' | 'merged' | 'closed' | null;
+  cached_synced_at: Date | string | null;
+  created_by_id: string;
+  created_at: Date | string;
+}
+
 interface ExportParticipantRow {
   id: string;
   kind: 'human' | 'agent';
@@ -310,6 +327,25 @@ function exportComment(row: ExportCommentRow) {
   };
 }
 
+function exportExternalLink(row: ExportExternalLinkRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    progress_id: row.progress_id,
+    provider: row.provider,
+    kind: row.kind,
+    repo_owner: row.repo_owner,
+    repo_name: row.repo_name,
+    external_ref: row.external_ref,
+    url: row.url,
+    title: row.title,
+    cached_state: row.cached_state,
+    cached_synced_at: instantOrNull(row.cached_synced_at),
+    created_by_id: row.created_by_id,
+    created_at: instant(row.created_at),
+  };
+}
+
 function exportParticipant(row: ExportParticipantRow) {
   return {
     id: row.id,
@@ -453,6 +489,16 @@ export async function exportProject(
       [actor.workspaceId, projectId],
     );
 
+    const externalLinks = await client.query<ExportExternalLinkRow>(
+      `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
+          external_ref, url, title, cached_state, cached_synced_at, created_by_id,
+          created_at
+       FROM public.task_external_links
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
       if (value !== null) principalIds.add(value);
@@ -484,6 +530,7 @@ export async function exportProject(
     }
     for (const row of taskProgress.rows) reference(row.author_id);
     for (const row of comments.rows) reference(row.author_id);
+    for (const row of externalLinks.rows) reference(row.created_by_id);
 
     const participants = await client.query<ExportParticipantRow>(
       `SELECT id, kind, display_name
@@ -525,7 +572,7 @@ export async function exportProject(
       question_events: questionEvents.rows.map(exportQuestionEvent),
       task_progress: taskProgress.rows.map(exportTaskProgress),
       comments: comments.rows.map(exportComment),
-      external_links: [],
+      external_links: externalLinks.rows.map(exportExternalLink),
     });
   });
 }

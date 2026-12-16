@@ -229,6 +229,15 @@ interface FakeState {
   events: { id: string; question_id: string; question_version: number }[];
   progress: { id: string }[];
   comments: { id: string }[];
+  externalLinks: {
+    id: string;
+    task_id: string;
+    provider: string;
+    kind: string;
+    repo_owner: string;
+    repo_name: string;
+    external_ref: string;
+  }[];
   nextTaskNumber: number;
   queries: string[];
 }
@@ -303,6 +312,7 @@ function seedState(): FakeState {
     events: [],
     progress: [],
     comments: [],
+    externalLinks: [],
     nextTaskNumber: 100,
     queries: [],
   };
@@ -426,6 +436,8 @@ function route(
   if (sql.includes('FROM public.question_events')) return result(state.events);
   if (sql.includes('FROM public.task_progress')) return result(state.progress);
   if (sql.includes('FROM public.comments')) return result(state.comments);
+  if (sql.includes('FROM public.task_external_links'))
+    return result(state.externalLinks);
   if (sql.includes('FROM public.tasks WHERE workspace_id=$1 AND project_id=$2'))
     return result(state.tasks);
   throw new Error(`Unrouted SQL: ${sql}`);
@@ -492,9 +504,9 @@ describe('sortTasksTopologically', () => {
 });
 
 describe('emptyImportCounts', () => {
-  it('starts every one of the eleven counters at zero', () => {
+  it('starts every one of the twelve counters at zero', () => {
     const counts = emptyImportCounts();
-    expect(Object.keys(counts)).toHaveLength(11);
+    expect(Object.keys(counts)).toHaveLength(12);
     expect(counts).toEqual({
       labels: 0,
       ideas: 0,
@@ -507,6 +519,7 @@ describe('emptyImportCounts', () => {
       question_events: 0,
       task_progress: 0,
       comments: 0,
+      external_links: 0,
     });
   });
 });
@@ -570,6 +583,7 @@ describe('importProjectCreate', () => {
       question_events: 0,
       task_progress: 0,
       comments: 1,
+      external_links: 0,
     });
     expect(outcome.value.skipped).toEqual(emptyImportCounts());
     expect(outcome.value.appended_history).toEqual({

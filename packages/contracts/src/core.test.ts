@@ -432,6 +432,7 @@ describe('task queries and stable response contracts', () => {
       completion: null,
       blocking_question_count: 0,
       blocking_prerequisite_count: 0,
+      external_link_count: 0,
       manual_blocker: null,
       parent_id: null,
       origin_idea_id: null,

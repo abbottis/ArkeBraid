@@ -64,6 +64,7 @@ be denied.
 | Progress, results and comments | `list_task_progress`, `save_result`, `handoff`, `list_comments`, `add_comment`, `list_activity`                                                                                                                                                              |
 | Ideas                          | `list_ideas`, `create_idea`, `get_idea`, `update_idea`, `delete_idea`, `restore_idea`, `convert_idea`                                                                                                                                                        |
 | Labels                         | `list_project_labels`, `manage_project_label`, `set_task_labels`                                                                                                                                                                                             |
+| GitHub links                   | `list_task_links`, `manage_task_link`                                                                                                                                                                                                                        |
 | Preferences                    | `get_preferences`, `update_preferences`, `get_project_view_preferences`, `update_project_view_preferences`                                                                                                                                                   |
 
 Resource templates expose the same scoped reads.
@@ -155,6 +156,10 @@ Resource templates expose the same scoped reads.
 | `PATCH /api/v1/projects/:project_id/labels/:label_id`     | `manage_project_label` (`action: "update"`)                     |
 | `DELETE /api/v1/projects/:project_id/labels/:label_id`    | `manage_project_label` (`action: "delete"`)                     |
 | `PUT /api/v1/tasks/:task_id/labels`                       | `set_task_labels`                                               |
+| `GET /api/v1/tasks/:task_id/links`                        | `list_task_links`                                               |
+| `POST /api/v1/tasks/:task_id/links`                       | `manage_task_link` (`action: "add"`)                            |
+| `DELETE /api/v1/tasks/:task_id/links/:link_id`            | `manage_task_link` (`action: "remove"`)                         |
+| `POST /api/v1/tasks/:task_id/links/:link_id/sync`         | Excluded: explicit on-demand external GitHub status check       |
 | `GET /api/v1/projects/:project_id/export`                 | Excluded: owner-only bulk portability operation                 |
 | `POST /api/v1/projects/import`                            | Excluded: owner-only bulk portability operation                 |
 | `POST /api/v1/projects/:project_id/import`                | Excluded: owner-only bulk portability operation                 |

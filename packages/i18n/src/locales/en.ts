@@ -230,6 +230,7 @@ export const en = {
       'Task dependencies must stay within the same project.',
     conflict_label_exists:
       'A label with this name already exists in the project.',
+    conflict_link_exists: 'This GitHub link is already attached to the task.',
     task_grouping: 'This task groups subtasks and cannot be claimed.',
     conflict_open_children: 'Finish, cancel or move the open subtasks first.',
     conflict_hierarchy: 'The task hierarchy prevents this change.',

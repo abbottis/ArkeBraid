@@ -98,6 +98,10 @@ import {
   taskDependenciesQuerySchema,
   taskDependencyListResponseSchema,
   taskDependencyWriteSchema,
+  taskExternalLinkCreateSchema,
+  taskExternalLinkIdSchema,
+  taskExternalLinkListResponseSchema,
+  taskExternalLinkSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskLabelsWriteSchema,
@@ -398,6 +402,11 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskLabelsWrite: jsonSchema(taskLabelsWriteSchema, 'input'),
     TaskDependencyWrite: jsonSchema(taskDependencyWriteSchema, 'input'),
     TaskDependencyListResponse: jsonSchema(taskDependencyListResponseSchema),
+    TaskExternalLink: jsonSchema(taskExternalLinkSchema),
+    TaskExternalLinkCreate: jsonSchema(taskExternalLinkCreateSchema, 'input'),
+    TaskExternalLinkListResponse: jsonSchema(
+      taskExternalLinkListResponseSchema,
+    ),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -762,6 +771,12 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(labelIdSchema),
           description:
             'Selector only; foreign or inaccessible labels are indistinguishable from missing records.',
+        },
+        LinkId: {
+          name: 'link_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(taskExternalLinkIdSchema),
         },
         QuestionId: {
           name: 'question_id',
@@ -1870,6 +1885,95 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             requestBody: jsonBody('TaskLabelsWrite'),
             ...mutation,
             description: `${idempotency} Write ACL and current task version required. All label IDs must belong to the task’s project; unknown or foreign-project label IDs return 404 not_found. Increments the task version atomically and preserves active claims. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/links': {
+        get: operation(
+          'listTaskLinks',
+          'List GitHub PR and commit links attached to a task',
+          {
+            200: response(
+              'TaskExternalLinkListResponse',
+              'GitHub PR and commit links attached to the task.',
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read ACL required. Links are informational references and never affect execution, claims or readiness.',
+          },
+        ),
+        post: operation(
+          'addTaskLink',
+          'Attach a GitHub PR or commit link to a task',
+          {
+            201: response(
+              'TaskExternalLink',
+              'Attached GitHub link, or the stored link on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the link resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskExternalLinkCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Normalizes GitHub PR and commit URLs or resolves #number/SHA against project.repo_url. Duplicates return 409 conflict_link_exists. Increments task.version atomically while preserving active claims. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/links/{link_id}': {
+        delete: operation(
+          'removeTaskLink',
+          'Remove a GitHub PR or commit link from a task',
+          {
+            200: response(
+              'TaskExternalLink',
+              'Removed GitHub link, or the stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              parameter('LinkId'),
+              parameter('IfMatch'),
+              ...keyed,
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Removes the reference and increments task.version atomically. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/links/{link_id}/sync': {
+        post: operation(
+          'syncTaskLinkStatus',
+          'Refresh the cached GitHub state of a task link',
+          {
+            200: response(
+              'TaskExternalLink',
+              'Link with refreshed cached GitHub state.',
+            ),
+          },
+          {
+            parameters: [taskId, parameter('LinkId')],
+            requestBody: commandBody,
+            ...mutation,
+            description:
+              'Task write ACL required. Explicit on-demand status check against GitHub REST API; updates cached_state and cached_synced_at only, without changing task version, lifecycle, claims or readiness. Body must be absent or a strict empty object. Body limit: 4096 bytes.',
           },
           true,
           true,

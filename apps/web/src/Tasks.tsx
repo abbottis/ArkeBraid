@@ -57,6 +57,7 @@ import {
   taskNumber,
 } from './TaskHierarchy.js';
 import { TaskPlanning } from './TaskPlanning.js';
+import { TaskLinks } from './TaskLinks.js';
 import { TaskAssignee } from './TaskAssignee.js';
 import { TaskCreateForm } from './TaskCreateForm.js';
 import { TaskFiltersBar } from './TaskFiltersBar.js';
@@ -1774,6 +1775,12 @@ function TaskDetail({
         busy={executionDisabled || conflict}
         onTaskOpen={onTaskOpen}
         onChanged={() => void refreshRelations()}
+      />
+      <TaskLinks
+        api={api}
+        task={item}
+        canWrite={writing && !isTrashed}
+        onTaskChanged={() => void refreshRelations()}
       />
       <Comments
         api={api}

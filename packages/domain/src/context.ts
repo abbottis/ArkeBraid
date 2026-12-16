@@ -58,6 +58,7 @@ export type DomainErrorCode =
   | 'conflict_dependency_exists'
   | 'conflict_cross_project_dependency'
   | 'conflict_label_exists'
+  | 'conflict_link_exists'
   | 'task_grouping'
   | 'conflict_open_children'
   | 'conflict_hierarchy'
@@ -76,6 +77,7 @@ const MESSAGES: Record<DomainErrorCode, string> = {
     'Task dependencies must stay within the same project.',
   conflict_label_exists:
     'A label with this name already exists in the project.',
+  conflict_link_exists: 'This GitHub link is already attached to the task.',
   task_grouping: 'A grouping task cannot be claimed or executed.',
   conflict_open_children: 'Close or move the unfinished child tasks first.',
   conflict_hierarchy: 'The task hierarchy does not permit this operation.',
