@@ -233,6 +233,8 @@ export const fr = {
     conflict_dependency_exists: 'Cette dépendance existe déjà.',
     conflict_cross_project_dependency:
       'Les dépendances entre tâches doivent rester dans le même projet.',
+    conflict_label_exists:
+      'Une étiquette portant ce nom existe déjà dans ce projet.',
     task_grouping:
       'Cette tâche regroupe des sous-tâches et ne peut pas être prise en charge.',
     conflict_open_children:

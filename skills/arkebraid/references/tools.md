@@ -71,6 +71,11 @@ payload for 24 hours. Reusing a key with a different intent returns
 `conflict_stale_version` (409), `conflict_existing_claim` (409),
 `conflict_foreign_claim` (409), `claim_required` (409),
 `claim_invalid_generation` (409), `idempotency_conflict` (409),
-`blocked_question`, `blocked_prerequisite`, `blocked_manual`,
-`project_paused`, `project_archived`. The adapter returns the API code and
-status unchanged.
+`conflict_dependency_cycle` (409), `conflict_dependency_exists` (409),
+`conflict_cross_project_dependency` (409), `blocked_question`,
+`blocked_prerequisite`, `blocked_manual`, `project_paused`,
+`project_archived`. Dependencies are same-project only: `add_task_dependency`
+and `remove_task_dependency` return `409 conflict_cross_project_dependency`
+when the prerequisite belongs to another readable project in the workspace and
+`404 not_found` otherwise. The adapter returns the API code and status
+unchanged.

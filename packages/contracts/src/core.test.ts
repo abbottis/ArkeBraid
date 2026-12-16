@@ -125,6 +125,7 @@ describe('ordinary task writes', () => {
       pull_enabled: false,
       priority: 'normal',
       due_date: null,
+      label_ids: [],
     });
     expect(taskCreateSchema.safeParse({ title: 'Task' }).success).toBe(false);
     expect(taskCreateSchema.safeParse({ project_id: projectId }).success).toBe(
@@ -436,6 +437,7 @@ describe('task queries and stable response contracts', () => {
       origin_idea_id: null,
       child_count: 0,
       open_child_count: 0,
+      labels: [],
     });
     expect(
       taskSchema.parse({

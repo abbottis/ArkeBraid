@@ -32,7 +32,8 @@ type Command =
   | 'dependency.add'
   | 'dependency.remove'
   | 'blocker.set'
-  | 'blocker.clear';
+  | 'blocker.clear'
+  | 'labels.set';
 
 /** The shared fence precedes replay; only a new intent rechecks mutable execution state. */
 export async function taskCommand(

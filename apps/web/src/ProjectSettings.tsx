@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { projectPatchSchema, projectSchema } from '@arkebraid/contracts';
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Notice, errorCode } from './components.js';
+import { ProjectLabelsSettings } from './ProjectLabelsSettings.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
 const fields = [
@@ -263,6 +264,11 @@ export function ProjectSettings({
           </>
         )}
       </div>
+      <ProjectLabelsSettings
+        api={api}
+        projectId={item.id}
+        archived={archived}
+      />
     </section>
   );
 }

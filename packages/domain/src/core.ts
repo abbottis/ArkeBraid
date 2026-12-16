@@ -38,6 +38,7 @@ import {
   uuid,
 } from './context.js';
 import { bumpRelatedTasks, checkAncestors, unfinished } from './hierarchy.js';
+import { replaceTaskLabelsIn, validateProjectLabelIds } from './labels.js';
 import { writeTaskAssignmentNotification } from './notification-writer.js';
 import {
   checkWaitCycle,
@@ -66,7 +67,8 @@ const TASK_COLUMNS = `t.id,t.workspace_id,t.project_id,t.number,t.title,t.descri
       AND b.task_id=t.id AND b.blocking AND b.state='open') AS blocking_question_count,
   children.child_count,children.open_child_count,deps.blocking_prerequisite_count,
   mb.id AS manual_blocker_id,mb.reason AS manual_blocker_reason,
-  mb.set_by_id AS manual_blocker_author_id,mb.set_at AS manual_blocker_set_at`;
+  mb.set_by_id AS manual_blocker_author_id,mb.set_at AS manual_blocker_set_at,
+  COALESCE(lbl.labels, '[]'::jsonb) AS labels`;
 const TASK_FROM = `public.tasks AS t LEFT JOIN public.principals AS a
   ON a.workspace_id=t.workspace_id AND a.id=t.assignee_id
   LEFT JOIN public.claims AS c ON c.workspace_id=t.workspace_id AND c.project_id=t.project_id
@@ -97,7 +99,17 @@ const TASK_FROM = `public.tasks AS t LEFT JOIN public.principals AS a
     WHERE workspace_id=t.workspace_id AND project_id=t.project_id AND task_id=t.id
       AND t.lifecycle='done'
     ORDER BY created_at DESC,id DESC LIMIT 1
-  ) AS r ON TRUE`;
+  ) AS r ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT jsonb_agg(
+      jsonb_build_object('id', pl.id, 'name', pl.name, 'color', pl.color)
+      ORDER BY lower(pl.name), pl.id
+    ) AS labels
+    FROM public.task_labels tl
+    JOIN public.project_labels pl
+      ON pl.workspace_id=tl.workspace_id AND pl.project_id=tl.project_id AND pl.id=tl.label_id
+    WHERE tl.workspace_id=t.workspace_id AND tl.project_id=t.project_id AND tl.task_id=t.id
+  ) AS lbl ON TRUE`;
 const PRIORITY = `CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END`;
 const PATCH_FIELDS = [
   'title',
@@ -111,6 +123,7 @@ const PATCH_FIELDS = [
 ] as const;
 type TaskRow = Omit<
   Task,
+  | 'labels'
   | 'assignee'
   | 'active_claim'
   | 'completion'
@@ -139,6 +152,7 @@ type TaskRow = Omit<
   manual_blocker_reason: string | null;
   manual_blocker_author_id: string | null;
   manual_blocker_set_at: Date | string | null;
+  labels?: unknown;
 };
 
 function task(row: TaskRow): Task {
@@ -209,6 +223,7 @@ function task(row: TaskRow): Task {
             result: row.completion_result,
             created_at: new Date(row.completion_created_at!).toISOString(),
           },
+    labels: row.labels ?? [],
   });
 }
 
@@ -554,6 +569,15 @@ export async function insertTask(
       input.parent_version,
     );
   await validAssignee(client, current, input.project_id, input.assignee_id);
+  const validLabelIds =
+    input.label_ids.length > 0
+      ? await validateProjectLabelIds(
+          client,
+          current,
+          input.project_id,
+          input.label_ids,
+        )
+      : [];
   const counter = await client.query<{ number: number }>(
     `UPDATE public.projects SET next_task_number=next_task_number+1
 WHERE workspace_id=$1 AND id=$2 AND next_task_number<$3 RETURNING next_task_number-1 AS number`,
@@ -584,6 +608,14 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
   );
   const id = inserted.rows[0]?.id;
   if (!id) throw new DomainError('service_unavailable');
+  if (validLabelIds.length > 0)
+    await replaceTaskLabelsIn(
+      client,
+      current,
+      input.project_id,
+      id,
+      validLabelIds,
+    );
   await bumpRelatedTasks(client, current, selected.id, [parentId]);
   await audit(client, current, 'task_created', id, {
     project_id: input.project_id,
@@ -949,6 +981,9 @@ export async function taskListIn(
       : Array.isArray(selectorLifecycle)
         ? selectorLifecycle
         : [selectorLifecycle];
+  const labelId =
+    !ready && list.label_id !== undefined ? uuid(list.label_id) : null;
+  const triage = !ready ? (list.triage ?? null) : null;
   const selector = {
     workspace_id: actor.workspaceId,
     principal_id: actor.principalId,
@@ -964,6 +999,8 @@ export async function taskListIn(
     trashed: ready ? false : list.trashed,
     ready: ready ? 'eligible_flat_leaf' : false,
     ...(parentId === undefined ? {} : { parent_id: parentId }),
+    ...(labelId === null ? {} : { label_id: labelId }),
+    ...(triage === null ? {} : { triage }),
     ...(manual ? { sort: 'manual' } : {}),
   };
   const fingerprint = hash(JSON.stringify(canonical(selector)));
@@ -986,6 +1023,8 @@ export async function taskListIn(
     AND ($4::text[] IS NULL OR t.lifecycle = ANY($4::text[]))
     AND ($5::text IS NULL OR ($5='unassigned' AND t.assignee_id IS NULL) OR t.assignee_id::text=$5)
     AND ($15::text IS NULL OR ($15='root' AND t.parent_id IS NULL) OR t.parent_id=NULLIF($15,'root')::uuid)
+    AND ($17::uuid IS NULL OR EXISTS (SELECT 1 FROM public.task_labels tl WHERE tl.workspace_id=t.workspace_id AND tl.project_id=t.project_id AND tl.task_id=t.id AND tl.label_id=$17::uuid))
+    AND ($18::text IS NULL OR ($18='ready_for_handoff' AND t.lifecycle='open' AND t.trashed_at IS NULL AND c.generation IS NULL AND children.child_count=0 AND mb.id IS NULL AND deps.blocking_prerequisite_count=0 AND NOT EXISTS (SELECT 1 FROM public.questions AS b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.task_id=t.id AND b.blocking AND b.state='open')) OR ($18='waiting_clarification' AND t.trashed_at IS NULL AND t.lifecycle IN ('open','in_progress') AND EXISTS (SELECT 1 FROM public.questions AS q WHERE q.workspace_id=t.workspace_id AND q.project_id=t.project_id AND q.task_id=t.id AND q.state='open')) OR ($18='blocked' AND t.trashed_at IS NULL AND t.lifecycle IN ('open','in_progress') AND (mb.id IS NOT NULL OR deps.blocking_prerequisite_count>0 OR EXISTS (SELECT 1 FROM public.questions AS b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.task_id=t.id AND b.blocking AND b.state='open'))))
     AND (NOT $11::boolean OR (t.version<$16::integer AND c.generation IS NULL AND children.child_count=0
     AND mb.id IS NULL AND deps.blocking_prerequisite_count=0 AND NOT EXISTS (
       SELECT 1 FROM public.questions AS b WHERE b.workspace_id=t.workspace_id
@@ -1013,6 +1052,8 @@ export async function taskListIn(
       human,
       parentId ?? null,
       MAX_VERSION,
+      labelId,
+      triage,
     ],
   );
   const rows = result.rows.slice(0, options.limit);

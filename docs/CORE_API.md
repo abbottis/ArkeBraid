@@ -242,6 +242,35 @@ Task projections include `blocking_question_count`; linked question changes
 increment the task version. [Question/progress detail routes](QUESTIONS_API.md)
 preserve answers and handoffs independently of bounded lists and claim release.
 
+## Project and task labels
+
+Projects own a reusable label set. `GET /api/v1/projects/{project_id}/labels`
+requires `project:read` and returns the scoped labels. `POST
+/api/v1/projects/{project_id}/labels` requires `project:write` and an
+`Idempotency-Key`; it returns `201` with `Location`, `ETag` and
+`Idempotency-Replayed`. Label names are unique case-insensitively per project;
+a duplicate returns `409 conflict_label_exists`. `PATCH
+/api/v1/projects/{project_id}/labels/{label_id}` requires a strong `If-Match`
+and returns `409 conflict_stale_version` on a stale version or
+`409 conflict_label_exists` on a name collision. `DELETE
+/api/v1/projects/{project_id}/labels/{label_id}` requires `If-Match` and an
+`Idempotency-Key`, and removes the label's assignments on tasks and ideas
+atomically.
+
+`PUT /api/v1/tasks/{task_id}/labels` requires `task:write`, `If-Match` and an
+`Idempotency-Key`. It replaces the task's labels with at most 20 unique
+`label_ids`; foreign or unknown label IDs return `404 not_found`. The write
+bumps `task.version` and preserves active claims.
+
+Task reads (`GET /api/v1/tasks`) return `label_id` and `triage`, where `triage`
+is `ready_for_handoff`, `waiting_clarification` or `blocked`. Idea reads (`GET
+/api/v1/projects/{project_id}/ideas`) return `label_id`. Task and idea creation
+accept `label_ids`, and `POST /api/v1/ideas/{idea_id}/convert` carries the
+source idea's labels to the new task.
+
+Personal Saved Views store `label_ids` and `triage_bucket` as pure filter
+selections; they never mutate project records.
+
 ## Transactions and the browser
 
 Task creation and mutations of existing task/project records reuse the canonical

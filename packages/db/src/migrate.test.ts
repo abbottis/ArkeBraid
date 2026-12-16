@@ -216,6 +216,7 @@ describe('loadMigrationManifest', () => {
       '0013_outbox_delivery_state',
       '0014_notification_delivery_payload',
       '0015_project_saved_views',
+      '0016_project_labels',
     ]);
   });
 

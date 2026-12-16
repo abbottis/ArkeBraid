@@ -43,18 +43,22 @@ import {
   writable,
   type WriteResult,
 } from './core.js';
+import { replaceIdeaLabelsIn, validateProjectLabelIds } from './labels.js';
 
-const IDEA_COLUMNS = 'i.*,t.id AS converted_task_id';
+const IDEA_COLUMNS =
+  "i.*,t.id AS converted_task_id,COALESCE(il.labels,'[]'::jsonb) AS labels";
 const IDEA_FROM = `public.ideas i LEFT JOIN public.tasks t
-  ON t.workspace_id=i.workspace_id AND t.project_id=i.project_id AND t.origin_idea_id=i.id`;
+  ON t.workspace_id=i.workspace_id AND t.project_id=i.project_id AND t.origin_idea_id=i.id
+  LEFT JOIN LATERAL (SELECT jsonb_agg(jsonb_build_object('id',pl.id,'name',pl.name,'color',pl.color) ORDER BY lower(pl.name),pl.id) AS labels FROM public.idea_labels il2 JOIN public.project_labels pl ON pl.workspace_id=il2.workspace_id AND pl.project_id=il2.project_id AND pl.id=il2.label_id WHERE il2.workspace_id=i.workspace_id AND il2.project_id=i.project_id AND il2.idea_id=i.id) AS il ON TRUE`;
 type IdeaRow = Omit<
   Idea,
-  'created_at' | 'updated_at' | 'converted_at' | 'trashed_at'
+  'labels' | 'created_at' | 'updated_at' | 'converted_at' | 'trashed_at'
 > & {
   created_at: Date;
   updated_at: Date;
   converted_at: Date | null;
   trashed_at: Date | null;
+  labels?: unknown;
 };
 
 function idea(row: IdeaRow): Idea {
@@ -64,6 +68,7 @@ function idea(row: IdeaRow): Idea {
     updated_at: row.updated_at.toISOString(),
     converted_at: row.converted_at?.toISOString() ?? null,
     trashed_at: row.trashed_at?.toISOString() ?? null,
+    labels: row.labels ?? [],
   });
 }
 
@@ -167,10 +172,11 @@ export async function listIdeas(
   const projectId = uuid(suppliedProjectId);
   if (!record(supplied) || !Number.isInteger(supplied.limit))
     throw new DomainError('validation_failed');
-  const { state, limit, cursor } = parsed(ideaListQuerySchema, {
+  const { state, limit, cursor, label_id } = parsed(ideaListQuerySchema, {
     ...supplied,
     limit: String(supplied.limit),
   });
+  const labelId = label_id ? uuid(label_id) : null;
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     await authorizedProject(client, current, owner, projectId, 'read');
     const scope = createHash('sha256')
@@ -180,6 +186,7 @@ export async function listIdeas(
           current.principalId,
           projectId,
           state,
+          ...(labelId === null ? [] : [labelId]),
         ]),
       )
       .digest('base64url');
@@ -191,6 +198,7 @@ export async function listIdeas(
           WHEN 'converted' THEN i.converted_at IS NOT NULL
           ELSE i.trashed_at IS NOT NULL
         END
+        AND ($6::uuid IS NULL OR EXISTS (SELECT 1 FROM public.idea_labels ilf WHERE ilf.workspace_id=i.workspace_id AND ilf.project_id=i.project_id AND ilf.idea_id=i.id AND ilf.label_id=$6::uuid))
         AND ($4::uuid IS NULL OR i.id>$4)
       ORDER BY i.id LIMIT $5`,
       [
@@ -199,6 +207,7 @@ export async function listIdeas(
         state,
         cursorId(cursor, scope),
         limit + 1,
+        labelId,
       ],
     );
     const page = rows.slice(0, limit);
@@ -261,6 +270,15 @@ export async function createIdea(
       ideaSchema,
       async () => {
         writable(project);
+        const validLabelIds =
+          input.label_ids.length > 0
+            ? await validateProjectLabelIds(
+                client,
+                current,
+                id,
+                input.label_ids,
+              )
+            : [];
         const { rows } = await client.query<{ id: string }>(
           `INSERT INTO public.ideas (workspace_id,project_id,title,description,created_by_id)
         VALUES($1,$2,$3,$4,$5) RETURNING id`,
@@ -274,6 +292,14 @@ export async function createIdea(
         );
         const created = rows[0]?.id;
         if (!created) throw new DomainError('service_unavailable');
+        if (validLabelIds.length > 0)
+          await replaceIdeaLabelsIn(
+            client,
+            current,
+            id,
+            created,
+            validLabelIds,
+          );
         await audit(client, current, 'idea_created', created, {
           project_id: id,
           version: 1,
@@ -300,6 +326,15 @@ export async function updateIdea(
     'write',
     async (client, current, project, previous) => {
       editable(project, previous, version);
+      const validLabelIds =
+        input.label_ids !== undefined
+          ? await validateProjectLabelIds(
+              client,
+              current,
+              project.id,
+              input.label_ids,
+            )
+          : undefined;
       await currentProof(client, current);
       const result = await client.query(
         `UPDATE public.ideas SET title=COALESCE($5,title),description=COALESCE($6,description),
@@ -316,14 +351,26 @@ export async function updateIdea(
       );
       if (result.rowCount !== 1)
         throw new DomainError('conflict_stale_version');
+      if (validLabelIds !== undefined)
+        await replaceIdeaLabelsIn(
+          client,
+          current,
+          project.id,
+          previous.id,
+          validLabelIds,
+        );
+      const changedFields: string[] = (['description', 'title'] as const)
+        .filter(
+          (field) =>
+            input[field] !== undefined && input[field] !== previous[field],
+        )
+        .slice();
+      if (input.label_ids !== undefined) changedFields.push('label_ids');
       await audit(client, current, 'idea_updated', previous.id, {
         project_id: project.id,
         previous_version: version,
         version: version + 1,
-        changed_fields: (['description', 'title'] as const).filter(
-          (field) =>
-            input[field] !== undefined && input[field] !== previous[field],
-        ),
+        changed_fields: changedFields,
       });
       return ideaRow(client, current, project.id, previous.id);
     },
@@ -460,6 +507,7 @@ export async function convertIdea(
               title: previous.title,
               description: previous.description,
               ...input,
+              label_ids: previous.labels.map((item) => item.id),
             }),
             previous.id,
           );

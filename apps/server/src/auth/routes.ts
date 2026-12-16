@@ -26,6 +26,7 @@ import {
   getIdea,
   getQuestion,
   getTask,
+  type DomainErrorCode,
 } from '@arkebraid/domain';
 import {
   projectIdSchema,
@@ -38,6 +39,7 @@ import { agentRoutes } from './agent-routes.js';
 import { preferencesRoutes } from '../preferences/routes.js';
 import { taskRoutes } from '../tasks/routes.js';
 import { ideaRoutes } from '../ideas/routes.js';
+import { labelRoutes } from '../labels/routes.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
@@ -50,6 +52,40 @@ const forbidden = () =>
   new AuthHttpError(403, 'forbidden', 'Operation not permitted.');
 const AUTH_MAINTENANCE_INTERVAL_MS = 60_000;
 const LOGIN_FAILURE_LOG_INTERVAL_MS = 60_000;
+
+/** Canonical HTTP status for every domain error code; never changes behavior. */
+export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
+  Record<DomainErrorCode, number>
+> = {
+  unauthenticated: 401,
+  forbidden: 403,
+  not_found: 404,
+  conflict_stale_version: 409,
+  project_archived: 409,
+  project_paused: 409,
+  conflict_existing_claim: 409,
+  conflict_foreign_claim: 409,
+  claim_required: 409,
+  claim_invalid_generation: 409,
+  blocked_question: 409,
+  blocked_prerequisite: 409,
+  blocked_manual: 409,
+  conflict_dependency_cycle: 409,
+  conflict_dependency_exists: 409,
+  conflict_cross_project_dependency: 409,
+  conflict_label_exists: 409,
+  task_grouping: 409,
+  conflict_open_children: 409,
+  conflict_hierarchy: 409,
+  validation_failed: 400,
+  service_unavailable: 503,
+  idempotency_conflict: 409,
+  task_trashed: 409,
+  idea_trashed: 409,
+  conflict_idea_converted: 409,
+  invalid_transition: 409,
+  notification_binding_unavailable: 409,
+};
 
 export const authRoutes: FastifyPluginAsync<{
   pool: Pool;
@@ -247,37 +283,8 @@ export const authRoutes: FastifyPluginAsync<{
     let failure: AuthHttpError;
     if (error instanceof AuthHttpError) failure = error;
     else if (error instanceof DomainError) {
-      const statuses = {
-        unauthenticated: 401,
-        forbidden: 403,
-        not_found: 404,
-        conflict_stale_version: 409,
-        project_archived: 409,
-        project_paused: 409,
-        conflict_existing_claim: 409,
-        conflict_foreign_claim: 409,
-        claim_required: 409,
-        claim_invalid_generation: 409,
-        blocked_question: 409,
-        blocked_prerequisite: 409,
-        blocked_manual: 409,
-        conflict_dependency_cycle: 409,
-        conflict_dependency_exists: 409,
-        conflict_cross_project_dependency: 409,
-        task_grouping: 409,
-        conflict_open_children: 409,
-        conflict_hierarchy: 409,
-        validation_failed: 400,
-        service_unavailable: 503,
-        idempotency_conflict: 409,
-        task_trashed: 409,
-        idea_trashed: 409,
-        conflict_idea_converted: 409,
-        invalid_transition: 409,
-        notification_binding_unavailable: 409,
-      } as const;
       failure = new AuthHttpError(
-        statuses[error.code],
+        DOMAIN_ERROR_HTTP_STATUS[error.code],
         error.code,
         error.message,
       );
@@ -488,6 +495,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(preferencesRoutes, { pool });
   await app.register(taskRoutes, { pool });
   await app.register(ideaRoutes, { pool });
+  await app.register(labelRoutes, { pool });
   await app.register(questionRoutes, { pool });
   await app.register(notificationRoutes, { pool });
   await app.register(collaborationRoutes, { pool });

@@ -220,6 +220,7 @@ describe('idea HTTP integration', () => {
     expect(createIdea).toHaveBeenCalledWith(pool, actor, projectId, key, {
       title: idea.title,
       description: '',
+      label_ids: [],
     });
     const updated = await request({
       method: 'PATCH',

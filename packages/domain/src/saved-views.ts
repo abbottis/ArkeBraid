@@ -23,13 +23,16 @@ import {
 import { audit, idempotent } from './core.js';
 
 const columns =
-  'id, name, lifecycle, assignee, trashed, surface, list_mode, board_order, version, created_at, updated_at';
+  'id, name, lifecycle, assignee, label_ids, triage_bucket, trashed, surface, list_mode, board_order, version, created_at, updated_at';
 
 interface SavedViewRow {
   id: string;
   name: string;
   lifecycle: 'open' | 'in_progress' | 'done' | 'cancelled' | null;
   assignee: 'mine' | 'unassigned' | null;
+  label_ids: string[];
+  triage_bucket:
+    'ready_for_handoff' | 'waiting_clarification' | 'blocked' | null;
   trashed: boolean;
   surface: 'list' | 'board';
   list_mode: 'tree' | 'flat';
@@ -46,6 +49,8 @@ function toSavedView(row: SavedViewRow): SavedView {
     filters: {
       lifecycle: row.lifecycle,
       assignee: row.assignee,
+      label_ids: row.label_ids,
+      triage_bucket: row.triage_bucket,
       trashed: row.trashed,
     },
     presentation: {
@@ -147,6 +152,8 @@ export async function createSavedView(
           presentation.surface ?? 'list',
           presentation.list_mode ?? 'tree',
           presentation.board_order ?? 'manual',
+          filters.label_ids ?? [],
+          filters.triage_bucket ?? null,
         ];
         await currentProof(client, current);
         let saved: SavedViewRow;
@@ -154,8 +161,8 @@ export async function createSavedView(
           const { rows } = await client.query<SavedViewRow>(
             `INSERT INTO public.project_saved_views
             (workspace_id, principal_id, project_id, name, lifecycle, assignee, trashed,
-              surface, list_mode, board_order)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+              surface, list_mode, board_order, label_ids, triage_bucket)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::uuid[], $12)
             RETURNING ${columns}`,
             values,
           );
@@ -221,6 +228,14 @@ export async function updateSavedView(
         ? patch.filters.assignee
         : previous.assignee;
     const trashed = patch.filters?.trashed ?? previous.trashed;
+    const labelIds =
+      patch.filters && patch.filters.label_ids !== undefined
+        ? patch.filters.label_ids
+        : previous.label_ids;
+    const triageBucket =
+      patch.filters && patch.filters.triage_bucket !== undefined
+        ? patch.filters.triage_bucket
+        : previous.triage_bucket;
     const surface = patch.presentation?.surface ?? previous.surface;
     const listMode = patch.presentation?.list_mode ?? previous.list_mode;
     const boardOrder = patch.presentation?.board_order ?? previous.board_order;
@@ -229,6 +244,13 @@ export async function updateSavedView(
     if (lifecycle !== previous.lifecycle) changedFields.push('lifecycle');
     if (assignee !== previous.assignee) changedFields.push('assignee');
     if (trashed !== previous.trashed) changedFields.push('trashed');
+    if (
+      labelIds.length !== previous.label_ids.length ||
+      labelIds.some((id, index) => id !== previous.label_ids[index])
+    )
+      changedFields.push('label_ids');
+    if (triageBucket !== previous.triage_bucket)
+      changedFields.push('triage_bucket');
     if (surface !== previous.surface) changedFields.push('surface');
     if (listMode !== previous.list_mode) changedFields.push('list_mode');
     if (boardOrder !== previous.board_order) changedFields.push('board_order');
@@ -244,10 +266,11 @@ export async function updateSavedView(
       const { rows } = await client.query<SavedViewRow>(
         `UPDATE public.project_saved_views
         SET name = $4, lifecycle = $5, assignee = $6, trashed = $7,
+          label_ids = $11::uuid[], triage_bucket = $12,
           surface = $8, list_mode = $9, board_order = $10,
           version = version + 1, updated_at = now()
         WHERE workspace_id = $1 AND principal_id = $2 AND project_id = $3
-          AND id = $11 AND version = $12
+          AND id = $13 AND version = $14
         RETURNING ${columns}`,
         [
           current.workspaceId,
@@ -260,6 +283,8 @@ export async function updateSavedView(
           surface,
           listMode,
           boardOrder,
+          labelIds,
+          triageBucket,
           viewId,
           expectedVersion,
         ],

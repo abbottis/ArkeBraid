@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { authoredTextSchema } from './core.js';
+import { labelIdListSchema, taskTriageBucketSchema } from './labels.js';
 
 /**
  * Personal saved views store only the supported filter and presentation
@@ -31,6 +32,8 @@ export const savedViewFiltersSchema = z.strictObject({
   lifecycle: lifecycleOrNull.optional(),
   assignee: assigneeOrNull.optional(),
   trashed: z.boolean().optional(),
+  label_ids: labelIdListSchema.optional(),
+  triage_bucket: taskTriageBucketSchema.nullable().optional(),
 });
 
 /** Filter state as stored and returned by the API. */
@@ -38,6 +41,8 @@ export const savedViewStoredFiltersSchema = z.strictObject({
   lifecycle: lifecycleOrNull,
   assignee: assigneeOrNull,
   trashed: z.boolean(),
+  label_ids: labelIdListSchema.default([]),
+  triage_bucket: taskTriageBucketSchema.nullable().default(null),
 });
 
 /** Editable presentation selection; omitted entries keep their stored value. */

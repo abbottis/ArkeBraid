@@ -1,19 +1,26 @@
 # Roadmap
 
-ArkeBraid focuses on one human owner coordinating work with external agents.
-Additional human accounts and invitations would require a product decision,
-including access boundaries and notification ownership.
+ArkeBraid is the structured collection, clarification, and handoff layer in
+front of external harnesses. It is not an execution harness and does not start
+or manage external agent runs.
+
+Current releases focus on one human owner coordinating work with external
+agents. Project-scoped human subusers (`viewer`, `contributor` and
+`maintainer` roles under the single instance owner) with per-human
+notification ownership are planned under Next below.
 
 ## Proposed improvements
 
-| Priority | Proposal                    | Intended outcome                                                                                                                                      |
-| -------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| First    | Task labels                 | Filter and organize tasks across list and Kanban views.                                                                                               |
-| First    | Workspace export and import | Start with a versioned JSON export with clear project scope, then evaluate round-trip imports, CSV and GitHub Issues.                                 |
-| First    | Outgoing webhooks           | Deliver selected project events to opt-in destinations, with signed delivery and observable retries.                                                  |
-| Next     | Stronger owner sign-in      | Evaluate TOTP and OIDC with recovery, account ownership and self-hosted setup in mind.                                                                |
-| Next     | GitHub links                | Start with explicit task links to pull requests and commits using the existing project repository metadata.                                           |
-| Next     | Active claim visibility     | Show when an active claim started and when progress was last saved on board cards and task detail so stalled claims stand out without needing leases. |
+| Priority | Proposal                                         | Intended outcome                                                                                                                                                                                 |
+| -------- | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| First    | Task labels and triage                           | Filter, label and triage tasks and ideas across list, Kanban and saved views.                                                                                                                    |
+| First    | Workspace export and import                      | Versioned JSON export with clear project scope and conservative round-trip import (`create_new` and `merge_append_only`).                                                                        |
+| First    | Outgoing webhooks                                | Deliver selected project and workspace events with signed delivery, SSRF/DNS-rebinding protection, decoupled worker lifecycle and observable retries.                                            |
+| Next     | GitHub links                                     | Explicit task and handoff links to pull requests and commits using existing project repository metadata.                                                                                         |
+| Next     | Active claim visibility and handoff readiness    | Show claim start and last saved progress timestamps on board cards and task detail, plus a verifiable handoff readiness summary.                                                                 |
+| Next     | Structured handoff receipts and task audit trail | Append-only per-task activity history and structured handoff acknowledgements.                                                                                                                   |
+| Next     | Streamlined MCP tool profiles                    | `core`, `planning` and `full` tool profiles (with `core` as the documented worker default and `full` as the `0.x` fallback) to reduce worker LLM context overhead.                               |
+| Next     | Scoped human subusers and stronger sign-in       | Project-scoped `viewer`/`contributor`/`maintainer` roles under the single instance owner, per-human notification ownership with pre-dispatch access checks, and TOTP/OIDC sign-in with recovery. |
 
 Recurring work, reminders, calendar and timeline views, milestones and
 estimates are candidates for later work.
@@ -41,9 +48,9 @@ and account for cross-project references in project-scoped exports.
 
 ## Engineering follow-ups
 
-- Extract parts of the task view around stable user interactions. Add
+- The automated OpenAPI contract matrix is implemented: it verifies status
+  codes (including `409` and `413`), `$ref` integrity and error-code parity
+  across the domain, contract and OpenAPI surfaces.
+- Extract parts of the task view around stable user interactions, with
   component tests where they cover behavior that is costly to exercise
   through the existing browser suites.
-- Extend API contract verification for important status codes and route
-  schema assignments. The OpenAPI document already reuses shared schemas
-  and checks that its paths match registered API routes.

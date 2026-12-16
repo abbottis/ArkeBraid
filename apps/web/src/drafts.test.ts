@@ -54,6 +54,7 @@ function task(overrides: Partial<Task> = {}): Task {
     blocking_question_count: 0,
     blocking_prerequisite_count: 0,
     manual_blocker: null,
+    labels: [],
     ...overrides,
   };
 }
@@ -97,6 +98,7 @@ describe('task payloads', () => {
       pull_enabled: false,
       priority: 'normal',
       due_date: null,
+      label_ids: [],
     });
   });
 

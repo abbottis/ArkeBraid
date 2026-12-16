@@ -137,6 +137,8 @@ export function useSavedViews(
     draftStore.updateTaskView(projectId, {
       lifecycle: '',
       assignee: '',
+      labelId: '',
+      triage: '',
       trashed: false,
     });
     setActive({ kind: 'custom' });
@@ -146,6 +148,8 @@ export function useSavedViews(
     draftStore.updateTaskView(projectId, {
       lifecycle: '',
       assignee: '',
+      labelId: '',
+      triage: '',
       trashed: false,
     });
     setActive({ kind });
@@ -155,6 +159,8 @@ export function useSavedViews(
     draftStore.updateTaskView(projectId, {
       lifecycle: view.filters.lifecycle ?? '',
       assignee: view.filters.assignee ?? '',
+      labelId: view.filters.label_ids[0] ?? '',
+      triage: view.filters.triage_bucket ?? '',
       trashed: view.filters.trashed ?? false,
     });
     draftStore.editTaskView(projectId, {
@@ -188,6 +194,8 @@ export function useSavedViews(
     if (taskView.lifecycle !== '') filters.lifecycle = taskView.lifecycle;
     if (taskView.assignee !== '') filters.assignee = taskView.assignee;
     if (taskView.trashed) filters.trashed = true;
+    filters.label_ids = taskView.labelId ? [taskView.labelId] : [];
+    filters.triage_bucket = taskView.triage || null;
     let body;
     try {
       body = savedViewCreateSchema.parse({
@@ -291,6 +299,8 @@ export function useSavedViews(
       taskView.lifecycle !== (saved.filters.lifecycle ?? '') ||
       taskView.assignee !== (saved.filters.assignee ?? '') ||
       taskView.trashed !== (saved.filters.trashed ?? false) ||
+      (saved.filters.label_ids[0] ?? '') !== taskView.labelId ||
+      (saved.filters.triage_bucket ?? '') !== taskView.triage ||
       taskView.surface !== (saved.presentation.surface ?? 'list') ||
       taskView.mode !== (saved.presentation.list_mode ?? 'tree') ||
       taskView.boardSort !== (saved.presentation.board_order ?? 'manual')

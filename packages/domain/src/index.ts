@@ -122,6 +122,13 @@ export {
   convertIdea,
 } from './ideas.js';
 export {
+  listProjectLabels,
+  createProjectLabel,
+  updateProjectLabel,
+  deleteProjectLabel,
+  setTaskLabels,
+} from './labels.js';
+export {
   addTaskDependency,
   removeTaskDependency,
   listTaskDependencies,

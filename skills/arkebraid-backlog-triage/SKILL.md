@@ -28,3 +28,8 @@ Return the suggested order, reasons and decisions needed. Use read-only
 tools. The existing execution and planning workflows handle persistent
 changes to priorities, assignments, claims, questions and idea conversion
 when explicitly requested.
+
+For label-based triage, the MCP catalog exposes `list_project_labels`,
+`manage_project_label` (`create`/`update`/`delete`) and `set_task_labels`;
+`list_project_tasks` accepts `label_id` and `triage`
+(`ready_for_handoff`, `waiting_clarification`, `blocked`) filters.
