@@ -40,14 +40,14 @@ this endpoint does not implement a command idempotency-key ledger.
 
 ## Access matrix
 
-| Caller                                                           | List and detail                                               | Descriptive PATCH                                          | Access/credential/audit administration over HTTP                           |
-| ---------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------------------------------------------- |
-| Active human owner                                               | Own workspace only, without needing individual project grants | Own nonarchived projects; browser CSRF required            | Owner-session agent, token and grant administration; audit deletion closed |
-| Active named agent with `write` grant                            | Granted project only                                          | Granted nonarchived project; Bearer token, no browser CSRF | Closed                                                                     |
-| Agent with `read` grant                                          | Granted project only                                          | 403                                                        | Closed                                                                     |
-| Agent without a grant                                            | Empty scoped list; inaccessible detail 404                    | 404                                                        | Closed                                                                     |
-| Anonymous, revoked/expired token, disabled or invalid membership | 401                                                           | 401                                                        | Closed                                                                     |
-| Valid caller selecting another workspace's project               | Never listed; detail 404                                      | 404                                                        | Closed                                                                     |
+| Caller                                                           | List and detail                                               | Descriptive PATCH                                          | Access/credential/audit administration over HTTP                                           |
+| ---------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Active human owner                                               | Own workspace only, without needing individual project grants | Own nonarchived projects; browser CSRF required            | Owner-session agent, token, grant and workspace-user administration; audit deletion closed |
+| Active named agent with `write` grant                            | Granted project only                                          | Granted nonarchived project; Bearer token, no browser CSRF | Closed                                                                                     |
+| Agent with `read` grant                                          | Granted project only                                          | 403                                                        | Closed                                                                                     |
+| Agent without a grant                                            | Empty scoped list; inaccessible detail 404                    | 404                                                        | Closed                                                                                     |
+| Anonymous, revoked/expired token, disabled or invalid membership | 401                                                           | 401                                                        | Closed                                                                                     |
+| Valid caller selecting another workspace's project               | Never listed; detail 404                                      | 404                                                        | Closed                                                                                     |
 
 Unknown/inaccessible/foreign detail IDs share the same generic 404 envelope.
 Client IDs select a resource; they never establish access or actor attribution.
@@ -105,6 +105,22 @@ first, it may commit before the revocation completes. Read responses represent
 their authorised query snapshot; revocation cannot recall bytes already read.
 Later reads use current filtering. Transactions have bounded lock/statement
 timeouts and release/discard clients safely after errors.
+
+## Workspace user administration
+
+Workspace user listing, invitation and disablement are owner-only. An active
+human owner session can list human principals and pending invitations, create
+invitations and disable a human subuser. A named agent token and a human
+`member` session both receive `403`. Invitations are scoped to the owner's
+workspace, and an invited project grant is validated against that workspace
+before it is stored.
+
+Disabling is atomic: the target principal's `status` becomes `disabled` and all
+of its `auth_accounts` and `sessions` rows are revoked in the same transaction.
+Every domain write fences the actor through `fenceActor`, so a disabled subuser
+is rejected as `unauthenticated` on its next request, including a request that
+is already in flight. Revocation therefore applies across server instances with
+no authentication cache. The workspace owner cannot be disabled.
 
 ## Trusted local project-access commands
 

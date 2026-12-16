@@ -488,6 +488,7 @@ const PARAMS = {
   view_id: null,
   label_id: null,
   agent_id: null,
+  invitation_id: null,
   principal_id: null,
   token_id: null,
   webhook_id: null,
@@ -788,6 +789,7 @@ async function main() {
     PARAMS.view_id = viewProbe.id;
     PARAMS.label_id = labelProbe.id;
     PARAMS.agent_id = matrixAgent.principalId;
+    PARAMS.invitation_id = uuid();
     PARAMS.principal_id = uuid();
     PARAMS.token_id = matrixAgent.tokenId;
     PARAMS.webhook_id = uuid();

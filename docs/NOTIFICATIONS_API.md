@@ -1,9 +1,10 @@
 # Human inbox and notification preferences
 
 The workspace Inbox provides explicit read state and independent email and
-Telegram preferences. The active human owner is the inbox recipient in V1.
-External agents use the current task, question and answer APIs. An answer does
-not start an agent or invoke any webhook.
+Telegram preferences. Every active human participant is a potential recipient:
+the workspace owner and any `member` who still holds access to the project that
+produced the event. External agents use the current task, question and answer
+APIs. An answer does not start an agent or invoke any webhook.
 
 This subsystem is human-facing: inbox, email and Telegram. It is separate from
 the opt-in outgoing system webhooks that notify external harnesses and workers
@@ -12,9 +13,10 @@ endpoints, signing, delivery states and the decoupled webhook worker.
 
 ## API
 
-All paths are under `/api/v1`. They require the current owner session and
-respond with `Cache-Control: no-store`. Mutations require the matching Origin
-and `X-CSRF-Token`. Active bearer credentials for agents receive `403`.
+All paths are under `/api/v1`. They require the current human session, owner or
+`member` with project access, and respond with `Cache-Control: no-store`.
+Mutations require the matching Origin and `X-CSRF-Token`. Active bearer
+credentials for agents receive `403`.
 
 | Method and path                                     | Contract                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

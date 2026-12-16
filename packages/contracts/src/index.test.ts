@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  acceptInviteRequestSchema,
+  acceptInviteResponseSchema,
   effectiveProjectRoleSchema,
   errorEnvelopeSchema,
   identityResponseSchema,
@@ -10,7 +12,13 @@ import {
   projectMemberListResponseSchema,
   projectRoleSchema,
   projectSchema,
+  userInvitationCreateSchema,
+  userInvitationIssueResponseSchema,
+  userInvitationSchema,
   workspaceRoleSchema,
+  workspaceUserListResponseSchema,
+  workspaceUserSchema,
+  workspaceUserStateResponseSchema,
 } from './index.js';
 
 const validLogin = { login: 'owner@example.test', password: 'a'.repeat(15) };
@@ -320,5 +328,256 @@ describe('errorEnvelopeSchema', () => {
     { code: error.code, message: error.message, request_id: error.request_id },
   ])('rejects malformed errors and unexpected detail', (value) => {
     expect(errorEnvelopeSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('user invitation contracts', () => {
+  const projectId = '00000000-0000-4000-8000-000000000006';
+
+  it('accepts an invitation without a project grant and canonicalizes the login', () => {
+    expect(
+      userInvitationCreateSchema.parse({
+        login: '  New.User@Example.Test  ',
+        display_name: 'New User',
+      }),
+    ).toEqual({ login: 'new.user@example.test', display_name: 'New User' });
+  });
+
+  it.each(['viewer', 'contributor', 'maintainer'] as const)(
+    'accepts an invitation with a %s project grant',
+    (project_role) => {
+      expect(
+        userInvitationCreateSchema.parse({
+          login: 'new.user@example.test',
+          display_name: 'New User',
+          project_id: projectId,
+          project_role,
+        }),
+      ).toEqual({
+        login: 'new.user@example.test',
+        display_name: 'New User',
+        project_id: projectId,
+        project_role,
+      });
+    },
+  );
+
+  it.each([
+    {
+      login: 'new.user@example.test',
+      display_name: 'New User',
+      project_id: projectId,
+    },
+    {
+      login: 'new.user@example.test',
+      display_name: 'New User',
+      project_role: 'viewer',
+    },
+    {
+      login: 'new.user@example.test',
+      display_name: 'New User',
+      project_id: projectId,
+      project_role: 'owner',
+    },
+    { login: 'no', display_name: 'New User' },
+    { login: 'new.user@example.test', display_name: '' },
+    {
+      login: 'new.user@example.test',
+      display_name: 'New User',
+      extra: true,
+    },
+  ])('rejects an incomplete or malformed invitation %j', (value) => {
+    expect(userInvitationCreateSchema.safeParse(value).success).toBe(false);
+  });
+
+  const invitation = {
+    id: '00000000-0000-4000-8000-000000000010',
+    login: 'invited@example.test',
+    display_name: 'Invited',
+    project_id: null,
+    project_role: null,
+    state: 'pending',
+    expires_at: '2026-12-17T12:00:00.000Z',
+    accepted_at: null,
+    revoked_at: null,
+    created_at: '2026-12-16T12:00:00.000Z',
+  };
+
+  it('round-trips a pending invitation and its issue response', () => {
+    expect(userInvitationSchema.parse(invitation)).toEqual(invitation);
+    const issued = { invitation, invite_token: 'invite-token' };
+    expect(userInvitationIssueResponseSchema.parse(issued)).toEqual(issued);
+  });
+
+  it.each(['pending', 'accepted', 'revoked', 'expired'] as const)(
+    'accepts invitation state %s',
+    (state) => {
+      expect(userInvitationSchema.parse({ ...invitation, state }).state).toBe(
+        state,
+      );
+    },
+  );
+
+  it.each([
+    { ...invitation, state: 'declined' },
+    { ...invitation, project_role: 'owner' },
+    { ...invitation, expires_at: 'not-a-date' },
+  ])('rejects malformed invitation projections %j', (value) => {
+    expect(userInvitationSchema.safeParse(value).success).toBe(false);
+  });
+
+  it.each([
+    { invitation, invite_token: '' },
+    { invitation: { ...invitation, state: 'declined' }, invite_token: 'token' },
+    { invitation, invite_token: 'token', token: 'private' },
+  ])('rejects malformed invitation issue responses %j', (value) => {
+    expect(userInvitationIssueResponseSchema.safeParse(value).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('workspace user contracts', () => {
+  const workspaceUser = {
+    principal_id: '00000000-0000-4000-8000-000000000011',
+    display_name: 'Maya',
+    status: 'active',
+    workspace_role: 'member',
+    login: 'maya@example.test',
+    project_count: 2,
+    created_at: '2026-12-16T12:00:00.000Z',
+  };
+  const invitation = {
+    id: '00000000-0000-4000-8000-000000000010',
+    login: 'invited@example.test',
+    display_name: 'Invited',
+    project_id: null,
+    project_role: null,
+    state: 'pending',
+    expires_at: '2026-12-17T12:00:00.000Z',
+    accepted_at: null,
+    revoked_at: null,
+    created_at: '2026-12-16T12:00:00.000Z',
+  };
+
+  it('round-trips a workspace user list with invitations', () => {
+    const response = {
+      users: [workspaceUser],
+      invitations: [invitation],
+      returned: 1,
+    };
+    expect(workspaceUserListResponseSchema.parse(response)).toEqual(response);
+    expect(workspaceUserSchema.parse(workspaceUser)).toEqual(workspaceUser);
+  });
+
+  it('accepts a disabled user without a login and a zero project count', () => {
+    expect(
+      workspaceUserSchema.parse({
+        ...workspaceUser,
+        status: 'disabled',
+        login: null,
+        project_count: 0,
+      }).status,
+    ).toBe('disabled');
+  });
+
+  it('returns the workspace role bound to the principal', () => {
+    expect(
+      acceptInviteResponseSchema.parse({
+        principal,
+        workspace_role: 'member',
+      }),
+    ).toEqual({ principal, workspace_role: 'member' });
+    expect(
+      acceptInviteResponseSchema.safeParse({
+        principal,
+        workspace_role: 'viewer',
+      }).success,
+    ).toBe(false);
+  });
+
+  it.each([
+    { ...workspaceUser, status: 'invited' },
+    { ...workspaceUser, workspace_role: 'viewer' },
+    { ...workspaceUser, project_count: -1 },
+    { ...workspaceUser, project_count: 1.5 },
+    { ...workspaceUser, login: 7 },
+    { ...workspaceUser, created_at: 'not-a-date' },
+  ])('rejects malformed workspace users %j', (value) => {
+    expect(workspaceUserSchema.safeParse(value).success).toBe(false);
+  });
+
+  it.each([
+    { users: [], invitations: [], returned: -1 },
+    { users: [], invitations: [], returned: 1.5 },
+    { users: [workspaceUser], invitations: [], returned: 1, extra: true },
+    {
+      users: [],
+      invitations: [{ ...invitation, state: 'declined' }],
+      returned: 0,
+    },
+  ])('rejects malformed workspace user lists %j', (value) => {
+    expect(workspaceUserListResponseSchema.safeParse(value).success).toBe(
+      false,
+    );
+  });
+
+  it.each(['active', 'disabled'] as const)(
+    'accepts workspace user state %s',
+    (status) => {
+      expect(
+        workspaceUserStateResponseSchema.parse({
+          principal_id: workspaceUser.principal_id,
+          status,
+        }).status,
+      ).toBe(status);
+    },
+  );
+
+  it('rejects a workspace user state response without a principal binding', () => {
+    expect(
+      workspaceUserStateResponseSchema.safeParse({ status: 'active' }).success,
+    ).toBe(false);
+  });
+});
+
+describe('acceptInviteRequestSchema', () => {
+  const valid = { token: 'a'.repeat(16), password: 'a'.repeat(15) };
+
+  it('accepts a bounded invite token and a policy-compliant password', () => {
+    expect(acceptInviteRequestSchema.parse(valid)).toEqual(valid);
+    expect(
+      acceptInviteRequestSchema.parse({ ...valid, display_name: 'New User' }),
+    ).toEqual({ ...valid, display_name: 'New User' });
+  });
+
+  it.each(['a'.repeat(15), 'a'.repeat(257), '  short  '])(
+    'rejects an invite token outside its bounds',
+    (token) => {
+      expect(
+        acceptInviteRequestSchema.safeParse({ ...valid, token }).success,
+      ).toBe(false);
+    },
+  );
+
+  it.each([
+    ['a'.repeat(14), false],
+    ['a'.repeat(15), true],
+    ['😀'.repeat(14), false],
+    ['😀'.repeat(15), true],
+    ['a'.repeat(129), false],
+  ] as const)('enforces the password policy at %j', (password, accepted) => {
+    expect(
+      acceptInviteRequestSchema.safeParse({ ...valid, password }).success,
+    ).toBe(accepted);
+  });
+
+  it.each([
+    { ...valid, password: 12345 },
+    { ...valid, token: 12345 },
+    { ...valid, extra: true },
+    { token: valid.token },
+  ])('rejects malformed accept invite payloads %j', (value) => {
+    expect(acceptInviteRequestSchema.safeParse(value).success).toBe(false);
   });
 });

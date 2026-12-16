@@ -94,115 +94,123 @@ are absent from discovery rather than denied at call time.
 
 ### HTTP route-to-tool matrix
 
-| HTTP command                                                | MCP tool / disposition                                          |
-| ----------------------------------------------------------- | --------------------------------------------------------------- |
-| `GET /api/v1/auth/csrf`                                     | Excluded: human login flow                                      |
-| `POST /api/v1/auth/login`                                   | Excluded: human owner credential/session                        |
-| `POST /api/v1/auth/logout`                                  | Excluded: human owner session                                   |
-| `GET /api/v1/me`                                            | `get_me`                                                        |
-| `GET /api/v1/agents`                                        | Excluded: owner-only agent administration                       |
-| `POST /api/v1/agents`                                       | Excluded: owner-only agent administration                       |
-| `GET /api/v1/agents/:agent_id`                              | Excluded: owner-only agent administration                       |
-| `POST /api/v1/agents/:agent_id/tokens`                      | Excluded: owner-only one-time token disclosure                  |
-| `POST /api/v1/agents/:agent_id/tokens/:token_id/revoke`     | Excluded: owner-only token revocation                           |
-| `PUT /api/v1/projects/:project_id/grants/:agent_id`         | Excluded: owner-only project grant administration               |
-| `DELETE /api/v1/projects/:project_id/grants/:agent_id`      | Excluded: owner-only project grant administration               |
-| `GET /api/v1/projects/:project_id/members`                  | Excluded: human session project-maintainer/owner administration |
-| `PUT /api/v1/projects/:project_id/members/:principal_id`    | Excluded: human session project-maintainer/owner administration |
-| `DELETE /api/v1/projects/:project_id/members/:principal_id` | Excluded: human session project-maintainer/owner administration |
-| `GET /api/v1/search`                                        | `search_workspace`                                              |
-| `POST /api/v1/projects`                                     | Excluded: owner-only project creation                           |
-| `GET /api/v1/projects`                                      | `list_projects`                                                 |
-| `GET /api/v1/projects/:project_id`                          | `get_project`                                                   |
-| `GET /api/v1/projects/:project_id/context`                  | `get_project_context`                                           |
-| `PATCH /api/v1/projects/:project_id`                        | `update_project`                                                |
-| `POST /api/v1/projects/:project_id/pause`                   | `transition_project` (`action: "pause"`)                        |
-| `POST /api/v1/projects/:project_id/resume`                  | `transition_project` (`action: "resume"`)                       |
-| `POST /api/v1/projects/:project_id/archive`                 | `transition_project` (`action: "archive"`)                      |
-| `POST /api/v1/projects/:project_id/unarchive`               | `transition_project` (`action: "unarchive"`, `status` required) |
-| `GET /api/v1/tasks`                                         | `list_project_tasks`, `list_assigned_tasks`                     |
-| `GET /api/v1/tasks/ready`                                   | `list_ready_tasks`                                              |
-| `POST /api/v1/tasks`                                        | `create_task`                                                   |
-| `GET /api/v1/tasks/:task_id`                                | `get_task`                                                      |
-| `PATCH /api/v1/tasks/:task_id`                              | `update_task`                                                   |
-| `DELETE /api/v1/tasks/:task_id`                             | `delete_task`                                                   |
-| `GET /api/v1/tasks/:task_id/dependencies`                   | `list_task_dependencies`                                        |
-| `POST /api/v1/tasks/:task_id/dependencies`                  | `add_task_dependency`                                           |
-| `DELETE /api/v1/tasks/:task_id/dependencies`                | `remove_task_dependency`                                        |
-| `PUT /api/v1/tasks/:task_id/blocker`                        | `set_task_blocker`                                              |
-| `DELETE /api/v1/tasks/:task_id/blocker`                     | `clear_task_blocker`                                            |
-| `POST /api/v1/tasks/:task_id/claim`                         | `start_task`                                                    |
-| `POST /api/v1/tasks/:task_id/release`                       | `release_task`                                                  |
-| `POST /api/v1/tasks/:task_id/complete` (`claimed`)          | `complete_task`                                                 |
-| `POST /api/v1/tasks/:task_id/complete` (`grouping`)         | `complete_grouping_task`                                        |
-| `POST /api/v1/tasks/:task_id/complete` (`quick`)            | Excluded: human-only quick completion                           |
-| `POST /api/v1/tasks/:task_id/recover`                       | Excluded: owner-only execution recovery                         |
-| `POST /api/v1/tasks/:task_id/move`                          | `move_task`                                                     |
-| `POST /api/v1/tasks/:task_id/restore`                       | `restore_task`                                                  |
-| `POST /api/v1/tasks/:task_id/cancel`                        | `cancel_task`                                                   |
-| `POST /api/v1/tasks/:task_id/reopen`                        | `reopen_task`                                                   |
-| `GET /api/v1/projects/:project_id/questions`                | `list_questions`                                                |
-| `POST /api/v1/projects/:project_id/questions`               | `ask_question`                                                  |
-| `GET /api/v1/tasks/:task_id/questions`                      | `list_questions`                                                |
-| `POST /api/v1/tasks/:task_id/questions`                     | `ask_question`                                                  |
-| `GET /api/v1/questions/:question_id`                        | `get_question`                                                  |
-| `GET /api/v1/questions/:question_id/answers`                | `list_question_answers`                                         |
-| `POST /api/v1/questions/:question_id/answers`               | `answer_question`                                               |
-| `POST /api/v1/questions/:question_id/withdraw`              | `withdraw_question`                                             |
-| `POST /api/v1/questions/:question_id/reopen`                | `reopen_question`                                               |
-| `POST /api/v1/questions/:question_id/reassign`              | `reassign_question`                                             |
-| `GET /api/v1/questions/:question_id/history`                | `list_question_history`                                         |
-| `GET /api/v1/projects/:project_id/question-recipients`      | `list_project_question_recipients`                              |
-| `GET /api/v1/projects/:project_id/inbox-preview`            | Excluded: owner-only notification preview                       |
-| `POST /api/v1/tasks/:task_id/results`                       | `save_result`                                                   |
-| `POST /api/v1/tasks/:task_id/handoff`                       | `handoff`                                                       |
-| `GET /api/v1/tasks/:task_id/progress`                       | `list_task_progress`                                            |
-| `GET /api/v1/tasks/:task_id/comments`                       | `list_comments`                                                 |
-| `POST /api/v1/tasks/:task_id/comments`                      | `add_comment`                                                   |
-| `GET /api/v1/questions/:question_id/comments`               | `list_comments`                                                 |
-| `POST /api/v1/questions/:question_id/comments`              | `add_comment`                                                   |
-| `GET /api/v1/projects/:project_id/activity`                 | `list_activity`                                                 |
-| `GET /api/v1/tasks/:task_id/activity`                       | `list_activity`                                                 |
-| `GET /api/v1/projects/:project_id/ideas`                    | `list_ideas`                                                    |
-| `POST /api/v1/projects/:project_id/ideas`                   | `create_idea`                                                   |
-| `GET /api/v1/ideas/:idea_id`                                | `get_idea`                                                      |
-| `PATCH /api/v1/ideas/:idea_id`                              | `update_idea`                                                   |
-| `DELETE /api/v1/ideas/:idea_id`                             | `delete_idea`                                                   |
-| `POST /api/v1/ideas/:idea_id/restore`                       | `restore_idea`                                                  |
-| `POST /api/v1/ideas/:idea_id/convert`                       | `convert_idea`                                                  |
-| `GET /api/v1/preferences`                                   | `get_preferences`                                               |
-| `PATCH /api/v1/preferences`                                 | `update_preferences`                                            |
-| `GET /api/v1/projects/:project_id/view-preferences`         | `get_project_view_preferences`                                  |
-| `PATCH /api/v1/projects/:project_id/view-preferences`       | `update_project_view_preferences`                               |
-| `GET /api/v1/projects/:project_id/labels`                   | `list_project_labels`                                           |
-| `POST /api/v1/projects/:project_id/labels`                  | `manage_project_label` (`action: "create"`)                     |
-| `PATCH /api/v1/projects/:project_id/labels/:label_id`       | `manage_project_label` (`action: "update"`)                     |
-| `DELETE /api/v1/projects/:project_id/labels/:label_id`      | `manage_project_label` (`action: "delete"`)                     |
-| `PUT /api/v1/tasks/:task_id/labels`                         | `set_task_labels`                                               |
-| `GET /api/v1/tasks/:task_id/links`                          | `list_task_links`                                               |
-| `POST /api/v1/tasks/:task_id/links`                         | `manage_task_link` (`action: "add"`)                            |
-| `DELETE /api/v1/tasks/:task_id/links/:link_id`              | `manage_task_link` (`action: "remove"`)                         |
-| `POST /api/v1/tasks/:task_id/links/:link_id/sync`           | Excluded: explicit on-demand external GitHub status check       |
-| `GET /api/v1/projects/:project_id/export`                   | Excluded: owner-only bulk portability operation                 |
-| `POST /api/v1/projects/import`                              | Excluded: owner-only bulk portability operation                 |
-| `POST /api/v1/projects/:project_id/import`                  | Excluded: owner-only bulk portability operation                 |
-| `GET /api/v1/notifications`                                 | Excluded: owner-only notification read                          |
-| `PUT /api/v1/notifications/:notification_id/read`           | Excluded: owner-only notification read                          |
-| `GET /api/v1/notification-preferences`                      | Excluded: owner-only notification read                          |
-| `PATCH /api/v1/notification-preferences/:channel`           | Excluded: owner-only notification recipient binding             |
-| `GET /api/v1/notification-deliveries`                       | Excluded: owner-only delivery ledger                            |
-| `POST /api/v1/notification-deliveries/:delivery_id/retry`   | Excluded: owner-only delivery operation                         |
-| `GET /api/v1/webhooks`                                      | Excluded: owner-only webhook and secret administration          |
-| `POST /api/v1/webhooks`                                     | Excluded: owner-only webhook and secret administration          |
-| `PATCH /api/v1/webhooks/:webhook_id`                        | Excluded: owner-only webhook and secret administration          |
-| `DELETE /api/v1/webhooks/:webhook_id`                       | Excluded: owner-only webhook and secret administration          |
-| `POST /api/v1/webhooks/:webhook_id/rotate-secret`           | Excluded: owner-only webhook and secret administration          |
-| `POST /api/v1/webhooks/:webhook_id/ping`                    | Excluded: owner-only webhook and secret administration          |
-| `GET /api/v1/webhook-deliveries`                            | Excluded: owner-only webhook and secret administration          |
-| `POST /api/v1/webhook-deliveries/:delivery_id/retry`        | Excluded: owner-only webhook and secret administration          |
-| `GET /api/v1/openapi.json`                                  | Excluded: contract document, not a domain command               |
-| `GET /api/v1/health/live`                                   | Excluded: operational liveness                                  |
-| `GET /api/v1/health/ready`                                  | Excluded: operational readiness                                 |
+| HTTP command                                                    | MCP tool / disposition                                          |
+| --------------------------------------------------------------- | --------------------------------------------------------------- |
+| `GET /api/v1/auth/csrf`                                         | Excluded: human login flow                                      |
+| `POST /api/v1/auth/login`                                       | Excluded: human owner credential/session                        |
+| `POST /api/v1/auth/accept-invite`                               | Excluded: public invite acceptance                              |
+| `POST /api/v1/auth/logout`                                      | Excluded: human owner session                                   |
+| `GET /api/v1/me`                                                | `get_me`                                                        |
+| `GET /api/v1/agents`                                            | Excluded: owner-only agent administration                       |
+| `POST /api/v1/agents`                                           | Excluded: owner-only agent administration                       |
+| `GET /api/v1/agents/:agent_id`                                  | Excluded: owner-only agent administration                       |
+| `POST /api/v1/agents/:agent_id/tokens`                          | Excluded: owner-only one-time token disclosure                  |
+| `POST /api/v1/agents/:agent_id/tokens/:token_id/revoke`         | Excluded: owner-only token revocation                           |
+| `PUT /api/v1/projects/:project_id/grants/:agent_id`             | Excluded: owner-only project grant administration               |
+| `DELETE /api/v1/projects/:project_id/grants/:agent_id`          | Excluded: owner-only project grant administration               |
+| `GET /api/v1/projects/:project_id/members`                      | Excluded: human session project-maintainer/owner administration |
+| `PUT /api/v1/projects/:project_id/members/:principal_id`        | Excluded: human session project-maintainer/owner administration |
+| `DELETE /api/v1/projects/:project_id/members/:principal_id`     | Excluded: human session project-maintainer/owner administration |
+| `GET /api/v1/users`                                             | Excluded: human owner user/invitation administration            |
+| `POST /api/v1/users/invitations`                                | Excluded: human owner user/invitation administration            |
+| `POST /api/v1/users/invitations/:invitation_id/revoke`          | Excluded: human owner user/invitation administration            |
+| `POST /api/v1/users/:principal_id/disable`                      | Excluded: human owner user/invitation administration            |
+| `GET /api/v1/search`                                            | `search_workspace`                                              |
+| `POST /api/v1/projects`                                         | Excluded: owner-only project creation                           |
+| `GET /api/v1/projects`                                          | `list_projects`                                                 |
+| `GET /api/v1/projects/:project_id`                              | `get_project`                                                   |
+| `GET /api/v1/projects/:project_id/context`                      | `get_project_context`                                           |
+| `PATCH /api/v1/projects/:project_id`                            | `update_project`                                                |
+| `POST /api/v1/projects/:project_id/pause`                       | `transition_project` (`action: "pause"`)                        |
+| `POST /api/v1/projects/:project_id/resume`                      | `transition_project` (`action: "resume"`)                       |
+| `POST /api/v1/projects/:project_id/archive`                     | `transition_project` (`action: "archive"`)                      |
+| `POST /api/v1/projects/:project_id/unarchive`                   | `transition_project` (`action: "unarchive"`, `status` required) |
+| `GET /api/v1/tasks`                                             | `list_project_tasks`, `list_assigned_tasks`                     |
+| `GET /api/v1/tasks/ready`                                       | `list_ready_tasks`                                              |
+| `POST /api/v1/tasks`                                            | `create_task`                                                   |
+| `GET /api/v1/tasks/:task_id`                                    | `get_task`                                                      |
+| `PATCH /api/v1/tasks/:task_id`                                  | `update_task`                                                   |
+| `DELETE /api/v1/tasks/:task_id`                                 | `delete_task`                                                   |
+| `GET /api/v1/tasks/:task_id/dependencies`                       | `list_task_dependencies`                                        |
+| `POST /api/v1/tasks/:task_id/dependencies`                      | `add_task_dependency`                                           |
+| `DELETE /api/v1/tasks/:task_id/dependencies`                    | `remove_task_dependency`                                        |
+| `PUT /api/v1/tasks/:task_id/blocker`                            | `set_task_blocker`                                              |
+| `DELETE /api/v1/tasks/:task_id/blocker`                         | `clear_task_blocker`                                            |
+| `POST /api/v1/tasks/:task_id/claim`                             | `start_task`                                                    |
+| `POST /api/v1/tasks/:task_id/release`                           | `release_task`                                                  |
+| `POST /api/v1/tasks/:task_id/complete` (`claimed`)              | `complete_task`                                                 |
+| `POST /api/v1/tasks/:task_id/complete` (`grouping`)             | `complete_grouping_task`                                        |
+| `POST /api/v1/tasks/:task_id/complete` (`quick`)                | Excluded: human-only quick completion                           |
+| `POST /api/v1/tasks/:task_id/recover`                           | Excluded: owner-only execution recovery                         |
+| `POST /api/v1/tasks/:task_id/move`                              | `move_task`                                                     |
+| `POST /api/v1/tasks/:task_id/restore`                           | `restore_task`                                                  |
+| `POST /api/v1/tasks/:task_id/cancel`                            | `cancel_task`                                                   |
+| `POST /api/v1/tasks/:task_id/reopen`                            | `reopen_task`                                                   |
+| `GET /api/v1/projects/:project_id/questions`                    | `list_questions`                                                |
+| `POST /api/v1/projects/:project_id/questions`                   | `ask_question`                                                  |
+| `GET /api/v1/tasks/:task_id/questions`                          | `list_questions`                                                |
+| `POST /api/v1/tasks/:task_id/questions`                         | `ask_question`                                                  |
+| `GET /api/v1/questions/:question_id`                            | `get_question`                                                  |
+| `GET /api/v1/questions/:question_id/answers`                    | `list_question_answers`                                         |
+| `POST /api/v1/questions/:question_id/answers`                   | `answer_question`                                               |
+| `POST /api/v1/questions/:question_id/withdraw`                  | `withdraw_question`                                             |
+| `POST /api/v1/questions/:question_id/reopen`                    | `reopen_question`                                               |
+| `POST /api/v1/questions/:question_id/reassign`                  | `reassign_question`                                             |
+| `GET /api/v1/questions/:question_id/history`                    | `list_question_history`                                         |
+| `GET /api/v1/projects/:project_id/question-recipients`          | `list_project_question_recipients`                              |
+| `GET /api/v1/projects/:project_id/inbox-preview`                | Excluded: owner-only notification preview                       |
+| `POST /api/v1/tasks/:task_id/results`                           | `save_result`                                                   |
+| `POST /api/v1/tasks/:task_id/handoff`                           | `handoff`                                                       |
+| `GET /api/v1/tasks/:task_id/progress`                           | `list_task_progress`                                            |
+| `GET /api/v1/tasks/:task_id/comments`                           | `list_comments`                                                 |
+| `POST /api/v1/tasks/:task_id/comments`                          | `add_comment`                                                   |
+| `GET /api/v1/questions/:question_id/comments`                   | `list_comments`                                                 |
+| `POST /api/v1/questions/:question_id/comments`                  | `add_comment`                                                   |
+| `GET /api/v1/projects/:project_id/activity`                     | `list_activity`                                                 |
+| `GET /api/v1/tasks/:task_id/activity`                           | `list_activity`                                                 |
+| `GET /api/v1/projects/:project_id/ideas`                        | `list_ideas`                                                    |
+| `POST /api/v1/projects/:project_id/ideas`                       | `create_idea`                                                   |
+| `GET /api/v1/ideas/:idea_id`                                    | `get_idea`                                                      |
+| `PATCH /api/v1/ideas/:idea_id`                                  | `update_idea`                                                   |
+| `DELETE /api/v1/ideas/:idea_id`                                 | `delete_idea`                                                   |
+| `POST /api/v1/ideas/:idea_id/restore`                           | `restore_idea`                                                  |
+| `POST /api/v1/ideas/:idea_id/convert`                           | `convert_idea`                                                  |
+| `GET /api/v1/preferences`                                       | `get_preferences`                                               |
+| `PATCH /api/v1/preferences`                                     | `update_preferences`                                            |
+| `GET /api/v1/projects/:project_id/view-preferences`             | `get_project_view_preferences`                                  |
+| `PATCH /api/v1/projects/:project_id/view-preferences`           | `update_project_view_preferences`                               |
+| `GET /api/v1/projects/:project_id/labels`                       | `list_project_labels`                                           |
+| `POST /api/v1/projects/:project_id/labels`                      | `manage_project_label` (`action: "create"`)                     |
+| `PATCH /api/v1/projects/:project_id/labels/:label_id`           | `manage_project_label` (`action: "update"`)                     |
+| `DELETE /api/v1/projects/:project_id/labels/:label_id`          | `manage_project_label` (`action: "delete"`)                     |
+| `PUT /api/v1/tasks/:task_id/labels`                             | `set_task_labels`                                               |
+| `GET /api/v1/tasks/:task_id/links`                              | `list_task_links`                                               |
+| `POST /api/v1/tasks/:task_id/links`                             | `manage_task_link` (`action: "add"`)                            |
+| `DELETE /api/v1/tasks/:task_id/links/:link_id`                  | `manage_task_link` (`action: "remove"`)                         |
+| `POST /api/v1/tasks/:task_id/links/:link_id/sync`               | Excluded: explicit on-demand external GitHub status check       |
+| `GET /api/v1/projects/:project_id/export`                       | Excluded: owner-only bulk portability operation                 |
+| `POST /api/v1/projects/import`                                  | Excluded: owner-only bulk portability operation                 |
+| `POST /api/v1/projects/:project_id/import`                      | Excluded: owner-only bulk portability operation                 |
+| `GET /api/v1/notifications`                                     | Excluded: owner-only notification read                          |
+| `PUT /api/v1/notifications/:notification_id/read`               | Excluded: owner-only notification read                          |
+| `GET /api/v1/notification-preferences`                          | Excluded: owner-only notification read                          |
+| `PATCH /api/v1/notification-preferences/:channel`               | Excluded: owner-only notification recipient binding             |
+| `DELETE /api/v1/notification-preferences/:channel/binding`      | Excluded: human self-service notification binding               |
+| `POST /api/v1/notification-preferences/:channel/verify`         | Excluded: human self-service notification binding               |
+| `POST /api/v1/notification-preferences/:channel/verify/confirm` | Excluded: human self-service notification binding               |
+| `GET /api/v1/notification-deliveries`                           | Excluded: owner-only delivery ledger                            |
+| `POST /api/v1/notification-deliveries/:delivery_id/retry`       | Excluded: owner-only delivery operation                         |
+| `GET /api/v1/webhooks`                                          | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhooks`                                         | Excluded: owner-only webhook and secret administration          |
+| `PATCH /api/v1/webhooks/:webhook_id`                            | Excluded: owner-only webhook and secret administration          |
+| `DELETE /api/v1/webhooks/:webhook_id`                           | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhooks/:webhook_id/rotate-secret`               | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhooks/:webhook_id/ping`                        | Excluded: owner-only webhook and secret administration          |
+| `GET /api/v1/webhook-deliveries`                                | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhook-deliveries/:delivery_id/retry`            | Excluded: owner-only webhook and secret administration          |
+| `GET /api/v1/openapi.json`                                      | Excluded: contract document, not a domain command               |
+| `GET /api/v1/health/live`                                       | Excluded: operational liveness                                  |
+| `GET /api/v1/health/ready`                                      | Excluded: operational readiness                                 |
 
 ### Personal saved project views (excluded)
 

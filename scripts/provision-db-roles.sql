@@ -63,6 +63,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idea_labels TO "arkebraid_r
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.ideas TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.manual_blockers TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.memberships TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notification_channel_challenges TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notification_channels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notification_deliveries TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notifications TO "arkebraid_runtime";
@@ -80,6 +81,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_dependencies TO "arkeb
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_external_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_labels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_invitations TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.webhook_deliveries TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.webhook_endpoints TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.workspaces TO "arkebraid_runtime";

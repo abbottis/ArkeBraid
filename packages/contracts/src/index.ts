@@ -33,6 +33,12 @@ export const loginRequestSchema = z.strictObject({
   password: passwordSchema,
 });
 
+export const acceptInviteRequestSchema = z.strictObject({
+  token: z.string().trim().min(16).max(256),
+  password: passwordSchema,
+  display_name: authoredNameSchema.optional(),
+});
+
 export const principalSchema = z.strictObject({
   id: z.uuid(),
   workspace_id: z.uuid(),
@@ -89,8 +95,15 @@ export const errorEnvelopeSchema = z.strictObject({
 });
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type AcceptInviteRequest = z.infer<typeof acceptInviteRequestSchema>;
 export type Principal = z.infer<typeof principalSchema>;
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
+
+export const acceptInviteResponseSchema = z.strictObject({
+  principal: principalSchema,
+  workspace_role: workspaceRoleSchema,
+});
+export type AcceptInviteResponse = z.infer<typeof acceptInviteResponseSchema>;
 
 export const AUTH_LIMITS = {
   loginIpMax: 10,

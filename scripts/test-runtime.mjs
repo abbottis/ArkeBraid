@@ -52,6 +52,7 @@ const addedMigrationTags = [
   '0019_claim_activity_and_readiness',
   '0020_handoff_receipts_and_task_activity',
   '0021_human_subusers_roles',
+  '0022_user_invitations_and_subuser_notifications',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -278,6 +279,8 @@ const businessTables = [
   'webhook_endpoints',
   'webhook_deliveries',
   'task_external_links',
+  'user_invitations',
+  'notification_channel_challenges',
 ];
 // Columns added by migrations 0019-0021 did not exist in the schema-fifteen baseline.
 // Strip them from previous-release snapshots so a real upgrade does not look changed.

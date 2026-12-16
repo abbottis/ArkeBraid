@@ -1,10 +1,10 @@
 # Identity and credentials
 
-ArkeBraid uses a private owner workspace and named agent credentials.
-Registration is closed. Initial setup, owner password rotation and recovery use
-trusted local commands with database access. A live human owner session can
-administer named agents, token metadata and explicit project grants in the
-browser. Those actions have the same Origin and CSRF controls as other owner
+ArkeBraid uses a private owner workspace, invited human subusers and named
+agent credentials. Registration is closed. Initial setup, owner password
+rotation and recovery use trusted local commands with database access. A live
+human owner session can administer named agents, token metadata, explicit
+project grants and human subuser invitations in the browser. Those actions have the same Origin and CSRF controls as other owner
 mutations. Agents use scoped HTTPS API tokens. See the [interface guide](INTERFACE.md)
 for browser login and [authorization](AUTHORIZATION.md) for access and auditing.
 
@@ -73,19 +73,22 @@ is no trimming, normalization or truncation. Unpaired UTF-16 surrogates reject.
 
 All routes are under `/api/v1`; machine fields and errors are English.
 
-| Method and route                                   | Contract                                                                                                                                              |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /auth/csrf`                                   | Creates a short-lived anonymous session and returns `{csrf_token}`. Retain its cookie.                                                                |
-| `POST /auth/login`                                 | Strict JSON `{login,password}`, session cookie and `X-CSRF-Token` required. Returns `{principal,csrf_token}` and a rotated cookie/session generation. |
-| `GET /me`                                          | Owner session or named agent Bearer token. Returns `{principal:{id,workspace_id,kind,display_name}}`.                                                 |
-| `POST /auth/logout`                                | Owner session cookie and the current CSRF token; revokes the session and clears its cookie; HTTP 204.                                                 |
-| `GET /agents`                                      | Live human owner session. Lists named agents and returns the canonical API origin.                                                                    |
-| `POST /agents`                                     | Live human owner session, CSRF required. Creates a named agent; no token or project grant is implied.                                                 |
-| `GET /agents/{agent_id}`                           | Live human owner session. Agent detail with token and project-grant metadata.                                                                         |
-| `POST /agents/{agent_id}/tokens`                   | Live human owner session, CSRF required. Issues one token and discloses its raw value exactly once.                                                   |
-| `POST /agents/{agent_id}/tokens/{token_id}/revoke` | Live human owner session, CSRF required. Revokes one token; idempotent.                                                                               |
-| `PUT /projects/{project_id}/grants/{agent_id}`     | Live human owner session, CSRF required. Explicit read/write grant with an optional pull flag.                                                        |
-| `DELETE /projects/{project_id}/grants/{agent_id}`  | Live human owner session, CSRF required. Revokes the grant; idempotent.                                                                               |
+| Method and route                                   | Contract                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/csrf`                                   | Creates a short-lived anonymous session and returns `{csrf_token}`. Retain its cookie.                                                                                                                                                                                                                                                       |
+| `POST /auth/login`                                 | Strict JSON `{login,password}`, session cookie and `X-CSRF-Token` required. Returns `{principal,csrf_token}` and a rotated cookie/session generation.                                                                                                                                                                                        |
+| `GET /me`                                          | Owner session or named agent Bearer token. Returns `{principal:{id,workspace_id,kind,display_name}}`.                                                                                                                                                                                                                                        |
+| `POST /auth/logout`                                | Owner session cookie and the current CSRF token; revokes the session and clears its cookie; HTTP 204.                                                                                                                                                                                                                                        |
+| `POST /users/invitations`                          | Live human owner session, CSRF required. Strict JSON `{login,display_name,project_id?,project_role?}`; the optional project grant fields must appear together. One-time token disclosure; client must not retry on ambiguous delivery. Returns `{invitation,invite_token}` with HTTP 201; the raw `ab_inv_` token is disclosed exactly once. |
+| `POST /auth/accept-invite`                         | Public invitation redemption; does not authenticate an owner. Strict JSON `{token,password,display_name?}`. Redeems the one-time SHA-256 token and creates the human member, membership, preferences, password account and any invited project grant atomically. Returns `{principal,workspace_role}`.                                       |
+| `POST /users/:principal_id/disable`                | Live human owner session, CSRF required. Atomically sets a human subuser's `status` to `disabled`, revokes all of its `auth_accounts` and `sessions`, and writes a `user_disabled` audit record. Returns `{principal_id,status:'disabled'}`.                                                                                                 |
+| `GET /agents`                                      | Live human owner session. Lists named agents and returns the canonical API origin.                                                                                                                                                                                                                                                           |
+| `POST /agents`                                     | Live human owner session, CSRF required. Creates a named agent; no token or project grant is implied.                                                                                                                                                                                                                                        |
+| `GET /agents/{agent_id}`                           | Live human owner session. Agent detail with token and project-grant metadata.                                                                                                                                                                                                                                                                |
+| `POST /agents/{agent_id}/tokens`                   | Live human owner session, CSRF required. Issues one token and discloses its raw value exactly once.                                                                                                                                                                                                                                          |
+| `POST /agents/{agent_id}/tokens/{token_id}/revoke` | Live human owner session, CSRF required. Revokes one token; idempotent.                                                                                                                                                                                                                                                                      |
+| `PUT /projects/{project_id}/grants/{agent_id}`     | Live human owner session, CSRF required. Explicit read/write grant with an optional pull flag.                                                                                                                                                                                                                                               |
+| `DELETE /projects/{project_id}/grants/{agent_id}`  | Live human owner session, CSRF required. Revokes the grant; idempotent.                                                                                                                                                                                                                                                                      |
 
 All owner-administration routes use `Cache-Control: no-store`, reject a foreign
 `Origin`, and require the current human owner session. A Bearer agent credential
@@ -104,6 +107,33 @@ Any Authorization header selects Bearer authentication. An invalid header never
 falls back to an owner cookie. Agent tokens can call the project API according
 to their grants. Owner login, logout and credential administration require the
 appropriate owner session or trusted local command.
+
+## Human subuser invitations
+
+A live human owner invites another human into the workspace. The invitation
+login follows the same rules as an owner login name, the display name is
+authored text, and an optional project grant is validated against the owner's
+workspace; `project_id` and `project_role` must be supplied together. The
+issuer generates a 32-byte `ab_inv_` token, stores only its SHA-256 digest, and
+returns the raw token exactly once with a seven-day expiry. A pending
+invitation for the same login blocks a new one; an expired one is revoked and
+replaced. Repeating an identical request under the same idempotency key replays
+the original invitation instead of issuing a new token.
+
+`POST /auth/accept-invite` redeems the token. It is public and does not
+authenticate an owner. The token is one-time: accepted, revoked, expired or
+unknown tokens reject. Acceptance creates the active human principal, the
+workspace `member` membership, default preferences, the password account and
+any invited project access in one transaction, then marks the invitation
+accepted and records `user_invitation_accepted` audit. The new human signs in
+with the invited login and the password chosen at acceptance.
+
+`POST /users/:principal_id/disable` is owner-only. It atomically disables a
+human subuser, revokes all of that principal's password accounts and sessions,
+and records `user_disabled` audit with the target principal id. The workspace
+owner cannot be disabled. A disabled principal fails the actor fence on its next
+request, so revocation applies across server instances without an
+authentication cache.
 
 ## Password storage and measurement
 

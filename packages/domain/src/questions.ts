@@ -1007,7 +1007,7 @@ export async function listInboxPreview(
   const input = pageInput(questionHistoryQuerySchema, supplied);
   return asActor(pool, actor, id, async (client, current, owner) => {
     await authorizedProject(client, current, owner, id, 'read');
-    if (!owner) throw new DomainError('forbidden');
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     const bound = fingerprint(current, id, 'inbox-preview', null);
     const selected = cursor(input.cursor, bound, 'time');
     if (selected && !('at' in selected))

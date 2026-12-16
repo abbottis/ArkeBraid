@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(108);
+    expect(operations()).toHaveLength(116);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -266,6 +266,63 @@ describe('released OpenAPI transport contract', () => {
     expect(responses['429']?.headers).toMatchObject({
       'Retry-After': { schema: { type: 'integer', minimum: 1 } },
     });
+  });
+
+  it('documents workspace user administration and notification verification', () => {
+    const acceptInvite = document.paths['/api/v1/auth/accept-invite']!.post!;
+    expect(acceptInvite.operationId).toBe('acceptInvite');
+    expect(acceptInvite.security).toEqual([]);
+    expect(acceptInvite.parameters).toContainEqual(
+      expect.objectContaining({ name: 'X-CSRF-Token', required: true }),
+    );
+    expect(acceptInvite.responses['201']?.headers).not.toHaveProperty(
+      'Idempotency-Replayed',
+    );
+
+    const users = document.paths['/api/v1/users']!;
+    expect(Object.keys(users)).toEqual(['get']);
+    expect(users.get!.operationId).toBe('listWorkspaceUsers');
+
+    const invitations = document.paths['/api/v1/users/invitations']!.post!;
+    expect(invitations.operationId).toBe('issueUserInvitation');
+    expect(invitations.parameters).not.toContainEqual({
+      $ref: '#/components/parameters/IdempotencyKey',
+    });
+    expect(invitations.responses['201']?.headers).not.toHaveProperty(
+      'Idempotency-Replayed',
+    );
+    expect(invitations.description).toMatch(/must not retry/);
+
+    const revoke =
+      document.paths['/api/v1/users/invitations/{invitation_id}/revoke']!.post!;
+    expect(revoke.operationId).toBe('revokeUserInvitation');
+    expect(revoke.parameters).toContainEqual({
+      $ref: '#/components/parameters/InvitationId',
+    });
+
+    const disable =
+      document.paths['/api/v1/users/{principal_id}/disable']!.post!;
+    expect(disable.operationId).toBe('disableWorkspaceUser');
+    expect(disable.parameters).toContainEqual({
+      $ref: '#/components/parameters/PrincipalId',
+    });
+
+    const binding =
+      document.paths['/api/v1/notification-preferences/{channel}/binding']!
+        .delete!;
+    expect(binding.operationId).toBe('deleteNotificationBinding');
+
+    const verify =
+      document.paths['/api/v1/notification-preferences/{channel}/verify']!
+        .post!;
+    expect(verify.operationId).toBe('startNotificationVerification');
+
+    const confirm =
+      document.paths[
+        '/api/v1/notification-preferences/{channel}/verify/confirm'
+      ]!.post!;
+    expect(confirm.operationId).toBe('confirmNotificationVerification');
+    expect(confirm.responses['413']).toBeDefined();
   });
 
   it('describes conditional cookie CSRF, strong versions, and scoped 24-hour idempotency', () => {
@@ -1789,7 +1846,12 @@ describe('automated OpenAPI contract matrix', () => {
       'createProjectQuestion',
       'createTaskQuestion',
     ];
-    const withoutLocation = ['createTaskComment', 'createQuestionComment'];
+    const withoutLocation = [
+      'createTaskComment',
+      'createQuestionComment',
+      'acceptInvite',
+      'issueUserInvitation',
+    ];
     // Every 201 operation must be classified here. createAgent and
     // issueAgentToken intentionally return 200, so they are not listed; a future
     // 201 response on any route fails until it is added to one of the lists.

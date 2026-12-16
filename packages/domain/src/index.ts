@@ -54,6 +54,9 @@ export {
   listNotifications,
   markNotificationRead,
   updateNotificationPreference,
+  unbindNotificationChannel,
+  startNotificationVerification,
+  confirmNotificationVerification,
 } from './notifications.js';
 export {
   listNotificationDeliveries,
@@ -112,6 +115,13 @@ export type {
   WebhookTransportErrorCode,
   WebhookOutboxOptions,
 } from './webhook-outbox.js';
+export {
+  listWorkspaceUsers,
+  createUserInvitation,
+  revokeUserInvitation,
+  disableWorkspaceUser,
+  acceptUserInvitation,
+} from './workspace-users.js';
 export { createComment, listComments } from './comments.js';
 export {
   listTaskLinks,

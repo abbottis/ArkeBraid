@@ -155,6 +155,13 @@
       "when": 1797448915957,
       "tag": "0021_human_subusers_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1797451840970,
+      "tag": "0022_user_invitations_and_subuser_notifications",
+      "breakpoints": true
     }
   ]
 }

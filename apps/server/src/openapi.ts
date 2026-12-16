@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { FastifyPluginAsync } from 'fastify';
 import {
   AUTH_LIMITS,
+  acceptInviteRequestSchema,
+  acceptInviteResponseSchema,
   agentCreateSchema,
   agentDetailResponseSchema,
   agentGrantMetadataSchema,
@@ -52,6 +54,9 @@ import {
   notificationPreferenceResponseSchema,
   notificationPreferencesResponseSchema,
   notificationReadResponseSchema,
+  notificationVerificationConfirmSchema,
+  notificationVerificationStartResponseSchema,
+  notificationVerificationStartSchema,
   preferencePatchSchema,
   preferencesResponseSchema,
   projectContextResponseSchema,
@@ -135,6 +140,12 @@ import {
   webhookListResponseSchema,
   webhookPingResponseSchema,
   webhookSecretResponseSchema,
+  userInvitationCreateSchema,
+  userInvitationIssueResponseSchema,
+  userInvitationSchema,
+  workspaceUserListResponseSchema,
+  workspaceUserSchema,
+  workspaceUserStateResponseSchema,
   workspaceRoleSchema,
 } from '@arkebraid/contracts';
 import { sessionCookieName, type AuthConfig } from './auth/config.js';
@@ -510,6 +521,25 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       webhookDeliveryRetryResponseSchema,
     ),
     WebhookPingResponse: jsonSchema(webhookPingResponseSchema),
+    AcceptInviteRequest: jsonSchema(acceptInviteRequestSchema, 'input'),
+    AcceptInviteResponse: jsonSchema(acceptInviteResponseSchema),
+    UserInvitationCreate: jsonSchema(userInvitationCreateSchema, 'input'),
+    UserInvitation: jsonSchema(userInvitationSchema),
+    UserInvitationIssueResponse: jsonSchema(userInvitationIssueResponseSchema),
+    WorkspaceUser: jsonSchema(workspaceUserSchema),
+    WorkspaceUserListResponse: jsonSchema(workspaceUserListResponseSchema),
+    WorkspaceUserStateResponse: jsonSchema(workspaceUserStateResponseSchema),
+    NotificationVerificationStart: jsonSchema(
+      notificationVerificationStartSchema,
+      'input',
+    ),
+    NotificationVerificationConfirm: jsonSchema(
+      notificationVerificationConfirmSchema,
+      'input',
+    ),
+    NotificationVerificationStartResponse: jsonSchema(
+      notificationVerificationStartResponseSchema,
+    ),
     ErrorEnvelope: jsonSchema(errorEnvelopeSchema),
     OpenApiDocument: {
       type: 'object',
@@ -627,6 +657,12 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const ideaId = parameter('IdeaId');
   const taskId = parameter('TaskId');
   const questionId = parameter('QuestionId');
+  const notificationChannel = {
+    name: 'channel',
+    in: 'path',
+    required: true,
+    schema: jsonSchema(notificationChannelSchema),
+  };
   const versioned = [parameter('IfMatch'), ...csrf];
   const etag = { ETag: versionHeader };
   const projectViewEtag = { ETag: projectViewVersionHeader };
@@ -844,6 +880,13 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           description: 'The workspace human member UUID.',
           schema: jsonSchema(z.uuid()),
         },
+        InvitationId: {
+          name: 'invitation_id',
+          in: 'path',
+          required: true,
+          description: 'The invitation UUID.',
+          schema: jsonSchema(z.uuid()),
+        },
         IfMatch: {
           name: 'If-Match',
           in: 'header',
@@ -919,6 +962,28 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           true,
         ),
       },
+      '/api/v1/auth/accept-invite': {
+        post: operation(
+          'acceptInvite',
+          'Accept a workspace invitation and create the human account',
+          {
+            201: response(
+              'AcceptInviteResponse',
+              'Invitation accepted; the new human principal is authenticated.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('AcceptInviteRequest'),
+            ...mutation,
+            description:
+              'Public invite acceptance. Cookie/CSRF protection only; Authorization is rejected. The one-time invite token is consumed atomically with the new principal and its audit record. Body limit: 4096 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
       '/api/v1/auth/logout': {
         post: operation(
           'logout',
@@ -944,6 +1009,79 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           'Read the current authenticated identity',
           {
             200: response('IdentityResponse', 'Public authenticated identity.'),
+          },
+        ),
+      },
+      '/api/v1/users': {
+        get: operation(
+          'listWorkspaceUsers',
+          'List the human owner workspace users and pending invitations',
+          {
+            200: response(
+              'WorkspaceUserListResponse',
+              'Workspace members and invitations visible to the owner.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'Requires a live human owner session. Agent principals and project-domain access are forbidden.',
+          },
+        ),
+      },
+      '/api/v1/users/invitations': {
+        post: operation(
+          'issueUserInvitation',
+          'Invite a human to the workspace or a project',
+          {
+            201: response(
+              'UserInvitationIssueResponse',
+              'Issued invitation and its one-time invite token.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            requestBody: jsonBody('UserInvitationCreate'),
+            ...mutation,
+            description:
+              'Workspace owner session required. Issues a one-time invitation token; client must not retry on ambiguous delivery.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/users/invitations/{invitation_id}/revoke': {
+        post: operation(
+          'revokeUserInvitation',
+          'Revoke a pending workspace invitation',
+          { 200: response('UserInvitation', 'Revoked invitation.') },
+          {
+            security: cookie,
+            parameters: [parameter('InvitationId'), ...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Revocation preserves the invitation history.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/users/{principal_id}/disable': {
+        post: operation(
+          'disableWorkspaceUser',
+          'Disable a workspace human member',
+          {
+            200: response(
+              'WorkspaceUserStateResponse',
+              'Updated member status.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [parameter('PrincipalId'), ...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Disabling revokes the member’s active sessions and preserves audit history.',
           },
         ),
       },
@@ -1289,6 +1427,72 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               'Only the enabled choice is writable. Separate verified destination attestation is required before jobs are created. The other channel is unaffected.',
           },
           true,
+          true,
+        ),
+      },
+      '/api/v1/notification-preferences/{channel}/binding': {
+        delete: operation(
+          'deleteNotificationBinding',
+          'Remove the verified destination binding for one notification channel',
+          {
+            200: response(
+              'NotificationPreferenceResponse',
+              'Channel preference with the binding removed and version incremented.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [notificationChannel, ...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Removing the binding leaves the channel disabled and unverified.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/notification-preferences/{channel}/verify': {
+        post: operation(
+          'startNotificationVerification',
+          'Start destination verification for one notification channel',
+          {
+            200: response(
+              'NotificationVerificationStartResponse',
+              'Verification expiry for the supplied destination.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [notificationChannel, ...csrf],
+            requestBody: jsonBody('NotificationVerificationStart'),
+            ...mutation,
+            description:
+              'Requires a live human owner session. Sends a one-time code to the destination; the code is never returned. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/notification-preferences/{channel}/verify/confirm': {
+        post: operation(
+          'confirmNotificationVerification',
+          'Confirm destination verification for one notification channel',
+          {
+            200: response(
+              'NotificationPreferenceResponse',
+              'Verified channel with incremented version.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [notificationChannel, ...csrf],
+            requestBody: jsonBody('NotificationVerificationConfirm'),
+            ...mutation,
+            description:
+              'Requires a live human owner session. A valid code marks the channel verified atomically with its preference version. Body limit: 1024 bytes.',
+          },
+          false,
           true,
         ),
       },

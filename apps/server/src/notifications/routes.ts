@@ -1,17 +1,26 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { Database } from '@arkebraid/db';
-import { notificationDeliveryListQuerySchema } from '@arkebraid/contracts';
 import {
+  notificationDeliveryListQuerySchema,
+  type NotificationChannel,
+} from '@arkebraid/contracts';
+import {
+  confirmNotificationVerification,
   getNotificationPreferences,
   listNotificationDeliveries,
   listNotifications,
   markNotificationRead,
   retryNotificationDelivery,
+  startNotificationVerification,
+  unbindNotificationChannel,
   updateNotificationPreference,
 } from '@arkebraid/domain';
 import { AuthHttpError } from '../auth/errors.js';
 import { expectedVersion } from '../authorization/projects.js';
-import { authenticatedActor } from '../authorization/requests.js';
+import {
+  authenticatedActor,
+  requireEmptyBody,
+} from '../authorization/requests.js';
 
 function checkNoQuery(request: FastifyRequest): void {
   if (!request.query || Object.keys(request.query).length)
@@ -22,10 +31,50 @@ function checkNoQuery(request: FastifyRequest): void {
     );
 }
 
+type DeliverVerificationCode = (input: {
+  channel: NotificationChannel;
+  destination: string;
+  code: string;
+}) => Promise<void>;
+
+const transportUnavailable = () =>
+  new AuthHttpError(
+    503,
+    'service_unavailable',
+    'Notification verification transport is not configured.',
+  );
+
+const deliverVerificationCodeDefault: DeliverVerificationCode = async ({
+  channel,
+  destination,
+  code,
+}) => {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (channel === 'telegram' && token) {
+    const response = await fetch(
+      `https://api.telegram.org/bot${token}/sendMessage`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chat_id: destination,
+          text: `ArkeBraid verification code: ${code}`,
+        }),
+        signal: AbortSignal.timeout(5_000),
+      },
+    );
+    if (!response.ok) throw transportUnavailable();
+    return;
+  }
+  throw transportUnavailable();
+};
+
 export const notificationRoutes: FastifyPluginAsync<{
   pool: Database['pool'];
-}> = async (app, { pool }) => {
+  deliverVerificationCode?: DeliverVerificationCode;
+}> = async (app, { pool, deliverVerificationCode }) => {
   const config = { accessPolicy: 'identity' } as const;
+  const deliverCode = deliverVerificationCode ?? deliverVerificationCodeDefault;
   app.get('/notifications', { config }, (request) =>
     listNotifications(pool, authenticatedActor(request), request.query),
   );
@@ -100,6 +149,53 @@ export const notificationRoutes: FastifyPluginAsync<{
         authenticatedActor(request),
         request.params.channel,
         version,
+        request.body,
+      );
+      reply.header('ETag', `"${result.preference.version}"`);
+      return result;
+    },
+  );
+
+  app.delete<{ Params: { channel: string } }>(
+    '/notification-preferences/:channel/binding',
+    { config, bodyLimit: 1024 },
+    async (request, reply) => {
+      checkNoQuery(request);
+      requireEmptyBody(request.body);
+      const result = await unbindNotificationChannel(
+        pool,
+        authenticatedActor(request),
+        request.params.channel,
+      );
+      reply.header('ETag', `"${result.preference.version}"`);
+      return result;
+    },
+  );
+
+  app.post<{ Params: { channel: string } }>(
+    '/notification-preferences/:channel/verify',
+    { config, bodyLimit: 4096 },
+    (request) => {
+      checkNoQuery(request);
+      return startNotificationVerification(
+        pool,
+        authenticatedActor(request),
+        request.params.channel,
+        request.body,
+        deliverCode,
+      );
+    },
+  );
+
+  app.post<{ Params: { channel: string } }>(
+    '/notification-preferences/:channel/verify/confirm',
+    { config, bodyLimit: 1024 },
+    async (request, reply) => {
+      checkNoQuery(request);
+      const result = await confirmNotificationVerification(
+        pool,
+        authenticatedActor(request),
+        request.params.channel,
         request.body,
       );
       reply.header('ETag', `"${result.preference.version}"`);

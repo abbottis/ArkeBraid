@@ -26,6 +26,7 @@ import {
   preferencesResponseSchema,
 } from '@arkebraid/contracts';
 import { ApiClient, ApiFailure, aborted } from './api.js';
+import { AcceptInvite } from './AcceptInvite.js';
 import {
   Brand,
   DisplayControls,
@@ -132,6 +133,12 @@ export function App({ i18n }: { i18n: I18nInstance }) {
   const [timezoneTouched, setTimezoneTouched] = useState(false);
   const [saved, setSaved] = useState<Preferences | null>(null);
   const [route, setRoute] = useState(routeFromHash);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    const match = /^#accept-invite\/([A-Za-z0-9_-]{16,256})$/.exec(
+      location.hash,
+    );
+    return match?.[1] ?? null;
+  });
   const [expired, setExpired] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
   const [shellError, setShellError] = useState<string | null>(null);
@@ -241,7 +248,13 @@ export function App({ i18n }: { i18n: I18nInstance }) {
   }, [api, initialize]);
 
   useEffect(() => {
-    const changed = () => setRoute(routeFromHash());
+    const changed = () => {
+      setRoute(routeFromHash());
+      const match = /^#accept-invite\/([A-Za-z0-9_-]{16,256})$/.exec(
+        location.hash,
+      );
+      setInviteToken(match?.[1] ?? null);
+    };
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
@@ -428,6 +441,16 @@ export function App({ i18n }: { i18n: I18nInstance }) {
   const dirty =
     saved !== null &&
     Object.keys(preferenceChanges(draft, saved, timezoneTouched)).length > 0;
+  if (inviteToken)
+    return (
+      <AcceptInvite
+        api={api}
+        token={inviteToken}
+        onDone={() => {
+          location.hash = '';
+        }}
+      />
+    );
   if (phase === 'checking' || phase === 'unavailable')
     return (
       <main
@@ -523,7 +546,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
         <SearchIcon size={20} aria-hidden="true" />
         {t('search', { ns: 'workspace' })}
       </a>
-      {principal.kind === 'human' && workspaceRole === 'owner' && (
+      {principal.kind === 'human' && (
         <a
           href="#inbox"
           aria-current={route.kind === 'inbox' ? 'page' : undefined}
@@ -708,9 +731,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
             <Home api={api} actorId={principal.id} onTaskOpen={openTask} />
           ) : route.kind === 'search' ? (
             <Search api={api} onTaskOpen={openTask} />
-          ) : route.kind === 'inbox' &&
-            principal.kind === 'human' &&
-            workspaceRole === 'owner' ? (
+          ) : route.kind === 'inbox' && principal.kind === 'human' ? (
             <Inbox api={api} draft={draft} />
           ) : route.kind === 'projects' && route.projectId ? (
             <ProjectDetail

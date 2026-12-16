@@ -2138,3 +2138,113 @@ export const taskExternalLinks = pgTable(
     ),
   ],
 );
+
+export const userInvitations = pgTable(
+  'user_invitations',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    login: text('login').notNull(),
+    displayName: text('display_name').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    invitedById: uuid('invited_by_id').notNull(),
+    projectId: uuid('project_id'),
+    projectRole: text('project_role', {
+      enum: ['viewer', 'contributor', 'maintainer'],
+    }),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true }),
+    acceptedPrincipalId: uuid('accepted_principal_id'),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.invitedById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'user_invitations_workspace_inviter_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'user_invitations_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.acceptedPrincipalId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'user_invitations_workspace_accepted_principal_fk',
+    }),
+    uniqueIndex('user_invitations_token_hash_unique').on(table.tokenHash),
+    uniqueIndex('user_invitations_open_login_unique')
+      .on(table.workspaceId, sql`lower(${table.login})`)
+      .where(sql`${table.acceptedAt} is null and ${table.revokedAt} is null`),
+    check(
+      'user_invitations_login_valid',
+      sql`char_length(${table.login}) between 1 and 128 and ${table.login} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'user_invitations_display_name_valid',
+      sql`char_length(${table.displayName}) between 1 and 200 and ${table.displayName} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'user_invitations_token_hash_valid',
+      sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'user_invitations_project_role_pair',
+      sql`(${table.projectId} is null) = (${table.projectRole} is null)`,
+    ),
+    check(
+      'user_invitations_project_role_valid',
+      sql`${table.projectRole} is null or ${table.projectRole} in ('viewer', 'contributor', 'maintainer')`,
+    ),
+    check(
+      'user_invitations_accept_revoke_exclusive',
+      sql`${table.acceptedAt} is null or ${table.revokedAt} is null`,
+    ),
+  ],
+);
+
+export const notificationChannelChallenges = pgTable(
+  'notification_channel_challenges',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    channel: text('channel', { enum: ['email', 'telegram'] }).notNull(),
+    destination: text('destination').notNull(),
+    codeHash: text('code_hash').notNull(),
+    attempts: integer('attempts').default(0).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'notification_channel_challenges_workspace_member_fk',
+    }),
+    uniqueIndex('notification_channel_challenges_open_unique')
+      .on(table.workspaceId, table.principalId, table.channel)
+      .where(sql`${table.consumedAt} is null`),
+    check(
+      'notification_channel_challenges_channel_valid',
+      sql`${table.channel} in ('email', 'telegram')`,
+    ),
+    check(
+      'notification_channel_challenges_code_hash_valid',
+      sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'notification_channel_challenges_attempts_nonnegative',
+      sql`${table.attempts} >= 0`,
+    ),
+  ],
+);

@@ -279,7 +279,6 @@ export function ProjectDetail({
   const canMaintain =
     effectiveRole === 'owner' || effectiveRole === 'maintainer';
   const canWrite = effectiveRole !== 'viewer';
-  const isOwner = effectiveRole === 'owner';
   const openTask = (taskId: string) => {
     draftStore.setSelectedTask(id, taskId);
     location.hash = projectPath;
@@ -325,7 +324,7 @@ export function ProjectDetail({
           },
         ]
       : []),
-    ...(actorKind === 'human' && isOwner
+    ...(actorKind === 'human'
       ? [
           {
             kind: 'inbox',

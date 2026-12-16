@@ -37,6 +37,7 @@ import {
 import { projectRoutes } from '../authorization/projects.js';
 import { memberRoutes } from '../authorization/members.js';
 import { agentRoutes } from './agent-routes.js';
+import { userRoutes } from './users-routes.js';
 import { preferencesRoutes } from '../preferences/routes.js';
 import { taskRoutes } from '../tasks/routes.js';
 import { ideaRoutes } from '../ideas/routes.js';
@@ -509,6 +510,7 @@ export const authRoutes: FastifyPluginAsync<{
 
   await app.register(projectRoutes, { pool });
   await app.register(memberRoutes, { pool });
+  await app.register(userRoutes, { pool });
   await app.register(agentRoutes, { pool, config });
   await app.register(preferencesRoutes, { pool });
   await app.register(taskRoutes, { pool });

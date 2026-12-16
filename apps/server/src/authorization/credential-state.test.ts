@@ -79,10 +79,14 @@ describe('credential state across the released route inventory', () => {
     await app?.close();
   });
 
-  it('exposes exactly the two documented public entry points', () => {
+  it('exposes exactly the three documented public entry points', () => {
     expect(
       publicEntries.map((entry) => `${entry.method} ${entry.path}`).sort(),
-    ).toEqual(['GET /api/v1/auth/csrf', 'POST /api/v1/auth/login']);
+    ).toEqual([
+      'GET /api/v1/auth/csrf',
+      'POST /api/v1/auth/accept-invite',
+      'POST /api/v1/auth/login',
+    ]);
     expect(protectedEntries).toHaveLength(
       Object.keys(JSON_API_ROUTE_POLICIES).length - publicEntries.length,
     );

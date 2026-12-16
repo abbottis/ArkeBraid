@@ -41,8 +41,13 @@ const policies = new Set<AccessPolicy>([
 export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'GET /api/v1/auth/csrf': 'public',
   'POST /api/v1/auth/login': 'public',
+  'POST /api/v1/auth/accept-invite': 'public',
   'POST /api/v1/auth/logout': 'identity',
   'GET /api/v1/me': 'identity',
+  'GET /api/v1/users': 'owner',
+  'POST /api/v1/users/invitations': 'owner',
+  'POST /api/v1/users/invitations/:invitation_id/revoke': 'owner',
+  'POST /api/v1/users/:principal_id/disable': 'owner',
   'GET /api/v1/preferences': 'identity',
   'PATCH /api/v1/preferences': 'identity',
   'GET /api/v1/notifications': 'identity',
@@ -51,6 +56,9 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'PATCH /api/v1/notification-preferences/:channel': 'identity',
   'GET /api/v1/notification-deliveries': 'identity',
   'POST /api/v1/notification-deliveries/:delivery_id/retry': 'identity',
+  'DELETE /api/v1/notification-preferences/:channel/binding': 'identity',
+  'POST /api/v1/notification-preferences/:channel/verify': 'identity',
+  'POST /api/v1/notification-preferences/:channel/verify/confirm': 'identity',
   'GET /api/v1/projects': 'workspace',
   'GET /api/v1/search': 'workspace',
   'POST /api/v1/projects': 'workspace',
@@ -165,6 +173,7 @@ const publicRoutes = new Set([
   'GET /api/v1/auth/csrf',
   'HEAD /api/v1/auth/csrf',
   'POST /api/v1/auth/login',
+  'POST /api/v1/auth/accept-invite',
 ]);
 
 /** A missing or wrongly scoped policy is a startup error, including on child plugins. */
