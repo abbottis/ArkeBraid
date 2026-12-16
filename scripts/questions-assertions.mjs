@@ -577,7 +577,7 @@ try {
     [foreignProject, foreignWorkspace, 'Foreign question project'],
   );
   await pool.query(
-    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,pull_enabled) VALUES($1,$2,$3,'write',true)",
+    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role,pull_enabled) VALUES($1,$2,$3,'write','contributor',true)",
     [foreignWorkspace, foreignProject, foreignPrincipal],
   );
   await pool.query(
@@ -3422,7 +3422,7 @@ try {
             );
           else
             await holder.query(
-              "UPDATE public.project_access SET level='read',pull_enabled=false WHERE workspace_id=$1 AND project_id=$2 AND principal_id=$3",
+              "UPDATE public.project_access SET level='read',role='viewer',pull_enabled=false WHERE workspace_id=$1 AND project_id=$2 AND principal_id=$3",
               [workspace, project.id, who.principalId],
             );
           await holder.query('COMMIT');

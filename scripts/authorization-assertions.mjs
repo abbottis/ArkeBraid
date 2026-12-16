@@ -446,7 +446,7 @@ try {
     [foreign.project, foreign.workspace, 'Confidential foreign project'],
   );
   await pool.query(
-    "INSERT INTO project_access (workspace_id, project_id, principal_id, level) VALUES ($1, $2, $3, 'write')",
+    "INSERT INTO project_access (workspace_id, project_id, principal_id, level, role) VALUES ($1, $2, $3, 'write', 'contributor')",
     [foreign.workspace, foreign.project, foreign.principal],
   );
   const foreignCredential = (

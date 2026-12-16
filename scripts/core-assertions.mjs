@@ -656,7 +656,7 @@ try {
     [foreignProject, foreignWorkspace, 'Foreign project'],
   );
   await pool.query(
-    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level) VALUES($1,$2,$3,'write')",
+    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role) VALUES($1,$2,$3,'write','contributor')",
     [foreignWorkspace, foreignProject, foreignAgentId],
   );
   await pool.query(

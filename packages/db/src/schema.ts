@@ -189,6 +189,9 @@ export const projectAccess = pgTable(
     projectId: uuid('project_id').notNull(),
     principalId: uuid('principal_id').notNull(),
     level: text('level', { enum: ['read', 'write'] }).notNull(),
+    role: text('role', { enum: ['viewer', 'contributor', 'maintainer'] })
+      .default('viewer')
+      .notNull(),
     pullEnabled: boolean('pull_enabled').default(false).notNull(),
   },
   (table) => [
@@ -206,6 +209,14 @@ export const projectAccess = pgTable(
     check(
       'project_access_level_valid',
       sql`${table.level} in ('read', 'write')`,
+    ),
+    check(
+      'project_access_role_valid',
+      sql`${table.role} in ('viewer', 'contributor', 'maintainer')`,
+    ),
+    check(
+      'project_access_role_level_consistent',
+      sql`(${table.role} = 'viewer' and ${table.level} = 'read') or (${table.role} in ('contributor', 'maintainer') and ${table.level} = 'write')`,
     ),
     check(
       'project_access_pull_requires_write',

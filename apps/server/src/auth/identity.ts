@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyRequest } from 'fastify';
 import {
-  getOwnerIdentity,
+  getHumanIdentity,
   getAgentIdentity,
   type AuthIdentity,
   type Database,
@@ -61,7 +61,7 @@ export async function authenticateRequest(
     !current.credentialVersion
   )
     throw unauthenticated();
-  const found = await getOwnerIdentity(pool, {
+  const found = await getHumanIdentity(pool, {
     principalId: current.principalId,
     workspaceId: current.workspaceId,
     credentialVersion: current.credentialVersion,

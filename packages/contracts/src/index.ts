@@ -6,6 +6,7 @@ import {
   projectReadinessPolicySchema,
 } from './core.js';
 import { projectIdSchema } from './projects.js';
+import { workspaceRoleSchema } from './roles.js';
 
 const unpairedSurrogate =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
@@ -41,6 +42,8 @@ export const principalSchema = z.strictObject({
 
 export const identityResponseSchema = z.strictObject({
   principal: principalSchema,
+  // Optional so pre-milestone identity projections keep parsing.
+  workspace_role: workspaceRoleSchema.optional(),
 });
 
 export const errorEnvelopeSchema = z.strictObject({
@@ -143,6 +146,7 @@ export * from './saved-views.js';
 export * from './core.js';
 export * from './links.js';
 export * from './projects.js';
+export * from './roles.js';
 export * from './context.js';
 export * from './ideas.js';
 export * from './activity.js';

@@ -80,6 +80,7 @@ const identity: AuthIdentity = {
   kind: 'agent',
   displayName: 'Fixture agent',
   credentialVersion: 1,
+  workspaceRole: 'owner',
   tokenId,
 };
 

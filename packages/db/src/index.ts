@@ -101,6 +101,8 @@ export {
   createAgentPrincipalInTransaction,
   getAgentDetailInTransaction,
   getAgentIdentity,
+  getHumanAccount,
+  getHumanIdentity,
   getOwnerAccount,
   getOwnerIdentity,
   issueAgentToken,

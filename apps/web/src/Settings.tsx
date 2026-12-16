@@ -10,6 +10,7 @@ import type { PreferenceDraft, Preferences } from './preferences.js';
 
 export function Settings({
   api,
+  workspaceRole = 'owner',
   draft,
   saved,
   onChange,
@@ -22,6 +23,7 @@ export function Settings({
   success,
 }: {
   api: ApiClient;
+  workspaceRole?: 'owner' | 'member';
   draft: PreferenceDraft;
   saved: Preferences;
   onChange: (patch: Partial<PreferenceDraft>) => void;
@@ -151,10 +153,14 @@ export function Settings({
           </button>
         </div>
       </form>
-      <Agents api={api} locale={draft.locale} timezone={draft.timezone} />
-      <NotificationPreferences api={api} />
-      <NotificationDeliveries api={api} />
-      <Webhooks api={api} />
+      {workspaceRole === 'owner' && (
+        <>
+          <Agents api={api} locale={draft.locale} timezone={draft.timezone} />
+          <NotificationPreferences api={api} />
+          <NotificationDeliveries api={api} />
+          <Webhooks api={api} />
+        </>
+      )}
     </>
   );
 }

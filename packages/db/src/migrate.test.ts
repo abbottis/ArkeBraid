@@ -221,6 +221,7 @@ describe('loadMigrationManifest', () => {
       '0018_task_external_links',
       '0019_claim_activity_and_readiness',
       '0020_handoff_receipts_and_task_activity',
+      '0021_human_subusers_roles',
     ]);
   });
 

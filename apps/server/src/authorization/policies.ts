@@ -8,6 +8,7 @@ export type AccessPolicy =
   | 'owner'
   | 'project:read'
   | 'project:write'
+  | 'project:maintain'
   | 'idea:read'
   | 'idea:write'
   | 'task:read'
@@ -27,6 +28,7 @@ const policies = new Set<AccessPolicy>([
   'owner',
   'project:read',
   'project:write',
+  'project:maintain',
   'idea:read',
   'idea:write',
   'task:read',
@@ -53,7 +55,11 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'GET /api/v1/search': 'workspace',
   'POST /api/v1/projects': 'workspace',
   'GET /api/v1/projects/:project_id': 'project:read',
-  'PATCH /api/v1/projects/:project_id': 'project:write',
+  'PATCH /api/v1/projects/:project_id': 'project:maintain',
+  'GET /api/v1/projects/:project_id/members': 'project:maintain',
+  'PUT /api/v1/projects/:project_id/members/:principal_id': 'project:maintain',
+  'DELETE /api/v1/projects/:project_id/members/:principal_id':
+    'project:maintain',
   'GET /api/v1/projects/:project_id/view-preferences': 'project:read',
   'PATCH /api/v1/projects/:project_id/view-preferences': 'project:read',
   'GET /api/v1/projects/:project_id/saved-views': 'project:read',
@@ -61,19 +67,19 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'GET /api/v1/projects/:project_id/saved-views/:view_id': 'project:read',
   'PATCH /api/v1/projects/:project_id/saved-views/:view_id': 'project:read',
   'DELETE /api/v1/projects/:project_id/saved-views/:view_id': 'project:read',
-  'POST /api/v1/projects/:project_id/pause': 'project:write',
-  'POST /api/v1/projects/:project_id/resume': 'project:write',
-  'POST /api/v1/projects/:project_id/archive': 'project:write',
-  'POST /api/v1/projects/:project_id/unarchive': 'project:write',
+  'POST /api/v1/projects/:project_id/pause': 'project:maintain',
+  'POST /api/v1/projects/:project_id/resume': 'project:maintain',
+  'POST /api/v1/projects/:project_id/archive': 'project:maintain',
+  'POST /api/v1/projects/:project_id/unarchive': 'project:maintain',
   'GET /api/v1/projects/:project_id/activity': 'project:read',
   'GET /api/v1/tasks/:task_id/activity': 'task:read',
   'GET /api/v1/projects/:project_id/context': 'project:read',
   'GET /api/v1/projects/:project_id/ideas': 'project:read',
   'POST /api/v1/projects/:project_id/ideas': 'project:write',
   'GET /api/v1/projects/:project_id/labels': 'project:read',
-  'POST /api/v1/projects/:project_id/labels': 'project:write',
-  'PATCH /api/v1/projects/:project_id/labels/:label_id': 'project:write',
-  'DELETE /api/v1/projects/:project_id/labels/:label_id': 'project:write',
+  'POST /api/v1/projects/:project_id/labels': 'project:maintain',
+  'PATCH /api/v1/projects/:project_id/labels/:label_id': 'project:maintain',
+  'DELETE /api/v1/projects/:project_id/labels/:label_id': 'project:maintain',
   'GET /api/v1/projects/:project_id/export': 'project:read',
   'POST /api/v1/projects/import': 'workspace',
   'POST /api/v1/projects/:project_id/import': 'project:write',

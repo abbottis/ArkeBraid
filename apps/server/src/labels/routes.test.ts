@@ -53,6 +53,7 @@ const identity: AuthIdentity = {
   kind: 'agent',
   displayName: 'Fixture agent',
   credentialVersion: 1,
+  workspaceRole: 'owner',
   tokenId,
 };
 const project = {
@@ -202,7 +203,7 @@ describe('label HTTP integration', () => {
       pool,
       actor,
       projectId,
-      'write',
+      'maintain',
     );
     expect(createProjectLabel).toHaveBeenCalledWith(
       pool,

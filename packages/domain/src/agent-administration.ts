@@ -24,6 +24,7 @@ import {
   uuid,
   type Actor,
   type Pool,
+  type ProjectRole,
 } from './context.js';
 import { audit, parsed } from './core.js';
 
@@ -228,6 +229,7 @@ export async function setProjectGrantForOwner(
   if (pullEnabled && level !== 'write') {
     throw new DomainError('validation_failed');
   }
+  const role: ProjectRole = level === 'write' ? 'contributor' : 'viewer';
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     requireOwnerSession(owner, current.proof.kind);
     const project = await authorizedProject(
@@ -271,11 +273,11 @@ export async function setProjectGrantForOwner(
 
     await client.query(
       `INSERT INTO public.project_access
-         (workspace_id, project_id, principal_id, level, pull_enabled)
-       VALUES ($1, $2, $3, $4, $5)
+         (workspace_id, project_id, principal_id, level, role, pull_enabled)
+       VALUES ($1, $2, $3, $4, $5, $6)
        ON CONFLICT (project_id, principal_id)
-       DO UPDATE SET level = EXCLUDED.level, pull_enabled = EXCLUDED.pull_enabled`,
-      [current.workspaceId, projectId, agentId, level, pullEnabled],
+       DO UPDATE SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled`,
+      [current.workspaceId, projectId, agentId, level, role, pullEnabled],
     );
     await audit(client, current, 'project_access_granted', projectId, {
       target_principal_id: agentId,

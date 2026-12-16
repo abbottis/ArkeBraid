@@ -756,12 +756,12 @@ try {
     'project access rejects foreign workspace projects and members',
     async () => {
       await expectSqlState(
-        "INSERT INTO project_access (workspace_id, project_id, principal_id, level) VALUES ($1, $2, $3, 'read')",
+        "INSERT INTO project_access (workspace_id, project_id, principal_id, level, role) VALUES ($1, $2, $3, 'read', 'viewer')",
         [ids.workspace, ids.secondProject, ids.owner],
         '23503',
       );
       await expectSqlState(
-        "INSERT INTO project_access (workspace_id, project_id, principal_id, level) VALUES ($1, $2, $3, 'read')",
+        "INSERT INTO project_access (workspace_id, project_id, principal_id, level, role) VALUES ($1, $2, $3, 'read', 'viewer')",
         [ids.secondWorkspace, ids.secondProject, ids.owner],
         '23503',
       );
@@ -786,7 +786,7 @@ try {
       '23514',
     );
     await pool.query(
-      "INSERT INTO project_access (workspace_id, project_id, principal_id, level, pull_enabled) VALUES ($1, $2, $3, 'write', true), ($4, $5, $6, 'write', true)",
+      "INSERT INTO project_access (workspace_id, project_id, principal_id, level, role, pull_enabled) VALUES ($1, $2, $3, 'write', 'contributor', true), ($4, $5, $6, 'write', 'contributor', true)",
       [
         ids.workspace,
         ids.generalProject,

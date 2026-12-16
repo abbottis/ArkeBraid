@@ -8,6 +8,7 @@ import {
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Notice, errorCode } from './components.js';
 import { ProjectLabelsSettings } from './ProjectLabelsSettings.js';
+import { ProjectMembers } from './ProjectMembers.js';
 import { ProjectPortability } from './ProjectPortability.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
@@ -36,10 +37,12 @@ export function ProjectSettings({
   api,
   item,
   onChange,
+  workspaceRole = 'owner',
 }: {
   api: ApiClient;
   item: Project;
   onChange: (project: Project) => void;
+  workspaceRole?: 'owner' | 'member';
 }) {
   const { t } = useTranslation('projectSettings');
   const [edit, setEdit] = useState<Draft>(
@@ -353,7 +356,13 @@ export function ProjectSettings({
         projectId={item.id}
         archived={archived}
       />
-      <ProjectPortability api={api} projectId={item.id} archived={archived} />
+      <ProjectMembers api={api} projectId={item.id} />
+      <ProjectPortability
+        api={api}
+        projectId={item.id}
+        archived={archived}
+        canImport={workspaceRole === 'owner'}
+      />
     </section>
   );
 }

@@ -122,6 +122,9 @@ export function App({ i18n }: { i18n: I18nInstance }) {
     'checking' | 'anonymous' | 'authenticated' | 'unavailable'
   >('checking');
   const [principal, setPrincipal] = useState<Principal | null>(null);
+  const [workspaceRole, setWorkspaceRole] = useState<'owner' | 'member'>(
+    'owner',
+  );
   const [draft, setDraft] = useState(readDisplayPreferences);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -169,6 +172,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       clearContentDrafts(api);
       clearProjectSettingsDrafts(api);
       setPrincipal(null);
+      setWorkspaceRole('owner');
       setSaved(null);
       setConflict(false);
       setSettingsError(null);
@@ -215,6 +219,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       const identity = await api.request('/me', identityResponseSchema, {
         ignoreUnauthorized: true,
       });
+      setWorkspaceRole(identity.workspace_role ?? 'owner');
       const response = await api.request(
         '/preferences',
         preferencesResponseSchema,
@@ -285,8 +290,15 @@ export function App({ i18n }: { i18n: I18nInstance }) {
             typeof value.csrf_token !== 'string'
           )
             throw new ApiFailure('internal_error', 500);
+          const workspaceRole =
+            'workspace_role' in value ? value.workspace_role : undefined;
           return {
-            ...identityResponseSchema.parse({ principal: value.principal }),
+            ...identityResponseSchema.parse({
+              principal: value.principal,
+              ...(workspaceRole === undefined
+                ? {}
+                : { workspace_role: workspaceRole }),
+            }),
             csrf_token: value.csrf_token,
           };
         },
@@ -300,6 +312,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
     );
     if (api.epoch !== epoch) throw new DOMException('', 'AbortError');
     api.setCsrf(response.csrf_token);
+    setWorkspaceRole(response.workspace_role ?? 'owner');
     draftStore.clearAll();
     clearContentDrafts(api);
     clearProjectSettingsDrafts(api);
@@ -337,6 +350,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       clearContentDrafts(api);
       clearProjectSettingsDrafts(api);
       setPrincipal(null);
+      setWorkspaceRole('owner');
       setSaved(null);
       setConflict(false);
       setSettingsError(null);
@@ -509,7 +523,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
         <SearchIcon size={20} aria-hidden="true" />
         {t('search', { ns: 'workspace' })}
       </a>
-      {principal.kind === 'human' && (
+      {principal.kind === 'human' && workspaceRole === 'owner' && (
         <a
           href="#inbox"
           aria-current={route.kind === 'inbox' ? 'page' : undefined}
@@ -671,6 +685,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
           {route.kind === 'settings' ? (
             <Settings
               api={api}
+              workspaceRole={workspaceRole}
               draft={draft}
               saved={saved}
               onChange={onDisplay}
@@ -693,7 +708,9 @@ export function App({ i18n }: { i18n: I18nInstance }) {
             <Home api={api} actorId={principal.id} onTaskOpen={openTask} />
           ) : route.kind === 'search' ? (
             <Search api={api} onTaskOpen={openTask} />
-          ) : route.kind === 'inbox' && principal.kind === 'human' ? (
+          ) : route.kind === 'inbox' &&
+            principal.kind === 'human' &&
+            workspaceRole === 'owner' ? (
             <Inbox api={api} draft={draft} />
           ) : route.kind === 'projects' && route.projectId ? (
             <ProjectDetail
@@ -706,6 +723,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
               actorId={principal.id}
               actorKind={principal.kind}
               draftStore={draftStore}
+              workspaceRole={workspaceRole}
             />
           ) : (
             <ProjectList
@@ -713,6 +731,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
               draft={draft}
               revision={revision}
               draftStore={draftStore}
+              workspaceRole={workspaceRole}
             />
           )}
         </main>

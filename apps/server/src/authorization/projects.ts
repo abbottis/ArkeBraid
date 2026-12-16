@@ -60,7 +60,7 @@ export const projectRoutes: FastifyPluginAsync<{
   for (const action of projectLifecycleActions) {
     app.post(
       `/projects/:project_id/${action}`,
-      { bodyLimit: 4096, config: { accessPolicy: 'project:write' } },
+      { bodyLimit: 4096, config: { accessPolicy: 'project:maintain' } },
       async (request, reply) => {
         const actor = authenticatedActor(request);
         const projectId = request.authorizedProject?.id;
@@ -189,7 +189,7 @@ export const projectRoutes: FastifyPluginAsync<{
   );
   app.patch(
     '/projects/:project_id',
-    { bodyLimit: 1_048_576, config: { accessPolicy: 'project:write' } },
+    { bodyLimit: 1_048_576, config: { accessPolicy: 'project:maintain' } },
     async (request, reply) => {
       const version = expectedVersion(request.headers['if-match']);
       const patch = projectPatchSchema.safeParse(request.body);

@@ -523,7 +523,7 @@ async function validAssignee(
   if (!person || person.status !== 'active' || !member.rows[0])
     throw new DomainError('validation_failed');
   if (person.kind === 'human' && member.rows[0].role === 'owner') return;
-  if (person.kind !== 'agent' || member.rows[0].role !== 'member')
+  if (member.rows[0].role !== 'member')
     throw new DomainError('validation_failed');
   const acl = await client.query<AccessRow>(
     `SELECT level,pull_enabled FROM public.project_access

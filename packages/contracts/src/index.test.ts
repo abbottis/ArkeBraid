@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  effectiveProjectRoleSchema,
   errorEnvelopeSchema,
   identityResponseSchema,
   loginRequestSchema,
   passwordSchema,
   principalSchema,
+  projectMemberGrantSchema,
+  projectMemberListResponseSchema,
+  projectRoleSchema,
+  projectSchema,
+  workspaceRoleSchema,
 } from './index.js';
 
 const validLogin = { login: 'owner@example.test', password: 'a'.repeat(15) };
@@ -134,6 +140,159 @@ describe('identity contracts', () => {
     expect(
       identityResponseSchema.safeParse({ principal, token: 'private' }).success,
     ).toBe(false);
+  });
+});
+
+describe('role contracts', () => {
+  it.each(['owner', 'member'] as const)('accepts workspace role %s', (role) => {
+    expect(workspaceRoleSchema.parse(role)).toBe(role);
+  });
+
+  it.each(['viewer', 'contributor', 'maintainer'] as const)(
+    'accepts project role %s',
+    (role) => {
+      expect(projectRoleSchema.parse(role)).toBe(role);
+    },
+  );
+
+  it.each(['owner', 'maintainer', 'contributor', 'viewer'] as const)(
+    'accepts effective project role %s',
+    (role) => {
+      expect(effectiveProjectRoleSchema.parse(role)).toBe(role);
+    },
+  );
+
+  it.each([
+    ['workspaceRoleSchema', workspaceRoleSchema, 'viewer'],
+    ['projectRoleSchema', projectRoleSchema, 'owner'],
+    ['effectiveProjectRoleSchema', effectiveProjectRoleSchema, 'admin'],
+  ] as const)('rejects a foreign %s value', (_name, schema, value) => {
+    expect(schema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('identityResponseSchema workspace role', () => {
+  it('parses identities recorded before workspace roles existed', () => {
+    expect(identityResponseSchema.parse({ principal })).toEqual({ principal });
+    expect(identityResponseSchema.parse({ principal })).not.toHaveProperty(
+      'workspace_role',
+    );
+  });
+
+  it.each(['owner', 'member'] as const)(
+    'attaches workspace role %s without altering the principal',
+    (workspace_role) => {
+      expect(
+        identityResponseSchema.parse({ principal, workspace_role }),
+      ).toEqual({ principal, workspace_role });
+    },
+  );
+
+  it.each(['viewer', 'admin', null])(
+    'rejects an invalid workspace role %j',
+    (workspace_role) => {
+      expect(
+        identityResponseSchema.safeParse({ principal, workspace_role }).success,
+      ).toBe(false);
+    },
+  );
+});
+
+describe('projectSchema current role', () => {
+  const baseProject = {
+    id: '00000000-0000-4000-8000-000000000003',
+    workspace_id: principal.workspace_id,
+    name: 'Plan',
+    description: '',
+    objective: '',
+    working_rules: '',
+    status: 'active',
+    version: 1,
+    created_at: '2026-11-19T12:00:00.000Z',
+    updated_at: '2026-11-19T12:00:00.000Z',
+  };
+
+  it('parses project projections recorded before member grants', () => {
+    expect(projectSchema.parse(baseProject)).toMatchObject(baseProject);
+    expect(projectSchema.parse(baseProject)).not.toHaveProperty('current_role');
+  });
+
+  it.each(['owner', 'maintainer', 'contributor', 'viewer'] as const)(
+    'preserves current role %s',
+    (current_role) => {
+      expect(
+        projectSchema.parse({ ...baseProject, current_role }).current_role,
+      ).toBe(current_role);
+    },
+  );
+
+  it.each(['admin', 'member', 1])(
+    'rejects an invalid current role %j',
+    (current_role) => {
+      expect(
+        projectSchema.safeParse({ ...baseProject, current_role }).success,
+      ).toBe(false);
+    },
+  );
+});
+
+describe('project member contracts', () => {
+  const member = {
+    principal_id: '00000000-0000-4000-8000-000000000004',
+    display_name: 'Maya',
+    status: 'active',
+    role: 'contributor',
+  };
+  const availableHuman = {
+    principal_id: '00000000-0000-4000-8000-000000000005',
+    display_name: 'Noor',
+  };
+
+  it('accepts a grant for a project role only', () => {
+    for (const role of ['viewer', 'contributor', 'maintainer']) {
+      expect(projectMemberGrantSchema.parse({ role })).toEqual({ role });
+    }
+    expect(projectMemberGrantSchema.safeParse({ role: 'owner' }).success).toBe(
+      false,
+    );
+    expect(
+      projectMemberGrantSchema.safeParse({ role: 'contributor', force: true })
+        .success,
+    ).toBe(false);
+  });
+
+  it('round-trips a member list with available humans', () => {
+    const response = {
+      members: [member],
+      available_humans: [availableHuman],
+      returned: 1,
+    };
+    expect(projectMemberListResponseSchema.parse(response)).toEqual(response);
+  });
+
+  it.each([
+    {
+      members: [{ ...member, role: 'owner' }],
+      available_humans: [],
+      returned: 1,
+    },
+    {
+      members: [{ ...member, status: 'invited' }],
+      available_humans: [],
+      returned: 1,
+    },
+    { members: [], available_humans: [], returned: -1 },
+    { members: [], available_humans: [], returned: 1.5 },
+    { members: [], available_humans: [], returned: 1, extra: true },
+    {
+      members: [],
+      available_humans: [{ ...availableHuman, id: 'forged' }],
+      returned: 1,
+    },
+  ])('rejects malformed member lists', (value) => {
+    expect(projectMemberListResponseSchema.safeParse(value).success).toBe(
+      false,
+    );
   });
 });
 

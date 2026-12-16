@@ -20,10 +20,12 @@ export function ProjectPortability({
   api,
   projectId,
   archived,
+  canImport = true,
 }: {
   api: ApiClient;
   projectId: string;
   archived: boolean;
+  canImport?: boolean;
 }) {
   const { t } = useTranslation('projectSettings');
   const [bundle, setBundle] = useState<ProjectExport | null>(null);
@@ -139,52 +141,59 @@ export function ProjectPortability({
           {busy ? t('exporting') : t('exportJson')}
         </button>
       </div>
-      <div className="form-field">
-        <label htmlFor="project-import-file">{t('importFile')}</label>
-        <input
-          id="project-import-file"
-          data-testid="project-import-file"
-          type="file"
-          accept="application/json,.json"
-          onChange={(event) => void loadFile(event)}
-        />
-      </div>
-      <div className="form-field">
-        <label htmlFor="project-import-strategy">{t('importStrategy')}</label>
-        <select
-          id="project-import-strategy"
-          data-testid="project-import-strategy"
-          value={effectiveStrategy}
-          onChange={(event) => {
-            if (!archived) setStrategy(event.target.value as ImportStrategy);
-          }}
-        >
-          <option value="create_new">{t('strategyCreateNew')}</option>
-          <option value="merge_append_only" disabled={archived}>
-            {t('strategyMergeAppendOnly')}
-          </option>
-        </select>
-      </div>
-      <div className="notice-actions">
-        <button
-          className="button button-secondary"
-          data-testid="project-import-preview"
-          type="button"
-          disabled={bundle === null || busy}
-          onClick={() => void submitImport(true)}
-        >
-          {t('importPreview')}
-        </button>
-        <button
-          className="button button-primary"
-          data-testid="project-import-apply"
-          type="button"
-          disabled={bundle === null || busy}
-          onClick={() => void submitImport(false)}
-        >
-          {t('importApply')}
-        </button>
-      </div>
+      {canImport && (
+        <>
+          <div className="form-field">
+            <label htmlFor="project-import-file">{t('importFile')}</label>
+            <input
+              id="project-import-file"
+              data-testid="project-import-file"
+              type="file"
+              accept="application/json,.json"
+              onChange={(event) => void loadFile(event)}
+            />
+          </div>
+          <div className="form-field">
+            <label htmlFor="project-import-strategy">
+              {t('importStrategy')}
+            </label>
+            <select
+              id="project-import-strategy"
+              data-testid="project-import-strategy"
+              value={effectiveStrategy}
+              onChange={(event) => {
+                if (!archived)
+                  setStrategy(event.target.value as ImportStrategy);
+              }}
+            >
+              <option value="create_new">{t('strategyCreateNew')}</option>
+              <option value="merge_append_only" disabled={archived}>
+                {t('strategyMergeAppendOnly')}
+              </option>
+            </select>
+          </div>
+          <div className="notice-actions">
+            <button
+              className="button button-secondary"
+              data-testid="project-import-preview"
+              type="button"
+              disabled={bundle === null || busy}
+              onClick={() => void submitImport(true)}
+            >
+              {t('importPreview')}
+            </button>
+            <button
+              className="button button-primary"
+              data-testid="project-import-apply"
+              type="button"
+              disabled={bundle === null || busy}
+              onClick={() => void submitImport(false)}
+            >
+              {t('importApply')}
+            </button>
+          </div>
+        </>
+      )}
       {report !== null && (
         <Notice
           tone={report.dry_run ? 'info' : 'success'}

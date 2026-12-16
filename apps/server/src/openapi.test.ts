@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(105);
+    expect(operations()).toHaveLength(108);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -46,6 +46,72 @@ describe('released OpenAPI transport contract', () => {
         /lifecycle|access|admin|register|\/start$/.test(path),
       ),
     ).toBe(false);
+  });
+
+  it('documents project human role members and workspace/current role fields', () => {
+    const collection = document.paths['/api/v1/projects/{project_id}/members']!;
+    expect(Object.keys(collection)).toEqual(['get']);
+    expect(collection.get!.operationId).toBe('listProjectMembers');
+    expect(collection.get!.parameters).toEqual([
+      { $ref: '#/components/parameters/ProjectId' },
+    ]);
+    expect(collection.get!.responses['200']).toMatchObject({
+      headers: { 'Cache-Control': { schema: { const: 'no-store' } } },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMemberListResponse' },
+        },
+      },
+    });
+
+    const member =
+      document.paths['/api/v1/projects/{project_id}/members/{principal_id}']!;
+    expect(Object.keys(member)).toEqual(['put', 'delete']);
+    expect(member.put!.operationId).toBe('setProjectMemberRole');
+    expect(member.delete!.operationId).toBe('removeProjectMember');
+    for (const operation of [member.put!, member.delete!])
+      expect(operation.parameters).toEqual([
+        { $ref: '#/components/parameters/ProjectId' },
+        { $ref: '#/components/parameters/PrincipalId' },
+        expect.objectContaining({ name: 'X-CSRF-Token', required: true }),
+      ]);
+    expect(member.put!.requestBody).toMatchObject({
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMemberGrant' },
+        },
+      },
+    });
+    expect(member.put!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMember' },
+        },
+      },
+    });
+    expect(member.delete!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMemberRevokeResponse' },
+        },
+      },
+    });
+
+    const schemas = document.components.schemas;
+    expect(
+      (schemas.IdentityResponse!.properties as Record<string, unknown>)
+        .workspace_role,
+    ).toMatchObject({ enum: ['owner', 'member'] });
+    expect(
+      (schemas.LoginResponse!.properties as Record<string, unknown>)
+        .workspace_role,
+    ).toMatchObject({ enum: ['owner', 'member'] });
+    expect(
+      (schemas.Project!.properties as Record<string, unknown>).current_role,
+    ).toMatchObject({
+      enum: ['owner', 'maintainer', 'contributor', 'viewer'],
+    });
   });
 
   it('documents private project view preferences and their virtual initial version', () => {

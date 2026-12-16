@@ -17,6 +17,7 @@ import {
   agentTokenIssueSchema,
   agentTokenMetadataSchema,
   agentTokenRevokeResponseSchema,
+  availableWorkspaceHumanSchema,
   activityListQuerySchema,
   contextQuerySchema,
   activityListResponseSchema,
@@ -64,6 +65,10 @@ import {
   projectLabelPatchSchema,
   projectLabelSchema,
   projectLifecycleActions,
+  projectMemberGrantSchema,
+  projectMemberListResponseSchema,
+  projectMemberRevokeResponseSchema,
+  projectMemberSchema,
   projectListQuerySchema,
   projectListResponseSchema,
   projectPatchSchema,
@@ -130,6 +135,7 @@ import {
   webhookListResponseSchema,
   webhookPingResponseSchema,
   webhookSecretResponseSchema,
+  workspaceRoleSchema,
 } from '@arkebraid/contracts';
 import { sessionCookieName, type AuthConfig } from './auth/config.js';
 
@@ -313,6 +319,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       properties: {
         principal: ref('Principal'),
         csrf_token: { type: 'string', minLength: 1 },
+        workspace_role: jsonSchema(workspaceRoleSchema),
       },
     },
     PreferencesResponse: jsonSchema(savedPreferences),
@@ -488,6 +495,11 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     AgentGrant: jsonSchema(agentGrantSchema, 'input'),
     AgentGrantResponse: jsonSchema(agentGrantResponseSchema),
     AgentGrantRevokeResponse: jsonSchema(agentGrantRevokeResponseSchema),
+    ProjectMember: jsonSchema(projectMemberSchema),
+    AvailableWorkspaceHuman: jsonSchema(availableWorkspaceHumanSchema),
+    ProjectMemberListResponse: jsonSchema(projectMemberListResponseSchema),
+    ProjectMemberGrant: jsonSchema(projectMemberGrantSchema, 'input'),
+    ProjectMemberRevokeResponse: jsonSchema(projectMemberRevokeResponseSchema),
     WebhookEndpoint: jsonSchema(webhookEndpointSchema),
     WebhookEndpointCreate: jsonSchema(webhookEndpointCreateSchema, 'input'),
     WebhookEndpointPatch: jsonSchema(webhookEndpointPatchSchema, 'input'),
@@ -825,6 +837,13 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           required: true,
           schema: jsonSchema(webhookIdSchema),
         },
+        PrincipalId: {
+          name: 'principal_id',
+          in: 'path',
+          required: true,
+          description: 'The workspace human member UUID.',
+          schema: jsonSchema(z.uuid()),
+        },
         IfMatch: {
           name: 'If-Match',
           in: 'header',
@@ -1072,6 +1091,71 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ...mutation,
             description:
               'Requires a live human owner session. Removal is immediate for subsequent requests.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/members': {
+        get: operation(
+          'listProjectMembers',
+          'List human members granted access to a project',
+          {
+            200: response(
+              'ProjectMemberListResponse',
+              'Human members and available workspace humans for this project.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [parameter('ProjectId')],
+            description:
+              'Requires a live human project maintainer or workspace owner session.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/members/{principal_id}': {
+        put: operation(
+          'setProjectMemberRole',
+          'Grant or update a human member’s project role',
+          {
+            200: response(
+              'ProjectMember',
+              'The updated project membership role.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('ProjectId'),
+              parameter('PrincipalId'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('ProjectMemberGrant'),
+            ...mutation,
+            description:
+              'Requires a live human project maintainer or workspace owner session. Agents are managed via /grants/{agent_id}.',
+          },
+          false,
+          true,
+        ),
+        delete: operation(
+          'removeProjectMember',
+          'Revoke a human member’s access to a project',
+          {
+            200: response(
+              'ProjectMemberRevokeResponse',
+              'Revocation result; revoked is false when no grant existed.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('ProjectId'),
+              parameter('PrincipalId'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            ...mutation,
+            description:
+              'Requires a live human project maintainer or workspace owner session.',
           },
         ),
       },

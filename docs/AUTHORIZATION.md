@@ -67,6 +67,22 @@ header selects the token path; invalid Bearer credentials never fall back to a
 simultaneously supplied owner cookie. Cookie-authenticated writes require CSRF
 and the configured Origin checks still apply.
 
+## Project role model
+
+Human subusers are granted project access through `project_access.role`, one of
+`viewer`, `contributor`, or `maintainer`. A database check keeps the role and
+its effective level consistent: `viewer` maps to `read`, while `contributor`
+and `maintainer` map to `write`. The single-owner invariant lives on
+`memberships.role`: exactly one active workspace `owner` exists, and every
+granted human project participant is a workspace `member` who never becomes a
+workspace owner. `project:maintain` authority is reserved for the owner session
+or a human member holding the `maintainer` project role, and it governs project
+settings, lifecycle actions, labels, and project member administration;
+`viewer` and `contributor` keep their read/write route scopes. Named agents
+receive explicit `read` or `write` grants at most (`write` never implies pull),
+and are never granted `maintainer`, so agent tokens cannot administer members,
+project settings, labels, or lifecycle state.
+
 ## Transaction and revocation semantics
 
 HTTP project middleware checks access before the handler. A write then rechecks

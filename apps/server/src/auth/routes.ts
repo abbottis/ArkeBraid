@@ -5,8 +5,8 @@ import rateLimit from '@fastify/rate-limit';
 import type { FastifyPluginAsync } from 'fastify';
 import { loginRequestSchema, AUTH_LIMITS } from '@arkebraid/contracts';
 import {
-  getOwnerAccount,
-  getOwnerIdentity,
+  getHumanAccount,
+  getHumanIdentity,
   writeAuthAudit,
   type Database,
 } from '@arkebraid/db';
@@ -35,6 +35,7 @@ import {
   taskIdSchema,
 } from '@arkebraid/contracts';
 import { projectRoutes } from '../authorization/projects.js';
+import { memberRoutes } from '../authorization/members.js';
 import { agentRoutes } from './agent-routes.js';
 import { preferencesRoutes } from '../preferences/routes.js';
 import { taskRoutes } from '../tasks/routes.js';
@@ -186,7 +187,11 @@ export const authRoutes: FastifyPluginAsync<{
   });
   app.addHook('preHandler', async (request) => {
     const policy = request.routeOptions.config.accessPolicy;
-    if (policy === 'project:read' || policy === 'project:write') {
+    if (
+      policy === 'project:read' ||
+      policy === 'project:write' ||
+      policy === 'project:maintain'
+    ) {
       const selected = projectIdSchema.safeParse(
         (request.params as Record<string, unknown>).project_id,
       );
@@ -201,7 +206,11 @@ export const authRoutes: FastifyPluginAsync<{
         pool,
         request.authActor,
         selected.data,
-        policy === 'project:read' ? 'read' : 'write',
+        policy === 'project:read'
+          ? 'read'
+          : policy === 'project:write'
+            ? 'write'
+            : 'maintain',
       );
     }
     if (policy === 'task:read' || policy === 'task:write') {
@@ -365,7 +374,7 @@ export const authRoutes: FastifyPluginAsync<{
           'Invalid login request.',
         );
       const { login, password } = parsed.data;
-      const account = await getOwnerAccount(pool, login);
+      const account = await getHumanAccount(pool, login);
       if (
         !(await verifyPassword(account?.passwordHash, password)) ||
         !account
@@ -383,7 +392,7 @@ export const authRoutes: FastifyPluginAsync<{
       const previousSession = request.session;
       const { found, csrfToken } = await sessionStore
         .withTransaction(async (client) => {
-          const found = await getOwnerIdentity(
+          const found = await getHumanIdentity(
             client,
             {
               principalId: account.principalId,
@@ -417,6 +426,7 @@ export const authRoutes: FastifyPluginAsync<{
           workspace_id: found.workspaceId,
           kind: found.kind,
           display_name: found.displayName,
+          workspace_role: found.workspaceRole,
         },
         csrf_token: csrfToken,
       };
@@ -432,6 +442,7 @@ export const authRoutes: FastifyPluginAsync<{
         workspace_id: found.workspaceId,
         kind: found.kind,
         display_name: found.displayName,
+        workspace_role: found.workspaceRole,
       },
     };
   });
@@ -449,7 +460,7 @@ export const authRoutes: FastifyPluginAsync<{
       const previousSession = request.session;
       await sessionStore
         .withTransaction(async (client) => {
-          const owner = await getOwnerIdentity(
+          const owner = await getHumanIdentity(
             client,
             {
               principalId: found.principalId,
@@ -497,6 +508,7 @@ export const authRoutes: FastifyPluginAsync<{
   );
 
   await app.register(projectRoutes, { pool });
+  await app.register(memberRoutes, { pool });
   await app.register(agentRoutes, { pool, config });
   await app.register(preferencesRoutes, { pool });
   await app.register(taskRoutes, { pool });

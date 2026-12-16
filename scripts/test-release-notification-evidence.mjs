@@ -358,8 +358,8 @@ try {
     });
     await pool.query(
       `INSERT INTO public.project_access
-        (workspace_id, project_id, principal_id, level, pull_enabled)
-       VALUES ($1,$2,$3,'write',false)`,
+        (workspace_id, project_id, principal_id, level, role, pull_enabled)
+       VALUES ($1,$2,$3,'write','contributor',false)`,
       [ownerWorkspace, project.id, agent.principalId],
     );
 

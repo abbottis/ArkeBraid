@@ -239,8 +239,7 @@ async function target(
   const row = found.rows[0];
   if (!row || row.status !== 'active') throw new DomainError('not_found');
   if (row.kind === 'human' && row.role === 'owner') return;
-  if (row.kind !== 'agent' || row.role !== 'member')
-    throw new DomainError('not_found');
+  if (row.role !== 'member') throw new DomainError('not_found');
   const access = await client.query(
     `SELECT principal_id FROM public.project_access WHERE workspace_id=$1 AND project_id=$2
       AND principal_id=$3 AND level='write' FOR SHARE`,
@@ -976,7 +975,7 @@ export async function listQuestionRecipients(
         JOIN public.memberships m ON m.workspace_id=p.workspace_id AND m.principal_id=p.id
         WHERE p.workspace_id=$1 AND p.status='active'
         AND ((p.kind='human' AND m.role='owner') OR
-          (p.kind='agent' AND m.role='member' AND EXISTS (
+          (p.kind IN ('human', 'agent') AND m.role='member' AND EXISTS (
             SELECT 1 FROM public.project_access a
             WHERE a.workspace_id=p.workspace_id AND a.project_id=$2
             AND a.principal_id=p.id AND a.level='write'

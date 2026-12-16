@@ -63,11 +63,13 @@ function Updated({ item, draft }: { item: Project; draft: PreferenceDraft }) {
 
 export function ProjectList({
   api,
+  workspaceRole = 'owner',
   draft,
   revision,
   draftStore,
 }: {
   api: ApiClient;
+  workspaceRole?: 'owner' | 'member';
   draft: PreferenceDraft;
   revision: number;
   draftStore: DraftStore;
@@ -157,30 +159,32 @@ export function ProjectList({
           testId="projects-retry"
         />
       )}
-      <div className="project-create">
-        {!creating ? (
-          <button
-            type="button"
-            className="button button-primary"
-            data-testid="new-project-button"
-            onClick={() => draftStore.setCreateOpen(newProjectKey, true)}
-          >
-            <Plus size={18} aria-hidden="true" />
-            {t('createProject')}
-          </button>
-        ) : (
-          <ProjectCreateForm
-            api={api}
-            draftStore={draftStore}
-            onCancel={() => draftStore.setCreateOpen(newProjectKey, false)}
-            onCreated={(keptOpen) => {
-              // Preserve a draft the user typed while the request was pending.
-              if (!keptOpen) draftStore.setCreateOpen(newProjectKey, false);
-              setReload((value) => value + 1);
-            }}
-          />
-        )}
-      </div>
+      {workspaceRole === 'owner' && (
+        <div className="project-create">
+          {!creating ? (
+            <button
+              type="button"
+              className="button button-primary"
+              data-testid="new-project-button"
+              onClick={() => draftStore.setCreateOpen(newProjectKey, true)}
+            >
+              <Plus size={18} aria-hidden="true" />
+              {t('createProject')}
+            </button>
+          ) : (
+            <ProjectCreateForm
+              api={api}
+              draftStore={draftStore}
+              onCancel={() => draftStore.setCreateOpen(newProjectKey, false)}
+              onCreated={(keptOpen) => {
+                // Preserve a draft the user typed while the request was pending.
+                if (!keptOpen) draftStore.setCreateOpen(newProjectKey, false);
+                setReload((value) => value + 1);
+              }}
+            />
+          )}
+        </div>
+      )}
       {busy && items.length === 0 ? (
         <div className="content-loading">
           <Spinner />
@@ -252,6 +256,7 @@ export function ProjectDetail({
   actorId,
   actorKind,
   draftStore,
+  workspaceRole = 'owner',
 }: {
   api: ApiClient;
   id: string;
@@ -261,6 +266,7 @@ export function ProjectDetail({
   actorId: string;
   actorKind: 'human' | 'agent';
   draftStore: DraftStore;
+  workspaceRole?: 'owner' | 'member';
 }) {
   const { t } = useTranslation('projects');
   const [item, setItem] = useState<Project | null>(null);
@@ -268,6 +274,12 @@ export function ProjectDetail({
   const [reload, setReload] = useState(0);
   const projectPath = `#projects/${id}`;
   const taskView = view.kind === 'tasks' || view.kind === 'task';
+  const effectiveRole =
+    item?.current_role ?? (workspaceRole === 'owner' ? 'owner' : 'viewer');
+  const canMaintain =
+    effectiveRole === 'owner' || effectiveRole === 'maintainer';
+  const canWrite = effectiveRole !== 'viewer';
+  const isOwner = effectiveRole === 'owner';
   const openTask = (taskId: string) => {
     draftStore.setSelectedTask(id, taskId);
     location.hash = projectPath;
@@ -303,13 +315,17 @@ export function ProjectDetail({
       label: t('activity', { ns: 'projectSettings' }),
       testId: 'project-activity-open',
     },
-    {
-      kind: 'manage',
-      href: `${projectPath}/manage`,
-      label: t('manage', { ns: 'projectSettings' }),
-      testId: 'project-manage-open',
-    },
-    ...(actorKind === 'human'
+    ...(canMaintain
+      ? [
+          {
+            kind: 'manage',
+            href: `${projectPath}/manage`,
+            label: t('manage', { ns: 'projectSettings' }),
+            testId: 'project-manage-open',
+          },
+        ]
+      : []),
+    ...(actorKind === 'human' && isOwner
       ? [
           {
             kind: 'inbox',
@@ -371,6 +387,11 @@ export function ProjectDetail({
           <Spinner />
         </div>
       ) : null}
+      {item && !canWrite && (
+        <Notice tone="info" testId="project-viewer-notice">
+          {t('readOnlyNotice', { ns: 'projectSettings' })}
+        </Notice>
+      )}
       {item && (
         <nav className="project-view-nav" aria-label={t('title')}>
           {tabs.map((tab) => (
@@ -497,7 +518,12 @@ export function ProjectDetail({
         />
       )}
       {item && view.kind === 'manage' && (
-        <ProjectSettings api={api} item={item} onChange={setItem} />
+        <ProjectSettings
+          api={api}
+          item={item}
+          onChange={setItem}
+          workspaceRole={workspaceRole}
+        />
       )}
     </div>
   );

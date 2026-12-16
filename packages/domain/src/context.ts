@@ -1,13 +1,16 @@
 import type { Database } from '@arkebraid/db';
 import {
   projectSchema,
+  type EffectiveProjectRole,
   type ProjectReadinessPolicy,
+  type ProjectRole,
 } from '@arkebraid/contracts';
 import type { PoolClient } from 'pg';
 export type { ProjectPatch } from '@arkebraid/contracts';
+export type { EffectiveProjectRole, ProjectRole } from '@arkebraid/contracts';
 
 export type Pool = Database['pool'];
-export type AccessLevel = 'read' | 'write';
+export type AccessLevel = 'read' | 'write' | 'maintain';
 export type Actor = {
   principalId: string;
   workspaceId: string;
@@ -33,6 +36,7 @@ export interface Project {
   repo_monorepo_dir: string | null;
   status: 'active' | 'paused' | 'archived';
   readiness_policy: ProjectReadinessPolicy;
+  current_role?: EffectiveProjectRole | undefined;
   version: number;
   created_at: string;
   updated_at: string;
@@ -121,9 +125,11 @@ export class DomainError extends Error {
 export interface ProjectRow extends Omit<Project, 'created_at' | 'updated_at'> {
   created_at: Date | string;
   updated_at: Date | string;
+  current_role?: EffectiveProjectRole | undefined;
 }
 export interface AccessRow {
-  level: AccessLevel;
+  level: 'read' | 'write';
+  role?: ProjectRole;
   pull_enabled: boolean;
 }
 const UUID =
@@ -231,8 +237,12 @@ export function actorInput(value: Actor): Actor {
 export function project(row: ProjectRow): Project {
   // The nullable column predates public reads and may contain a private URL.
   const repoUrl = projectSchema.shape.repo_url.safeParse(row.repo_url);
+  const { current_role: currentRole, ...rest } = row;
   return {
-    ...row,
+    ...rest,
+    // Keep absent roles out of the projected object so JSON and strict
+    // equality comparisons never see an explicit `undefined` key.
+    ...(currentRole === undefined ? {} : { current_role: currentRole }),
     repo_url: repoUrl.success ? repoUrl.data : null,
     created_at: new Date(row.created_at).toISOString(),
     updated_at: new Date(row.updated_at).toISOString(),
@@ -345,9 +355,13 @@ export async function fenceActor(
     'SELECT role FROM public.memberships WHERE workspace_id = $1 AND principal_id = $2 FOR SHARE',
     [actor.workspaceId, actor.principalId],
   );
+  const memberRole = membership.rows[0]?.role;
+  if (proof.kind === 'api_token' && memberRole !== 'member')
+    throw new DomainError('unauthenticated');
   if (
-    membership.rows[0]?.role !==
-    (proof.kind === 'api_token' ? 'member' : 'owner')
+    proof.kind === 'session' &&
+    memberRole !== 'owner' &&
+    memberRole !== 'member'
   )
     throw new DomainError('unauthenticated');
 
@@ -367,7 +381,7 @@ export async function fenceActor(
     if (session.rowCount !== 1) throw new DomainError('unauthenticated');
   }
   await currentProof(client, actor);
-  return proof.kind === 'session';
+  return proof.kind === 'session' && memberRole === 'owner';
 }
 
 /** Wall-clock checks occur after lock waits, and again immediately before commit. */
@@ -437,16 +451,26 @@ export async function authorizedProject(
   );
   const row = found.rows[0];
   if (row === undefined) throw new DomainError('not_found');
-  if (!owner) {
-    const acl = await client.query<AccessRow>(
-      `SELECT level, pull_enabled FROM public.project_access
-      WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR SHARE`,
-      [actor.workspaceId, id, actor.principalId],
-    );
-    const access = acl.rows[0];
-    if (access === undefined) throw new DomainError('not_found');
-    if (level === 'write' && access.level !== 'write')
-      throw new DomainError('forbidden');
+  if (owner) {
+    row.current_role = 'owner';
+    return row;
   }
+  const acl = await client.query<AccessRow>(
+    `SELECT level, role, pull_enabled FROM public.project_access
+    WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR SHARE`,
+    [actor.workspaceId, id, actor.principalId],
+  );
+  const access = acl.rows[0];
+  if (access === undefined) throw new DomainError('not_found');
+  const role: ProjectRole =
+    access.role ?? (access.level === 'write' ? 'contributor' : 'viewer');
+  if (level === 'write' && access.level !== 'write')
+    throw new DomainError('forbidden');
+  if (
+    level === 'maintain' &&
+    (actor.proof.kind !== 'session' || role !== 'maintainer')
+  )
+    throw new DomainError('forbidden');
+  row.current_role = role;
   return row;
 }

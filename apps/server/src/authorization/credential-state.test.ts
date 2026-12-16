@@ -110,6 +110,7 @@ describe('credential state across the released route inventory', () => {
           kind: 'agent',
           displayName: 'Fixture agent',
           credentialVersion: 1,
+          workspaceRole: 'owner',
           tokenId: '22222222-2222-4222-8222-222222222224',
         };
         request.authMethod = 'bearer';

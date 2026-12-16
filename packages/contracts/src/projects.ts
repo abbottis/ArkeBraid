@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { projectReadinessPolicySchema, repoUrlSchema } from './core.js';
+import { effectiveProjectRoleSchema } from './roles.js';
 
 export const projectIdSchema = z.uuid();
 
@@ -21,6 +22,8 @@ export const projectSchema = z.strictObject({
     require_acceptance_criteria: false,
   }),
   status: z.enum(['active', 'paused', 'archived']),
+  // Optional so project projections recorded before member grants keep parsing.
+  current_role: effectiveProjectRoleSchema.optional(),
   version: z.number().int().positive(),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),

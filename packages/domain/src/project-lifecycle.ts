@@ -54,7 +54,7 @@ export async function transitionProject(
       current,
       owner,
       id,
-      'write',
+      'maintain',
       true,
     );
     if (previous.version !== expectedVersion)

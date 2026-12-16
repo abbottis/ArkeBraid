@@ -51,6 +51,7 @@ const addedMigrationTags = [
   '0018_task_external_links',
   '0019_claim_activity_and_readiness',
   '0020_handoff_receipts_and_task_activity',
+  '0021_human_subusers_roles',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -278,6 +279,14 @@ const businessTables = [
   'webhook_deliveries',
   'task_external_links',
 ];
+// Columns added by migrations 0019-0021 did not exist in the schema-fifteen baseline.
+// Strip them from previous-release snapshots so a real upgrade does not look changed.
+const additivePreviousColumns = {
+  projects: ['readiness_policy'],
+  claims: ['last_progress_at', 'acknowledged_handoff_id'],
+  task_progress: ['handoff_receipt'],
+  project_access: ['role'],
+};
 function snapshotQuery({
   normalized = true,
   ledger = false,
@@ -292,6 +301,9 @@ function snapshotQuery({
         "(to_jsonb(t)-'expires_at'-'data') || jsonb_build_object('data',t.data-'cookie')";
     if (normalized && table === 'auth_rate_limits')
       projection = "jsonb_build_object('key_hash',t.key_hash)";
+    if (tables === previousBusinessTables)
+      for (const column of additivePreviousColumns[table] ?? [])
+        projection += `-'${column}'`;
     return (
       "'" +
       table +
@@ -539,8 +551,8 @@ function installCollaborationFixture() {
       VALUES('${workspaceId}','${agentId}','member');
     INSERT INTO public.preferences(workspace_id,principal_id)
       VALUES('${workspaceId}','${agentId}');
-    INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,pull_enabled)
-      VALUES('${workspaceId}','${projectId}','${agentId}','write',false);
+    INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role,pull_enabled)
+      VALUES('${workspaceId}','${projectId}','${agentId}','write','contributor',false);
     WITH allocated AS (
       UPDATE public.projects SET next_task_number=next_task_number+1
       WHERE id='${projectId}' RETURNING workspace_id,id,next_task_number-1 AS number
