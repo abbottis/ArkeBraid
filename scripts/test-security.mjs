@@ -1019,6 +1019,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Phase 3: authorised ordinary behaviour (proves the matrix is not vacuous)
     // -----------------------------------------------------------------------
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
     phase('authorised ordinary behaviour');
     const contextA = await fetchJson(
       base,
@@ -1136,6 +1137,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Phase 5: concurrency regressions
     // -----------------------------------------------------------------------
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
     phase('concurrency regressions');
     const claimClient = await database.pool.connect();
     let raceTask;
