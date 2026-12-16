@@ -5,6 +5,16 @@ exposes tools and three resource templates. The complete route-to-tool matrix is
 `docs/MCP_ADAPTER.md`. This reference covers the tools used by the skill
 workflow. Parameter names and error codes are the API's actual contracts.
 
+## Tool profiles
+
+`ARKEBRAID_MCP_PROFILE` selects the registered tool surface. `core` exposes 19
+execution, clarification and PR-link tools and is the recommended worker
+default. `planning` exposes 53 tools, adding workspace and project discovery,
+task planning, triage, comments, ideas and labels. `full` exposes all 59 tools,
+adding project settings, lifecycle and preferences; it is the fallback default
+in `0.x` when the variable is unset. Tools outside the selected profile are
+absent from discovery rather than denied at call time.
+
 ## Envelope
 
 - Success: `{ "data": ... }` or `{ "data": ..., "replayed": true }` for a

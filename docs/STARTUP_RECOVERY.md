@@ -97,11 +97,14 @@ administration, and audit deletion remains closed.
    cat > ~/.config/arkebraid/agent.env <<'EOF'
    ARKEBRAID_API_URL=https://arkebraid.example.com
    ARKEBRAID_API_TOKEN=ab_...
+   ARKEBRAID_MCP_PROFILE=core
    EOF
    chmod 600 ~/.config/arkebraid/agent.env
    ```
 
    The repository `.gitignore` already ignores `.env*`.
+   `ARKEBRAID_MCP_PROFILE=core` loads the 19-tool worker profile; `planning` and
+   `full` are optional for triage and project administration.
 
 ## 3. Register the adapter with Pi
 
@@ -112,6 +115,7 @@ directory):
 pi mcp add -l arkebraid \
   --env ARKEBRAID_API_URL='${ARKEBRAID_API_URL}' \
   --env ARKEBRAID_API_TOKEN='${ARKEBRAID_API_TOKEN}' \
+  --env ARKEBRAID_MCP_PROFILE='core' \
   --exposure deferred \
   --description 'ArkeBraid domain tools' \
   -- node /absolute/path/to/adapters/mcp/dist/index.js

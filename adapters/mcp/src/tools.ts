@@ -85,6 +85,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ApiClientError, type ApiClient } from './client.js';
+import { MCP_PROFILE_TOOLS, type McpProfile } from './profiles.js';
 
 const limit = z.number().int().min(1).max(25).default(10);
 const contextLimit = z.number().int().min(1).max(10).default(5);
@@ -555,7 +556,9 @@ async function projectContext(
 export function registerArkeBraidTools(
   server: McpServer,
   client: AdapterClient,
+  options?: { profile?: McpProfile },
 ): void {
+  const allowed = MCP_PROFILE_TOOLS[options?.profile ?? 'full'];
   const register = <S extends z.ZodObject>(
     name: string,
     description: string,
@@ -563,6 +566,9 @@ export function registerArkeBraidTools(
     kind: 'read' | 'keyed-write' | 'write',
     action: (input: z.output<S>) => Promise<ToolSuccess>,
   ) => {
+    if (!MCP_PROFILE_TOOLS.full.has(name))
+      throw new Error(`Unknown MCP tool profile assignment: ${name}`);
+    if (!allowed.has(name)) return;
     const read = kind === 'read';
     server.registerTool(
       name,

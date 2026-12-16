@@ -29,6 +29,10 @@ See [setup](references/setup.md) before the first run.
 
 ## Read-only connection check
 
+Worker setups set `ARKEBRAID_MCP_PROFILE=core` (19 execution, clarification and
+PR-link tools); `planning` and `full` are optional for triage and project
+administration.
+
 Run this check before claiming or resuming anything. It changes no task,
 question, inbox or claim state.
 

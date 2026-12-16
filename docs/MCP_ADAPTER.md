@@ -17,10 +17,11 @@ The trusted local [credential CLI](AUTHENTICATION.md) and
 
 Supply these variables to the client from its protected local configuration.
 
-| Variable              | Value                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------- |
-| `ARKEBRAID_API_URL`   | API origin, for example `https://planner.example.com`. Use HTTP only on loopback for local development. |
-| `ARKEBRAID_API_TOKEN` | The token issued to the named agent.                                                                    |
+| Variable                | Value                                                                                                                                                            |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ARKEBRAID_API_URL`     | API origin, for example `https://planner.example.com`. Use HTTP only on loopback for local development.                                                          |
+| `ARKEBRAID_API_TOKEN`   | The token issued to the named agent.                                                                                                                             |
+| `ARKEBRAID_MCP_PROFILE` | Optional profile: core (19 worker tools, recommended default in client setups), planning (53 tools), or full (all 59 tools; fallback default in 0.x when unset). |
 
 ## Run from Pi
 
@@ -36,6 +37,7 @@ pnpm --filter @arkebraid/mcp... build
 pi mcp add -l arkebraid \
   --env ARKEBRAID_API_URL='${ARKEBRAID_API_URL}' \
   --env ARKEBRAID_API_TOKEN='${ARKEBRAID_API_TOKEN}' \
+  --env ARKEBRAID_MCP_PROFILE='core' \
   --exposure deferred \
   -- node /absolute/path/to/arkebraid/adapters/mcp/dist/index.js
 pi mcp list --json
@@ -50,10 +52,10 @@ trusted project. Call `get_me` to verify the authenticated identity. Call
 
 ## Tools and resources
 
-The adapter exposes every HTTP domain command available to the authenticated
-principal. Commands that require the human workspace owner are documented as
-source-backed exclusions below rather than exposed as tools that would always
-be denied.
+The adapter registers the tools selected by `ARKEBRAID_MCP_PROFILE` and
+available to the authenticated principal. Commands that require the human
+workspace owner are documented as source-backed exclusions below rather than
+exposed as tools that would always be denied.
 
 | Group                          | Tools                                                                                                                                                                                                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -72,6 +74,23 @@ Resource templates expose the same scoped reads.
 - `arkebraid://context/summary?project_id={id}` returns the canonical bounded project context.
 - `arkebraid://task/{id}` returns current task detail.
 - `arkebraid://question/{id}` returns current question detail and the full latest answer.
+
+### Tool profiles
+
+`ARKEBRAID_MCP_PROFILE` selects the tool surface the adapter registers. It is
+optional; when it is unset the adapter keeps the 0.x behavior and registers
+`full`.
+
+| Profile    | Tools | Contents                                                                                                                                                                                                                                                                                                                                                     |
+| ---------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `core`     | 19    | Worker execution: `get_me`, `get_project`, `get_project_context`, `list_assigned_tasks`, `list_ready_tasks`, `get_task`, `start_task`, `release_task`, `complete_task`, `save_result`, `handoff`, `list_task_progress`, `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `list_task_links`, `manage_task_link`. |
+| `planning` | 53    | Includes `core` plus workspace/project discovery, task creation/editing/lifecycle/hierarchy/dependencies/blockers, question triage, comments, activity, ideas, and labels.                                                                                                                                                                                   |
+| `full`     | 59    | Includes `planning` plus project settings/lifecycle (`update_project`, `transition_project`) and user/project view preferences.                                                                                                                                                                                                                              |
+
+`core` is the recommended default in client setups because it keeps the worker
+context small. `planning` and `full` are optional for triage and project
+administration. Tools outside the selected profile are not registered, so they
+are absent from discovery rather than denied at call time.
 
 ### HTTP route-to-tool matrix
 
