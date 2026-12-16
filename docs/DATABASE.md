@@ -8,7 +8,10 @@ Use the exact Node/pnpm baseline in the root README.
 
 The schema source is `packages/db/src/schema.ts`. Applied SQL migrations,
 their journal and their snapshots live under `packages/db/migrations/`.
-Scoped foreign keys bind task hierarchies to their workspace and project.
+The released schema defines 38 tables. Forward-only SQL migrations run from
+`0000_foundation.sql` through `0024_cross_project_dependencies.sql`; an applied
+migration is never edited. Scoped foreign keys bind task hierarchies to their
+workspace and project.
 A grouping completion may have a null generation and still references its
 task and author. IDs and numbers survive soft trash and restore.
 Dependency endpoints and blocker attribution use scoped foreign keys. A
@@ -31,32 +34,46 @@ list/board presentation with a positive version, a case-insensitive per-project
 name uniqueness index and scoped membership/project foreign keys. They store no
 task contents or result rows.
 
-| Table                    | Foundation purpose                                                                                                                                                |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| workspaces               | Isolation boundary; initial private workspace                                                                                                                     |
-| principals               | Workspace-scoped human/agent identities, display name and active/disabled state                                                                                   |
-| memberships              | Owner/member roles; at most one owner per workspace                                                                                                               |
-| preferences              | Versioned own-profile en/UTC/system defaults; locale/theme checks                                                                                                 |
-| project_view_preferences | Private per-person/project view, sort, list mode, expanded groups and version                                                                                     |
-| project_saved_views      | Private per-person/project saved filter and list/board presentation selection with version                                                                        |
-| projects                 | Versioned active/paused/archived project metadata; repository fields optional                                                                                     |
-| project_access           | Scoped read/write access and explicit pull eligibility                                                                                                            |
-| auth_accounts            | Owner password hashes or per-agent token hashes, version, expiry and revocation                                                                                   |
-| sessions                 | Hashed stable session keys, bounded JSON state, generation and revocation data                                                                                    |
-| auth_rate_limits         | Hashed throttle buckets with atomic counters and expiry                                                                                                           |
-| activity_log             | Append-only workspace/actor-attributed authentication, access, project, task and preference changes                                                               |
-| tasks                    | Flat task identity/visible number, metadata, assignment, lifecycle/version and recoverable trash                                                                  |
-| idempotency_records      | Principal/operation/hashed-key scope, canonical request hash, recorded response and 24-hour expiry                                                                |
-| claims                   | Historical participant-bound execution generations; one active per task, closure and recovery attribution                                                         |
-| task_completions         | One durable completion result per generation, scoped to its task and author                                                                                       |
-| questions                | Task/project origin, authenticated requester, addressed participant, choices, state and versions                                                                  |
-| answer_revisions         | Append-only attributed answers, selected choice snapshot and monotonically increasing revision                                                                    |
-| question_events          | Append-only state/reassignment history with authored reasons                                                                                                      |
-| task_progress            | Append-only generation-bound intermediate results and handoffs                                                                                                    |
-| comments                 | Append-only authored text for exactly one scoped task or question                                                                                                 |
-| notifications            | Scoped human inbox and read markers for a versioned question or assigned task                                                                                     |
-| notification_deliveries  | Durable channel obligations: pending/processing/sent/failed/dead_letter, expiring lease, attempt/backoff/error state and captured binding/locale/template version |
-| notification_channels    | Private recipient settings and verified destination bindings, keyed by workspace, person and channel                                                              |
+| Table                           | Foundation purpose                                                                                                                                                |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| workspaces                      | Isolation boundary; initial private workspace                                                                                                                     |
+| principals                      | Workspace-scoped human/agent identities, display name and active/disabled state                                                                                   |
+| memberships                     | Owner/member roles; at most one owner per workspace                                                                                                               |
+| preferences                     | Versioned own-profile en/UTC/system defaults; locale/theme checks                                                                                                 |
+| project_view_preferences        | Private per-person/project view, sort, list mode, expanded groups and version                                                                                     |
+| project_saved_views             | Private per-person/project saved filter and list/board presentation selection with version                                                                        |
+| projects                        | Versioned active/paused/archived project metadata; repository fields optional                                                                                     |
+| project_access                  | Scoped read/write access and explicit pull eligibility                                                                                                            |
+| project_labels                  | Project-scoped label definitions with colour, description and positive version                                                                                    |
+| task_labels                     | Task-to-label assignments within the owning project                                                                                                               |
+| idea_labels                     | Idea-to-label assignments within the owning project                                                                                                               |
+| auth_accounts                   | Owner password hashes or per-agent token hashes, version, expiry and revocation                                                                                   |
+| sessions                        | Hashed stable session keys, bounded JSON state, generation and revocation data                                                                                    |
+| auth_rate_limits                | Hashed throttle buckets with atomic counters and expiry                                                                                                           |
+| activity_log                    | Append-only workspace/actor-attributed authentication, access, project, task and preference changes                                                               |
+| ideas                           | Idea inbox entries with scoped creator/converter/trash attribution and conversion markers                                                                         |
+| tasks                           | Flat task identity/visible number, metadata, assignment, lifecycle/version and recoverable trash                                                                  |
+| task_dependencies               | Scoped prerequisite edges within and across projects of one workspace                                                                                             |
+| manual_blockers                 | At most one active manual blocker per task with set/clear attribution                                                                                             |
+| idempotency_records             | Principal/operation/hashed-key scope, canonical request hash, recorded response and 24-hour expiry                                                                |
+| claims                          | Historical participant-bound execution generations; one active per task, closure and recovery attribution                                                         |
+| task_completions                | One durable completion result per generation, scoped to its task and author                                                                                       |
+| questions                       | Task/project origin, authenticated requester, addressed participant, choices, state and versions                                                                  |
+| answer_revisions                | Append-only attributed answers, selected choice snapshot and monotonically increasing revision                                                                    |
+| question_events                 | Append-only state/reassignment history with authored reasons                                                                                                      |
+| task_progress                   | Append-only generation-bound intermediate results and handoffs                                                                                                    |
+| comments                        | Append-only authored text for exactly one scoped task or question                                                                                                 |
+| notifications                   | Scoped human inbox and read markers for a versioned question or assigned task                                                                                     |
+| notification_deliveries         | Durable channel obligations: pending/processing/sent/failed/dead_letter, expiring lease, attempt/backoff/error state and captured binding/locale/template version |
+| notification_channels           | Private recipient settings and verified destination bindings, keyed by workspace, person and channel                                                              |
+| webhook_endpoints               | Workspace/project-scoped HTTPS endpoints with encrypted current and rotating previous secret, event types and version                                             |
+| webhook_deliveries              | Durable endpoint obligations with pending/processing/sent/failed/dead_letter state, bounded attempts, lease, retry and error state                                |
+| task_external_links             | GitHub pull request and commit links on a task, optional progress attribution and cached pull request state                                                       |
+| user_invitations                | Hashed one-use workspace invitations with optional project role, expiry, acceptance and revocation                                                                |
+| notification_channel_challenges | One open hashed email/Telegram verification challenge per person and channel, with attempts and expiry                                                            |
+| mfa_totp_factors                | Per-principal encrypted TOTP secret with verification time and last used step                                                                                     |
+| mfa_recovery_codes              | Hashed per-principal MFA recovery codes with one-time use markers                                                                                                 |
+| oidc_identities                 | Explicit OIDC issuer/subject bindings per principal within a workspace                                                                                            |
 
 Composite foreign keys prevent mixing projects, people and memberships from
 different workspaces. Database checks enforce allowed values, nonblank names,

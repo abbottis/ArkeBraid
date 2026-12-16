@@ -59,6 +59,7 @@ export async function listProjectMembers(
   const projectId = uuid(suppliedProjectId);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     await authorizedProject(client, current, owner, projectId, 'maintain');
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     const scope = [current.workspaceId, projectId];
     const members = await client.query<{
       principal_id: string;
@@ -116,6 +117,7 @@ export async function setProjectMemberRole(
       'maintain',
       true,
     );
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     const row = await targetPrincipal(client, current.workspaceId, principalId);
     if (row.status !== 'active') throw new DomainError('not_found');
     const level = input.role === 'viewer' ? 'read' : 'write';
@@ -170,6 +172,7 @@ export async function removeProjectMember(
       'maintain',
       true,
     );
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     await targetPrincipal(client, current.workspaceId, principalId);
     const existing = await client.query<ProjectAccessRow>(
       `SELECT level, role, pull_enabled FROM public.project_access

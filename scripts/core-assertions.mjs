@@ -3769,23 +3769,24 @@ try {
       });
       assert.equal(dependent.blocking_prerequisite_count, 0);
       assert.equal(dependent.manual_blocker, null);
+      const crossDependent = await createTask(writer, project.id);
       const crossProject = await createTask(owner, projects.second.id);
-      for (const method of ['POST', 'DELETE']) {
-        for (const who of [owner, writer])
-          error(
-            await dependencyWrite(who, method, dependent, crossProject),
-            409,
-            'conflict_cross_project_dependency',
-          );
-      }
+      const linkedCrossProject = commandResult(
+        await dependencyWrite(writer, 'POST', crossDependent, crossProject),
+      );
+      assert.equal(linkedCrossProject.blocking_prerequisite_count, 1);
+      const unlinkedCrossProject = commandResult(
+        await dependencyWrite(
+          writer,
+          'DELETE',
+          linkedCrossProject,
+          await getTask(writer, crossProject.id),
+        ),
+      );
+      assert.equal(unlinkedCrossProject.blocking_prerequisite_count, 0);
       const hidden = await createTask(owner, projects.hidden.id);
       error(
-        await dependencyWrite(owner, 'POST', dependent, hidden),
-        409,
-        'conflict_cross_project_dependency',
-      );
-      error(
-        await dependencyWrite(writer, 'POST', dependent, hidden),
+        await dependencyWrite(writer, 'POST', unlinkedCrossProject, hidden),
         404,
         'not_found',
       );
@@ -3797,14 +3798,32 @@ try {
         pullEnabled: false,
       });
       const readOnlyUpstream = await createTask(owner, readOnly.id);
-      error(
-        await dependencyWrite(writer, 'POST', dependent, readOnlyUpstream),
-        409,
-        'conflict_cross_project_dependency',
+      const linkedReadOnlyUpstream = commandResult(
+        await dependencyWrite(
+          writer,
+          'POST',
+          unlinkedCrossProject,
+          readOnlyUpstream,
+        ),
       );
+      assert.equal(linkedReadOnlyUpstream.blocking_prerequisite_count, 1);
+      const unlinkedReadOnlyUpstream = commandResult(
+        await dependencyWrite(
+          writer,
+          'DELETE',
+          linkedReadOnlyUpstream,
+          await getTask(writer, readOnlyUpstream.id),
+        ),
+      );
+      assert.equal(unlinkedReadOnlyUpstream.blocking_prerequisite_count, 0);
       for (const who of [owner, writer])
         error(
-          await dependencyWrite(who, 'POST', dependent, foreignTask),
+          await dependencyWrite(
+            who,
+            'POST',
+            unlinkedReadOnlyUpstream,
+            foreignTask,
+          ),
           404,
           'not_found',
         );

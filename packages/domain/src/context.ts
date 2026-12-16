@@ -475,11 +475,14 @@ export async function authorizedProject(
     access.role ?? (access.level === 'write' ? 'contributor' : 'viewer');
   if (level === 'write' && access.level !== 'write')
     throw new DomainError('forbidden');
-  if (
-    level === 'maintain' &&
-    (actor.proof.kind !== 'session' || role !== 'maintainer')
-  )
-    throw new DomainError('forbidden');
+  if (level === 'maintain') {
+    if (
+      actor.proof.kind === 'session'
+        ? role !== 'maintainer'
+        : access.level !== 'write'
+    )
+      throw new DomainError('forbidden');
+  }
   row.current_role = role;
   return row;
 }

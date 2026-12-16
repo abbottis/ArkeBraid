@@ -1088,32 +1088,64 @@ describe('non-member', () => {
 });
 
 describe('agent api_token', () => {
-  it('is never a maintainer even when the project row says so', async () => {
-    const state = rolesState();
-    grant(state, agentPrincipalId, 'maintainer', 'write');
-    const pool = rolesPool(state);
-    const actor = tokenActor();
+  it('cannot administer members even with write access and is forbidden at read level', async () => {
+    const writeState = rolesState();
+    grant(writeState, agentPrincipalId, 'contributor', 'write');
+    const writePool = rolesPool(writeState);
+    const writeActor = tokenActor();
 
     await expectDomainError(
-      updateProject(pool, actor, projectId, 1, { name: 'Renamed' }),
+      listProjectMembers(writePool, writeActor, projectId),
       'forbidden',
     );
     await expectDomainError(
-      transitionProject(pool, actor, projectId, 1, { action: 'pause' }),
+      setProjectMemberRole(
+        writePool,
+        writeActor,
+        projectId,
+        targetPrincipalId,
+        { role: 'viewer' },
+      ),
       'forbidden',
     );
     await expectDomainError(
-      createProjectLabel(pool, actor, projectId, 'roles-agent-label-1', {
-        name: 'Agent label',
-        color: 'blue',
-        description: '',
+      removeProjectMember(writePool, writeActor, projectId, targetPrincipalId),
+      'forbidden',
+    );
+
+    const readState = rolesState();
+    grant(readState, agentPrincipalId, 'viewer', 'read');
+    const readPool = rolesPool(readState);
+    const readActor = tokenActor();
+
+    await expectDomainError(
+      updateProject(readPool, readActor, projectId, 1, {
+        name: 'Renamed',
       }),
       'forbidden',
     );
     await expectDomainError(
-      setProjectMemberRole(pool, actor, projectId, targetPrincipalId, {
-        role: 'viewer',
+      transitionProject(readPool, readActor, projectId, 1, {
+        action: 'pause',
       }),
+      'forbidden',
+    );
+    await expectDomainError(
+      createProjectLabel(
+        readPool,
+        readActor,
+        projectId,
+        'roles-agent-label-1',
+        {
+          name: 'Agent label',
+          color: 'blue',
+          description: '',
+        },
+      ),
+      'forbidden',
+    );
+    await expectDomainError(
+      listProjectMembers(readPool, readActor, projectId),
       'forbidden',
     );
   });

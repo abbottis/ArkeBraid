@@ -106,6 +106,12 @@ Archiving requires explicit confirmation. The API retains authority over active
 claims and the permitted lifecycle actions. See the [core API](CORE_API.md) and
 [readiness policy](READINESS_API.md#derived-readiness).
 
+Project settings also export the project as a JSON bundle and import a bundle
+into a new project or an existing one; the browser limits import to workspace
+owners. **Project members** lists the humans with access to the project and
+their `viewer`, `contributor` or `maintainer` roles, and lets an authorized
+owner or maintainer grant or revoke access for available workspace humans.
+
 **Ideas** supports quick creation, editing, explicit conversion, recoverable
 trash and restoration. A converted idea links to the task created by the
 [conversion command](IDEAS_API.md). **Activity** pages through scoped project
@@ -129,6 +135,12 @@ Task detail provides title-first subtask entry, links to parent and child tasks,
 prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.
 Existing task version and execution protections apply to each edit.
+
+Saved handoffs render a structured receipt with a summary, open items and
+blockers. Prerequisites and dependents label cross-project edges; a related
+task outside the viewer's readable projects is shown redacted instead of
+exposing its title or number. The detail also expands a scoped task activity
+audit trail.
 
 Task detail also shows a **Handoff readiness** checklist derived from the task
 and the project policy. It reports `ready_for_handoff`, the policy mode and every
@@ -315,6 +327,31 @@ secret store. Revoking a token and granting/revoking a project are explicit,
 confirmed actions. New agents start with no project access; pull requires a
 write grant. All four languages, keyboard focus and screen-reader status text
 follow the existing Settings patterns.
+
+## Account security, workspace users and outgoing webhooks
+
+Under **Settings → Account security**, every human can enrol TOTP MFA using a
+manual setup key or `otpauth://` URI, confirm it with the first code, and store
+the eight single-use recovery codes that are disclosed exactly once. MFA can be
+disabled again with a current code, and an explicitly linked OIDC identity can be
+unlinked. Secrets and recovery codes stay in component memory only and are never
+written to browser storage.
+
+Under **Settings → Workspace users**, the owner-only panel lists human members
+and pending invitations and creates invitations with an optional initial project
+and role. Issuing an invitation reveals a one-time `#accept-invite/<token>` link
+that the browser keeps only in memory, and disabling a member is an explicit,
+confirmed action that atomically revokes the principal's credentials and
+sessions. Named agents and human `member` sessions receive `403`.
+
+Under **Settings → Outgoing webhooks**, the owner-only panel creates and
+administers workspace- or project-scoped HTTPS endpoints with selected event
+types. Each endpoint's signing secret is disclosed exactly once at creation or
+rotation, and the delivery ledger lists state, attempts, HTTP status, last error
+and retry for failed or dead-lettered deliveries. Without `WEBHOOK_SECRET_KEY`
+the section reports that signing is unconfigured and mutations fail closed. See
+[WEBHOOKS_API.md](WEBHOOKS_API.md) and
+[RUNTIME.md](RUNTIME.md#optional-runtime-variables).
 
 ## Project view preferences
 
