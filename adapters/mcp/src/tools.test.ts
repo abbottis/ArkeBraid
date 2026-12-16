@@ -32,6 +32,11 @@ const project = {
   description: '',
   objective: 'Verify adapter routing',
   working_rules: 'No external writes',
+  readiness_policy: {
+    mode: 'advisory',
+    require_description: true,
+    require_acceptance_criteria: false,
+  },
   status: 'active',
   version: 1,
   created_at: instant,
@@ -68,10 +73,12 @@ const task = {
     principal_id: actorId,
     principal,
     acquired_at: instant,
+    last_progress_at: null,
   },
   completion: null,
   blocking_question_count: 0,
   external_link_count: 0,
+  readiness: { ready_for_handoff: true, policy_mode: 'advisory', missing: [] },
 } as const;
 const question = {
   id: questionId,

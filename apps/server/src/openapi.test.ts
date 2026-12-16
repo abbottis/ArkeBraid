@@ -388,6 +388,7 @@ describe('released OpenAPI transport contract', () => {
         'position',
         'due_date',
         'labels',
+        'readiness',
         'version',
         'created_by_id',
         'trashed_at',

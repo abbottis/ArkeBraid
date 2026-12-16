@@ -309,6 +309,7 @@ describe('execution HTTP integration', () => {
             display_name: 'Fixture agent',
           },
           acquired_at: '2026-11-15T00:30:00.000Z',
+          last_progress_at: null,
         },
       };
       vi.mocked(getTask).mockResolvedValue(later);

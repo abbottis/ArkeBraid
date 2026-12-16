@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { repoUrlSchema } from './core.js';
+import { projectReadinessPolicySchema, repoUrlSchema } from './core.js';
 
 export const projectIdSchema = z.uuid();
 
@@ -14,6 +14,12 @@ export const projectSchema = z.strictObject({
   repo_url: repoUrlSchema.nullable().default(null),
   repo_default_branch: z.string().nullable().default(null),
   repo_monorepo_dir: z.string().nullable().default(null),
+  // The idempotency ledger can replay project views recorded before P5.1.
+  readiness_policy: projectReadinessPolicySchema.default({
+    mode: 'advisory',
+    require_description: true,
+    require_acceptance_criteria: false,
+  }),
   status: z.enum(['active', 'paused', 'archived']),
   version: z.number().int().positive(),
   created_at: z.iso.datetime(),

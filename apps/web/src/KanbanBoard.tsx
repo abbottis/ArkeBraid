@@ -24,9 +24,11 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
+import type { Locale } from '@arkebraid/i18n';
 import type { Task } from '@arkebraid/contracts';
 import { blockingReasons, lifecycleKey, taskNumber } from './TaskHierarchy.js';
 import { TaskLabelChips } from './TaskLabelPicker.js';
+import { formatTaskInstant } from './taskInstant.js';
 import './kanban-board.css';
 
 type Lifecycle = Task['lifecycle'];
@@ -49,6 +51,7 @@ interface Props {
   onDrop: (task: Task, target: KanbanDestination) => void;
   onOpen: (task: Task) => void;
   renderActions: (task: Task) => ReactNode;
+  timezone?: string;
 }
 
 interface Drag {
@@ -117,6 +120,7 @@ function KanbanCard({
   onKeyDown,
   onBlur,
   actions,
+  timezone = 'UTC',
 }: {
   task: Task;
   busy: boolean;
@@ -129,6 +133,7 @@ function KanbanCard({
   onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   onBlur: () => void;
   actions: ReactNode;
+  timezone?: string;
 }) {
   const { t, i18n } = useTranslation(['kanban', 'tasks', 'errors']);
   const { setNodeRef, setActivatorNodeRef, listeners } = useDraggable({
@@ -194,6 +199,31 @@ function KanbanCard({
           </span>
         ))}
       </div>
+      {task.active_claim && (
+        <div
+          className="task-claim-meta"
+          data-testid={`kanban-claim-meta-${task.id}`}
+        >
+          <span>
+            {t('tasks:claimStartedAt', {
+              time: formatTaskInstant(task.active_claim.acquired_at, {
+                locale: i18n.language as Locale,
+                timezone,
+              }),
+            })}
+          </span>
+          <span>
+            {task.active_claim.last_progress_at !== null
+              ? t('tasks:lastSavedAt', {
+                  time: formatTaskInstant(task.active_claim.last_progress_at, {
+                    locale: i18n.language as Locale,
+                    timezone,
+                  }),
+                })
+              : t('tasks:noSavedProgress')}
+          </span>
+        </div>
+      )}
       {actions}
       <DropSpot
         task={task}
@@ -258,6 +288,7 @@ export function KanbanBoard({
   onDrop,
   onOpen,
   renderActions,
+  timezone = 'UTC',
 }: Props) {
   const { t } = useTranslation(['kanban', 'tasks']);
   const helpId = useId();
@@ -615,6 +646,7 @@ export function KanbanBoard({
                       }
                     }}
                     actions={renderActions(task)}
+                    timezone={timezone}
                   />
                 ))}
               </KanbanColumn>

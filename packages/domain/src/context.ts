@@ -1,5 +1,8 @@
 import type { Database } from '@arkebraid/db';
-import { projectSchema } from '@arkebraid/contracts';
+import {
+  projectSchema,
+  type ProjectReadinessPolicy,
+} from '@arkebraid/contracts';
 import type { PoolClient } from 'pg';
 export type { ProjectPatch } from '@arkebraid/contracts';
 
@@ -29,6 +32,7 @@ export interface Project {
   repo_default_branch: string | null;
   repo_monorepo_dir: string | null;
   status: 'active' | 'paused' | 'archived';
+  readiness_policy: ProjectReadinessPolicy;
   version: number;
   created_at: string;
   updated_at: string;
@@ -63,6 +67,7 @@ export type DomainErrorCode =
   | 'conflict_open_children'
   | 'conflict_hierarchy'
   | 'claim_invalid_generation'
+  | 'not_ready_for_handoff'
   | 'notification_binding_unavailable'
   | 'webhook_not_configured';
 
@@ -86,6 +91,8 @@ const MESSAGES: Record<DomainErrorCode, string> = {
   conflict_foreign_claim: 'The task belongs to another participant.',
   claim_required: 'An execution claim is required.',
   claim_invalid_generation: 'The execution is no longer current.',
+  not_ready_for_handoff:
+    'The task does not meet the project readiness requirements.',
   idempotency_conflict:
     'The idempotency key was already used for different input.',
   task_trashed: 'The task is in trash.',
@@ -131,9 +138,10 @@ export const PATCH_FIELDS = [
   'repo_url',
   'repo_default_branch',
   'repo_monorepo_dir',
+  'readiness_policy',
 ] as const;
 export const COLUMNS =
-  'p.id, p.workspace_id, p.name, p.description, p.objective, p.working_rules, p.repo_url, p.repo_default_branch, p.repo_monorepo_dir, p.status, p.version, p.created_at, p.updated_at';
+  'p.id, p.workspace_id, p.name, p.description, p.objective, p.working_rules, p.repo_url, p.repo_default_branch, p.repo_monorepo_dir, p.status, p.readiness_policy, p.version, p.created_at, p.updated_at';
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

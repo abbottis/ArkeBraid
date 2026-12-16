@@ -54,6 +54,23 @@ Task reads expose `blocking_prerequisite_count`, the nullable active
 source does not change the others. These blockers apply to the named task.
 Hierarchy and sibling order carry no implicit prerequisites.
 
+Task reads also expose `readiness`: `{ready_for_handoff, policy_mode, missing}`.
+`missing` is the ordered list of unmet requirements: `project_inactive`,
+`not_leaf`, `blocking_question`, `blocking_prerequisite`, `manual_blocker`,
+`description` and `acceptance_criteria`. `ready_for_handoff` is true exactly when
+`missing` is empty, and `policy_mode` mirrors the project policy. The projection
+is derived from the task, its blockers and the current project policy.
+
+Projects carry `readiness_policy`: `{mode, require_description,
+require_acceptance_criteria}`. Creation defaults to
+`{mode: "advisory", require_description: true, require_acceptance_criteria:
+false}`, project reads return the stored value, and `PATCH` accepts the same
+strict object. `advisory` reports gaps without changing eligibility or commands.
+`strict` is an explicit opt-in: a new claim is rejected with
+`409 not_ready_for_handoff` when the task lacks a required description or
+acceptance criteria. Strict mode does not alter `GET /tasks/ready` eligibility,
+and existing claims, saved progress, handoff and release remain available.
+
 `GET /tasks/ready` filters before pagination. Eligible leaves require an active
 project, an advanceable task version, no active claim and no blocker. Ordering
 is priority, position, exact creation timestamp and ID across all selection

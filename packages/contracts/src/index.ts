@@ -3,6 +3,7 @@ import {
   authoredNameSchema,
   authoredTextSchema,
   optionalRepositoryMetadata,
+  projectReadinessPolicySchema,
 } from './core.js';
 import { projectIdSchema } from './projects.js';
 
@@ -68,6 +69,7 @@ export const errorEnvelopeSchema = z.strictObject({
       'blocked_question',
       'blocked_prerequisite',
       'blocked_manual',
+      'not_ready_for_handoff',
       'conflict_dependency_cycle',
       'conflict_dependency_exists',
       'conflict_cross_project_dependency',
@@ -117,6 +119,7 @@ export const projectPatchSchema = z
     description: authoredTextSchema(20_000).optional(),
     objective: authoredTextSchema(20_000).optional(),
     working_rules: authoredTextSchema(20_000).optional(),
+    readiness_policy: projectReadinessPolicySchema.optional(),
     ...optionalRepositoryMetadata,
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined));

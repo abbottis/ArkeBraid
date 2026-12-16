@@ -134,6 +134,13 @@
       "when": 1797433764684,
       "tag": "0018_task_external_links",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797436538409,
+      "tag": "0019_claim_activity_and_readiness",
+      "breakpoints": true
     }
   ]
 }

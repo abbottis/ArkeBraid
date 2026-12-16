@@ -343,6 +343,7 @@ function taskSummary(task: Task | ReadyTask) {
     blocking_prerequisite_count,
     external_link_count,
     manual_blocker,
+    readiness,
   } = task;
   return {
     id,
@@ -360,6 +361,7 @@ function taskSummary(task: Task | ReadyTask) {
     blocking_prerequisite_count,
     external_link_count,
     manual_blocker_active: manual_blocker !== null,
+    readiness,
     ...('selection_reason' in task
       ? { selection_reason: task.selection_reason }
       : {}),

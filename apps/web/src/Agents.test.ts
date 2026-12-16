@@ -21,6 +21,11 @@ function project(id: string, name: string): Project {
     repo_url: null,
     repo_default_branch: null,
     repo_monorepo_dir: null,
+    readiness_policy: {
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    },
     status: 'active',
     version: 1,
     created_at: '2026-01-01T00:00:00.000Z',

@@ -178,7 +178,10 @@ describe('public execution projections', () => {
   };
 
   it('exposes the current holder and durable completion without private attribution fields', () => {
-    expect(activeClaimSchema.parse(claim)).toEqual(claim);
+    expect(activeClaimSchema.parse(claim)).toEqual({
+      ...claim,
+      last_progress_at: null,
+    });
     expect(taskCompletionSchema.parse(completion)).toEqual(completion);
     expect(
       activeClaimSchema.safeParse({ ...claim, recovery_reason: reason })

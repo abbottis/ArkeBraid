@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { projectPatchSchema, projectSchema } from '@arkebraid/contracts';
+import {
+  projectPatchSchema,
+  projectSchema,
+  type ProjectReadinessPolicy,
+} from '@arkebraid/contracts';
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Notice, errorCode } from './components.js';
 import { ProjectLabelsSettings } from './ProjectLabelsSettings.js';
@@ -17,7 +21,11 @@ const fields = [
   'repo_monorepo_dir',
 ] as const;
 type Field = (typeof fields)[number];
-type Draft = { version: number; changes: Partial<Record<Field, string>> };
+type Draft = {
+  version: number;
+  changes: Partial<Record<Field, string>>;
+  readiness?: ProjectReadinessPolicy;
+};
 const drafts = new WeakMap<ApiClient, Map<string, Draft>>();
 
 export function clearProjectSettingsDrafts(api: ApiClient) {
@@ -45,14 +53,38 @@ export function ProjectSettings({
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
   const archived = item.status === 'archived';
-  const dirty = Object.keys(edit.changes).length > 0;
+  const readiness = edit.readiness ?? item.readiness_policy;
+  const readinessChanged =
+    readiness.mode !== item.readiness_policy.mode ||
+    readiness.require_description !==
+      item.readiness_policy.require_description ||
+    readiness.require_acceptance_criteria !==
+      item.readiness_policy.require_acceptance_criteria;
+  const dirty = Object.keys(edit.changes).length > 0 || readinessChanged;
 
   function remember(value: Draft) {
     const projectDrafts = drafts.get(api) ?? new Map<string, Draft>();
-    if (Object.keys(value.changes).length) projectDrafts.set(item.id, value);
+    const hasReadiness =
+      value.readiness !== undefined &&
+      (value.readiness.mode !== item.readiness_policy.mode ||
+        value.readiness.require_description !==
+          item.readiness_policy.require_description ||
+        value.readiness.require_acceptance_criteria !==
+          item.readiness_policy.require_acceptance_criteria);
+    if (Object.keys(value.changes).length || hasReadiness)
+      projectDrafts.set(item.id, value);
     else projectDrafts.delete(item.id);
     drafts.set(api, projectDrafts);
     setEdit(value);
+  }
+
+  function setReadiness(patch: Partial<ProjectReadinessPolicy>) {
+    remember({
+      version: dirty ? edit.version : item.version,
+      changes: edit.changes,
+      readiness: { ...readiness, ...patch },
+    });
+    setSaved(false);
   }
 
   function setField(field: Field, value: string) {
@@ -68,12 +100,13 @@ export function ProjectSettings({
     status?: 'active' | 'paused',
   ) {
     if (request.current || (!action && (archived || !dirty))) return;
-    const body = Object.fromEntries(
+    const body: Record<string, unknown> = Object.fromEntries(
       Object.entries(edit.changes).map(([field, value]) => [
         field,
         field.startsWith('repo_') && !value ? null : value,
       ]),
     );
+    if (!action && readinessChanged) body.readiness_policy = readiness;
     const patch = projectPatchSchema.safeParse(body);
     if (!action && !patch.success) {
       setFailure('validation_failed');
@@ -184,6 +217,56 @@ export function ProjectSettings({
               </div>
             );
           })}
+          <div className="form-field">
+            <label htmlFor="project-setting-readiness-mode">
+              {t('readinessMode')}
+            </label>
+            <select
+              id="project-setting-readiness-mode"
+              data-testid="project-setting-readiness-mode"
+              value={readiness.mode}
+              onChange={(event) =>
+                setReadiness({
+                  mode: event.target.value === 'strict' ? 'strict' : 'advisory',
+                })
+              }
+            >
+              <option value="advisory">{t('readinessModeAdvisory')}</option>
+              <option value="strict">{t('readinessModeStrict')}</option>
+            </select>
+          </div>
+          <div className="form-field checkbox-field">
+            <label htmlFor="project-setting-require-description">
+              <input
+                id="project-setting-require-description"
+                data-testid="project-setting-require-description"
+                type="checkbox"
+                checked={readiness.require_description}
+                onChange={(event) =>
+                  setReadiness({
+                    require_description: event.target.checked,
+                  })
+                }
+              />
+              {t('requireDescription')}
+            </label>
+          </div>
+          <div className="form-field checkbox-field">
+            <label htmlFor="project-setting-require-acceptance">
+              <input
+                id="project-setting-require-acceptance"
+                data-testid="project-setting-require-acceptance"
+                type="checkbox"
+                checked={readiness.require_acceptance_criteria}
+                onChange={(event) =>
+                  setReadiness({
+                    require_acceptance_criteria: event.target.checked,
+                  })
+                }
+              />
+              {t('requireAcceptanceCriteria')}
+            </label>
+          </div>
           <button
             className="button button-primary"
             data-testid="project-manage-save"

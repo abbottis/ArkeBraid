@@ -43,6 +43,7 @@ const errorCodes = new Set([
   'conflict_idea_converted',
   'blocked_prerequisite',
   'blocked_manual',
+  'not_ready_for_handoff',
   'conflict_dependency_cycle',
   'conflict_dependency_exists',
   'conflict_cross_project_dependency',

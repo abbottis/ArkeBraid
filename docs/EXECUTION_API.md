@@ -91,7 +91,11 @@ unfinished `in_progress` work and tasks with live children.
 
 Every Task response now includes:
 
-- `active_claim`: null or `{generation, principal_id, principal:{id,kind,display_name}, acquired_at}`.
+- `active_claim`: null or `{generation, principal_id, principal:{id,kind,display_name}, acquired_at, last_progress_at}`.
+  `acquired_at` is the claim start. `last_progress_at` is the creation time of
+  the latest saved result or handoff progress for that generation; it is null
+  until the first `POST /results` or `POST /handoff` and is preserved on the
+  released claim row after a handoff release.
 - `completion`: null or the latest `{id, generation, author_id, result, created_at}`
   for a currently done task. The generation is null for grouping completion.
   Reopening preserves prior completion rows while clearing the current projection.
@@ -150,7 +154,11 @@ messages. New execution conflicts use HTTP 409: `project_paused`,
 `conflict_existing_claim`, `conflict_foreign_claim`, `claim_required` and
 `claim_invalid_generation`. Collaboration, hierarchy and readiness also use
 `blocked_question`, `blocked_manual`, `blocked_prerequisite`, `task_grouping`,
-`conflict_open_children` and `conflict_hierarchy`. Stale conditional versions use
+`not_ready_for_handoff`, `conflict_open_children` and `conflict_hierarchy`.
+A project with `readiness_policy.mode = 'strict'` rejects a new claim whose task
+is missing a required description or acceptance criteria with
+`409 not_ready_for_handoff`; `advisory` projects still allow the claim.
+Stale conditional versions use
 `conflict_stale_version`; archived/trashed/terminal boundaries keep their
 existing codes. Agent quick mode and non-owner recovery return 403. Stale or
 foreign generations cannot act even when the submitted task version is current.

@@ -36,6 +36,13 @@ export const projectSettings = {
     importSummary:
       'Created: {{created}} · Skipped: {{skipped}} · Appended history: {{appended}}',
     importWarnings: 'Warnings',
+    readinessPolicyTitle: 'Handoff readiness policy',
+    readinessMode: 'Enforcement mode',
+    readinessModeAdvisory: 'Advisory (warn only)',
+    readinessModeStrict:
+      'Strict (require description/criteria before claiming)',
+    requireDescription: 'Require task description',
+    requireAcceptanceCriteria: 'Require acceptance criteria',
   },
   de: {
     ideas: 'Ideen',
@@ -75,6 +82,12 @@ export const projectSettings = {
     importSummary:
       'Neu: {{created}} · Übersprungen: {{skipped}} · Ergänzte Historie: {{appended}}',
     importWarnings: 'Hinweise',
+    readinessPolicyTitle: 'Übergabe-Readiness-Regel',
+    readinessMode: 'Prüfmodus',
+    readinessModeAdvisory: 'Hinweisend (nur Warnung)',
+    readinessModeStrict: 'Strikt (Pflichtfelder vor Claim erzwingen)',
+    requireDescription: 'Aufgabenbeschreibung verlangen',
+    requireAcceptanceCriteria: 'Akzeptanzkriterien verlangen',
   },
   es: {
     ideas: 'Ideas',
@@ -113,6 +126,12 @@ export const projectSettings = {
     importSummary:
       'Creados: {{created}} · Omitidos: {{skipped}} · Historial añadido: {{appended}}',
     importWarnings: 'Avisos',
+    readinessPolicyTitle: 'Política de preparación',
+    readinessMode: 'Modo de validación',
+    readinessModeAdvisory: 'Informativo (solo aviso)',
+    readinessModeStrict: 'Estricto (exigir campos antes de reclamar)',
+    requireDescription: 'Exigir descripción de la tarea',
+    requireAcceptanceCriteria: 'Exigir criterios de aceptación',
   },
   fr: {
     ideas: 'Idées',
@@ -151,5 +170,11 @@ export const projectSettings = {
     importSummary:
       'Créés : {{created}} · Ignorés : {{skipped}} · Historique ajouté : {{appended}}',
     importWarnings: 'Avertissements',
+    readinessPolicyTitle: 'Règle de préparation',
+    readinessMode: 'Mode de validation',
+    readinessModeAdvisory: 'Informatif (avertissement seul)',
+    readinessModeStrict: 'Strict (exiger les champs avant réclamation)',
+    requireDescription: 'Exiger la description de la tâche',
+    requireAcceptanceCriteria: 'Exiger les critères d’acceptation',
   },
 } as const;

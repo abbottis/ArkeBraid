@@ -230,6 +230,8 @@ export const fr = {
     blocked_question: 'Cette tâche attend une réponse.',
     blocked_prerequisite: 'Un prérequis de cette tâche reste à remplir.',
     blocked_manual: 'Cette tâche est bloquée manuellement.',
+    not_ready_for_handoff:
+      'Cette tâche ne remplit pas les critères de préparation du projet.',
     conflict_dependency_cycle:
       'Cette modification créerait une boucle entre les tâches.',
     conflict_dependency_exists: 'Cette dépendance existe déjà.',
@@ -378,6 +380,21 @@ export const fr = {
     taskCount_one: '{{count, number}} tâche',
     taskCount_many: '{{count, number}} tâches',
     taskCount_other: '{{count, number}} tâches',
+    claimStartedAt: 'Démarré {{time}}',
+    lastSavedAt: 'Dernier enregistrement {{time}}',
+    noSavedProgress: 'Aucune progression enregistrée',
+    readinessTitle: 'Préparation au transfert',
+    readinessReady: 'Prêt pour le transfert',
+    readinessNeedsAttention: 'Points à vérifier avant transfert ({{mode}})',
+    readinessMissing_description: 'Ajouter une description de tâche',
+    readinessMissing_acceptance_criteria: 'Ajouter des critères d’acceptation',
+    readinessMissing_blocking_question:
+      'Résoudre les questions bloquantes ouvertes',
+    readinessMissing_blocking_prerequisite: 'Terminer les tâches prérequises',
+    readinessMissing_manual_blocker: 'Lever le blocage manuel',
+    readinessMissing_not_leaf: 'Fermer ou déplacer les sous-tâches',
+    readinessMissing_project_inactive:
+      'Tâche fermée, à la corbeille ou projet inactif',
   },
   questions: {
     title: 'Questions',

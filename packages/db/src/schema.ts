@@ -142,6 +142,18 @@ export const projects = pgTable(
     repoUrl: text('repo_url'),
     repoDefaultBranch: text('repo_default_branch'),
     repoMonorepoDir: text('repo_monorepo_dir'),
+    readinessPolicy: jsonb('readiness_policy')
+      .$type<{
+        mode: 'advisory' | 'strict';
+        require_description: boolean;
+        require_acceptance_criteria: boolean;
+      }>()
+      .default({
+        mode: 'advisory',
+        require_description: true,
+        require_acceptance_criteria: false,
+      })
+      .notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -158,6 +170,10 @@ export const projects = pgTable(
       sql`${table.status} in ('active', 'paused', 'archived')`,
     ),
     check('projects_version_positive', sql`${table.version} > 0`),
+    check(
+      'projects_readiness_policy_valid',
+      sql`jsonb_typeof(${table.readinessPolicy}) = 'object' and ${table.readinessPolicy}->>'mode' in ('advisory', 'strict') and jsonb_typeof(${table.readinessPolicy}->'require_description') = 'boolean' and jsonb_typeof(${table.readinessPolicy}->'require_acceptance_criteria') = 'boolean'`,
+    ),
     check(
       'projects_next_task_number_positive',
       sql`${table.nextTaskNumber} > 0`,
@@ -812,6 +828,7 @@ export const claims = pgTable(
     acquiredAt: timestamp('acquired_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
+    lastProgressAt: timestamp('last_progress_at', { withTimezone: true }),
     state: text('state', {
       enum: ['active', 'released', 'completed', 'invalidated'],
     })

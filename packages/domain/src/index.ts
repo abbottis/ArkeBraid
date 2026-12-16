@@ -34,6 +34,7 @@ import {
 } from './context.js';
 export { DomainError, projectLockKey } from './context.js';
 export { transitionProject } from './project-lifecycle.js';
+export { evaluateTaskReadiness } from './readiness.js';
 export { listProjectActivity } from './activity.js';
 export {
   getProjectViewPreferences,
@@ -294,8 +295,14 @@ export async function updateProject(
       .sort();
     const values: unknown[] = [current.workspaceId, id, expectedVersion];
     const assignments = fields.map((field) => {
-      values.push(patch[field]);
-      return `${field} = $${values.length}`;
+      values.push(
+        field === 'readiness_policy'
+          ? JSON.stringify(patch[field])
+          : patch[field],
+      );
+      return field === 'readiness_policy'
+        ? `${field} = $${values.length}::jsonb`
+        : `${field} = $${values.length}`;
     });
     const updated = await client.query<ProjectRow>(
       `UPDATE public.projects AS p SET ${assignments.join(', ')},

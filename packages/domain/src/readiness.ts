@@ -1,10 +1,69 @@
 import type { PoolClient } from 'pg';
-import type { ReadyTask, Task } from '@arkebraid/contracts';
+import type {
+  ProjectReadinessPolicy,
+  ReadyTask,
+  Task,
+  TaskReadiness,
+  TaskReadinessMissing,
+} from '@arkebraid/contracts';
 import { DomainError, type Actor } from './context.js';
 
 /** A cancelled or trashed prerequisite remains a relationship but cannot satisfy it. */
 export const satisfiedPrerequisite =
   "p.lifecycle='done' AND p.trashed_at IS NULL";
+
+/**
+ * Project readiness policy is advisory metadata except when strict mode blocks
+ * a handoff. This pure projection reports every unmet requirement so callers
+ * can render it and strict claims can reject an unready task.
+ */
+export function evaluateTaskReadiness(
+  task: {
+    description: string;
+    acceptance_criteria: string;
+    blocking_question_count: number;
+    blocking_prerequisite_count: number;
+    manual_blocker: unknown;
+    child_count: number;
+    trashed_at: string | null;
+    lifecycle: string;
+  },
+  project: {
+    status: 'active' | 'paused' | 'archived';
+    readiness_policy: ProjectReadinessPolicy;
+  },
+): TaskReadiness {
+  const missing: TaskReadinessMissing[] = [];
+  if (
+    project.status !== 'active' ||
+    task.trashed_at !== null ||
+    (task.lifecycle !== 'open' && task.lifecycle !== 'in_progress')
+  ) {
+    missing.push('project_inactive');
+  }
+  if (task.child_count > 0) missing.push('not_leaf');
+  if (task.blocking_question_count > 0) missing.push('blocking_question');
+  if (task.blocking_prerequisite_count > 0)
+    missing.push('blocking_prerequisite');
+  if (task.manual_blocker !== null) missing.push('manual_blocker');
+  if (
+    project.readiness_policy.require_description &&
+    !/\S/u.test(task.description)
+  ) {
+    missing.push('description');
+  }
+  if (
+    project.readiness_policy.require_acceptance_criteria &&
+    !/\S/u.test(task.acceptance_criteria)
+  ) {
+    missing.push('acceptance_criteria');
+  }
+  return {
+    ready_for_handoff: missing.length === 0,
+    policy_mode: project.readiness_policy.mode,
+    missing,
+  };
+}
 
 /** Describe the path used by an already eligible candidate or claim. */
 export function selectionReason(

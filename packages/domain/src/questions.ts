@@ -806,6 +806,17 @@ export async function saveTaskResult(
             null,
             false,
           );
+          await client.query(
+            `UPDATE public.claims SET last_progress_at=$6 WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4 AND principal_id=$5 AND state='active'`,
+            [
+              current.workspaceId,
+              project.id,
+              previous.id,
+              input.generation,
+              current.principalId,
+              saved.created_at,
+            ],
+          );
           const task = await bumpTask(client, current, previous);
           if (!task) throw new DomainError('service_unavailable');
           await audit(client, current, 'task_result_saved', previous.id, {
@@ -878,6 +889,19 @@ export async function handoffTask(
             input.note,
             q?.id ?? null,
             input.release,
+          );
+          // Record progress before an optional release closes the claim so the
+          // timestamp survives on the now-released claim row.
+          await client.query(
+            `UPDATE public.claims SET last_progress_at=$6 WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4 AND principal_id=$5 AND state='active'`,
+            [
+              current.workspaceId,
+              project.id,
+              previous.id,
+              input.generation,
+              current.principalId,
+              saved.created_at,
+            ],
           );
           if (input.release) {
             const closed = await client.query(

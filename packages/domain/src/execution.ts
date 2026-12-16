@@ -38,6 +38,7 @@ import { taskCommand, liveTask } from './task-command.js';
 import {
   checkWaitCycle,
   dependentTaskIds,
+  evaluateTaskReadiness,
   selectionReason,
 } from './readiness.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
@@ -270,6 +271,14 @@ export async function claimTask(
       versioned(previous, expectedVersion);
       await selectable(client, current, previous);
       unblocked(previous);
+      if (project.readiness_policy.mode === 'strict') {
+        const readiness = evaluateTaskReadiness(previous, project);
+        if (
+          readiness.missing.includes('description') ||
+          readiness.missing.includes('acceptance_criteria')
+        )
+          throw new DomainError('not_ready_for_handoff');
+      }
       const generation = await acquire(client, current, previous);
       await update(
         client,

@@ -59,6 +59,11 @@ function makeProjectRow(): Record<string, unknown> {
     repo_default_branch: 'main',
     repo_monorepo_dir: null,
     status: 'active',
+    readiness_policy: {
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    },
     version: 1,
     created_at: instant,
     updated_at: instant,
@@ -96,6 +101,13 @@ function makeTaskRow(): Record<string, unknown> {
     claim_acquired_at: null,
     claim_principal_name: null,
     claim_principal_kind: null,
+    claim_last_progress_at: null,
+    project_status: 'active',
+    project_readiness_policy: {
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    },
     completion_id: null,
     completion_generation: null,
     completion_author_id: null,
@@ -197,7 +209,7 @@ function route(
   if (sql.includes('FROM public.projects AS p'))
     return { rows: [state.project], rowCount: 1 };
 
-  if (sql.includes('FROM public.tasks AS t LEFT JOIN'))
+  if (sql.includes('FROM public.tasks AS t'))
     return { rows: [state.task], rowCount: 1 };
 
   if (

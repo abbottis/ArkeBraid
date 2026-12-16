@@ -223,6 +223,8 @@ export const en = {
     blocked_prerequisite:
       'This task has an unfinished or trashed prerequisite.',
     blocked_manual: 'This task has a manual blocker.',
+    not_ready_for_handoff:
+      'This task does not meet the project readiness requirements.',
     conflict_dependency_cycle:
       'This change would create a cycle between tasks.',
     conflict_dependency_exists: 'This dependency already exists.',
@@ -364,6 +366,20 @@ export const en = {
     viewNameInvalid: 'Enter a name between 1 and 80 characters.',
     taskCount_one: '{{count, number}} task',
     taskCount_other: '{{count, number}} tasks',
+    claimStartedAt: 'Started {{time}}',
+    lastSavedAt: 'Last saved {{time}}',
+    noSavedProgress: 'No saved progress yet',
+    readinessTitle: 'Handoff readiness',
+    readinessReady: 'Ready for handoff',
+    readinessNeedsAttention: 'Needs attention before handoff ({{mode}})',
+    readinessMissing_description: 'Add a task description',
+    readinessMissing_acceptance_criteria: 'Add acceptance criteria',
+    readinessMissing_blocking_question: 'Resolve open blocking questions',
+    readinessMissing_blocking_prerequisite: 'Complete prerequisite tasks',
+    readinessMissing_manual_blocker: 'Clear the manual blocker',
+    readinessMissing_not_leaf: 'Split or close subtasks',
+    readinessMissing_project_inactive:
+      'Task is closed, trashed, or the project is inactive',
   },
   questions: {
     title: 'Questions',

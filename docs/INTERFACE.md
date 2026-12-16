@@ -96,10 +96,15 @@ Page size defaults to 25 and allows 1–100. Continue with the same query and th
 returned `cursor`. Each page rechecks current authority and applies project
 read scope before matching and pagination. Responses use `Cache-Control: no-store`.
 
-**Manage** edits project metadata and optional repository references. Lifecycle
+**Manage** edits project metadata and optional repository references. It also
+sets the **Handoff readiness policy**: `advisory` (the default) warns only, while
+`strict` requires a description and, optionally, acceptance criteria before a
+claim can be acquired. The policy records whether a description and acceptance
+criteria are required, independently of the enforcement mode. Lifecycle
 controls pause, resume, archive or restore a project using its displayed version.
 Archiving requires explicit confirmation. The API retains authority over active
-claims and the permitted lifecycle actions. See the [core API](CORE_API.md).
+claims and the permitted lifecycle actions. See the [core API](CORE_API.md) and
+[readiness policy](READINESS_API.md#derived-readiness).
 
 **Ideas** supports quick creation, editing, explicit conversion, recoverable
 trash and restoration. A converted idea links to the task created by the
@@ -124,6 +129,12 @@ Task detail provides title-first subtask entry, links to parent and child tasks,
 prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.
 Existing task version and execution protections apply to each edit.
+
+Task detail also shows a **Handoff readiness** checklist derived from the task
+and the project policy. It reports `ready_for_handoff`, the policy mode and every
+missing requirement: description, acceptance criteria, open blocking questions,
+blocking prerequisites, a manual blocker, unfinished subtasks or an inactive
+project. The checklist is advisory unless the project opts into strict mode.
 
 Task detail also lists lightweight GitHub pull request and commit links. Write
 participants can add a link from a pull request URL, `owner/repo#number`, bare
@@ -193,6 +204,9 @@ separate owner action with a required reason. The submitted expected execution
 is derived from the displayed task; technical generation IDs are not user controls.
 Paused projects offer release while preventing Start/Done; archived projects are
 read-only. Assignment/pull controls reflect current protected/terminal fields.
+Active claims on board cards, task lists and the task detail show both
+`acquired_at` (start time) and `last_progress_at` (last saved progress, or
+"No saved progress yet" when no progress has been saved).
 
 For a crashed agent or a change of assignee, follow the
 [claim recovery and transfer steps](STARTUP_RECOVERY.md#6-recovery-after-losing-a-process-or-claim).

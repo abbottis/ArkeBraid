@@ -226,6 +226,8 @@ export const es = {
     blocked_question: 'Esta tarea está esperando una respuesta.',
     blocked_prerequisite: 'Falta cumplir al menos un requisito de esta tarea.',
     blocked_manual: 'Esta tarea tiene un bloqueo manual.',
+    not_ready_for_handoff:
+      'Esta tarea no cumple los requisitos de preparación del proyecto.',
     conflict_dependency_cycle: 'Este cambio crearía un ciclo entre tareas.',
     conflict_dependency_exists: 'Esta dependencia ya existe.',
     conflict_cross_project_dependency:
@@ -372,6 +374,21 @@ export const es = {
     taskCount_one: '{{count, number}} tarea',
     taskCount_many: '{{count, number}} tareas',
     taskCount_other: '{{count, number}} tareas',
+    claimStartedAt: 'Iniciado {{time}}',
+    lastSavedAt: 'Último guardado {{time}}',
+    noSavedProgress: 'Aún sin progreso guardado',
+    readinessTitle: 'Preparación para el traspaso',
+    readinessReady: 'Listo para el traspaso',
+    readinessNeedsAttention: 'Requiere atención antes del traspaso ({{mode}})',
+    readinessMissing_description: 'Añadir descripción de la tarea',
+    readinessMissing_acceptance_criteria: 'Añadir criterios de aceptación',
+    readinessMissing_blocking_question:
+      'Resolver preguntas bloqueantes abiertas',
+    readinessMissing_blocking_prerequisite: 'Completar tareas previas',
+    readinessMissing_manual_blocker: 'Quitar el bloqueo manual',
+    readinessMissing_not_leaf: 'Cerrar o mover subtareas',
+    readinessMissing_project_inactive:
+      'Tarea cerrada, en la papelera o proyecto inactivo',
   },
   questions: {
     title: 'Preguntas',

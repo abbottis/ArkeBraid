@@ -90,6 +90,7 @@ export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
   invalid_transition: 409,
   notification_binding_unavailable: 409,
   webhook_not_configured: 503,
+  not_ready_for_handoff: 409,
 };
 
 export const authRoutes: FastifyPluginAsync<{

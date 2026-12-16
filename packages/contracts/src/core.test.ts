@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  activeClaimSchema,
   errorEnvelopeSchema,
   idempotencyKeySchema,
   projectCreateSchema,
   projectPatchSchema,
+  projectReadinessPolicySchema,
   projectSchema,
   readyTaskQuerySchema,
   readyTaskSchema,
   readyTaskResponseSchema,
   taskCompleteSchema,
+  taskReadinessSchema,
   taskCreateSchema,
   taskDependenciesQuerySchema,
   taskDependencyListResponseSchema,
@@ -439,6 +442,11 @@ describe('task queries and stable response contracts', () => {
       child_count: 0,
       open_child_count: 0,
       labels: [],
+      readiness: {
+        ready_for_handoff: true,
+        policy_mode: 'advisory',
+        missing: [],
+      },
     });
     expect(
       taskSchema.parse({
@@ -575,6 +583,7 @@ describe('idempotency and core errors', () => {
     'invalid_transition',
     'blocked_prerequisite',
     'blocked_manual',
+    'not_ready_for_handoff',
     'conflict_dependency_cycle',
     'conflict_dependency_exists',
     'conflict_cross_project_dependency',
@@ -673,6 +682,128 @@ describe('readiness commands and projections', () => {
     for (const [name, value] of Object.entries(fields))
       expect(
         taskPatchSchema.safeParse({ title: 'A task', [name]: value }).success,
+      ).toBe(false);
+  });
+});
+
+describe('readiness policy and handoff readiness contracts', () => {
+  it('defaults the project readiness policy and preserves explicit strict settings', () => {
+    expect(projectReadinessPolicySchema.parse({})).toEqual({
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    });
+    expect(
+      projectReadinessPolicySchema.parse({
+        mode: 'strict',
+        require_description: false,
+        require_acceptance_criteria: true,
+      }),
+    ).toEqual({
+      mode: 'strict',
+      require_description: false,
+      require_acceptance_criteria: true,
+    });
+    for (const value of [
+      { mode: 'blocking' },
+      { require_description: 'yes' },
+      { require_acceptance_criteria: 1 },
+      { unknown: true },
+    ])
+      expect(projectReadinessPolicySchema.safeParse(value).success).toBe(false);
+  });
+
+  it('projects explicit task readiness with typed missing reasons', () => {
+    const readiness = {
+      ready_for_handoff: false,
+      policy_mode: 'strict',
+      missing: [
+        'description',
+        'acceptance_criteria',
+        'blocking_question',
+        'blocking_prerequisite',
+        'manual_blocker',
+        'not_leaf',
+        'project_inactive',
+      ],
+    };
+    expect(taskReadinessSchema.parse(readiness)).toEqual(readiness);
+    for (const value of [
+      { ready_for_handoff: 'false', policy_mode: 'strict', missing: [] },
+      { ready_for_handoff: false, policy_mode: 'advisory' },
+      { ready_for_handoff: false, policy_mode: 'advisory', missing: ['other'] },
+      {
+        ready_for_handoff: false,
+        policy_mode: 'advisory',
+        missing: 'description',
+      },
+      { ...readiness, extra: true },
+    ])
+      expect(taskReadinessSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('replays historical task and project projections with readiness defaults', () => {
+    expect(taskSchema.parse(task).readiness).toEqual({
+      ready_for_handoff: true,
+      policy_mode: 'advisory',
+      missing: [],
+    });
+    expect(
+      projectSchema.parse({
+        id: projectId,
+        workspace_id: task.workspace_id,
+        name: 'Plan',
+        description: '',
+        objective: '',
+        working_rules: '',
+        status: 'active',
+        version: 1,
+        created_at: task.created_at,
+        updated_at: task.updated_at,
+      }).readiness_policy,
+    ).toEqual({
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    });
+    expect(
+      taskSchema.parse({
+        ...task,
+        readiness: {
+          ready_for_handoff: false,
+          policy_mode: 'strict',
+          missing: ['not_leaf'],
+        },
+      }).readiness,
+    ).toEqual({
+      ready_for_handoff: false,
+      policy_mode: 'strict',
+      missing: ['not_leaf'],
+    });
+  });
+
+  it('defaults active claim progress timestamps without accepting invalid values', () => {
+    const claim = {
+      generation: taskId,
+      principal_id: principalId,
+      principal: {
+        id: principalId,
+        kind: 'agent',
+        display_name: 'Named agent',
+      },
+      acquired_at: task.created_at,
+    };
+    expect(activeClaimSchema.parse(claim)).toEqual({
+      ...claim,
+      last_progress_at: null,
+    });
+    expect(
+      activeClaimSchema.parse({ ...claim, last_progress_at: task.updated_at })
+        .last_progress_at,
+    ).toBe(task.updated_at);
+    for (const last_progress_at of ['2026-11-15', 'not-a-date', 1])
+      expect(
+        activeClaimSchema.safeParse({ ...claim, last_progress_at }).success,
       ).toBe(false);
   });
 });

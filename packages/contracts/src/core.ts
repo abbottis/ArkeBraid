@@ -83,11 +83,32 @@ export const optionalRepositoryMetadata = {
   repo_monorepo_dir: repoMonorepoDirSchema.nullable().optional(),
 };
 
+export const projectReadinessPolicySchema = z.strictObject({
+  mode: z.enum(['advisory', 'strict']).default('advisory'),
+  require_description: z.boolean().default(true),
+  require_acceptance_criteria: z.boolean().default(false),
+});
+export const taskReadinessMissingSchema = z.enum([
+  'description',
+  'acceptance_criteria',
+  'blocking_question',
+  'blocking_prerequisite',
+  'manual_blocker',
+  'not_leaf',
+  'project_inactive',
+]);
+export const taskReadinessSchema = z.strictObject({
+  ready_for_handoff: z.boolean(),
+  policy_mode: z.enum(['advisory', 'strict']),
+  missing: z.array(taskReadinessMissingSchema),
+});
+
 export const projectCreateSchema = z.strictObject({
   name: authoredNameSchema,
   description: description.default(''),
   objective: description.default(''),
   working_rules: description.default(''),
+  readiness_policy: projectReadinessPolicySchema.optional(),
   ...optionalRepositoryMetadata,
 });
 
@@ -191,6 +212,7 @@ export const activeClaimSchema = z.strictObject({
   principal_id: z.uuid(),
   principal: taskPrincipalSchema,
   acquired_at: z.iso.datetime(),
+  last_progress_at: z.iso.datetime().nullable().default(null),
 });
 export const taskCompletionSchema = z.strictObject({
   id: z.uuid(),
@@ -271,6 +293,12 @@ export const taskSchema = z.strictObject({
   child_count: integer.default(0),
   open_child_count: integer.default(0),
   labels: z.array(taskLabelSummarySchema).default([]),
+  // Idempotency replay must continue to parse historical task projections.
+  readiness: taskReadinessSchema.default({
+    ready_for_handoff: true,
+    policy_mode: 'advisory',
+    missing: [],
+  }),
 });
 
 export const taskListQuerySchema = z.strictObject({
@@ -318,6 +346,11 @@ export const idempotencyKeySchema = z
   .refine((value) => !value.includes('\n') && !value.includes('\r'));
 
 export type ProjectCreate = z.infer<typeof projectCreateSchema>;
+export type ProjectReadinessPolicy = z.infer<
+  typeof projectReadinessPolicySchema
+>;
+export type TaskReadinessMissing = z.infer<typeof taskReadinessMissingSchema>;
+export type TaskReadiness = z.infer<typeof taskReadinessSchema>;
 export type Task = z.infer<typeof taskSchema>;
 export type TaskCreate = z.infer<typeof taskCreateSchema>;
 export type TaskPatch = z.infer<typeof taskPatchSchema>;

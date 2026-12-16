@@ -49,6 +49,7 @@ const addedMigrationTags = [
   '0016_project_labels',
   '0017_outgoing_webhooks',
   '0018_task_external_links',
+  '0019_claim_activity_and_readiness',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;

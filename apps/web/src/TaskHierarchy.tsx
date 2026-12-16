@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ChevronDown, ChevronRight, Plus } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import type { Locale } from '@arkebraid/i18n';
 import {
   taskCreateSchema,
   taskListResponseSchema,
@@ -22,6 +23,7 @@ import {
   type TaskListView,
 } from './drafts.js';
 import { TaskLabelChips } from './TaskLabelPicker.js';
+import { formatTaskInstant } from './taskInstant.js';
 
 export const lifecycleKey = {
   open: 'lifecycleOpen',
@@ -54,6 +56,7 @@ interface TreeProps {
   onOpen: (id: string) => void;
   onExpand: (id: string, expanded: boolean) => void;
   expanded: TaskListView['expanded'];
+  timezone?: string;
 }
 
 const readChildren: ReadPage<Task> = async (api, path, signal) => {
@@ -120,6 +123,34 @@ export function TaskTreeEntry({
                   {t(code, { ns: 'errors' })}
                 </span>
               ))}
+              {task.active_claim && (
+                <span
+                  className="task-claim-meta"
+                  data-testid={`task-claim-meta-${task.id}`}
+                >
+                  <span>
+                    {t('claimStartedAt', {
+                      time: formatTaskInstant(task.active_claim.acquired_at, {
+                        locale: props.locale as Locale,
+                        timezone: props.timezone ?? 'UTC',
+                      }),
+                    })}
+                  </span>
+                  <span>
+                    {task.active_claim.last_progress_at !== null
+                      ? t('lastSavedAt', {
+                          time: formatTaskInstant(
+                            task.active_claim.last_progress_at,
+                            {
+                              locale: props.locale as Locale,
+                              timezone: props.timezone ?? 'UTC',
+                            },
+                          ),
+                        })
+                      : t('noSavedProgress')}
+                  </span>
+                </span>
+              )}
             </span>
           </span>
         </button>
