@@ -489,6 +489,7 @@ const PARAMS = {
   label_id: null,
   agent_id: null,
   token_id: null,
+  webhook_id: null,
   channel: 'email',
 };
 
@@ -786,6 +787,7 @@ async function main() {
     PARAMS.label_id = labelProbe.id;
     PARAMS.agent_id = matrixAgent.principalId;
     PARAMS.token_id = matrixAgent.tokenId;
+    PARAMS.webhook_id = uuid();
 
     server = await startServer(databaseUrl);
     const base = server.baseUrl;
@@ -908,6 +910,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Phase 2: foreign / no-access denial on scoped operations
     // -----------------------------------------------------------------------
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
     phase('foreign and no-access denial');
     PARAMS.project_id = projectA.id;
     PARAMS.task_id = taskA.id;

@@ -958,7 +958,7 @@ export const idempotencyRecords = pgTable(
     operation: text('operation').notNull(),
     keyHash: text('key_hash').notNull(),
     requestHash: text('request_hash').notNull(),
-    projectId: uuid('project_id').notNull(),
+    projectId: uuid('project_id'),
     resourceId: uuid('resource_id').notNull(),
     responseStatus: integer('response_status').notNull(),
     response: jsonb('response').$type<Record<string, unknown>>().notNull(),
@@ -1810,6 +1810,163 @@ export const ideaLabels = pgTable(
       table.projectId,
       table.labelId,
       table.ideaId,
+    ),
+  ],
+);
+
+export const webhookEndpoints = pgTable(
+  'webhook_endpoints',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id),
+    projectId: uuid('project_id'),
+    name: text('name').notNull(),
+    url: text('url').notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    secretPrefix: varchar('secret_prefix', { length: 16 }).notNull(),
+    previousSecretCiphertext: text('previous_secret_ciphertext'),
+    previousSecretExpiresAt: timestamp('previous_secret_expires_at', {
+      withTimezone: true,
+    }),
+    eventTypes: text('event_types').array().notNull(),
+    enabled: boolean('enabled').default(true).notNull(),
+    version: integer('version').default(1).notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'webhook_endpoints_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'webhook_endpoints_workspace_creator_fk',
+    }),
+    unique('webhook_endpoints_workspace_id_unique').on(
+      table.workspaceId,
+      table.id,
+    ),
+    index('webhook_endpoints_workspace_project_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.enabled,
+    ),
+    check(
+      'webhook_endpoints_name_valid',
+      sql`char_length(${table.name}) between 1 and 100 and ${table.name} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'webhook_endpoints_url_valid',
+      sql`char_length(${table.url}) between 10 and 2048 and ${table.url} ~ '^https://[^[:space:]/@]+(/.*)?$'`,
+    ),
+    check(
+      'webhook_endpoints_events_nonempty',
+      sql`cardinality(${table.eventTypes}) between 1 and 32 and array_position(${table.eventTypes}, null) is null`,
+    ),
+    check('webhook_endpoints_version_positive', sql`${table.version} > 0`),
+    check(
+      'webhook_endpoints_prev_secret_pair',
+      sql`(${table.previousSecretCiphertext} is null) = (${table.previousSecretExpiresAt} is null)`,
+    ),
+  ],
+);
+
+export const webhookDeliveries = pgTable(
+  'webhook_deliveries',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id'),
+    endpointId: uuid('endpoint_id').notNull(),
+    eventId: uuid('event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    idempotencyKey: uuid('idempotency_key').notNull(),
+    payload: jsonb('payload').$type<Record<string, unknown>>().notNull(),
+    state: text('state', {
+      enum: ['pending', 'processing', 'sent', 'failed', 'dead_letter'],
+    })
+      .default('pending')
+      .notNull(),
+    attempts: integer('attempts').default(0).notNull(),
+    leaseToken: uuid('lease_token'),
+    leaseOwner: varchar('lease_owner', { length: 64 }),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    lastAttemptAt: timestamp('last_attempt_at', { withTimezone: true }),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    lastHttpStatus: integer('last_http_status'),
+    lastErrorCode: varchar('last_error_code', { length: 64 }),
+    lastErrorMessage: varchar('last_error_message', { length: 500 }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.endpointId],
+      foreignColumns: [webhookEndpoints.workspaceId, webhookEndpoints.id],
+      name: 'webhook_deliveries_workspace_endpoint_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'webhook_deliveries_workspace_project_fk',
+    }),
+    index('webhook_deliveries_claim_idx').on(
+      table.state,
+      table.nextAttemptAt,
+      table.createdAt,
+      table.id,
+    ),
+    index('webhook_deliveries_endpoint_order_idx').on(
+      table.workspaceId,
+      table.endpointId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'webhook_deliveries_state_valid',
+      sql`${table.state} in ('pending', 'processing', 'sent', 'failed', 'dead_letter')`,
+    ),
+    check(
+      'webhook_deliveries_payload_object',
+      sql`jsonb_typeof(${table.payload}) = 'object'`,
+    ),
+    check(
+      'webhook_deliveries_attempts_bounded',
+      sql`${table.attempts} between 0 and 255`,
+    ),
+    check(
+      'webhook_deliveries_lease_shape',
+      sql`(
+        ${table.state} = 'processing'
+        and ${table.leaseToken} is not null
+        and ${table.leaseOwner} is not null
+        and ${table.leaseUntil} is not null
+      ) or (
+        ${table.state} <> 'processing'
+        and ${table.leaseToken} is null
+        and ${table.leaseOwner} is null
+        and ${table.leaseUntil} is null
+      )`,
+    ),
+    check(
+      'webhook_deliveries_sent_shape',
+      sql`(
+        ${table.state} = 'sent' and ${table.sentAt} is not null
+      ) or (
+        ${table.state} <> 'sent' and ${table.sentAt} is null
+      )`,
     ),
   ],
 );

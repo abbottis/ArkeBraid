@@ -44,6 +44,7 @@ import { portabilityRoutes } from '../portability/routes.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
+import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
 
 type Pool = Database['pool'];
@@ -86,6 +87,7 @@ export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
   conflict_idea_converted: 409,
   invalid_transition: 409,
   notification_binding_unavailable: 409,
+  webhook_not_configured: 503,
 };
 
 export const authRoutes: FastifyPluginAsync<{
@@ -501,6 +503,10 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(questionRoutes, { pool });
   await app.register(notificationRoutes, { pool });
   await app.register(collaborationRoutes, { pool });
+  await app.register(webhookRoutes, {
+    pool,
+    webhookSecretKey: config.webhookSecretKey ?? null,
+  });
   await app.register(openApiRoutes, { config });
 
   app.setNotFoundHandler((request, reply) =>

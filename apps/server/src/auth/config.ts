@@ -1,4 +1,5 @@
 import { isIP } from 'node:net';
+import { parseWebhookSecretKey } from '@arkebraid/domain';
 import { ConfigError, parseNodeEnv, type NodeEnv } from '../config.js';
 
 export interface AuthConfig {
@@ -8,6 +9,7 @@ export interface AuthConfig {
   readonly cookieSecure: boolean;
   readonly origin: string;
   readonly trustedProxies: readonly string[];
+  readonly webhookSecretKey?: Buffer | null;
 }
 
 export function loadAuthConfig(
@@ -67,12 +69,21 @@ export function loadAuthConfig(
       );
     }
   }
+  let webhookSecretKey: Buffer | null;
+  try {
+    webhookSecretKey = parseWebhookSecretKey(env.WEBHOOK_SECRET_KEY);
+  } catch {
+    throw new ConfigError(
+      'WEBHOOK_SECRET_KEY must be at least 32 bytes or 64 hex characters',
+    );
+  }
   return {
     nodeEnv,
     sessionSecret,
     cookieSecure,
     origin: parsed.origin,
     trustedProxies,
+    webhookSecretKey,
   };
 }
 

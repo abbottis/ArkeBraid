@@ -115,6 +115,16 @@ import {
   taskReleaseSchema,
   taskResultSchema,
   taskSchema,
+  webhookDeliveryListQuerySchema,
+  webhookDeliveryListResponseSchema,
+  webhookDeliveryRetryResponseSchema,
+  webhookEndpointCreateSchema,
+  webhookEndpointPatchSchema,
+  webhookEndpointSchema,
+  webhookIdSchema,
+  webhookListResponseSchema,
+  webhookPingResponseSchema,
+  webhookSecretResponseSchema,
 } from '@arkebraid/contracts';
 import { sessionCookieName, type AuthConfig } from './auth/config.js';
 
@@ -466,6 +476,16 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     AgentGrant: jsonSchema(agentGrantSchema, 'input'),
     AgentGrantResponse: jsonSchema(agentGrantResponseSchema),
     AgentGrantRevokeResponse: jsonSchema(agentGrantRevokeResponseSchema),
+    WebhookEndpoint: jsonSchema(webhookEndpointSchema),
+    WebhookEndpointCreate: jsonSchema(webhookEndpointCreateSchema, 'input'),
+    WebhookEndpointPatch: jsonSchema(webhookEndpointPatchSchema, 'input'),
+    WebhookSecretResponse: jsonSchema(webhookSecretResponseSchema),
+    WebhookListResponse: jsonSchema(webhookListResponseSchema),
+    WebhookDeliveryListResponse: jsonSchema(webhookDeliveryListResponseSchema),
+    WebhookDeliveryRetryResponse: jsonSchema(
+      webhookDeliveryRetryResponseSchema,
+    ),
+    WebhookPingResponse: jsonSchema(webhookPingResponseSchema),
     ErrorEnvelope: jsonSchema(errorEnvelopeSchema),
     OpenApiDocument: {
       type: 'object',
@@ -774,6 +794,18 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(agentTokenIdSchema),
           description:
             'Selector only; foreign, missing or already revoked tokens are indistinguishable.',
+        },
+        WebhookId: {
+          name: 'webhook_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(webhookIdSchema),
+        },
+        WebhookDeliveryId: {
+          name: 'delivery_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(webhookIdSchema),
         },
         IfMatch: {
           name: 'If-Match',
@@ -1204,6 +1236,190 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             description:
               'Only failed or dead-letter deliveries are eligible, and only when the exact verified binding captured for the job is still current. The stored locale and template version are preserved; a destination change is never silently followed.',
           },
+          true,
+        ),
+      },
+      '/api/v1/webhooks': {
+        get: operation(
+          'listWebhooks',
+          'List workspace outgoing webhook endpoints',
+          {
+            200: response(
+              'WebhookListResponse',
+              'Configured webhook endpoints without secret ciphertexts.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              {
+                name: 'project_id',
+                in: 'query',
+                required: false,
+                schema: jsonSchema(taskIdSchema),
+              },
+            ],
+            description:
+              'Workspace owner session required. Secret ciphertexts are never returned.',
+          },
+        ),
+        post: operation(
+          'createWebhook',
+          'Create an outgoing webhook endpoint and return its signing secret once',
+          { 201: creation('WebhookSecretResponse') },
+          {
+            security: cookie,
+            parameters: [
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('WebhookEndpointCreate'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session required. Returns the generated signing secret once. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body limit: 16384 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhooks/{webhook_id}': {
+        patch: operation(
+          'updateWebhook',
+          'Update webhook destination, events or enabled status',
+          {
+            200: response('WebhookEndpoint', 'Updated webhook endpoint.', etag),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IfMatch'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('WebhookEndpointPatch'),
+            ...mutation,
+            description:
+              'Workspace owner session and current webhook version required. Enabling fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body limit: 16384 bytes.',
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'deleteWebhook',
+          'Delete an outgoing webhook endpoint and its deliveries',
+          {
+            200: response(
+              'WebhookEndpoint',
+              'Deleted webhook endpoint, or the stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IfMatch'),
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Workspace owner session and current webhook version required. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhooks/{webhook_id}/rotate-secret': {
+        post: operation(
+          'rotateWebhookSecret',
+          'Rotate a webhook signing secret with a 24-hour dual-signing window',
+          {
+            200: response(
+              'WebhookSecretResponse',
+              'New signing secret returned once.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IfMatch'),
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Workspace owner session and current webhook version required. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhooks/{webhook_id}/ping': {
+        post: operation(
+          'pingWebhook',
+          'Queue a synthetic ping delivery to a webhook endpoint',
+          {
+            200: response('WebhookPingResponse', 'Queued ping delivery.', {
+              'Idempotency-Replayed': replayHeader,
+            }),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Workspace owner session required. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhook-deliveries': {
+        get: operation(
+          'listWebhookDeliveries',
+          'List outgoing webhook delivery attempts and states',
+          {
+            200: response(
+              'WebhookDeliveryListResponse',
+              'Webhook delivery ledger.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: queryParameters(webhookDeliveryListQuerySchema),
+            description:
+              'Workspace owner session required. Signing secrets and full payloads are never exposed here.',
+          },
+        ),
+      },
+      '/api/v1/webhook-deliveries/{delivery_id}/retry': {
+        post: operation(
+          'retryWebhookDelivery',
+          'Manually requeue a failed or dead-letter webhook delivery',
+          {
+            200: response(
+              'WebhookDeliveryRetryResponse',
+              'Requeued pending webhook delivery.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookDeliveryId'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description:
+              'Workspace owner session required. Only failed or dead-letter deliveries on an enabled endpoint can be retried. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body must be absent or a strict empty object. Body limit: 4096 bytes.',
+          },
+          true,
           true,
         ),
       },

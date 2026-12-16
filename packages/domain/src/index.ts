@@ -83,6 +83,33 @@ export type {
   OutboxTransportErrorCode,
   OutboxTransports,
 } from './outbox.js';
+export {
+  parseWebhookSecretKey,
+  generateWebhookSecret,
+  encryptWebhookSecret,
+  decryptWebhookSecret,
+  signWebhookPayload,
+} from './webhook-crypto.js';
+export { enqueueWebhookEvent } from './webhook-writer.js';
+export {
+  listWebhooks,
+  createWebhook,
+  updateWebhook,
+  deleteWebhook,
+  rotateWebhookSecret,
+  pingWebhook,
+  listWebhookDeliveries,
+  retryWebhookDelivery,
+} from './webhooks.js';
+export {
+  processWebhookOutboxOnce,
+  WebhookTransportError,
+} from './webhook-outbox.js';
+export type {
+  WebhookTransport,
+  WebhookTransportErrorCode,
+  WebhookOutboxOptions,
+} from './webhook-outbox.js';
 export { createComment, listComments } from './comments.js';
 export { searchWorkspace } from './search.js';
 export type {

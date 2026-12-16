@@ -5,6 +5,11 @@ Telegram preferences. The active human owner is the inbox recipient in V1.
 External agents use the current task, question and answer APIs. An answer does
 not start an agent or invoke any webhook.
 
+This subsystem is human-facing: inbox, email and Telegram. It is separate from
+the opt-in outgoing system webhooks that notify external harnesses and workers
+about domain events. See [WEBHOOKS_API.md](WEBHOOKS_API.md) for webhook
+endpoints, signing, delivery states and the decoupled webhook worker.
+
 ## API
 
 All paths are under `/api/v1`. They require the current owner session and

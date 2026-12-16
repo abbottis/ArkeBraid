@@ -205,6 +205,8 @@ export const fr = {
     not_found: 'Introuvable.',
     notification_binding_unavailable:
       "Cette destination de livraison n'est plus disponible. Reconnectez le canal avant de réessayer.",
+    webhook_not_configured:
+      "La signature des webhooks n'est pas configurée sur ce serveur.",
     rate_limited: 'Trop de requêtes. Veuillez réessayer dans un instant.',
     internal_error: "Une erreur s'est produite. Veuillez réessayer.",
     service_unavailable: 'Le service est temporairement indisponible.',

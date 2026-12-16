@@ -42,6 +42,8 @@ const operationalTables = [
   'task_dependencies',
   'task_labels',
   'tasks',
+  'webhook_deliveries',
+  'webhook_endpoints',
   'workspaces',
 ] as const;
 

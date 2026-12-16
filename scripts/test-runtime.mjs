@@ -44,7 +44,11 @@ const previousMigrationTags = [
   '0013_outbox_delivery_state',
   '0014_notification_delivery_payload',
 ];
-const addedMigrationTags = ['0015_project_saved_views', '0016_project_labels'];
+const addedMigrationTags = [
+  '0015_project_saved_views',
+  '0016_project_labels',
+  '0017_outgoing_webhooks',
+];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
 const suffix = randomBytes(5).toString('hex');
@@ -267,6 +271,8 @@ const businessTables = [
   'project_labels',
   'task_labels',
   'idea_labels',
+  'webhook_endpoints',
+  'webhook_deliveries',
 ];
 function snapshotQuery({
   normalized = true,
@@ -1609,6 +1615,8 @@ try {
         'project_labels',
         'task_labels',
         'idea_labels',
+        'webhook_endpoints',
+        'webhook_deliveries',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

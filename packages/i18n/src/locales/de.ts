@@ -204,6 +204,8 @@ export const de = {
     not_found: 'Dies wurde nicht gefunden.',
     notification_binding_unavailable:
       'Dieses Zustellziel ist nicht mehr verfügbar. Verbinde den Kanal erneut, bevor du es erneut versuchst.',
+    webhook_not_configured:
+      'Webhook-Signierung ist auf diesem Server nicht konfiguriert.',
     rate_limited: 'Zu viele Anfragen. Bitte versuche es gleich erneut.',
     internal_error: 'Etwas ist schiefgelaufen. Bitte versuche es erneut.',
     service_unavailable: 'Der Dienst ist vorübergehend nicht verfügbar.',

@@ -4,6 +4,7 @@ import { DisplayControls, ErrorNotice, Notice } from './components.js';
 import type { ApiClient } from './api.js';
 import { NotificationPreferences } from './NotificationPreferences.js';
 import { NotificationDeliveries } from './NotificationDeliveries.js';
+import { Webhooks } from './Webhooks.js';
 import { Agents } from './Agents.js';
 import type { PreferenceDraft, Preferences } from './preferences.js';
 
@@ -153,6 +154,7 @@ export function Settings({
       <Agents api={api} locale={draft.locale} timezone={draft.timezone} />
       <NotificationPreferences api={api} />
       <NotificationDeliveries api={api} />
+      <Webhooks api={api} />
     </>
   );
 }

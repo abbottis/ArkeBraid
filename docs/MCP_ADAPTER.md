@@ -164,6 +164,14 @@ Resource templates expose the same scoped reads.
 | `PATCH /api/v1/notification-preferences/:channel`         | Excluded: owner-only notification recipient binding             |
 | `GET /api/v1/notification-deliveries`                     | Excluded: owner-only delivery ledger                            |
 | `POST /api/v1/notification-deliveries/:delivery_id/retry` | Excluded: owner-only delivery operation                         |
+| `GET /api/v1/webhooks`                                    | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhooks`                                   | Excluded: owner-only webhook and secret administration          |
+| `PATCH /api/v1/webhooks/:webhook_id`                      | Excluded: owner-only webhook and secret administration          |
+| `DELETE /api/v1/webhooks/:webhook_id`                     | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhooks/:webhook_id/rotate-secret`         | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhooks/:webhook_id/ping`                  | Excluded: owner-only webhook and secret administration          |
+| `GET /api/v1/webhook-deliveries`                          | Excluded: owner-only webhook and secret administration          |
+| `POST /api/v1/webhook-deliveries/:delivery_id/retry`      | Excluded: owner-only webhook and secret administration          |
 | `GET /api/v1/openapi.json`                                | Excluded: contract document, not a domain command               |
 | `GET /api/v1/health/live`                                 | Excluded: operational liveness                                  |
 | `GET /api/v1/health/ready`                                | Excluded: operational readiness                                 |

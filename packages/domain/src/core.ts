@@ -46,6 +46,7 @@ import {
   satisfiedPrerequisite,
   selectionReason,
 } from './readiness.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 export interface WriteResult<T> {
   value: T;
@@ -269,7 +270,7 @@ export async function purgeExpired(pool: Pool): Promise<void> {
 export async function idempotent<T>(
   client: PoolClient,
   actor: Actor,
-  projectId: string | null,
+  projectId: string | null | undefined,
   operation: string,
   key: string,
   intent: unknown,
@@ -298,7 +299,7 @@ export async function idempotent<T>(
   const previous = await client.query<{
     request_hash: string;
     response: unknown;
-    project_id: string;
+    project_id: string | null;
     resource_id: string;
     response_status: number;
   }>(
@@ -312,8 +313,11 @@ export async function idempotent<T>(
     if (saved.request_hash !== requestHash)
       throw new DomainError('idempotency_conflict');
     // Workspace creation has no pre-existing project selector. Recheck access to the recorded one.
-    if (projectId === null)
-      await authorizedProject(client, actor, true, saved.project_id, 'write');
+    if (projectId === undefined) {
+      if (saved.project_id !== null)
+        throw new DomainError('idempotency_conflict');
+    } else if (projectId === null)
+      await authorizedProject(client, actor, true, saved.project_id!, 'write');
     else if (saved.project_id !== projectId)
       throw new DomainError('idempotency_conflict');
     const value = schema.parse(saved.response);
@@ -325,7 +329,8 @@ export async function idempotent<T>(
     return { value, replayed: true };
   }
   const value = await execute();
-  const targetProject = projectId ?? resourceId(value);
+  const targetProject =
+    projectId === undefined ? null : (projectId ?? resourceId(value));
   await currentProof(client, actor);
   await client.query(
     `INSERT INTO public.idempotency_records
@@ -626,6 +631,31 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
   });
   const created = await taskRow(client, current, id, input.project_id);
   await writeTaskAssignmentNotification(client, current, created);
+  await enqueueWebhookEvent(client, {
+    workspaceId: current.workspaceId,
+    projectId: input.project_id,
+    eventType: 'task.created',
+    data: {
+      task_id: created.id,
+      number: created.number,
+      lifecycle: created.lifecycle,
+      origin_idea_id: created.origin_idea_id,
+    },
+  });
+  if (
+    selected.status === 'active' &&
+    created.lifecycle === 'open' &&
+    created.child_count === 0 &&
+    created.blocking_question_count === 0 &&
+    created.blocking_prerequisite_count === 0 &&
+    created.manual_blocker === null
+  )
+    await enqueueWebhookEvent(client, {
+      workspaceId: current.workspaceId,
+      projectId: input.project_id,
+      eventType: 'task.ready',
+      data: { task_id: created.id, number: created.number },
+    });
   return created;
 }
 

@@ -129,6 +129,14 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'POST /api/v1/agents/:agent_id/tokens/:token_id/revoke': 'owner',
   'PUT /api/v1/projects/:project_id/grants/:agent_id': 'owner',
   'DELETE /api/v1/projects/:project_id/grants/:agent_id': 'owner',
+  'GET /api/v1/webhooks': 'owner',
+  'POST /api/v1/webhooks': 'owner',
+  'PATCH /api/v1/webhooks/:webhook_id': 'owner',
+  'DELETE /api/v1/webhooks/:webhook_id': 'owner',
+  'POST /api/v1/webhooks/:webhook_id/rotate-secret': 'owner',
+  'POST /api/v1/webhooks/:webhook_id/ping': 'owner',
+  'GET /api/v1/webhook-deliveries': 'owner',
+  'POST /api/v1/webhook-deliveries/:delivery_id/retry': 'owner',
 };
 export function isUiPath(path: string): boolean {
   return (

@@ -62,7 +62,8 @@ export type DomainErrorCode =
   | 'conflict_open_children'
   | 'conflict_hierarchy'
   | 'claim_invalid_generation'
-  | 'notification_binding_unavailable';
+  | 'notification_binding_unavailable'
+  | 'webhook_not_configured';
 
 const MESSAGES: Record<DomainErrorCode, string> = {
   blocked_question: 'The task is waiting for an answer.',
@@ -98,6 +99,7 @@ const MESSAGES: Record<DomainErrorCode, string> = {
   service_unavailable: 'The operation is temporarily unavailable.',
   notification_binding_unavailable:
     'The verified delivery destination is no longer available.',
+  webhook_not_configured: 'Webhook signing is not configured on this server.',
 };
 
 export class DomainError extends Error {

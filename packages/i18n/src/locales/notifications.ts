@@ -87,6 +87,31 @@ export const notifications = {
     deliveryLoading: 'Loading notification deliveries…',
     deliveryPrivacy:
       'Notification destinations and credentials are never shown here.',
+    webhooksTitle: 'Outgoing webhooks',
+    webhooksDescription:
+      'Deliver signed project and workspace events to opt-in HTTPS destinations with observable retries.',
+    webhooksNotConfigured:
+      'Webhook signing is disabled because WEBHOOK_SECRET_KEY is not configured on the server.',
+    webhookName: 'Name',
+    webhookUrl: 'HTTPS endpoint URL',
+    webhookScope: 'Scope',
+    webhookScopeWorkspace: 'All workspace projects',
+    webhookEvents: 'Events',
+    webhookCreate: 'Add webhook',
+    webhookSecretDisclosure:
+      'Signing secret (shown once — store it safely now):',
+    webhookCopySecret: 'Copy secret',
+    webhookCopied: 'Copied',
+    webhookRotateSecret: 'Rotate secret',
+    webhookPing: 'Send test ping',
+    webhookEnable: 'Enable',
+    webhookDisable: 'Pause',
+    webhookDelete: 'Delete',
+    webhookEmpty: 'No outgoing webhooks configured.',
+    webhookDeliveriesTitle: 'Webhook deliveries',
+    webhookDeliveryEmpty: 'No webhook deliveries match this filter.',
+    webhookHttpStatus: 'HTTP {{status}}',
+    webhookPingQueued: 'Test ping queued.',
   },
   de: {
     title: 'Postfach',
@@ -175,6 +200,32 @@ export const notifications = {
     deliveryEmpty: 'Keine Benachrichtigungszustellungen für diesen Filter.',
     deliveryLoading: 'Benachrichtigungszustellungen werden geladen…',
     deliveryPrivacy: 'Ziele und Zugangsdaten werden hier niemals angezeigt.',
+    webhooksTitle: 'Ausgehende Webhooks',
+    webhooksDescription:
+      'Sende signierte Projekt- und Workspace-Ereignisse an explizit eingerichtete HTTPS-Ziele mit nachvollziehbaren Wiederholungen.',
+    webhooksNotConfigured:
+      'Webhook-Signierung ist deaktiviert, da WEBHOOK_SECRET_KEY auf dem Server nicht konfiguriert ist.',
+    webhookName: 'Name',
+    webhookUrl: 'HTTPS-Ziel-URL',
+    webhookScope: 'Bereich',
+    webhookScopeWorkspace: 'Alle Workspace-Projekte',
+    webhookEvents: 'Ereignisse',
+    webhookCreate: 'Webhook hinzufügen',
+    webhookSecretDisclosure:
+      'Signatur-Secret (wird nur einmal angezeigt – jetzt sicher speichern):',
+    webhookCopySecret: 'Secret kopieren',
+    webhookCopied: 'Kopiert',
+    webhookRotateSecret: 'Secret rotieren',
+    webhookPing: 'Test-Ping senden',
+    webhookEnable: 'Aktivieren',
+    webhookDisable: 'Pausieren',
+    webhookDelete: 'Löschen',
+    webhookEmpty: 'Keine ausgehenden Webhooks eingerichtet.',
+    webhookDeliveriesTitle: 'Webhook-Zustellungen',
+    webhookDeliveryEmpty:
+      'Keine Webhook-Zustellungen entsprechen diesem Filter.',
+    webhookHttpStatus: 'HTTP {{status}}',
+    webhookPingQueued: 'Test-Ping eingereiht.',
   },
   es: {
     title: 'Bandeja de entrada',
@@ -264,6 +315,32 @@ export const notifications = {
     deliveryLoading: 'Cargando entregas de notificaciones…',
     deliveryPrivacy:
       'Los destinos y las credenciales de notificación nunca se muestran aquí.',
+    webhooksTitle: 'Webhooks salientes',
+    webhooksDescription:
+      'Envía eventos firmados de proyectos y espacios de trabajo a destinos HTTPS opcionales con reintentos observables.',
+    webhooksNotConfigured:
+      'La firma de webhooks está desactivada porque WEBHOOK_SECRET_KEY no está configurada en el servidor.',
+    webhookName: 'Nombre',
+    webhookUrl: 'URL HTTPS de destino',
+    webhookScope: 'Ámbito',
+    webhookScopeWorkspace: 'Todos los proyectos del espacio',
+    webhookEvents: 'Eventos',
+    webhookCreate: 'Añadir webhook',
+    webhookSecretDisclosure:
+      'Secreto de firma (se muestra una sola vez; guárdalo ahora):',
+    webhookCopySecret: 'Copiar secreto',
+    webhookCopied: 'Copiado',
+    webhookRotateSecret: 'Rotar secreto',
+    webhookPing: 'Enviar ping de prueba',
+    webhookEnable: 'Activar',
+    webhookDisable: 'Pausar',
+    webhookDelete: 'Eliminar',
+    webhookEmpty: 'No hay webhooks salientes configurados.',
+    webhookDeliveriesTitle: 'Entregas de webhook',
+    webhookDeliveryEmpty:
+      'Ninguna entrega de webhook coincide con este filtro.',
+    webhookHttpStatus: 'HTTP {{status}}',
+    webhookPingQueued: 'Ping de prueba en cola.',
   },
   fr: {
     title: 'Boîte de réception',
@@ -354,5 +431,31 @@ export const notifications = {
     deliveryLoading: 'Chargement des livraisons de notifications…',
     deliveryPrivacy:
       'Les destinations et les identifiants de notification ne sont jamais affichés ici.',
+    webhooksTitle: 'Webhooks sortants',
+    webhooksDescription:
+      'Envoyez des événements signés de projet et d’espace de travail vers des destinations HTTPS opt-in avec tentatives observables.',
+    webhooksNotConfigured:
+      'La signature des webhooks est désactivée car WEBHOOK_SECRET_KEY n’est pas configurée sur le serveur.',
+    webhookName: 'Nom',
+    webhookUrl: 'URL HTTPS cible',
+    webhookScope: 'Portée',
+    webhookScopeWorkspace: 'Tous les projets de l’espace',
+    webhookEvents: 'Événements',
+    webhookCreate: 'Ajouter un webhook',
+    webhookSecretDisclosure:
+      'Secret de signature (affiché une seule fois — conservez-le maintenant) :',
+    webhookCopySecret: 'Copier le secret',
+    webhookCopied: 'Copié',
+    webhookRotateSecret: 'Faire pivoter le secret',
+    webhookPing: 'Envoyer un ping de test',
+    webhookEnable: 'Activer',
+    webhookDisable: 'Mettre en pause',
+    webhookDelete: 'Supprimer',
+    webhookEmpty: 'Aucun webhook sortant configuré.',
+    webhookDeliveriesTitle: 'Livraisons de webhook',
+    webhookDeliveryEmpty:
+      'Aucune livraison de webhook ne correspond à ce filtre.',
+    webhookHttpStatus: 'HTTP {{status}}',
+    webhookPingQueued: 'Ping de test mis en file d’attente.',
   },
 } as const;

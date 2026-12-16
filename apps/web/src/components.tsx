@@ -26,6 +26,7 @@ const errorCodes = new Set([
   'forbidden',
   'not_found',
   'notification_binding_unavailable',
+  'webhook_not_configured',
   'rate_limited',
   'internal_error',
   'service_unavailable',

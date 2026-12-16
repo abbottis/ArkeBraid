@@ -26,6 +26,7 @@ import {
   satisfiedPrerequisite,
 } from './readiness.js';
 import { liveTask, taskCommand } from './task-command.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 function readCursor(
   cursor: string | undefined,
@@ -224,7 +225,25 @@ async function changeDependency(
           prerequisite_version: prerequisite.version + 1,
         },
       );
-      return taskRow(client, current, previous.id, project.id);
+      const updated = await taskRow(client, current, previous.id, project.id);
+      if (
+        !add &&
+        project.status === 'active' &&
+        updated.trashed_at === null &&
+        updated.lifecycle === 'open' &&
+        updated.active_claim === null &&
+        updated.child_count === 0 &&
+        updated.blocking_question_count === 0 &&
+        updated.blocking_prerequisite_count === 0 &&
+        updated.manual_blocker === null
+      )
+        await enqueueWebhookEvent(client, {
+          workspaceId: current.workspaceId,
+          projectId: project.id,
+          eventType: 'task.ready',
+          data: { task_id: updated.id, number: updated.number },
+        });
+      return updated;
     },
   );
 }
@@ -317,7 +336,25 @@ function changeManualBlocker(
           version: previous.version + 1,
         },
       );
-      return taskRow(client, current, previous.id, project.id);
+      const updated = await taskRow(client, current, previous.id, project.id);
+      if (
+        !input &&
+        project.status === 'active' &&
+        updated.trashed_at === null &&
+        updated.lifecycle === 'open' &&
+        updated.active_claim === null &&
+        updated.child_count === 0 &&
+        updated.blocking_question_count === 0 &&
+        updated.blocking_prerequisite_count === 0 &&
+        updated.manual_blocker === null
+      )
+        await enqueueWebhookEvent(client, {
+          workspaceId: current.workspaceId,
+          projectId: project.id,
+          eventType: 'task.ready',
+          data: { task_id: updated.id, number: updated.number },
+        });
+      return updated;
     },
   );
 }

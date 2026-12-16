@@ -45,6 +45,12 @@ export const activityEventSchema = z.enum([
   'label_deleted',
   'task_labels_updated',
   'idea_labels_updated',
+  'webhook_created',
+  'webhook_updated',
+  'webhook_deleted',
+  'webhook_secret_rotated',
+  'webhook_delivery_retried',
+  'webhook_pinged',
 ]);
 
 export const activitySchema = z.strictObject({
@@ -52,7 +58,14 @@ export const activitySchema = z.strictObject({
   project_id: z.uuid(),
   event: activityEventSchema,
   subject_id: z.uuid(),
-  subject_kind: z.enum(['project', 'task', 'idea', 'question', 'label']),
+  subject_kind: z.enum([
+    'project',
+    'task',
+    'idea',
+    'question',
+    'label',
+    'webhook',
+  ]),
   actor: z
     .strictObject({
       id: z.uuid(),

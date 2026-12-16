@@ -198,6 +198,7 @@ export const en = {
     not_found: 'This could not be found.',
     notification_binding_unavailable:
       'This delivery destination is no longer available. Reconnect the channel before retrying.',
+    webhook_not_configured: 'Webhook signing is not configured on this server.',
     rate_limited: 'Too many requests. Please try again shortly.',
     internal_error: 'Something went wrong. Please try again.',
     service_unavailable: 'The service is temporarily unavailable.',

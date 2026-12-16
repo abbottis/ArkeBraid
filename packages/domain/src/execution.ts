@@ -40,8 +40,22 @@ import {
   dependentTaskIds,
   selectionReason,
 } from './readiness.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 type ActiveClaim = NonNullable<Task['active_claim']>;
+
+function isReadyLeaf(project: ProjectRow, task: Task): boolean {
+  return (
+    project.status === 'active' &&
+    task.trashed_at === null &&
+    task.lifecycle === 'open' &&
+    task.active_claim === null &&
+    task.child_count === 0 &&
+    task.blocking_question_count === 0 &&
+    task.blocking_prerequisite_count === 0 &&
+    task.manual_blocker === null
+  );
+}
 
 function activeProject(project: ProjectRow): void {
   writable(project);
@@ -271,6 +285,16 @@ export async function claimTask(
         assignee_id: current.principalId,
         selection_reason: selectionReason(current, previous),
       });
+      await enqueueWebhookEvent(client, {
+        workspaceId: current.workspaceId,
+        projectId: project.id,
+        eventType: 'task.claimed',
+        data: {
+          task_id: previous.id,
+          generation,
+          assignee_id: current.principalId,
+        },
+      });
       return taskRow(client, current, previous.id, project.id);
     },
   );
@@ -312,6 +336,12 @@ export async function releaseTask(
       await audit(client, current, 'task_released', previous.id, {
         ...versions(previous),
         generation: claim.generation,
+      });
+      await enqueueWebhookEvent(client, {
+        workspaceId: current.workspaceId,
+        projectId: project.id,
+        eventType: 'task.released',
+        data: { task_id: previous.id, generation: claim.generation },
       });
       return taskRow(client, current, previous.id, project.id);
     },
@@ -403,6 +433,38 @@ export async function completeTask(
         previous_assignee_id: previous.assignee_id,
         assignee_id: assignee,
       });
+      await enqueueWebhookEvent(client, {
+        workspaceId: current.workspaceId,
+        projectId: project.id,
+        eventType: 'task.completed',
+        data: {
+          task_id: previous.id,
+          generation,
+          mode: input.mode,
+        },
+      });
+      if (project.status === 'active') {
+        const deps = await dependentTaskIds(
+          client,
+          current,
+          project.id,
+          previous.id,
+        );
+        for (const depId of deps) {
+          const dep = await taskRow(client, current, depId, project.id);
+          if (isReadyLeaf(project, dep))
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'task.ready',
+              data: {
+                task_id: dep.id,
+                number: dep.number,
+                unblocked_by_task_id: previous.id,
+              },
+            });
+        }
+      }
       return taskRow(client, current, previous.id, project.id);
     },
   );
@@ -824,6 +886,21 @@ function changeClosedState(
           lifecycle,
         },
       );
+      if (reopen && project.status === 'active') {
+        const reopened = await taskRow(
+          client,
+          current,
+          previous.id,
+          project.id,
+        );
+        if (isReadyLeaf(project, reopened))
+          await enqueueWebhookEvent(client, {
+            workspaceId: current.workspaceId,
+            projectId: project.id,
+            eventType: 'task.ready',
+            data: { task_id: reopened.id, number: reopened.number },
+          });
+      }
       return taskRow(client, current, previous.id, project.id);
     },
   );

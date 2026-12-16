@@ -202,6 +202,8 @@ export const es = {
     not_found: 'No se ha encontrado.',
     notification_binding_unavailable:
       'Este destino de entrega ya no está disponible. Vuelve a conectar el canal antes de reintentarlo.',
+    webhook_not_configured:
+      'La firma de webhooks no está configurada en este servidor.',
     rate_limited: 'Demasiadas solicitudes. Inténtalo de nuevo en un momento.',
     internal_error: 'Algo ha ido mal. Inténtalo de nuevo.',
     service_unavailable: 'El servicio no está disponible temporalmente.',

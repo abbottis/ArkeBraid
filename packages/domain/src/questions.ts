@@ -61,6 +61,7 @@ import {
   writable,
 } from './core.js';
 import { writeQuestionNotification } from './notification-writer.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 import {
   cursor,
   encode,
@@ -351,6 +352,17 @@ async function insertQuestion(
       ? { previous_task_version: task.version, task_version: task.version + 1 }
       : {}),
   });
+  await enqueueWebhookEvent(client, {
+    workspaceId: actor.workspaceId,
+    projectId,
+    eventType: 'question.created',
+    data: {
+      question_id: q.id,
+      task_id: q.task_id,
+      blocking: q.blocking,
+      addressee_id: q.addressee_id,
+    },
+  });
   return q;
 }
 
@@ -604,7 +616,49 @@ async function changeQuestion(
                 }
               : {}),
           });
-          return { question: q, task: await bumpTask(client, current, task) };
+          if (action === 'answer')
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'question.answered',
+              data: {
+                question_id: q.id,
+                task_id: q.task_id,
+                answer_revision: revision,
+              },
+            });
+          if (action === 'reopen')
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'question.reopened',
+              data: { question_id: q.id, task_id: q.task_id },
+            });
+          const updatedTask = await bumpTask(client, current, task);
+          if (
+            action === 'answer' &&
+            q.blocking &&
+            project.status === 'active' &&
+            updatedTask !== null &&
+            updatedTask.trashed_at === null &&
+            updatedTask.lifecycle === 'open' &&
+            updatedTask.active_claim === null &&
+            updatedTask.child_count === 0 &&
+            updatedTask.blocking_question_count === 0 &&
+            updatedTask.blocking_prerequisite_count === 0 &&
+            updatedTask.manual_blocker === null
+          )
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'task.ready',
+              data: {
+                task_id: updatedTask.id,
+                number: updatedTask.number,
+                unblocked_by_question_id: q.id,
+              },
+            });
+          return { question: q, task: updatedTask };
         },
         (value) => value.question.id,
       );
@@ -851,6 +905,18 @@ export async function handoffTask(
             progress_id: saved.id,
             question_id: q?.id ?? null,
             released: input.release,
+          });
+          await enqueueWebhookEvent(client, {
+            workspaceId: current.workspaceId,
+            projectId: project.id,
+            eventType: 'task.handed_off',
+            data: {
+              task_id: previous.id,
+              generation: input.generation,
+              progress_id: saved.id,
+              question_id: q?.id ?? null,
+              released: input.release,
+            },
           });
           return { task, progress: saved, question: q };
         },

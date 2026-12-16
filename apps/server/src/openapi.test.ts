@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(92);
+    expect(operations()).toHaveLength(100);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -948,6 +948,134 @@ describe('released OpenAPI transport contract', () => {
     expect(inbox.get!.description).toMatch(/preserves notification read state/);
   });
 
+  it('documents owner-only outgoing webhooks and delivery ledger routes', () => {
+    const webhooks = document.paths['/api/v1/webhooks']!;
+    const endpoint = document.paths['/api/v1/webhooks/{webhook_id}']!;
+    const rotate =
+      document.paths['/api/v1/webhooks/{webhook_id}/rotate-secret']!;
+    const ping = document.paths['/api/v1/webhooks/{webhook_id}/ping']!;
+    const deliveries = document.paths['/api/v1/webhook-deliveries']!;
+    const retry =
+      document.paths['/api/v1/webhook-deliveries/{delivery_id}/retry']!;
+
+    expect(Object.keys(webhooks)).toEqual(['get', 'post']);
+    expect(Object.keys(endpoint)).toEqual(['patch', 'delete']);
+    expect(Object.keys(rotate)).toEqual(['post']);
+    expect(Object.keys(ping)).toEqual(['post']);
+    expect(Object.keys(deliveries)).toEqual(['get']);
+    expect(Object.keys(retry)).toEqual(['post']);
+
+    expect(document.components.parameters.WebhookId).toMatchObject({
+      name: 'webhook_id',
+      in: 'path',
+      required: true,
+    });
+    expect(document.components.parameters.WebhookDeliveryId).toMatchObject({
+      name: 'delivery_id',
+      in: 'path',
+      required: true,
+    });
+
+    for (const operation of [
+      webhooks.get!,
+      webhooks.post!,
+      endpoint.patch!,
+      endpoint.delete!,
+      rotate.post!,
+      ping.post!,
+      deliveries.get!,
+      retry.post!,
+    ])
+      expect(operation.security).toEqual([{ cookieAuth: [] }]);
+
+    expect(webhooks.get!.parameters).toHaveLength(1);
+    expect(webhooks.get!.parameters?.[0]).toMatchObject({
+      name: 'project_id',
+      in: 'query',
+      required: false,
+    });
+    expect(webhooks.get!.description).toMatch(
+      /Secret ciphertexts are never returned/,
+    );
+
+    expect(webhooks.post!.responses['201']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/WebhookSecretResponse' },
+        },
+      },
+    });
+    expect(webhooks.post!.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/WebhookEndpointCreate' },
+        },
+      },
+    });
+    expect(webhooks.post!.parameters).toEqual([
+      { $ref: '#/components/parameters/IdempotencyKey' },
+      expect.objectContaining({ name: 'X-CSRF-Token', required: true }),
+    ]);
+
+    for (const operation of [
+      endpoint.patch!,
+      endpoint.delete!,
+      rotate.post!,
+      ping.post!,
+    ])
+      expect(operation.parameters).toContainEqual({
+        $ref: '#/components/parameters/WebhookId',
+      });
+    for (const operation of [endpoint.delete!, rotate.post!, ping.post!])
+      expect(operation.requestBody).toMatchObject({
+        required: false,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/EmptyCommand' },
+          },
+        },
+      });
+    expect(endpoint.patch!.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/WebhookEndpointPatch' },
+        },
+      },
+    });
+
+    expect(endpoint.patch!.responses['200']?.headers).toHaveProperty('ETag');
+    for (const operation of [endpoint.delete!, rotate.post!, ping.post!])
+      expect(operation.responses['200']?.headers).toHaveProperty(
+        'Idempotency-Replayed',
+      );
+    expect(endpoint.delete!.responses['200']?.headers).toHaveProperty('ETag');
+    expect(rotate.post!.responses['200']?.headers).toHaveProperty('ETag');
+
+    expect(retry.post!.parameters).toContainEqual({
+      $ref: '#/components/parameters/WebhookDeliveryId',
+    });
+    expect(retry.post!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(deliveries.get!.description).toMatch(
+      /Signing secrets and full payloads are never exposed/,
+    );
+
+    for (const operation of [
+      webhooks.post!,
+      endpoint.patch!,
+      rotate.post!,
+      ping.post!,
+      retry.post!,
+    ])
+      expect(operation.description).toMatch(/webhook_not_configured/);
+  });
+
   it('documents bare creation responses, versioned patches, and empty command bodies', () => {
     for (const [path, schema] of [
       ['/api/v1/projects', 'Project'],
@@ -1391,6 +1519,7 @@ describe('automated OpenAPI contract matrix', () => {
   it('keeps 201 Location headers consistent for resource creation routes', () => {
     const withLocation = [
       'createProject',
+      'createWebhook',
       'createProjectLabel',
       'createIdea',
       'createTask',
