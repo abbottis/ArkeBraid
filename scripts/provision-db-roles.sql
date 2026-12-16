@@ -59,6 +59,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_accounts TO "arkebraid
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_rate_limits TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.claims TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idempotency_records TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idea_labels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.ideas TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.manual_blockers TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.memberships TO "arkebraid_runtime";
@@ -68,6 +69,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.notifications TO "arkebraid
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.preferences TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.principals TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_access TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_labels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_saved_views TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_view_preferences TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.projects TO "arkebraid_runtime";
@@ -75,6 +77,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.questions TO "arkebraid_run
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sessions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_completions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_dependencies TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_labels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.workspaces TO "arkebraid_runtime";
 

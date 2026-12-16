@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  labelIdListSchema,
+  labelIdSchema,
+  taskLabelSummarySchema,
+  taskTriageBucketSchema,
+} from './labels.js';
 
 const invalidSurrogate =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
@@ -99,6 +105,7 @@ export const taskCreateSchema = z
     due_date: calendarDate.nullable().default(null),
     parent_id: taskIdSchema.optional(),
     parent_version: positiveInteger.optional(),
+    label_ids: labelIdListSchema.default([]),
   })
   .refine(
     (value) =>
@@ -262,6 +269,7 @@ export const taskSchema = z.strictObject({
   origin_idea_id: z.uuid().nullable().default(null),
   child_count: integer.default(0),
   open_child_count: integer.default(0),
+  labels: z.array(taskLabelSummarySchema).default([]),
 });
 
 export const taskListQuerySchema = z.strictObject({
@@ -271,6 +279,8 @@ export const taskListQuerySchema = z.strictObject({
   lifecycle: taskLifecycleSchema.optional(),
   assignee_id: z.union([z.uuid(), z.literal('unassigned')]).optional(),
   parent_id: z.union([taskIdSchema, z.literal('root')]).optional(),
+  label_id: labelIdSchema.optional(),
+  triage: taskTriageBucketSchema.optional(),
   sort: z.enum(['priority', 'manual']).optional(),
   trashed: z
     .enum(['true', 'false'])

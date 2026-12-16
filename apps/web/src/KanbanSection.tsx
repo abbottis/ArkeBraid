@@ -4,6 +4,7 @@ import {
   taskListResponseSchema,
   taskSchema,
   type Task,
+  type TaskTriageBucket,
 } from '@arkebraid/contracts';
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Notice, Spinner, errorCode } from './components.js';
@@ -42,6 +43,8 @@ export function KanbanSection({
   filtersActive,
   lifecycle,
   assignee,
+  labelId,
+  triage,
   trashed,
   revision,
   onOpen,
@@ -56,6 +59,8 @@ export function KanbanSection({
   filtersActive: boolean;
   lifecycle: '' | Task['lifecycle'];
   assignee: '' | 'mine' | 'unassigned';
+  labelId?: string;
+  triage?: '' | TaskTriageBucket;
   trashed: boolean;
   revision: string;
   onOpen: (id: string) => void;
@@ -84,6 +89,8 @@ export function KanbanSection({
           limit,
           sort,
           ...(filtersActive ? { lifecycle, assignee, trashed } : {}),
+          ...(labelId ? { labelId } : {}),
+          ...(triage ? { triage } : {}),
           ...(cursor ? { cursor } : {}),
         })}`,
         taskListResponseSchema,
@@ -98,6 +105,8 @@ export function KanbanSection({
       lifecycle,
       assignee,
       trashed,
+      labelId,
+      triage,
     ],
   );
 

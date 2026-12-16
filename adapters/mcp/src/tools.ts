@@ -16,10 +16,14 @@ import {
   ideaSchema,
   idempotencyKeySchema,
   identityResponseSchema,
+  labelIdSchema,
   preferencePatchSchema,
   preferencesResponseSchema,
   projectIdSchema,
   projectContextResponseSchema,
+  projectLabelListResponseSchema,
+  projectLabelPatchSchema,
+  projectLabelSchema,
   projectListResponseSchema,
   projectPatchSchema,
   projectQuestionCreateSchema,
@@ -48,6 +52,7 @@ import {
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskIdSchema,
+  taskLabelsWriteSchema,
   taskListQuerySchema,
   taskListResponseSchema,
   taskManualBlockerWriteSchema,
@@ -103,6 +108,8 @@ const projectTasksQuery = taskListQuerySchema
     project_id: true,
     cursor: true,
     lifecycle: true,
+    label_id: true,
+    triage: true,
     parent_id: true,
     sort: true,
   })
@@ -191,6 +198,54 @@ const projectTransitionInput = z
     ({ action, status }) => action === 'unarchive' || status === undefined,
     'Only unarchive accepts a status.',
   );
+const manageLabelInput = z
+  .strictObject({
+    project_id: projectIdSchema,
+    action: z.enum(['create', 'update', 'delete']),
+    label_id: labelIdSchema.optional(),
+    expected_version: expectedVersion.optional(),
+    idempotency_key: idempotencyKeySchema.optional(),
+    name: projectLabelPatchSchema.shape.name,
+    color: projectLabelPatchSchema.shape.color,
+    description: projectLabelPatchSchema.shape.description,
+  })
+  .refine(
+    ({
+      action,
+      label_id,
+      expected_version,
+      idempotency_key,
+      name,
+      color,
+      description,
+    }) => {
+      if (action === 'create')
+        return (
+          label_id === undefined &&
+          expected_version === undefined &&
+          idempotency_key !== undefined &&
+          name !== undefined
+        );
+      if (action === 'update')
+        return (
+          label_id !== undefined &&
+          expected_version !== undefined &&
+          idempotency_key === undefined &&
+          (name !== undefined ||
+            color !== undefined ||
+            description !== undefined)
+        );
+      return (
+        label_id !== undefined &&
+        expected_version !== undefined &&
+        idempotency_key !== undefined &&
+        name === undefined &&
+        color === undefined &&
+        description === undefined
+      );
+    },
+    'Create requires idempotency_key and name; update requires label_id, expected_version and at least one field; delete requires label_id, expected_version and idempotency_key.',
+  );
 
 const contextualTextLimit = 600;
 const mimeType = 'application/json';
@@ -257,6 +312,7 @@ function taskSummary(task: Task | ReadyTask) {
     due_date,
     origin_idea_id,
     assignee_id,
+    labels,
     active_claim,
     blocking_question_count,
     blocking_prerequisite_count,
@@ -272,6 +328,7 @@ function taskSummary(task: Task | ReadyTask) {
     due_date,
     origin_idea_id,
     assignee_id,
+    labels,
     active_claim,
     blocking_question_count,
     blocking_prerequisite_count,
@@ -1074,10 +1131,10 @@ export function registerArkeBraidTools(
       idempotency_key: idempotencyKeySchema,
     }),
     'keyed-write',
-    ({ project_id, idempotency_key: key, title, description }) =>
+    ({ project_id, idempotency_key: key, title, description, label_ids }) =>
       client.request(`/projects/${project_id}/ideas`, ideaSchema, {
         method: 'POST',
-        body: { title, description },
+        body: { title, description, label_ids },
         idempotencyKey: key,
       }),
   );
@@ -1199,6 +1256,92 @@ export function registerArkeBraidTools(
         projectViewPreferencesResponseSchema,
         { method: 'PATCH', body: patch, version },
       ),
+  );
+
+  register(
+    'list_project_labels',
+    'List labels defined in one project.',
+    projectSelector,
+    'read',
+    ({ project_id }) =>
+      client.request(
+        `/projects/${project_id}/labels`,
+        projectLabelListResponseSchema,
+      ),
+  );
+
+  register(
+    'manage_project_label',
+    'Create, update or delete a project label. Create and delete require the caller idempotency key; update uses the current label version.',
+    manageLabelInput,
+    'write',
+    ({
+      project_id,
+      action,
+      label_id,
+      expected_version: version,
+      idempotency_key: idempotencyKey,
+      name,
+      color,
+      description,
+    }) => {
+      if (action === 'create')
+        return client.request(
+          `/projects/${project_id}/labels`,
+          projectLabelSchema,
+          {
+            method: 'POST',
+            body: {
+              name,
+              ...(color !== undefined ? { color } : {}),
+              ...(description !== undefined ? { description } : {}),
+            },
+            ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+          },
+        );
+      if (action === 'update')
+        return client.request(
+          `/projects/${project_id}/labels/${label_id}`,
+          projectLabelSchema,
+          {
+            method: 'PATCH',
+            body: projectLabelPatchSchema.parse({
+              ...(name !== undefined ? { name } : {}),
+              ...(color !== undefined ? { color } : {}),
+              ...(description !== undefined ? { description } : {}),
+            }),
+            ...(version === undefined ? {} : { version }),
+          },
+        );
+      return client.request(
+        `/projects/${project_id}/labels/${label_id}`,
+        projectLabelSchema,
+        {
+          method: 'DELETE',
+          ...(version === undefined ? {} : { version }),
+          ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+        },
+      );
+    },
+  );
+
+  register(
+    'set_task_labels',
+    'Replace the labels on a task using its current version.',
+    taskLabelsWriteSchema.extend(taskWrite.shape),
+    'keyed-write',
+    ({
+      task_id,
+      expected_version: version,
+      idempotency_key: idempotencyKey,
+      label_ids,
+    }) =>
+      client.request(`/tasks/${task_id}/labels`, taskSchema, {
+        method: 'PUT',
+        body: { label_ids },
+        version,
+        idempotencyKey,
+      }),
   );
 }
 

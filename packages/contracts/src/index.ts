@@ -74,6 +74,7 @@ export const errorEnvelopeSchema = z.strictObject({
       'task_grouping',
       'conflict_open_children',
       'conflict_hierarchy',
+      'conflict_label_exists',
     ]),
     message: z.string(),
     request_id: z.string(),
@@ -143,3 +144,5 @@ export * from './comments.js';
 export * from './search.js';
 export * from './questions.js';
 export * from './notifications.js';
+export * from './labels.js';
+export * from './portability.js';

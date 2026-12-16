@@ -2079,3 +2079,223 @@ svg {
     transition: none;
   }
 }
+.task-label-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  border: 1px solid var(--label-border, var(--border));
+  border-radius: 6px;
+  padding: 2px 7px;
+  background: var(--label-bg, var(--subtle));
+  color: var(--label-ink, var(--muted));
+  font-size: 0.75rem;
+  line-height: 1.5;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.task-label-picker {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--subtle);
+}
+.task-label-picker legend {
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.task-label-picker:disabled .label-chip {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.label-picker-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.label-picker-list label {
+  cursor: pointer;
+}
+.label-picker-list input[type='checkbox'] {
+  inline-size: 1rem;
+  block-size: 1rem;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.label-picker-list input[type='checkbox']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.label-color-slate {
+  --label-ink: #334155;
+  --label-bg: #f1f5f9;
+  --label-border: #cbd5e1;
+}
+.label-color-blue {
+  --label-ink: #1d4ed8;
+  --label-bg: #eff6ff;
+  --label-border: #bfdbfe;
+}
+.label-color-teal {
+  --label-ink: #0f766e;
+  --label-bg: #f0fdfa;
+  --label-border: #99f6e4;
+}
+.label-color-green {
+  --label-ink: #15803d;
+  --label-bg: #f0fdf4;
+  --label-border: #bbf7d0;
+}
+.label-color-amber {
+  --label-ink: #b45309;
+  --label-bg: #fffbeb;
+  --label-border: #fde68a;
+}
+.label-color-orange {
+  --label-ink: #c2410c;
+  --label-bg: #fff7ed;
+  --label-border: #fed7aa;
+}
+.label-color-red {
+  --label-ink: #b91c1c;
+  --label-bg: #fef2f2;
+  --label-border: #fecaca;
+}
+.label-color-purple {
+  --label-ink: #7e22ce;
+  --label-bg: #faf5ff;
+  --label-border: #e9d5ff;
+}
+:root[data-theme='dark'] .label-color-slate {
+  --label-ink: #cbd5e1;
+  --label-bg: #1e293b;
+  --label-border: #475569;
+}
+:root[data-theme='dark'] .label-color-blue {
+  --label-ink: #bfdbfe;
+  --label-bg: #172554;
+  --label-border: #3b4a8a;
+}
+:root[data-theme='dark'] .label-color-teal {
+  --label-ink: #99f6e4;
+  --label-bg: #042f2e;
+  --label-border: #115e59;
+}
+:root[data-theme='dark'] .label-color-green {
+  --label-ink: #bbf7d0;
+  --label-bg: #052e16;
+  --label-border: #166534;
+}
+:root[data-theme='dark'] .label-color-amber {
+  --label-ink: #fde68a;
+  --label-bg: #451a03;
+  --label-border: #a16207;
+}
+:root[data-theme='dark'] .label-color-orange {
+  --label-ink: #fed7aa;
+  --label-bg: #431407;
+  --label-border: #9a3412;
+}
+:root[data-theme='dark'] .label-color-red {
+  --label-ink: #fecaca;
+  --label-bg: #450a0a;
+  --label-border: #991b1b;
+}
+:root[data-theme='dark'] .label-color-purple {
+  --label-ink: #e9d5ff;
+  --label-bg: #3b0764;
+  --label-border: #86198f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .label-color-slate {
+    --label-ink: #cbd5e1;
+    --label-bg: #1e293b;
+    --label-border: #475569;
+  }
+  :root:not([data-theme='light']) .label-color-blue {
+    --label-ink: #bfdbfe;
+    --label-bg: #172554;
+    --label-border: #3b4a8a;
+  }
+  :root:not([data-theme='light']) .label-color-teal {
+    --label-ink: #99f6e4;
+    --label-bg: #042f2e;
+    --label-border: #115e59;
+  }
+  :root:not([data-theme='light']) .label-color-green {
+    --label-ink: #bbf7d0;
+    --label-bg: #052e16;
+    --label-border: #166534;
+  }
+  :root:not([data-theme='light']) .label-color-amber {
+    --label-ink: #fde68a;
+    --label-bg: #451a03;
+    --label-border: #a16207;
+  }
+  :root:not([data-theme='light']) .label-color-orange {
+    --label-ink: #fed7aa;
+    --label-bg: #431407;
+    --label-border: #9a3412;
+  }
+  :root:not([data-theme='light']) .label-color-red {
+    --label-ink: #fecaca;
+    --label-bg: #450a0a;
+    --label-border: #991b1b;
+  }
+  :root:not([data-theme='light']) .label-color-purple {
+    --label-ink: #e9d5ff;
+    --label-bg: #3b0764;
+    --label-border: #86198f;
+  }
+}
+.project-labels-settings {
+  display: grid;
+  gap: 0.75rem;
+  min-inline-size: 0;
+  border-top: 1px solid var(--border);
+  padding-block-start: 1rem;
+}
+.project-labels-settings h3 {
+  margin-block: 0;
+  font-size: 1rem;
+}
+.project-labels-list {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.project-label-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-inline-size: 0;
+  border-top: 1px solid var(--border);
+  padding-block-start: 6px;
+}
+.project-label-row:first-child {
+  border-top: 0;
+  padding-block-start: 0;
+}
+.project-label-row .field-help {
+  flex: 1 1 10rem;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.project-label-row .text-button {
+  margin-inline-start: auto;
+}

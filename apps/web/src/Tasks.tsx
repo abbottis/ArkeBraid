@@ -17,6 +17,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  projectLabelListResponseSchema,
   projectSchema,
   taskListResponseSchema,
   taskClaimSchema,
@@ -24,17 +25,17 @@ import {
   taskCompleteSchema,
   taskRecoverSchema,
   taskSchema,
+  type ProjectLabel,
   type Task,
 } from '@arkebraid/contracts';
 import { ApiClient, ApiFailure, aborted } from './api.js';
 import { ErrorNotice, Notice, Spinner, errorCode } from './components.js';
 import {
   DraftStore,
-  createTaskPayload,
   editTaskPayload,
   emptyProjectDrafts,
   emptyTaskEditDraft,
-  intentFor,
+  newIdempotencyKey,
   taskActionIntent,
   taskExecutionIntent,
   taskPatch,
@@ -57,6 +58,9 @@ import {
 } from './TaskHierarchy.js';
 import { TaskPlanning } from './TaskPlanning.js';
 import { TaskAssignee } from './TaskAssignee.js';
+import { TaskCreateForm } from './TaskCreateForm.js';
+import { TaskFiltersBar } from './TaskFiltersBar.js';
+import { TaskLabelChips, TaskLabelPicker } from './TaskLabelPicker.js';
 import { KanbanSection } from './KanbanSection.js';
 import { TaskDetailPanel, useCompactTaskDetail } from './TaskDetailPanel.js';
 import { ProjectViewSaveNotice } from './ProjectViewSaveNotice.js';
@@ -104,14 +108,29 @@ export function TaskSection({
   const [error, setError] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
+  const [projectLabels, setProjectLabels] = useState<ProjectLabel[]>([]);
   const projectDrafts =
     useProjectDrafts(draftStore)[projectId] ?? emptyProjectDrafts();
   const savedViews = useSavedViews(api, projectId, draftStore);
-  const { lifecycle, assignee, trashed, mode, expanded, surface, boardSort } =
-    projectDrafts.taskView;
+  const {
+    lifecycle,
+    assignee,
+    labelId,
+    triage,
+    trashed,
+    mode,
+    expanded,
+    surface,
+    boardSort,
+  } = projectDrafts.taskView;
   const viewLoaded = projectDrafts.taskViewSave.status !== 'loading';
   const tree =
-    mode === 'tree' && lifecycle === '' && assignee === '' && !trashed;
+    mode === 'tree' &&
+    lifecycle === '' &&
+    assignee === '' &&
+    labelId === '' &&
+    triage === '' &&
+    !trashed;
   const openTask = (id: string) => {
     if (linkedTaskId) location.hash = `projects/${projectId}/tasks/${id}`;
     else draftStore.setSelectedTask(projectId, id);
@@ -144,6 +163,24 @@ export function TaskSection({
   }, [api, draftStore, projectId]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    void api
+      .request(
+        `/projects/${projectId}/labels`,
+        projectLabelListResponseSchema,
+        { signal: controller.signal },
+      )
+      .then((response) => {
+        if (!controller.signal.aborted) setProjectLabels(response.labels);
+      })
+      .catch((failure: unknown) => {
+        if (!aborted(failure) && !controller.signal.aborted)
+          setProjectLabels([]);
+      });
+    return () => controller.abort();
+  }, [api, projectId]);
+
+  useEffect(() => {
     if (
       !viewLoaded ||
       surface === 'board' ||
@@ -162,6 +199,8 @@ export function TaskSection({
           limit: pageSize,
           lifecycle,
           assignee,
+          labelId,
+          triage,
           trashed,
           tree,
         })}`,
@@ -190,6 +229,8 @@ export function TaskSection({
     actorId,
     lifecycle,
     assignee,
+    labelId,
+    triage,
     trashed,
     tree,
     surface,
@@ -213,6 +254,8 @@ export function TaskSection({
           limit: pageSize,
           lifecycle,
           assignee,
+          labelId,
+          triage,
           trashed,
           tree,
           cursor,
@@ -258,6 +301,7 @@ export function TaskSection({
         draft={draft}
         draftStore={draftStore}
         revision={revision}
+        projectLabels={projectLabels}
         writing={status !== 'archived'}
         onBack={closeTask}
         onTaskOpen={openTask}
@@ -350,134 +394,42 @@ export function TaskSection({
           }}
         />
       )}
-      <div className="task-filters">
-        <div className="control-field">
-          <label htmlFor="task-surface">{t('taskMovement:view')}</label>
-          <div className="select-wrap">
-            <select
-              ref={surfaceControl}
-              id="task-surface"
-              data-testid="task-surface"
-              value={surface}
-              onChange={(event) =>
-                draftStore.editTaskView(projectId, {
-                  surface: event.target.value === 'board' ? 'board' : 'list',
-                })
-              }
-            >
-              <option value="list">{t('taskMovement:list')}</option>
-              <option value="board">{t('taskMovement:board')}</option>
-            </select>
-          </div>
-        </div>
-        {surface === 'board' ? (
-          <div className="control-field">
-            <label htmlFor="kanban-sort">{t('taskMovement:sort')}</label>
-            <div className="select-wrap">
-              <select
-                id="kanban-sort"
-                data-testid="kanban-sort"
-                value={boardSort}
-                onChange={(event) =>
-                  draftStore.editTaskView(projectId, {
-                    board_order:
-                      event.target.value === 'priority' ? 'priority' : 'manual',
-                  })
-                }
-              >
-                <option value="manual">{t('taskMovement:manual')}</option>
-                <option value="priority">{t('taskMovement:priority')}</option>
-              </select>
-            </div>
-          </div>
-        ) : (
-          <>
-            <div className="control-field">
-              <label htmlFor="task-lifecycle-filter">
-                {t('filterLifecycle')}
-              </label>
-              <div className="select-wrap">
-                <select
-                  id="task-lifecycle-filter"
-                  data-testid="task-lifecycle-filter"
-                  value={lifecycle}
-                  onChange={(event) =>
-                    draftStore.updateTaskView(projectId, {
-                      lifecycle: event.target.value as '' | Task['lifecycle'],
-                    })
-                  }
-                >
-                  <option value="">{t('filterAll')}</option>
-                  {Object.entries(lifecycleKey).map(([value, key]) => (
-                    <option key={value} value={value}>
-                      {t(key)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-            <div className="control-field">
-              <label htmlFor="task-assignee-filter">
-                {t('filterAssignee')}
-              </label>
-              <div className="select-wrap">
-                <select
-                  id="task-assignee-filter"
-                  data-testid="task-assignee-filter"
-                  value={assignee}
-                  onChange={(event) =>
-                    draftStore.updateTaskView(projectId, {
-                      assignee: event.target.value as
-                        '' | 'mine' | 'unassigned',
-                    })
-                  }
-                >
-                  <option value="">{t('filterAll')}</option>
-                  <option value="mine">{t('filterMine')}</option>
-                  <option value="unassigned">{t('filterUnassigned')}</option>
-                </select>
-              </div>
-            </div>
-            <div className="control-field">
-              <label htmlFor="task-trash-filter">{t('trashTitle')}</label>
-              <div className="select-wrap">
-                <select
-                  id="task-trash-filter"
-                  data-testid="task-trash-filter"
-                  value={trashed ? 'true' : 'false'}
-                  onChange={(event) =>
-                    draftStore.updateTaskView(projectId, {
-                      trashed: event.target.value === 'true',
-                    })
-                  }
-                >
-                  <option value="false">{t('hideTrash')}</option>
-                  <option value="true">{t('showTrash')}</option>
-                </select>
-              </div>
-            </div>
-            <div className="control-field">
-              <label htmlFor="task-list-mode">{t('taskPlanning:view')}</label>
-              <div className="select-wrap">
-                <select
-                  id="task-list-mode"
-                  data-testid="task-list-mode"
-                  value={mode}
-                  onChange={(event) =>
-                    draftStore.editTaskView(projectId, {
-                      list_mode:
-                        event.target.value === 'tree' ? 'tree' : 'flat',
-                    })
-                  }
-                >
-                  <option value="tree">{t('taskPlanning:tree')}</option>
-                  <option value="flat">{t('taskPlanning:flat')}</option>
-                </select>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
+      <TaskFiltersBar
+        surfaceControlRef={surfaceControl}
+        surface={surface}
+        boardSort={boardSort}
+        lifecycle={lifecycle}
+        assignee={assignee}
+        trashed={trashed}
+        mode={mode}
+        labelId={labelId}
+        triage={triage}
+        labels={projectLabels}
+        onSurfaceChange={(next) =>
+          draftStore.editTaskView(projectId, { surface: next })
+        }
+        onBoardSortChange={(next) =>
+          draftStore.editTaskView(projectId, { board_order: next })
+        }
+        onLifecycleChange={(next) =>
+          draftStore.updateTaskView(projectId, { lifecycle: next })
+        }
+        onAssigneeChange={(next) =>
+          draftStore.updateTaskView(projectId, { assignee: next })
+        }
+        onTrashedChange={(next) =>
+          draftStore.updateTaskView(projectId, { trashed: next })
+        }
+        onModeChange={(next) =>
+          draftStore.editTaskView(projectId, { list_mode: next })
+        }
+        onLabelChange={(next) =>
+          draftStore.updateTaskView(projectId, { labelId: next })
+        }
+        onTriageChange={(next) =>
+          draftStore.updateTaskView(projectId, { triage: next })
+        }
+      />
       {savedViews.active.kind === 'ready' ||
       savedViews.active.kind === 'questions' ? (
         <SavedViewPanel
@@ -498,6 +450,8 @@ export function TaskSection({
           filtersActive={savedViews.active.kind === 'saved'}
           lifecycle={lifecycle}
           assignee={assignee}
+          labelId={labelId}
+          triage={triage}
           trashed={trashed}
           revision={`${revision}:${reload}`}
           onOpen={openTask}
@@ -573,162 +527,6 @@ export function TaskSection({
   );
 }
 
-function TaskCreateForm({
-  api,
-  projectId,
-  actorId,
-  draftStore,
-  onCreated,
-  onCancel,
-}: {
-  api: ApiClient;
-  projectId: string;
-  actorId: string;
-  draftStore: DraftStore;
-  onCreated: (task: Task, keptOpen: boolean) => void;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation('tasks');
-  const projectDrafts =
-    useProjectDrafts(draftStore)[projectId] ?? emptyProjectDrafts();
-  const create = projectDrafts.create;
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [validation, setValidation] = useState<string | null>(null);
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => () => controller.current?.abort(), []);
-
-  async function submit(event: FormEvent) {
-    event.preventDefault();
-    if (busy) return;
-    let payload;
-    try {
-      payload = createTaskPayload(create, actorId, projectId);
-    } catch {
-      setValidation('titleRequired');
-      return;
-    }
-    const intent = intentFor(projectDrafts.createIntent, payload);
-    draftStore.setCreateIntent(projectId, intent);
-    const request = new AbortController();
-    controller.current = request;
-    setBusy(true);
-    setError(null);
-    setValidation(null);
-    try {
-      const created = await api.request('/tasks', taskSchema, {
-        method: 'POST',
-        body: payload,
-        csrf: true,
-        idempotencyKey: intent.key,
-        signal: request.signal,
-      });
-      if (request.signal.aborted) return;
-      const keptOpen = draftStore.confirmCreate(projectId, intent, actorId);
-      onCreated(created, keptOpen);
-    } catch (failure) {
-      if (aborted(failure) || request.signal.aborted) return;
-      const code = errorCode(failure);
-      if (code === 'validation_failed') setValidation('titleRequired');
-      else setError(code);
-    } finally {
-      if (!request.signal.aborted) setBusy(false);
-    }
-  }
-
-  return (
-    <form
-      className="task-form"
-      onSubmit={(event) => void submit(event)}
-      noValidate
-      data-testid="task-create-form"
-    >
-      <h3>{t('createTitle')}</h3>
-      <p className="field-help">{t('createDescription')}</p>
-      {error && <ErrorNotice code={error} testId="task-create-error" />}
-      {validation && (
-        <Notice
-          tone="error"
-          testId="task-create-validation"
-          id="task-create-validation"
-        >
-          {t(validation)}
-        </Notice>
-      )}
-      <div className="form-field">
-        <label htmlFor="task-create-title">{t('taskTitle')}</label>
-        <input
-          id="task-create-title"
-          data-testid="task-create-title"
-          value={create.title}
-          maxLength={200}
-          required
-          aria-invalid={validation !== null}
-          aria-describedby={validation ? 'task-create-validation' : undefined}
-          onChange={(event) =>
-            draftStore.updateCreate(projectId, { title: event.target.value })
-          }
-        />
-        <p className="field-help">{t('taskTitleHint')}</p>
-      </div>
-      <div className="form-field">
-        <label htmlFor="task-create-description">{t('taskDescription')}</label>
-        <textarea
-          id="task-create-description"
-          data-testid="task-create-description"
-          value={create.description}
-          maxLength={20_000}
-          rows={4}
-          onChange={(event) =>
-            draftStore.updateCreate(projectId, {
-              description: event.target.value,
-            })
-          }
-        />
-        <p className="field-help">{t('taskDescriptionHint')}</p>
-      </div>
-      <div className="form-field checkbox-field">
-        <label htmlFor="task-create-assign">
-          <input
-            id="task-create-assign"
-            data-testid="task-create-assign"
-            type="checkbox"
-            checked={create.assignToMe}
-            onChange={(event) =>
-              draftStore.updateCreate(projectId, {
-                assignToMe: event.target.checked,
-              })
-            }
-          />
-          {t('assignToMe')}
-        </label>
-      </div>
-      <div className="form-actions">
-        <button
-          type="submit"
-          className="button button-primary"
-          data-testid="task-create-submit"
-          disabled={busy}
-        >
-          {busy ? (
-            <LoaderCircle size={18} className="spin" aria-hidden="true" />
-          ) : null}
-          {t(busy ? 'creating' : 'create')}
-        </button>
-        <button
-          type="button"
-          className="button button-secondary"
-          data-testid="task-create-cancel"
-          onClick={onCancel}
-          disabled={busy}
-        >
-          {t('cancel')}
-        </button>
-      </div>
-    </form>
-  );
-}
-
 function TaskDetail({
   api,
   projectId,
@@ -739,6 +537,7 @@ function TaskDetail({
   draft,
   draftStore,
   revision,
+  projectLabels,
   writing,
   onBack,
   onTaskOpen,
@@ -755,6 +554,7 @@ function TaskDetail({
   draft: PreferenceDraft;
   draftStore: DraftStore;
   revision: number;
+  projectLabels: readonly ProjectLabel[];
   writing: boolean;
   onBack: () => void;
   onTaskOpen: (id: string) => void;
@@ -771,6 +571,10 @@ function TaskDetail({
   const [validation, setValidation] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
+  const [labelsBusy, setLabelsBusy] = useState(false);
+  const [labelsError, setLabelsError] = useState<string | null>(null);
+  const [labelsNotice, setLabelsNotice] = useState<string | null>(null);
   const [executionError, setExecutionError] = useState<string | null>(null);
   const [executionBusy, setExecutionBusy] = useState(false);
   const [recoveryValidation, setRecoveryValidation] = useState<string | null>(
@@ -820,6 +624,7 @@ function TaskDetail({
     const key = `${task.id}:${task.version}`;
     if (initialized.current === key) return;
     initialized.current = key;
+    setSelectedLabelIds(task.labels.map((label) => label.id));
     setEdit(stored ?? emptyTaskEditDraft(task, actorId));
     if (stored?.base && stored.base.version !== task.version) {
       setLatest(task);
@@ -964,6 +769,51 @@ function TaskDetail({
           setError(errorCode(refreshFailure));
       }
     } else setError(errorCode(failure));
+  }
+
+  async function saveLabels() {
+    if (labelsBusy) return;
+    const request = new AbortController();
+    controller.current = request;
+    setLabelsBusy(true);
+    setLabelsError(null);
+    setLabelsNotice(null);
+    try {
+      const updated = await api.request(
+        `/tasks/${encodeURIComponent(item.id)}/labels`,
+        taskSchema,
+        {
+          method: 'PUT',
+          body: { label_ids: selectedLabelIds },
+          version: item.version,
+          csrf: true,
+          idempotencyKey: newIdempotencyKey(),
+          signal: request.signal,
+        },
+      );
+      if (request.signal.aborted) return;
+      setTask(updated);
+      setSelectedLabelIds(updated.labels.map((label) => label.id));
+      const remaining = draftStore.get(projectId).edit[item.id];
+      if (remaining) {
+        const next = { ...remaining, base: updated };
+        draftStore.setEdit(projectId, item.id, next);
+        setEdit(next);
+      }
+      initialized.current = `${updated.id}:${updated.version}`;
+      setLabelsNotice('labelsSaved');
+      onSaved();
+    } catch (failure) {
+      if (aborted(failure) || request.signal.aborted) return;
+      if (
+        failure instanceof ApiFailure &&
+        failure.code === 'conflict_stale_version'
+      ) {
+        await mutationFailure(failure, request.signal);
+      } else setLabelsError(errorCode(failure));
+    } finally {
+      if (!request.signal.aborted) setLabelsBusy(false);
+    }
   }
 
   async function save(event: FormEvent) {
@@ -1279,6 +1129,7 @@ function TaskDetail({
             })}
           </p>
           <h2 className="task-detail-title">{item.title}</h2>
+          <TaskLabelChips labels={item.labels} />
         </div>
         <span className={`status-pill status-${item.lifecycle}`}>
           {t(lifecycleKey[item.lifecycle])}
@@ -1397,6 +1248,25 @@ function TaskDetail({
           </div>
         )}
       </dl>
+      {writing && !isTrashed && projectLabels.length > 0 && (
+        <TaskLabelPicker
+          labels={projectLabels}
+          selectedIds={selectedLabelIds}
+          disabled={!writing || isTrashed || conflict || busy || executionBusy}
+          busy={labelsBusy}
+          notice={labelsNotice}
+          error={labelsError}
+          onToggle={(id) => {
+            setLabelsNotice(null);
+            setSelectedLabelIds((prev) =>
+              prev.includes(id)
+                ? prev.filter((itemId) => itemId !== id)
+                : [...prev, id],
+            );
+          }}
+          onSave={() => void saveLabels()}
+        />
+      )}
       {item.completion && (
         <div className="completion-result">
           <p className="field-help">{t('completionResult')}</p>

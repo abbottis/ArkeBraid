@@ -28,6 +28,7 @@ import {
   commentSchema,
   errorEnvelopeSchema,
   idempotencyKeySchema,
+  labelIdSchema,
   ideaConvertSchema,
   ideaCreateSchema,
   ideaIdSchema,
@@ -53,6 +54,14 @@ import {
   preferencesResponseSchema,
   projectContextResponseSchema,
   projectCreateSchema,
+  projectExportSchema,
+  projectImportCreateRequestSchema,
+  projectImportMergeRequestSchema,
+  projectImportResponseSchema,
+  projectLabelCreateSchema,
+  projectLabelListResponseSchema,
+  projectLabelPatchSchema,
+  projectLabelSchema,
   projectLifecycleActions,
   projectListQuerySchema,
   projectListResponseSchema,
@@ -91,6 +100,7 @@ import {
   taskDependencyWriteSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
+  taskLabelsWriteSchema,
   taskIdSchema,
   taskListQuerySchema,
   taskListResponseSchema,
@@ -327,6 +337,23 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectUnarchive: jsonSchema(projectUnarchiveSchema, 'input'),
     ProjectListResponse: jsonSchema(projectListResponseSchema),
     ProjectContextResponse: jsonSchema(projectContextResponseSchema),
+    ProjectExport: jsonSchema(projectExportSchema),
+    ProjectImportCreateRequest: jsonSchema(
+      projectImportCreateRequestSchema,
+      'input',
+    ),
+    ProjectImportMergeRequest: jsonSchema(
+      projectImportMergeRequestSchema,
+      'input',
+    ),
+    ProjectImportResponse: jsonSchema(projectImportResponseSchema),
+    ProjectLabel: jsonSchema(projectLabelSchema),
+    ProjectLabelCreate: jsonSchema(projectLabelCreateSchema, 'input'),
+    ProjectLabelPatch: {
+      ...jsonSchema(projectLabelPatchSchema, 'input'),
+      minProperties: 1,
+    },
+    ProjectLabelListResponse: jsonSchema(projectLabelListResponseSchema),
     ActivityListResponse: jsonSchema(activityListResponseSchema),
     SearchResponse: jsonSchema(searchResponseSchema),
     Comment: jsonSchema(commentSchema),
@@ -358,6 +385,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskComplete: jsonSchema(taskCompleteSchema, 'input'),
     TaskRecover: jsonSchema(taskRecoverSchema, 'input'),
     TaskListResponse: jsonSchema(taskListResponseSchema),
+    TaskLabelsWrite: jsonSchema(taskLabelsWriteSchema, 'input'),
     TaskDependencyWrite: jsonSchema(taskDependencyWriteSchema, 'input'),
     TaskDependencyListResponse: jsonSchema(taskDependencyListResponseSchema),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
@@ -706,6 +734,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(ideaIdSchema),
           description:
             'Selector only. Current access is checked against the stored project of the idea.',
+        },
+        LabelId: {
+          name: 'label_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(labelIdSchema),
+          description:
+            'Selector only; foreign or inaccessible labels are indistinguishable from missing records.',
         },
         QuestionId: {
           name: 'question_id',
@@ -1269,6 +1305,80 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
         ),
       },
+      '/api/v1/projects/{project_id}/export': {
+        get: operation(
+          'exportProject',
+          'Export one project as a versioned JSON snapshot',
+          {
+            200: response(
+              'ProjectExport',
+              'Versioned project export bundle (schema_version 1).',
+              {
+                'Content-Disposition': {
+                  description: 'Attachment filename for the JSON export.',
+                  schema: { type: 'string' },
+                },
+              },
+            ),
+          },
+          {
+            parameters: [projectId],
+            description:
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings.',
+          },
+        ),
+      },
+      '/api/v1/projects/import': {
+        post: operation(
+          'importProjectCreate',
+          'Import a versioned JSON export bundle as a new project',
+          {
+            200: response(
+              'ProjectImportResponse',
+              'Import result or dry-run preview.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('ProjectImportCreateRequest'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. Body limit: 10485760 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/import': {
+        post: operation(
+          'importProjectMerge',
+          'Merge a versioned JSON export bundle into an existing project conservatively',
+          {
+            200: response(
+              'ProjectImportResponse',
+              'Conservative merge result or dry-run preview.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              projectId,
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('ProjectImportMergeRequest'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Body limit: 10485760 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
       ...Object.fromEntries(
         projectLifecycleActions.map((action) => [
           `/api/v1/projects/{project_id}/${action}`,
@@ -1407,6 +1517,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
                 description: 'Canonical URL of the saved view.',
                 schema: { type: 'string' },
               },
+              'Idempotency-Replayed': replayHeader,
             }),
           },
           {
@@ -1415,7 +1526,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ...mutation,
             description: `${idempotency} Project read access suffices, including for archived projects. Names are unique per caller and project case-insensitively; duplicates return validation_failed. Stored filters are limited to the supported lifecycle, assignee (mine/unassigned) and trash selections plus list/board presentation. Task contents and result snapshots are never stored. Body limit: 4096 bytes.`,
           },
-          false,
+          true,
           true,
         ),
       },
@@ -1456,6 +1567,93 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ...mutation,
             description:
               'Project read access suffices, including for archived projects. Only the authenticated caller’s view can be removed. Body must be absent or a strict empty object. Body limit: 4096 bytes.',
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/labels': {
+        get: operation(
+          'listProjectLabels',
+          'List labels defined in one project',
+          {
+            200: response(
+              'ProjectLabelListResponse',
+              'Project labels ordered by name.',
+            ),
+          },
+          { parameters: [projectId], description: 'Read ACL required.' },
+        ),
+        post: operation(
+          'createProjectLabel',
+          'Create a label in one project',
+          { 201: creation('ProjectLabel') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('ProjectLabelCreate'),
+            ...mutation,
+            description: `${idempotency} Write ACL required. Label names are unique case-insensitively per project; duplicates return 409 conflict_label_exists. Archived projects reject writes. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/labels/{label_id}': {
+        patch: operation(
+          'updateProjectLabel',
+          'Update a project label name, color or description',
+          {
+            200: response(
+              'ProjectLabel',
+              'Updated label with incremented version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, parameter('LabelId'), ...versioned],
+            requestBody: jsonBody('ProjectLabelPatch'),
+            ...mutation,
+            description:
+              'Write ACL and current label version required. Duplicate names return 409 conflict_label_exists. Archived projects reject writes. Body limit: 4096 bytes.',
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'deleteProjectLabel',
+          'Delete a project label and remove its task and idea assignments',
+          {
+            200: response(
+              'ProjectLabel',
+              'Deleted label record, or the stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              parameter('LabelId'),
+              parameter('IfMatch'),
+              ...keyed,
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Write ACL and current label version required. Removes assignments from tasks and ideas in the same transaction. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/labels': {
+        put: operation(
+          'setTaskLabels',
+          'Replace the label set on a live task',
+          { 200: command },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskLabelsWrite'),
+            ...mutation,
+            description: `${idempotency} Write ACL and current task version required. All label IDs must belong to the task’s project; unknown or foreign-project label IDs return 404 not_found. Increments the task version atomically and preserves active claims. Body limit: 4096 bytes.`,
           },
           true,
           true,

@@ -375,6 +375,26 @@ async function insertSavedView(client, view) {
   );
 }
 
+async function insertLabel(client, label) {
+  const values = {
+    id: label.id,
+    workspace_id: label.workspaceId,
+    project_id: label.projectId,
+    name: label.name,
+    color: label.color ?? 'slate',
+    description: label.description ?? '',
+    version: 1,
+    created_at: new Date(),
+    updated_at: new Date(),
+  };
+  const keys = Object.keys(values);
+  await client.query(
+    `INSERT INTO public.project_labels (${keys.join(',')})
+     VALUES (${keys.map((_, index) => `$${index + 1}`).join(',')})`,
+    keys.map((key) => values[key]),
+  );
+}
+
 async function insertForeignWorkspace(client) {
   const workspaceId = uuid();
   const projectId = uuid();
@@ -466,6 +486,7 @@ const PARAMS = {
   notification_id: null,
   delivery_id: null,
   view_id: null,
+  label_id: null,
   agent_id: null,
   token_id: null,
   channel: 'email',
@@ -669,6 +690,12 @@ async function main() {
       projectId: projectA.id,
       name: 'Security writer view',
     };
+    const labelA = {
+      id: uuid(),
+      workspaceId,
+      projectId: projectA.id,
+      name: 'Security label A',
+    };
 
     // --- Fixtures in the probe project (valid-credential sweep isolation) ---
     const taskProbe = {
@@ -720,6 +747,12 @@ async function main() {
       projectId: projectProbe.id,
       name: 'Security probe view',
     };
+    const labelProbe = {
+      id: uuid(),
+      workspaceId,
+      projectId: projectProbe.id,
+      name: 'Security probe label',
+    };
 
     const fixtureClient = await database.pool.connect();
     try {
@@ -735,6 +768,8 @@ async function main() {
       await insertDelivery(fixtureClient, deliveryProbe);
       await insertSavedView(fixtureClient, viewA);
       await insertSavedView(fixtureClient, viewProbe);
+      await insertLabel(fixtureClient, labelA);
+      await insertLabel(fixtureClient, labelProbe);
     } finally {
       fixtureClient.release();
     }
@@ -748,6 +783,7 @@ async function main() {
     PARAMS.notification_id = notificationProbe.id;
     PARAMS.delivery_id = deliveryProbe.id;
     PARAMS.view_id = viewProbe.id;
+    PARAMS.label_id = labelProbe.id;
     PARAMS.agent_id = matrixAgent.principalId;
     PARAMS.token_id = matrixAgent.tokenId;
 
@@ -880,6 +916,7 @@ async function main() {
     PARAMS.notification_id = notificationA.id;
     PARAMS.delivery_id = deliveryA.id;
     PARAMS.view_id = viewA.id;
+    PARAMS.label_id = labelA.id;
 
     const isDomainResourceScope = (operation) =>
       /^(project|task|idea|question):/.test(operation.policy) &&
@@ -982,6 +1019,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Phase 3: authorised ordinary behaviour (proves the matrix is not vacuous)
     // -----------------------------------------------------------------------
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
     phase('authorised ordinary behaviour');
     const contextA = await fetchJson(
       base,
@@ -1099,6 +1137,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Phase 5: concurrency regressions
     // -----------------------------------------------------------------------
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
     phase('concurrency regressions');
     const claimClient = await database.pool.connect();
     let raceTask;

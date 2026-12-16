@@ -114,6 +114,12 @@ children, or select a flat list. Active filters can find matching subtasks at
 any level. The list mode and expanded groups are saved for the active project.
 List filters remain in browser session memory.
 
+Project labels are managed in project settings. Label chips appear on task
+list rows and Kanban cards, and both the list and the board provide label and
+triage (`ready_for_handoff`, `waiting_clarification`, `blocked`) filters.
+Personal Saved Views store `label_ids` and `triage_bucket` as pure filter
+selections.
+
 Task detail provides title-first subtask entry, links to parent and child tasks,
 prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.

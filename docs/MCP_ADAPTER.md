@@ -63,6 +63,7 @@ be denied.
 | Questions and revisions        | `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `withdraw_question`, `list_question_history`, `reopen_question`, `reassign_question`, `list_project_question_recipients`                                       |
 | Progress, results and comments | `list_task_progress`, `save_result`, `handoff`, `list_comments`, `add_comment`, `list_activity`                                                                                                                                                              |
 | Ideas                          | `list_ideas`, `create_idea`, `get_idea`, `update_idea`, `delete_idea`, `restore_idea`, `convert_idea`                                                                                                                                                        |
+| Labels                         | `list_project_labels`, `manage_project_label`, `set_task_labels`                                                                                                                                                                                             |
 | Preferences                    | `get_preferences`, `update_preferences`, `get_project_view_preferences`, `update_project_view_preferences`                                                                                                                                                   |
 
 Resource templates expose the same scoped reads.
@@ -149,6 +150,14 @@ Resource templates expose the same scoped reads.
 | `PATCH /api/v1/preferences`                               | `update_preferences`                                            |
 | `GET /api/v1/projects/:project_id/view-preferences`       | `get_project_view_preferences`                                  |
 | `PATCH /api/v1/projects/:project_id/view-preferences`     | `update_project_view_preferences`                               |
+| `GET /api/v1/projects/:project_id/labels`                 | `list_project_labels`                                           |
+| `POST /api/v1/projects/:project_id/labels`                | `manage_project_label` (`action: "create"`)                     |
+| `PATCH /api/v1/projects/:project_id/labels/:label_id`     | `manage_project_label` (`action: "update"`)                     |
+| `DELETE /api/v1/projects/:project_id/labels/:label_id`    | `manage_project_label` (`action: "delete"`)                     |
+| `PUT /api/v1/tasks/:task_id/labels`                       | `set_task_labels`                                               |
+| `GET /api/v1/projects/:project_id/export`                 | Excluded: owner-only bulk portability operation                 |
+| `POST /api/v1/projects/import`                            | Excluded: owner-only bulk portability operation                 |
+| `POST /api/v1/projects/:project_id/import`                | Excluded: owner-only bulk portability operation                 |
 | `GET /api/v1/notifications`                               | Excluded: owner-only notification read                          |
 | `PUT /api/v1/notifications/:notification_id/read`         | Excluded: owner-only notification read                          |
 | `GET /api/v1/notification-preferences`                    | Excluded: owner-only notification read                          |
@@ -196,7 +205,10 @@ Ready reads exclude tasks with unsatisfied prerequisites or active manual
 blockers. The project summary includes the unsatisfied prerequisite count and
 indicates whether a manual blocker is active. `get_task` returns the blocker
 reason. Dependency and blocker commands retain the task version, idempotency
-key and claim fences enforced by the shared API.
+key and claim fences enforced by the shared API. Dependencies are same-project
+only: `add_task_dependency` and `remove_task_dependency` return
+`409 conflict_cross_project_dependency` when the prerequisite belongs to another
+readable project in the workspace and `404 not_found` otherwise.
 
 Current task reads expose `origin_idea_id` for tasks converted from ideas.
 Idea conversion returns the created task record.

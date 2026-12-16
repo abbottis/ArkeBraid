@@ -122,6 +122,13 @@ export {
   convertIdea,
 } from './ideas.js';
 export {
+  listProjectLabels,
+  createProjectLabel,
+  updateProjectLabel,
+  deleteProjectLabel,
+  setTaskLabels,
+} from './labels.js';
+export {
   addTaskDependency,
   removeTaskDependency,
   listTaskDependencies,
@@ -146,6 +153,14 @@ export {
   handoffTask,
   listTaskProgress,
 } from './questions.js';
+export { exportProject } from './portability-export.js';
+export {
+  importProjectCreate,
+  importProjectMerge,
+  deterministicUuid,
+  sortTasksTopologically,
+  emptyImportCounts,
+} from './portability-import.js';
 
 export async function listProjects(
   pool: Pool,

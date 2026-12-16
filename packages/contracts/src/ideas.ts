@@ -6,6 +6,11 @@ import {
   taskCreateSchema,
   taskIdSchema,
 } from './core.js';
+import {
+  labelIdListSchema,
+  labelIdSchema,
+  taskLabelSummarySchema,
+} from './labels.js';
 
 const description = authoredTextSchema(20_000);
 const count = z.number().int().min(0).max(2_147_483_647);
@@ -16,15 +21,19 @@ export const ideaIdSchema = z.uuid();
 export const ideaCreateSchema = z.strictObject({
   title: authoredNameSchema,
   description: description.default(''),
+  label_ids: labelIdListSchema.default([]),
 });
 export const ideaPatchSchema = z
   .strictObject({
     title: authoredNameSchema.optional(),
     description: description.optional(),
+    label_ids: labelIdListSchema.optional(),
   })
   .refine(
-    ({ title, description }) =>
-      title !== undefined || description !== undefined,
+    ({ title, description, label_ids }) =>
+      title !== undefined ||
+      description !== undefined ||
+      label_ids !== undefined,
   );
 export const ideaConvertSchema = z.strictObject({
   priority: taskCreateSchema.shape.priority,
@@ -34,6 +43,7 @@ export const ideaListQuerySchema = z.strictObject({
   limit: readyTaskQuerySchema.shape.limit,
   cursor: readyTaskQuerySchema.shape.cursor,
   state: z.enum(['open', 'converted', 'trashed']).default('open'),
+  label_id: labelIdSchema.optional(),
 });
 export const ideaSchema = z
   .strictObject({
@@ -51,6 +61,7 @@ export const ideaSchema = z
     converted_task_id: taskIdSchema.nullable(),
     trashed_at: instant.nullable(),
     trashed_by_id: z.uuid().nullable(),
+    labels: z.array(taskLabelSummarySchema).default([]),
   })
   .refine(
     (idea) =>

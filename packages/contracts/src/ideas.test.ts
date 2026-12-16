@@ -24,6 +24,7 @@ const idea = {
   converted_task_id: null,
   trashed_at: null,
   trashed_by_id: null,
+  labels: [],
 };
 
 describe('idea contracts', () => {
@@ -32,10 +33,12 @@ describe('idea contracts', () => {
     expect(ideaCreateSchema.parse({ title })).toEqual({
       title,
       description: '',
+      label_ids: [],
     });
     expect(ideaCreateSchema.parse({ title, description })).toEqual({
       title,
       description,
+      label_ids: [],
     });
     expect(ideaPatchSchema.parse({ description })).toEqual({ description });
     expect(ideaPatchSchema.safeParse({}).success).toBe(false);

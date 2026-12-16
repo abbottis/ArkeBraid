@@ -57,6 +57,7 @@ export type DomainErrorCode =
   | 'conflict_dependency_cycle'
   | 'conflict_dependency_exists'
   | 'conflict_cross_project_dependency'
+  | 'conflict_label_exists'
   | 'task_grouping'
   | 'conflict_open_children'
   | 'conflict_hierarchy'
@@ -72,6 +73,8 @@ const MESSAGES: Record<DomainErrorCode, string> = {
   conflict_dependency_exists: 'The prerequisite is already linked to the task.',
   conflict_cross_project_dependency:
     'Task dependencies must stay within the same project.',
+  conflict_label_exists:
+    'A label with this name already exists in the project.',
   task_grouping: 'A grouping task cannot be claimed or executed.',
   conflict_open_children: 'Close or move the unfinished child tasks first.',
   conflict_hierarchy: 'The task hierarchy does not permit this operation.',

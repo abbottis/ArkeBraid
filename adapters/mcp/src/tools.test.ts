@@ -15,6 +15,7 @@ const taskId = '10000000-0000-4000-8000-000000000003';
 const questionId = '10000000-0000-4000-8000-000000000004';
 const ideaId = '10000000-0000-4000-8000-00000000000a';
 const prerequisiteId = '10000000-0000-4000-8000-00000000000b';
+const labelId = '10000000-0000-4000-8000-00000000000d';
 const ownerId = '10000000-0000-4000-8000-000000000005';
 const workspaceId = '10000000-0000-4000-8000-000000000006';
 const generation = '10000000-0000-4000-8000-000000000007';
@@ -130,6 +131,17 @@ const idea = {
   converted_task_id: null,
   trashed_at: null,
   trashed_by_id: null,
+} as const;
+const label = {
+  id: labelId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  name: 'Bug',
+  color: 'red',
+  description: 'Something is broken',
+  version: 1,
+  created_at: instant,
+  updated_at: instant,
 } as const;
 const comment = {
   id: '10000000-0000-4000-8000-00000000000c',
@@ -367,6 +379,12 @@ const defaultRoute: Handler = (path, options) => {
   if (endpoint === `/ideas/${ideaId}/restore`) return idea;
   if (endpoint === `/ideas/${ideaId}/convert`) return task;
   if (endpoint === `/ideas/${ideaId}`) return idea;
+  if (endpoint === `/projects/${projectId}/labels`)
+    return options?.method === 'POST'
+      ? label
+      : { labels: [label], returned: 1 };
+  if (endpoint === `/projects/${projectId}/labels/${labelId}`) return label;
+  if (endpoint === `/tasks/${taskId}/labels`) return task;
   if (endpoint === `/tasks/${taskId}/dependencies`)
     return !options || options.method === 'GET'
       ? { items: [], returned: 0, next_cursor: null }
@@ -457,7 +475,7 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(54);
+    expect(tools).toHaveLength(57);
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);
@@ -1182,7 +1200,11 @@ describe('P2.5 MCP tool mapping', () => {
         `/projects/${projectId}/ideas`,
         {
           method: 'POST',
-          body: { title: 'New idea', description: 'Describe it' },
+          body: {
+            title: 'New idea',
+            description: 'Describe it',
+            label_ids: [],
+          },
           idempotencyKey: key,
         },
       ],
@@ -1222,6 +1244,104 @@ describe('P2.5 MCP tool mapping', () => {
         { method: 'PATCH', body: { surface: 'board' }, version: 0 },
       ],
     ]);
+  });
+
+  it('routes project label, task label and triage filter tools', async () => {
+    const { client, seen } = await testPair();
+    const results = [
+      await client.callTool({
+        name: 'list_project_labels',
+        arguments: { project_id: projectId },
+      }),
+      await client.callTool({
+        name: 'manage_project_label',
+        arguments: {
+          project_id: projectId,
+          action: 'create',
+          name: 'Bug',
+          color: 'red',
+          idempotency_key: key,
+        },
+      }),
+      await client.callTool({
+        name: 'manage_project_label',
+        arguments: {
+          project_id: projectId,
+          action: 'update',
+          label_id: labelId,
+          expected_version: 1,
+          name: 'Defect',
+        },
+      }),
+      await client.callTool({
+        name: 'manage_project_label',
+        arguments: {
+          project_id: projectId,
+          action: 'delete',
+          label_id: labelId,
+          expected_version: 1,
+          idempotency_key: key,
+        },
+      }),
+      await client.callTool({
+        name: 'set_task_labels',
+        arguments: {
+          task_id: taskId,
+          expected_version: version,
+          idempotency_key: key,
+          label_ids: [labelId],
+        },
+      }),
+    ];
+    expect(results.every((result) => result.isError !== true)).toBe(true);
+    expect(seen.mock.calls).toEqual([
+      [`/projects/${projectId}/labels`, undefined],
+      [
+        `/projects/${projectId}/labels`,
+        {
+          method: 'POST',
+          body: { name: 'Bug', color: 'red' },
+          idempotencyKey: key,
+        },
+      ],
+      [
+        `/projects/${projectId}/labels/${labelId}`,
+        { method: 'PATCH', body: { name: 'Defect' }, version: 1 },
+      ],
+      [
+        `/projects/${projectId}/labels/${labelId}`,
+        { method: 'DELETE', version: 1, idempotencyKey: key },
+      ],
+      [
+        `/tasks/${taskId}/labels`,
+        {
+          method: 'PUT',
+          body: { label_ids: [labelId] },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+    ]);
+    const triage = await client.callTool({
+      name: 'list_project_tasks',
+      arguments: {
+        project_id: projectId,
+        label_id: labelId,
+        triage: 'ready_for_handoff',
+      },
+    });
+    expect(triage.isError).not.toBe(true);
+    const requested = new URL(
+      seen.mock.calls[5]![0],
+      'https://api.example.test',
+    );
+    expect(requested.pathname).toBe('/tasks');
+    expect(Object.fromEntries(requested.searchParams)).toEqual({
+      project_id: projectId,
+      limit: '10',
+      label_id: labelId,
+      triage: 'ready_for_handoff',
+    });
   });
 
   it('rejects ambiguous or malformed new inputs and preserves shared denial errors', async () => {

@@ -1,4 +1,4 @@
-import type { Task } from '@arkebraid/contracts';
+import type { Task, TaskTriageBucket } from '@arkebraid/contracts';
 
 export interface TaskListSelector {
   projectId: string;
@@ -6,6 +6,8 @@ export interface TaskListSelector {
   limit: number;
   lifecycle?: '' | Task['lifecycle'];
   assignee?: '' | 'mine' | 'unassigned';
+  labelId?: string;
+  triage?: '' | TaskTriageBucket;
   trashed?: boolean;
   tree?: boolean;
   sort?: 'manual' | 'priority';
@@ -23,6 +25,8 @@ export function taskListQuery({
   limit,
   lifecycle = '',
   assignee = '',
+  labelId = '',
+  triage = '',
   trashed = false,
   tree = false,
   sort,
@@ -36,6 +40,8 @@ export function taskListQuery({
   if (lifecycle) params.set('lifecycle', lifecycle);
   if (assignee === 'mine') params.set('assignee_id', actorId);
   if (assignee === 'unassigned') params.set('assignee_id', 'unassigned');
+  if (labelId) params.set('label_id', labelId);
+  if (triage) params.set('triage', triage);
   if (tree) params.set('parent_id', 'root');
   if (sort) params.set('sort', sort);
   if (cursor) params.set('cursor', cursor);

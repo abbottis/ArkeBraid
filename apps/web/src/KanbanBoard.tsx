@@ -26,6 +26,7 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { Task } from '@arkebraid/contracts';
 import { blockingReasons, lifecycleKey, taskNumber } from './TaskHierarchy.js';
+import { TaskLabelChips } from './TaskLabelPicker.js';
 import './kanban-board.css';
 
 type Lifecycle = Task['lifecycle'];
@@ -185,6 +186,7 @@ function KanbanCard({
         <span className="task-assignee">
           {task.assignee?.display_name ?? t('tasks:unassigned')}
         </span>
+        <TaskLabelChips labels={task.labels} />
         {task.parent_id && <span>{t('subtask')}</span>}
         {blockingReasons(task).map(([code]) => (
           <span className="task-trashed-tag" key={code}>

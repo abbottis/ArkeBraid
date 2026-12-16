@@ -227,6 +227,8 @@ export const en = {
     conflict_dependency_exists: 'This dependency already exists.',
     conflict_cross_project_dependency:
       'Task dependencies must stay within the same project.',
+    conflict_label_exists:
+      'A label with this name already exists in the project.',
     task_grouping: 'This task groups subtasks and cannot be claimed.',
     conflict_open_children: 'Finish, cancel or move the open subtasks first.',
     conflict_hierarchy: 'The task hierarchy prevents this change.',

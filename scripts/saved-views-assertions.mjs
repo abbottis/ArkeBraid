@@ -397,6 +397,8 @@ try {
         'version',
         'created_at',
         'updated_at',
+        'label_ids',
+        'triage_bucket',
       ]);
       const constraints = (
         await pool.query(
@@ -442,6 +444,8 @@ try {
         lifecycle: 'open',
         assignee: 'mine',
         trashed: false,
+        label_ids: [],
+        triage_bucket: null,
       });
       assert.deepEqual(view.presentation, {
         surface: 'board',
@@ -498,6 +502,8 @@ try {
         lifecycle: null,
         assignee: null,
         trashed: false,
+        label_ids: [],
+        triage_bucket: null,
       });
       assert.deepEqual(agentView.presentation, {
         surface: 'list',

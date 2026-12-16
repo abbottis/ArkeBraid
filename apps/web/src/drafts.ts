@@ -12,6 +12,7 @@ import {
   type TaskRelease,
   type TaskComplete,
   type TaskRecover,
+  type TaskTriageBucket,
   type ProjectQuestionCreate,
   type TaskQuestionCreate,
   type QuestionAnswer,
@@ -163,6 +164,8 @@ export interface TaskListView {
   mode: 'tree' | 'flat';
   lifecycle: '' | Task['lifecycle'];
   assignee: '' | 'mine' | 'unassigned';
+  labelId: string;
+  triage: '' | TaskTriageBucket;
   trashed: boolean;
   expanded: Readonly<Record<string, boolean>>;
 }
@@ -271,6 +274,8 @@ const EMPTY_PROJECT: ProjectDrafts = {
     mode: 'tree',
     lifecycle: '',
     assignee: '',
+    labelId: '',
+    triage: '',
     trashed: false,
     expanded: {},
   },
@@ -321,7 +326,12 @@ export class DraftStore {
 
   updateTaskView(
     projectId: string,
-    patch: Partial<Pick<TaskListView, 'lifecycle' | 'assignee' | 'trashed'>>,
+    patch: Partial<
+      Pick<
+        TaskListView,
+        'lifecycle' | 'assignee' | 'labelId' | 'triage' | 'trashed'
+      >
+    >,
   ): void {
     const current = this.get(projectId);
     this.write(projectId, {

@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { createDatabase, type Database } from '@arkebraid/db';
+import { errorEnvelopeSchema } from '@arkebraid/contracts';
 import { buildApp } from './app.js';
 import { createOpenApiDocument } from './openapi.js';
 import { JSON_API_ROUTE_POLICIES } from './authorization/policies.js';
+import { DOMAIN_ERROR_HTTP_STATUS } from './auth/routes.js';
 import type { AuthConfig } from './auth/config.js';
 
 const config: AuthConfig = {
@@ -30,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(84);
+    expect(operations()).toHaveLength(92);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -384,6 +386,7 @@ describe('released OpenAPI transport contract', () => {
         'priority',
         'position',
         'due_date',
+        'labels',
         'version',
         'created_by_id',
         'trashed_at',
@@ -981,6 +984,449 @@ describe('released OpenAPI transport contract', () => {
             },
           },
         });
+    }
+  });
+
+  it('documents project labels, task label writes and task triage filters', () => {
+    const labels = document.paths['/api/v1/projects/{project_id}/labels']!;
+    expect(Object.keys(labels)).toEqual(['get', 'post']);
+    expect(labels.get!.operationId).toBe('listProjectLabels');
+    expect(labels.get!.parameters).toEqual([
+      { $ref: '#/components/parameters/ProjectId' },
+    ]);
+    expect(labels.post!.responses['201']).toMatchObject({
+      headers: expect.objectContaining({
+        Location: expect.any(Object),
+        ETag: expect.any(Object),
+        'Idempotency-Replayed': expect.any(Object),
+      }),
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectLabel' },
+        },
+      },
+    });
+    expect(labels.post!.description).toMatch(/conflict_label_exists/);
+
+    const label =
+      document.paths['/api/v1/projects/{project_id}/labels/{label_id}']!;
+    expect(label.patch!.parameters).toContainEqual({
+      $ref: '#/components/parameters/LabelId',
+    });
+    expect(label.patch!.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectLabelPatch' },
+        },
+      },
+    });
+    expect(label.patch!.responses['200']).toMatchObject({
+      headers: { ETag: expect.any(Object) },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectLabel' },
+        },
+      },
+    });
+    expect(label.delete!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(label.delete!.responses['200']?.headers).toHaveProperty(
+      'Idempotency-Replayed',
+    );
+
+    const taskLabels = document.paths['/api/v1/tasks/{task_id}/labels']!;
+    expect(taskLabels.put!.operationId).toBe('setTaskLabels');
+    expect(taskLabels.put!.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskLabelsWrite' },
+        },
+      },
+    });
+    expect(taskLabels.put!.description).toMatch(/foreign-project/);
+    const taskFilters = document.paths['/api/v1/tasks']!.get!.parameters;
+    expect(taskFilters).toContainEqual(
+      expect.objectContaining({
+        name: 'label_id',
+        in: 'query',
+        required: false,
+      }),
+    );
+    expect(taskFilters).toContainEqual(
+      expect.objectContaining({
+        name: 'triage',
+        in: 'query',
+        required: false,
+        schema: {
+          type: 'string',
+          enum: ['ready_for_handoff', 'waiting_clarification', 'blocked'],
+        },
+      }),
+    );
+  });
+
+  it('documents versioned project export and conservative import routes', () => {
+    const routes = document.paths;
+    const exportOperation =
+      routes['/api/v1/projects/{project_id}/export']!.get!;
+    expect(exportOperation.operationId).toBe('exportProject');
+    expect(exportOperation.responses['200']).toMatchObject({
+      headers: {
+        'Content-Disposition': {
+          description: 'Attachment filename for the JSON export.',
+          schema: { type: 'string' },
+        },
+        'Cache-Control': { schema: { const: 'no-store' } },
+      },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectExport' },
+        },
+      },
+    });
+    expect(exportOperation.description).toMatch(/repeatable-read snapshot/);
+
+    for (const [path, operationId, schema] of [
+      [
+        '/api/v1/projects/import',
+        'importProjectCreate',
+        'ProjectImportCreateRequest',
+      ],
+      [
+        '/api/v1/projects/{project_id}/import',
+        'importProjectMerge',
+        'ProjectImportMergeRequest',
+      ],
+    ] as const) {
+      const operation = routes[path]!.post!;
+      expect(operation.operationId).toBe(operationId);
+      expect(operation.security).toEqual([{ cookieAuth: [] }]);
+      expect(operation.parameters).toContainEqual({
+        $ref: '#/components/parameters/IdempotencyKey',
+      });
+      expect(operation['x-csrf-required-for-cookie-auth']).toBe(true);
+      expect(operation.requestBody).toMatchObject({
+        required: true,
+        content: {
+          'application/json': {
+            schema: { $ref: `#/components/schemas/${schema}` },
+          },
+        },
+      });
+      expect(operation.responses['200']).toMatchObject({
+        headers: { 'Idempotency-Replayed': expect.any(Object) },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ProjectImportResponse' },
+          },
+        },
+      });
+      expect(operation.responses).toHaveProperty('409');
+      expect(operation.responses).toHaveProperty('413');
+      expect(operation.description).toMatch(/10485760 bytes/);
+    }
+  });
+});
+
+describe('automated OpenAPI contract matrix', () => {
+  type Json = Record<string, unknown>;
+  type MatrixOperation = {
+    operationId: string;
+    parameters?: unknown;
+    requestBody?: unknown;
+    responses: Record<string, Json>;
+    [extension: `x-${string}`]: unknown;
+  };
+  const isJson = (value: unknown): value is Json =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+  const collectRefs = (value: unknown): string[] => {
+    if (Array.isArray(value)) return value.flatMap(collectRefs);
+    if (!isJson(value)) return [];
+    return Object.entries(value).flatMap(([key, child]) =>
+      key === '$ref' && typeof child === 'string'
+        ? [child]
+        : collectRefs(child),
+    );
+  };
+  const allOperations = (): {
+    operationId: string;
+    method: string;
+    path: string;
+    operation: MatrixOperation;
+  }[] =>
+    Object.entries(document.paths).flatMap(([path, methods]) =>
+      Object.entries(methods).map(([method, operation]) => ({
+        operationId: operation.operationId,
+        method,
+        path,
+        operation: operation as MatrixOperation,
+      })),
+    );
+  const policyFor = (method: string, path: string): string | undefined =>
+    JSON_API_ROUTE_POLICIES[
+      `${method.toUpperCase()} ${path.replace(/\{([^}]+)\}/g, ':$1')}`
+    ];
+  const parameterNames = (operation: MatrixOperation): string[] => {
+    if (!Array.isArray(operation.parameters)) return [];
+    return operation.parameters.flatMap((entry) => {
+      if (!isJson(entry)) return [];
+      if (typeof entry.$ref === 'string') {
+        const ref = entry.$ref;
+        if (!ref.startsWith('#/components/parameters/')) return [];
+        const component =
+          document.components.parameters[
+            ref.slice('#/components/parameters/'.length)
+          ];
+        return component && typeof component.name === 'string'
+          ? [component.name]
+          : [];
+      }
+      return typeof entry.name === 'string' ? [entry.name] : [];
+    });
+  };
+  const responseRef = (response: Json | undefined): string | undefined => {
+    const content = response?.content;
+    if (!isJson(content)) return undefined;
+    const json = content['application/json'];
+    if (!isJson(json)) return undefined;
+    const schema = json.schema;
+    return isJson(schema) && typeof schema.$ref === 'string'
+      ? schema.$ref
+      : undefined;
+  };
+  const schemaName = (ref: string | undefined): string | undefined =>
+    ref?.startsWith('#/components/schemas/')
+      ? ref.slice('#/components/schemas/'.length)
+      : undefined;
+  const expectErrorEnvelope = (response: Json | undefined, label: string) => {
+    expect(responseRef(response), label).toBe(
+      '#/components/schemas/ErrorEnvelope',
+    );
+  };
+
+  it('resolves every schema and parameter reference and leaves no orphans', () => {
+    const refs = collectRefs(document);
+    const schemaRefs = refs.filter((ref) =>
+      ref.startsWith('#/components/schemas/'),
+    );
+    const parameterRefs = refs.filter((ref) =>
+      ref.startsWith('#/components/parameters/'),
+    );
+    expect(
+      refs.filter(
+        (ref) =>
+          !ref.startsWith('#/components/schemas/') &&
+          !ref.startsWith('#/components/parameters/'),
+      ),
+    ).toEqual([]);
+    // z.toJSONSchema inlines nested entity schemas, so unused component schemas
+    // are expected; every emitted schema $ref must still resolve.
+    for (const ref of schemaRefs) {
+      const name = ref.slice('#/components/schemas/'.length);
+      expect(document.components.schemas[name], ref).toBeDefined();
+    }
+    const usedParameters = new Set<string>();
+    for (const ref of parameterRefs) {
+      const name = ref.slice('#/components/parameters/'.length);
+      expect(document.components.parameters[name], ref).toBeDefined();
+      usedParameters.add(name);
+    }
+    // Parameters are authored as shared components, so none may be orphaned.
+    expect(sorted(usedParameters)).toEqual(
+      sorted(Object.keys(document.components.parameters)),
+    );
+  });
+
+  it('keeps domain, contract and OpenAPI error codes in exact parity', () => {
+    const expected = sorted([
+      ...Object.keys(DOMAIN_ERROR_HTTP_STATUS),
+      'rate_limited',
+      'internal_error',
+    ]);
+    expect(
+      sorted([...errorEnvelopeSchema.shape.error.shape.code.options]),
+    ).toEqual(expected);
+    const envelope = document.components.schemas.ErrorEnvelope as Json;
+    const error = (envelope.properties as Json).error as Json;
+    const code = (error.properties as Json).code as Json;
+    expect(sorted([...(code.enum as string[])])).toEqual(expected);
+    for (const [code, status] of Object.entries(DOMAIN_ERROR_HTTP_STATUS)) {
+      if (/^(?:conflict_|blocked_|claim_)/.test(code))
+        expect(status, code).toBe(409);
+    }
+    for (const code of [
+      'project_paused',
+      'project_archived',
+      'task_trashed',
+      'idea_trashed',
+      'task_grouping',
+      'idempotency_conflict',
+      'invalid_transition',
+      'notification_binding_unavailable',
+    ] as const)
+      expect(DOMAIN_ERROR_HTTP_STATUS[code], code).toBe(409);
+  });
+
+  it('gives every operation exactly one 2xx response with a schema ref and no-store', () => {
+    const bodyless: string[] = [];
+    for (const { operationId, method, path, operation } of allOperations()) {
+      const label = `${operationId} (${method.toUpperCase()} ${path})`;
+      const successes = Object.keys(operation.responses).filter((status) =>
+        /^2\d\d$/.test(status),
+      );
+      expect(successes, label).toHaveLength(1);
+      const status = successes[0]!;
+      const response = operation.responses[status]!;
+      if (status === '204') {
+        // Logout and saved-view deletion are the only bodyless 2xx results.
+        bodyless.push(operationId);
+        expect(response).not.toHaveProperty('content');
+        continue;
+      }
+      expect(status, label).toMatch(/^(?:200|201)$/);
+      expect(
+        (response.headers as Json)?.['Cache-Control'],
+        `${label} Cache-Control`,
+      ).toMatchObject({ schema: { const: 'no-store' } });
+      const name = schemaName(responseRef(response));
+      expect(name, label).toBeDefined();
+      expect(document.components.schemas[name!], label).toBeDefined();
+    }
+    expect(sorted(bodyless)).toEqual(['deleteSavedView', 'logout']);
+  });
+
+  it('declares 413 with a valid body schema for every request body', () => {
+    for (const { operationId, method, path, operation } of allOperations()) {
+      if (operation.requestBody === undefined) continue;
+      const label = `${operationId} (${method.toUpperCase()} ${path})`;
+      expectErrorEnvelope(operation.responses['413'], `${label} 413`);
+      const body = operation.requestBody;
+      expect(isJson(body), label).toBe(true);
+      const json = (body as Json).content as Json;
+      expect(isJson(json), label).toBe(true);
+      const schema = (json['application/json'] as Json | undefined)?.schema;
+      const name = schemaName(
+        isJson(schema) && typeof schema.$ref === 'string'
+          ? schema.$ref
+          : undefined,
+      );
+      expect(name, label).toBeDefined();
+      expect(document.components.schemas[name!], label).toBeDefined();
+    }
+  });
+
+  it('declares 409 for versioned and idempotency-keyed operations', () => {
+    for (const { operationId, method, path, operation } of allOperations()) {
+      const names = parameterNames(operation);
+      if (!names.some((name) => ['If-Match', 'Idempotency-Key'].includes(name)))
+        continue;
+      const label = `${operationId} (${method.toUpperCase()} ${path})`;
+      expectErrorEnvelope(operation.responses['409'], `${label} 409`);
+    }
+    const retry = allOperations().find(
+      (entry) => entry.operationId === 'retryNotificationDelivery',
+    );
+    expect(retry, 'retryNotificationDelivery').toBeDefined();
+    expectErrorEnvelope(
+      retry!.operation.responses['409'],
+      'retryNotificationDelivery 409',
+    );
+  });
+
+  it('declares Idempotency-Replayed on every keyed 2xx response', () => {
+    for (const { operationId, method, path, operation } of allOperations()) {
+      if (!parameterNames(operation).includes('Idempotency-Key')) continue;
+      const status = Object.keys(operation.responses).find((value) =>
+        /^2\d\d$/.test(value),
+      )!;
+      const headers = operation.responses[status]?.headers;
+      expect(
+        isJson(headers) && headers['Idempotency-Replayed'] !== undefined,
+        `${operationId} (${method.toUpperCase()} ${path}) ${status}`,
+      ).toBe(true);
+    }
+  });
+
+  it('declares the full protected error surface for every non-public operation', () => {
+    for (const { operationId, method, path, operation } of allOperations()) {
+      const policy = policyFor(method, path);
+      if (policy === undefined || policy === 'public') continue;
+      const label = `${operationId} (${method.toUpperCase()} ${path})`;
+      const required = ['401', '403', '429', '500', '503'];
+      if (policy.includes(':')) required.push('404');
+      for (const status of required)
+        expectErrorEnvelope(operation.responses[status], `${label} ${status}`);
+    }
+  });
+
+  it('marks every protected mutation as CSRF-protected for cookie auth', () => {
+    for (const { operationId, method, path, operation } of allOperations()) {
+      if (!['POST', 'PATCH', 'PUT', 'DELETE'].includes(method.toUpperCase()))
+        continue;
+      const policy = policyFor(method, path);
+      if (policy === undefined || policy === 'public') continue;
+      const label = `${operationId} (${method.toUpperCase()} ${path})`;
+      const parameters = Array.isArray(operation.parameters)
+        ? operation.parameters
+        : [];
+      const requiredCsrf = parameters.some(
+        (entry) =>
+          isJson(entry) &&
+          entry.name === 'X-CSRF-Token' &&
+          entry.required === true,
+      );
+      expect(
+        operation['x-csrf-required-for-cookie-auth'] === true || requiredCsrf,
+        label,
+      ).toBe(true);
+    }
+  });
+
+  it('keeps 201 Location headers consistent for resource creation routes', () => {
+    const withLocation = [
+      'createProject',
+      'createProjectLabel',
+      'createIdea',
+      'createTask',
+      'convertIdea',
+      'createSavedView',
+      'createProjectQuestion',
+      'createTaskQuestion',
+    ];
+    const withoutLocation = ['createTaskComment', 'createQuestionComment'];
+    // Every 201 operation must be classified here. createAgent and
+    // issueAgentToken intentionally return 200, so they are not listed; a future
+    // 201 response on any route fails until it is added to one of the lists.
+    const created = allOperations()
+      .filter((entry) => entry.operation.responses['201'] !== undefined)
+      .map((entry) => entry.operationId);
+    expect(sorted(created)).toEqual(
+      sorted([...withLocation, ...withoutLocation]),
+    );
+    for (const operationId of withLocation) {
+      const found = allOperations().find(
+        (entry) => entry.operationId === operationId,
+      );
+      expect(found, operationId).toBeDefined();
+      expect(
+        found!.operation.responses['201']?.headers,
+        operationId,
+      ).toHaveProperty('Location');
+    }
+    for (const operationId of withoutLocation) {
+      const found = allOperations().find(
+        (entry) => entry.operationId === operationId,
+      );
+      expect(found, operationId).toBeDefined();
+      expect(found!.operation.responses['201']?.headers).not.toHaveProperty(
+        'Location',
+      );
     }
   });
 });

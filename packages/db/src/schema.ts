@@ -278,6 +278,13 @@ export const projectSavedViews = pgTable(
     boardOrder: text('board_order', { enum: ['manual', 'priority'] })
       .default('manual')
       .notNull(),
+    labelIds: uuid('label_ids')
+      .array()
+      .default(sql`'{}'::uuid[]`)
+      .notNull(),
+    triageBucket: text('triage_bucket', {
+      enum: ['ready_for_handoff', 'waiting_clarification', 'blocked'],
+    }),
     version: integer('version').default(1).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -320,6 +327,14 @@ export const projectSavedViews = pgTable(
     check(
       'project_saved_views_board_order',
       sql`${table.boardOrder} in ('manual', 'priority')`,
+    ),
+    check(
+      'project_saved_views_label_ids_valid',
+      sql`cardinality(${table.labelIds}) <= 20 and array_position(${table.labelIds}, null) is null`,
+    ),
+    check(
+      'project_saved_views_triage_bucket',
+      sql`${table.triageBucket} is null or ${table.triageBucket} in ('ready_for_handoff', 'waiting_clarification', 'blocked')`,
     ),
     check('project_saved_views_version_positive', sql`${table.version} > 0`),
     uniqueIndex('project_saved_views_owner_name').on(
@@ -1639,6 +1654,162 @@ export const notificationDeliveries = pgTable(
       ) or (
         ${table.state} <> 'sent' and ${table.sentAt} is null
       )`,
+    ),
+  ],
+);
+
+export const projectLabels = pgTable(
+  'project_labels',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    color: text('color', {
+      enum: [
+        'slate',
+        'blue',
+        'teal',
+        'green',
+        'amber',
+        'orange',
+        'red',
+        'purple',
+      ],
+    })
+      .default('slate')
+      .notNull(),
+    description: text('description').default('').notNull(),
+    version: integer('version').default(1).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'project_labels_workspace_project_fk',
+    }),
+    unique('project_labels_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    uniqueIndex('project_labels_project_name_unique').on(
+      table.workspaceId,
+      table.projectId,
+      sql`lower(${table.name})`,
+    ),
+    index('project_labels_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.name,
+      table.id,
+    ),
+    check(
+      'project_labels_name_valid',
+      sql`char_length(${table.name}) between 1 and 40 and ${table.name} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'project_labels_color_valid',
+      sql`${table.color} in ('slate', 'blue', 'teal', 'green', 'amber', 'orange', 'red', 'purple')`,
+    ),
+    check(
+      'project_labels_description_length',
+      sql`char_length(${table.description}) <= 200`,
+    ),
+    check('project_labels_version_positive', sql`${table.version} > 0`),
+  ],
+);
+
+export const taskLabels = pgTable(
+  'task_labels',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    labelId: uuid('label_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.labelId,
+      ],
+      name: 'task_labels_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_labels_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.labelId],
+      foreignColumns: [
+        projectLabels.workspaceId,
+        projectLabels.projectId,
+        projectLabels.id,
+      ],
+      name: 'task_labels_label_fk',
+    }),
+    index('task_labels_label_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.labelId,
+      table.taskId,
+    ),
+  ],
+);
+
+export const ideaLabels = pgTable(
+  'idea_labels',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    ideaId: uuid('idea_id').notNull(),
+    labelId: uuid('label_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.ideaId,
+        table.labelId,
+      ],
+      name: 'idea_labels_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.ideaId],
+      foreignColumns: [ideas.workspaceId, ideas.projectId, ideas.id],
+      name: 'idea_labels_idea_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.labelId],
+      foreignColumns: [
+        projectLabels.workspaceId,
+        projectLabels.projectId,
+        projectLabels.id,
+      ],
+      name: 'idea_labels_label_fk',
+    }),
+    index('idea_labels_label_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.labelId,
+      table.ideaId,
     ),
   ],
 );

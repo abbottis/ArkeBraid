@@ -26,8 +26,11 @@ changes when the user explicitly delegates reordering or reprioritization.
 - For unfinished work, read recorded prerequisites with `list_task_dependencies`,
   following continuations. Check task detail and project context for blockers,
   decisions, assignments and active claims. An open question blocks execution
-  only when ArkeBraid reports it as a blocker. Include prerequisites outside the
-  chosen scope as dependencies in the plan.
+  only when ArkeBraid reports it as a blocker. Dependencies are same-project
+  only: `add_task_dependency` and `remove_task_dependency` return
+  `conflict_cross_project_dependency` when the prerequisite belongs to
+  another readable project in the workspace and `not_found` otherwise. Include
+  prerequisites outside the chosen scope as dependencies in the plan.
 - For work to pick up now, use `list_ready_tasks` to check the caller's eligibility.
   This requires project write permission. A read-only operator can still plan
   and should report which execution eligibility could not be verified.
@@ -39,7 +42,10 @@ changes when the user explicitly delegates reordering or reprioritization.
    Name the prerequisite by task number or title when known. Place it before
    the dependent in the plan and list the dependent as startable only after
    its recorded prerequisites are satisfied. Cancelled or trashed prerequisites
-   remain unsatisfied. Report prerequisite blockers separately from manual
+   remain unsatisfied. Recorded dependencies stay within one project; a
+   readable foreign-project target is rejected with
+   `conflict_cross_project_dependency`, an inaccessible one with `not_found`.
+   Report prerequisite blockers separately from manual
    blockers and blocking questions. A project with any of these blockers needs
    a summary that names them. Keep claimed work with its current holder.
 2. Keep the existing priority tiers for stored order. The API uses `normal`

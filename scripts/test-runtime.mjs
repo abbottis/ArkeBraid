@@ -44,9 +44,9 @@ const previousMigrationTags = [
   '0013_outbox_delivery_state',
   '0014_notification_delivery_payload',
 ];
-const migrationTag = '0015_project_saved_views';
+const addedMigrationTags = ['0015_project_saved_views', '0016_project_labels'];
 const previousMigrationCount = previousMigrationTags.length;
-const migrationCount = previousMigrationCount + 1;
+const migrationCount = previousMigrationCount + addedMigrationTags.length;
 const suffix = randomBytes(5).toString('hex');
 const project = 'arkebraid-p53-runtime-' + suffix;
 const temporary = mkdtempSync(join(tmpdir(), 'arkebraid-p53-runtime-'));
@@ -261,7 +261,13 @@ const previousBusinessTables = [
   'project_view_preferences',
 ];
 // The candidate schema keeps every previous table and adds the reviewed saved-views table.
-const businessTables = [...previousBusinessTables, 'project_saved_views'];
+const businessTables = [
+  ...previousBusinessTables,
+  'project_saved_views',
+  'project_labels',
+  'task_labels',
+  'idea_labels',
+];
 function snapshotQuery({
   normalized = true,
   ledger = false,
@@ -346,13 +352,15 @@ function assertLedgerPrefix(prefix, count, database = sourceDatabase) {
     'Previously applied ledger rows must remain unchanged',
   );
   if (count === migrationCount)
-    assert.ok(
-      actual[previousMigrationCount].idx === previousMigrationCount &&
-        actual[previousMigrationCount].tag === migrationTag &&
-        actual[previousMigrationCount].checksum ===
-          receipt.newMigrationChecksum,
-      'The real saved project views migration must be applied',
-    );
+    addedMigrationTags.forEach((tag, index) => {
+      const entry = actual[previousMigrationCount + index];
+      assert.ok(
+        entry.idx === previousMigrationCount + index &&
+          entry.tag === tag &&
+          entry.checksum === receipt.newMigrationChecksums[index],
+        'The reviewed migrations must be applied',
+      );
+    });
 }
 async function check(name, action) {
   currentCheck = name;
@@ -1303,17 +1311,20 @@ try {
         oldEntries,
         'All applied manifest entries must remain unchanged',
       );
-      assert.ok(
-        entries[previousMigrationCount].idx === previousMigrationCount &&
-          entries[previousMigrationCount].tag === migrationTag &&
-          entries[previousMigrationCount].version === '7' &&
-          entries[previousMigrationCount].breakpoints === true &&
-          Number.isSafeInteger(entries[previousMigrationCount].when),
-        'Only the reviewed saved project views migration may be appended',
-      );
+      addedMigrationTags.forEach((tag, index) => {
+        const entry = entries[previousMigrationCount + index];
+        assert.ok(
+          entry.idx === previousMigrationCount + index &&
+            entry.tag === tag &&
+            entry.version === '7' &&
+            entry.breakpoints === true &&
+            Number.isSafeInteger(entry.when),
+          'Only the reviewed migrations may be appended',
+        );
+      });
       for (const [directory, tags] of [
         [previousDirectory, previousMigrationTags],
-        [currentDirectory, [...previousMigrationTags, migrationTag]],
+        [currentDirectory, [...previousMigrationTags, ...addedMigrationTags]],
       ]) {
         assert.deepEqual(
           readdirSync(directory)
@@ -1350,8 +1361,8 @@ try {
           checksum: digest(oldSql),
         });
       }
-      receipt.newMigrationChecksum = digest(
-        readFileSync(join(currentDirectory, migrationTag + '.sql')),
+      receipt.newMigrationChecksums = addedMigrationTags.map((tag) =>
+        digest(readFileSync(join(currentDirectory, tag + '.sql'))),
       );
       docker(['build', '--tag', previousTag, previousRoot]);
       docker(['build', '--tag', candidateTag, '.']);
@@ -1593,11 +1604,18 @@ try {
       assert.equal(container('worker').Image, candidateId);
       assert.equal(container('postgres').Id, databaseContainer);
       assertTables();
-      assert.equal(
-        Number(sql('SELECT count(*) FROM public.project_saved_views;')),
-        0,
-        'The candidate schema adds the saved-views table before any saved view exists',
-      );
+      for (const table of [
+        'project_saved_views',
+        'project_labels',
+        'task_labels',
+        'idea_labels',
+      ]) {
+        assert.equal(
+          Number(sql(`SELECT count(*) FROM public.${table};`)),
+          0,
+          `The candidate schema adds the ${table} table before any row exists`,
+        );
+      }
       assertLedgerPrefix(checkpointLedger, migrationCount);
       // No authenticated probe runs before these raw checks, so even volatile values
       // from the checkpoint must have survived the actual DDL upgrade exactly.

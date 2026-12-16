@@ -21,6 +21,7 @@ import {
   type DraftStore,
   type TaskListView,
 } from './drafts.js';
+import { TaskLabelChips } from './TaskLabelPicker.js';
 
 export const lifecycleKey = {
   open: 'lifecycleOpen',
@@ -110,6 +111,7 @@ export function TaskTreeEntry({
               <span className="task-assignee">
                 {task.assignee?.display_name ?? t('unassigned')}
               </span>
+              <TaskLabelChips labels={task.labels} />
               {task.trashed_at && (
                 <span className="task-trashed-tag">{t('trashed')}</span>
               )}

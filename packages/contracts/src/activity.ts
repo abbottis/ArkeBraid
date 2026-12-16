@@ -8,6 +8,8 @@ export const activityEventSchema = z.enum([
   'project_resumed',
   'project_archived',
   'project_unarchived',
+  'project_exported',
+  'project_imported',
   'task_created',
   'task_updated',
   'task_claimed',
@@ -38,6 +40,11 @@ export const activityEventSchema = z.enum([
   'question_reopened',
   'question_reassigned',
   'question_comment_created',
+  'label_created',
+  'label_updated',
+  'label_deleted',
+  'task_labels_updated',
+  'idea_labels_updated',
 ]);
 
 export const activitySchema = z.strictObject({
@@ -45,7 +52,7 @@ export const activitySchema = z.strictObject({
   project_id: z.uuid(),
   event: activityEventSchema,
   subject_id: z.uuid(),
-  subject_kind: z.enum(['project', 'task', 'idea', 'question']),
+  subject_kind: z.enum(['project', 'task', 'idea', 'question', 'label']),
   actor: z
     .strictObject({
       id: z.uuid(),
