@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac, hkdfSync } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it } from 'vitest';
 import { DomainError, type Actor } from './context.js';
@@ -76,9 +76,19 @@ describe('parseWebhookSecretKey', () => {
     const key = parseWebhookSecretKey(passphrase);
     expect(key).toBeInstanceOf(Buffer);
     expect(key).toHaveLength(32);
-    expect(key?.equals(createHash('sha256').update(passphrase).digest())).toBe(
-      true,
-    );
+    expect(
+      key?.equals(
+        Buffer.from(
+          hkdfSync(
+            'sha256',
+            Buffer.from(passphrase, 'utf8'),
+            Buffer.alloc(0),
+            Buffer.from('arkebraid-secret-key-v1', 'utf8'),
+            32,
+          ),
+        ),
+      ),
+    ).toBe(true);
     expect(parseWebhookSecretKey(passphrase)).toEqual(key);
   });
 

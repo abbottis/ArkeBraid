@@ -1,8 +1,8 @@
 import {
   createCipheriv,
   createDecipheriv,
-  createHash,
   createHmac,
+  hkdfSync,
   randomBytes,
 } from 'node:crypto';
 
@@ -12,14 +12,22 @@ const GCM_TAG_BYTES = 16;
 
 /**
  * Resolve the configured server-side signing key. A raw 32-byte hex key is used
- * directly; any other sufficiently long passphrase is stretched with SHA-256 so
- * AES-256-GCM always receives exactly 32 bytes.
+ * directly; any other sufficiently long passphrase is stretched with
+ * HKDF-SHA-256 so AES-256-GCM always receives exactly 32 bytes.
  */
 export function parseWebhookSecretKey(raw: string | undefined): Buffer | null {
   if (raw === undefined || raw.trim().length === 0) return null;
   if (/^[0-9a-f]{64}$/iu.test(raw)) return Buffer.from(raw, 'hex');
   if (Buffer.byteLength(raw, 'utf8') >= 32)
-    return createHash('sha256').update(raw).digest();
+    return Buffer.from(
+      hkdfSync(
+        'sha256',
+        Buffer.from(raw, 'utf8'),
+        Buffer.alloc(0),
+        Buffer.from('arkebraid-secret-key-v1', 'utf8'),
+        32,
+      ),
+    );
   throw new Error('invalid webhook secret key');
 }
 
