@@ -153,6 +153,14 @@ export {
   handoffTask,
   listTaskProgress,
 } from './questions.js';
+export { exportProject } from './portability-export.js';
+export {
+  importProjectCreate,
+  importProjectMerge,
+  deterministicUuid,
+  sortTasksTopologically,
+  emptyImportCounts,
+} from './portability-import.js';
 
 export async function listProjects(
   pool: Pool,

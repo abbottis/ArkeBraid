@@ -155,6 +155,9 @@ Resource templates expose the same scoped reads.
 | `PATCH /api/v1/projects/:project_id/labels/:label_id`     | `manage_project_label` (`action: "update"`)                     |
 | `DELETE /api/v1/projects/:project_id/labels/:label_id`    | `manage_project_label` (`action: "delete"`)                     |
 | `PUT /api/v1/tasks/:task_id/labels`                       | `set_task_labels`                                               |
+| `GET /api/v1/projects/:project_id/export`                 | Excluded: owner-only bulk portability operation                 |
+| `POST /api/v1/projects/import`                            | Excluded: owner-only bulk portability operation                 |
+| `POST /api/v1/projects/:project_id/import`                | Excluded: owner-only bulk portability operation                 |
 | `GET /api/v1/notifications`                               | Excluded: owner-only notification read                          |
 | `PUT /api/v1/notifications/:notification_id/read`         | Excluded: owner-only notification read                          |
 | `GET /api/v1/notification-preferences`                    | Excluded: owner-only notification read                          |

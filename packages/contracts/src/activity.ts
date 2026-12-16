@@ -8,6 +8,8 @@ export const activityEventSchema = z.enum([
   'project_resumed',
   'project_archived',
   'project_unarchived',
+  'project_exported',
+  'project_imported',
   'task_created',
   'task_updated',
   'task_claimed',

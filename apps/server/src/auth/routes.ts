@@ -40,6 +40,7 @@ import { preferencesRoutes } from '../preferences/routes.js';
 import { taskRoutes } from '../tasks/routes.js';
 import { ideaRoutes } from '../ideas/routes.js';
 import { labelRoutes } from '../labels/routes.js';
+import { portabilityRoutes } from '../portability/routes.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
@@ -496,6 +497,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(taskRoutes, { pool });
   await app.register(ideaRoutes, { pool });
   await app.register(labelRoutes, { pool });
+  await app.register(portabilityRoutes, { pool });
   await app.register(questionRoutes, { pool });
   await app.register(notificationRoutes, { pool });
   await app.register(collaborationRoutes, { pool });

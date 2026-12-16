@@ -210,6 +210,15 @@ schedule and before major upgrades. If a restore becomes the live database,
 reconcile revocations and invalidate restored sessions first. Keep the
 original database until recovery is accepted.
 
+For project-level portability without a full database dump, `GET
+/api/v1/projects/{project_id}/export` returns a versioned JSON snapshot
+(`schema_version: 1`). It can be re-imported with `POST
+/api/v1/projects/import` (`create_new`) or `POST
+/api/v1/projects/{project_id}/import` (`merge_append_only`); both imports
+support a `dry_run` preview and never overwrite existing records. JSON exports
+deliberately contain no credentials, API tokens, sessions or notification
+bindings.
+
 ## Verify delivery
 
 The [outbox integration suite](RUNTIME.md#upgrade-rehearsal-fixture) uses local

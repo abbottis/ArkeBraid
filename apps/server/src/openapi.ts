@@ -54,6 +54,10 @@ import {
   preferencesResponseSchema,
   projectContextResponseSchema,
   projectCreateSchema,
+  projectExportSchema,
+  projectImportCreateRequestSchema,
+  projectImportMergeRequestSchema,
+  projectImportResponseSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
   projectLabelPatchSchema,
@@ -333,6 +337,16 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectUnarchive: jsonSchema(projectUnarchiveSchema, 'input'),
     ProjectListResponse: jsonSchema(projectListResponseSchema),
     ProjectContextResponse: jsonSchema(projectContextResponseSchema),
+    ProjectExport: jsonSchema(projectExportSchema),
+    ProjectImportCreateRequest: jsonSchema(
+      projectImportCreateRequestSchema,
+      'input',
+    ),
+    ProjectImportMergeRequest: jsonSchema(
+      projectImportMergeRequestSchema,
+      'input',
+    ),
+    ProjectImportResponse: jsonSchema(projectImportResponseSchema),
     ProjectLabel: jsonSchema(projectLabelSchema),
     ProjectLabelCreate: jsonSchema(projectLabelCreateSchema, 'input'),
     ProjectLabelPatch: {
@@ -1289,6 +1303,80 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             description:
               'Project read ACL required. One REPEATABLE READ transaction that performs no writes supplies a single as-of time for every section, count, item version and cursor. Each section carries its limit, returned count, optional cheap total, truncation flag, next cursor and a safe continuation reference. Authored text is previewed at 600 code points; truncated text keeps a stable detail reference and answer revision. Ready work is present only with project write access; read-only callers receive an explicit forbidden section. This read never acknowledges notifications, changes inbox state, resolves questions, claims or executes work. Concurrent commits after as_of are not reflected; detail reads and mutations revalidate current versions server-side.',
           },
+        ),
+      },
+      '/api/v1/projects/{project_id}/export': {
+        get: operation(
+          'exportProject',
+          'Export one project as a versioned JSON snapshot',
+          {
+            200: response(
+              'ProjectExport',
+              'Versioned project export bundle (schema_version 1).',
+              {
+                'Content-Disposition': {
+                  description: 'Attachment filename for the JSON export.',
+                  schema: { type: 'string' },
+                },
+              },
+            ),
+          },
+          {
+            parameters: [projectId],
+            description:
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings.',
+          },
+        ),
+      },
+      '/api/v1/projects/import': {
+        post: operation(
+          'importProjectCreate',
+          'Import a versioned JSON export bundle as a new project',
+          {
+            200: response(
+              'ProjectImportResponse',
+              'Import result or dry-run preview.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('ProjectImportCreateRequest'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. Body limit: 10485760 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/import': {
+        post: operation(
+          'importProjectMerge',
+          'Merge a versioned JSON export bundle into an existing project conservatively',
+          {
+            200: response(
+              'ProjectImportResponse',
+              'Conservative merge result or dry-run preview.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              projectId,
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('ProjectImportMergeRequest'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Body limit: 10485760 bytes.`,
+          },
+          true,
+          true,
         ),
       },
       ...Object.fromEntries(

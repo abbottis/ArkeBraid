@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(89);
+    expect(operations()).toHaveLength(92);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -1069,6 +1069,68 @@ describe('released OpenAPI transport contract', () => {
         },
       }),
     );
+  });
+
+  it('documents versioned project export and conservative import routes', () => {
+    const routes = document.paths;
+    const exportOperation =
+      routes['/api/v1/projects/{project_id}/export']!.get!;
+    expect(exportOperation.operationId).toBe('exportProject');
+    expect(exportOperation.responses['200']).toMatchObject({
+      headers: {
+        'Content-Disposition': {
+          description: 'Attachment filename for the JSON export.',
+          schema: { type: 'string' },
+        },
+        'Cache-Control': { schema: { const: 'no-store' } },
+      },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectExport' },
+        },
+      },
+    });
+    expect(exportOperation.description).toMatch(/repeatable-read snapshot/);
+
+    for (const [path, operationId, schema] of [
+      [
+        '/api/v1/projects/import',
+        'importProjectCreate',
+        'ProjectImportCreateRequest',
+      ],
+      [
+        '/api/v1/projects/{project_id}/import',
+        'importProjectMerge',
+        'ProjectImportMergeRequest',
+      ],
+    ] as const) {
+      const operation = routes[path]!.post!;
+      expect(operation.operationId).toBe(operationId);
+      expect(operation.security).toEqual([{ cookieAuth: [] }]);
+      expect(operation.parameters).toContainEqual({
+        $ref: '#/components/parameters/IdempotencyKey',
+      });
+      expect(operation['x-csrf-required-for-cookie-auth']).toBe(true);
+      expect(operation.requestBody).toMatchObject({
+        required: true,
+        content: {
+          'application/json': {
+            schema: { $ref: `#/components/schemas/${schema}` },
+          },
+        },
+      });
+      expect(operation.responses['200']).toMatchObject({
+        headers: { 'Idempotency-Replayed': expect.any(Object) },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/ProjectImportResponse' },
+          },
+        },
+      });
+      expect(operation.responses).toHaveProperty('409');
+      expect(operation.responses).toHaveProperty('413');
+      expect(operation.description).toMatch(/10485760 bytes/);
+    }
   });
 });
 

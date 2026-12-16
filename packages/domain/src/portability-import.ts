@@ -1,0 +1,1330 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import {
+  idempotencyKeySchema,
+  projectImportCreateRequestSchema,
+  projectImportMergeRequestSchema,
+  projectImportResponseSchema,
+  validateProjectExportBundle,
+  type ProjectExport,
+  type ProjectImportCounts,
+  type ProjectImportCreateRequest,
+  type ProjectImportMergeRequest,
+  type ProjectImportResponse,
+} from '@arkebraid/contracts';
+import {
+  actorInput,
+  asActor,
+  authorizedProject,
+  currentProof,
+  DomainError,
+  uuid,
+  type Actor,
+  type Pool,
+} from './context.js';
+import {
+  audit,
+  idempotent,
+  parsed,
+  purgeExpired,
+  writable,
+  type WriteResult,
+} from './core.js';
+
+const WARNING_LIMIT = 200;
+
+/**
+ * Deterministic UUIDv4-shaped identifier derived from a stable seed. The same
+ * project id, entity kind and source id always produce the same target id, so
+ * repeated imports are idempotent while distinct projects never share primary
+ * keys.
+ */
+export function deterministicUuid(seed: string): string {
+  const bytes = createHash('sha256').update(seed).digest();
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40;
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+  const hex = bytes.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Stable breadth-first ordering: every root first, then each generation of
+ * children whose parent is already placed. Parents therefore precede children
+ * within the original bundle order.
+ */
+export function sortTasksTopologically(
+  tasks: ProjectExport['tasks'],
+): ProjectExport['tasks'] {
+  const children = new Map<string | null, ProjectExport['tasks']>();
+  for (const task of tasks) {
+    const siblings = children.get(task.parent_id);
+    if (siblings === undefined) children.set(task.parent_id, [task]);
+    else siblings.push(task);
+  }
+  const sorted: ProjectExport['tasks'] = [];
+  const placed = new Set<string>();
+  let level = children.get(null) ?? [];
+  while (level.length > 0) {
+    const next: ProjectExport['tasks'] = [];
+    for (const task of level) {
+      if (placed.has(task.id)) continue;
+      placed.add(task.id);
+      sorted.push(task);
+      const kids = children.get(task.id);
+      if (kids !== undefined) next.push(...kids);
+    }
+    level = next;
+  }
+  // A validated bundle is acyclic; keep the ordering total as a safety net.
+  for (const task of tasks) {
+    if (placed.has(task.id)) continue;
+    placed.add(task.id);
+    sorted.push(task);
+  }
+  return sorted;
+}
+
+export function emptyImportCounts(): ProjectImportCounts {
+  return {
+    labels: 0,
+    ideas: 0,
+    tasks: 0,
+    dependencies: 0,
+    manual_blockers: 0,
+    task_completions: 0,
+    questions: 0,
+    answer_revisions: 0,
+    question_events: 0,
+    task_progress: 0,
+    comments: 0,
+  };
+}
+
+interface AppendedHistory {
+  answer_revisions: number;
+  question_events: number;
+  task_progress: number;
+  comments: number;
+}
+
+function emptyAppendedHistory(): AppendedHistory {
+  return {
+    answer_revisions: 0,
+    question_events: 0,
+    task_progress: 0,
+    comments: 0,
+  };
+}
+
+function bundleCounts(bundle: ProjectExport): ProjectImportCounts {
+  return {
+    labels: bundle.labels.length,
+    ideas: bundle.ideas.length,
+    tasks: bundle.tasks.length,
+    dependencies: bundle.dependencies.length,
+    manual_blockers: bundle.manual_blockers.length,
+    task_completions: bundle.task_completions.length,
+    questions: bundle.questions.length,
+    answer_revisions: bundle.answer_revisions.length,
+    question_events: bundle.question_events.length,
+    task_progress: bundle.task_progress.length,
+    comments: bundle.comments.length,
+  };
+}
+
+function warn(warnings: Set<string>, message: string): void {
+  if (warnings.size < WARNING_LIMIT) warnings.add(message);
+}
+
+function boundedWarnings(warnings: Set<string>): string[] {
+  return [...warnings].slice(0, WARNING_LIMIT);
+}
+
+interface PrincipalMap {
+  required: (id: string) => string;
+  optional: (id: string | null) => string | null;
+}
+
+/**
+ * Resolve exported participant references against the target workspace.
+ * Unknown authors are attributed to the importing principal; unknown
+ * assignees are cleared. Every distinct problem is reported once.
+ */
+async function principalMap(
+  client: PoolClient,
+  actor: Actor,
+  warnings: Set<string>,
+): Promise<PrincipalMap> {
+  const members = await client.query<{ principal_id: string }>(
+    'SELECT principal_id FROM public.memberships WHERE workspace_id=$1',
+    [actor.workspaceId],
+  );
+  const known = new Set(members.rows.map((row) => row.principal_id));
+  return {
+    required(id: string): string {
+      if (known.has(id)) return id;
+      warn(
+        warnings,
+        `Unmapped participant ${id} attributed to importing principal.`,
+      );
+      return actor.principalId;
+    },
+    optional(id: string | null): string | null {
+      if (id === null) return null;
+      if (known.has(id)) return id;
+      warn(warnings, `Unmapped assignee ${id} cleared during import.`);
+      return null;
+    },
+  };
+}
+
+/** Report every exported reference the target workspace cannot resolve. */
+function previewPrincipalWarnings(
+  bundle: ProjectExport,
+  map: PrincipalMap,
+  warnings: Set<string>,
+): void {
+  for (const idea of bundle.ideas) {
+    map.required(idea.created_by_id);
+    if (idea.converted_at !== null) map.required(idea.converted_by_id!);
+    if (idea.trashed_at !== null) map.required(idea.trashed_by_id!);
+  }
+  for (const task of bundle.tasks) {
+    map.required(task.created_by_id);
+    map.optional(task.assignee_id);
+    if (task.trashed_at !== null) map.required(task.trashed_by_id!);
+  }
+  for (const dependency of bundle.dependencies) {
+    map.required(dependency.created_by_id);
+  }
+  for (const blocker of bundle.manual_blockers) {
+    map.required(blocker.set_by_id);
+    if (blocker.cleared_at !== null) map.required(blocker.cleared_by_id!);
+  }
+  for (const completion of bundle.task_completions) {
+    map.required(completion.author_id);
+  }
+  for (const question of bundle.questions) {
+    map.required(question.requester_id);
+    map.required(question.addressee_id);
+  }
+  for (const revision of bundle.answer_revisions) {
+    map.required(revision.author_id);
+  }
+  for (const event of bundle.question_events) {
+    map.required(event.author_id);
+    map.required(event.addressee_id);
+  }
+  for (const progress of bundle.task_progress) {
+    map.required(progress.author_id);
+  }
+  for (const comment of bundle.comments) {
+    map.required(comment.author_id);
+  }
+  for (const dependency of bundle.external_dependencies) {
+    warn(
+      warnings,
+      `External dependency on task ${dependency.local_task_id} was not linked during project-scoped import.`,
+    );
+  }
+}
+
+/** Create-new import plan; writes only when `write` is true. */
+async function createImport(
+  client: PoolClient,
+  current: Actor,
+  input: ProjectImportCreateRequest,
+  write: boolean,
+): Promise<ProjectImportResponse> {
+  const bundle = input.bundle;
+  const newProjectId = randomUUID();
+  const warnings = new Set<string>();
+  const map = await principalMap(client, current, warnings);
+  previewPrincipalWarnings(bundle, map, warnings);
+
+  const created = bundleCounts(bundle);
+  const skipped = emptyImportCounts();
+  const appended = emptyAppendedHistory();
+
+  if (write) {
+    const nextTaskNumber =
+      Math.max(0, ...bundle.tasks.map((task) => task.number)) + 1;
+    await client.query(
+      `INSERT INTO public.projects
+      (id, workspace_id, name, description, objective, working_rules, status,
+       next_task_number, repo_url, repo_default_branch, repo_monorepo_dir)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        newProjectId,
+        current.workspaceId,
+        input.project_name ?? bundle.project.name,
+        bundle.project.description,
+        bundle.project.objective,
+        bundle.project.working_rules,
+        bundle.project.status,
+        nextTaskNumber,
+        bundle.project.repo_url,
+        bundle.project.repo_default_branch,
+        bundle.project.repo_monorepo_dir,
+      ],
+    );
+  }
+
+  const idOf = (kind: string, oldId: string): string =>
+    deterministicUuid(`${newProjectId}:${kind}:${oldId}`);
+
+  const labelIdOf = new Map<string, string>();
+  const ideaIdOf = new Map<string, string>();
+  const taskIdOf = new Map<string, string>();
+  const questionIdOf = new Map<string, string>();
+
+  for (const label of bundle.labels) {
+    const id = idOf('label', label.id);
+    labelIdOf.set(label.id, id);
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.project_labels
+      (id, workspace_id, project_id, name, color, description, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        id,
+        current.workspaceId,
+        newProjectId,
+        label.name,
+        label.color,
+        label.description,
+        label.created_at,
+        label.updated_at,
+      ],
+    );
+  }
+
+  for (const idea of bundle.ideas) {
+    const id = idOf('idea', idea.id);
+    ideaIdOf.set(idea.id, id);
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.ideas
+      (id, workspace_id, project_id, title, description, created_by_id,
+       created_at, updated_at, converted_at, converted_by_id, trashed_at, trashed_by_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [
+        id,
+        current.workspaceId,
+        newProjectId,
+        idea.title,
+        idea.description,
+        map.required(idea.created_by_id),
+        idea.created_at,
+        idea.updated_at,
+        idea.converted_at,
+        idea.converted_at === null ? null : map.required(idea.converted_by_id!),
+        idea.trashed_at,
+        idea.trashed_at === null ? null : map.required(idea.trashed_by_id!),
+      ],
+    );
+    for (const oldLabelId of idea.label_ids) {
+      const labelId = labelIdOf.get(oldLabelId);
+      if (labelId === undefined) throw new DomainError('service_unavailable');
+      await client.query(
+        `INSERT INTO public.idea_labels
+        (workspace_id, project_id, idea_id, label_id) VALUES ($1,$2,$3,$4)`,
+        [current.workspaceId, newProjectId, id, labelId],
+      );
+    }
+  }
+
+  for (const task of sortTasksTopologically(bundle.tasks)) {
+    const id = idOf('task', task.id);
+    taskIdOf.set(task.id, id);
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.tasks
+      (id, workspace_id, project_id, parent_id, origin_idea_id, number, title,
+       description, acceptance_criteria, lifecycle, assignee_id, pull_enabled,
+       priority, position, due_date, created_by_id, trashed_at, trashed_by_id,
+       created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::date,$16,$17,$18,$19,$20)`,
+      [
+        id,
+        current.workspaceId,
+        newProjectId,
+        task.parent_id === null ? null : taskIdOf.get(task.parent_id)!,
+        task.origin_idea_id === null
+          ? null
+          : ideaIdOf.get(task.origin_idea_id)!,
+        task.number,
+        task.title,
+        task.description,
+        task.acceptance_criteria,
+        task.lifecycle,
+        map.optional(task.assignee_id),
+        task.pull_enabled,
+        task.priority,
+        task.position,
+        task.due_date,
+        map.required(task.created_by_id),
+        task.trashed_at,
+        task.trashed_at === null ? null : map.required(task.trashed_by_id!),
+        task.created_at,
+        task.updated_at,
+      ],
+    );
+    for (const oldLabelId of task.label_ids) {
+      const labelId = labelIdOf.get(oldLabelId);
+      if (labelId === undefined) throw new DomainError('service_unavailable');
+      await client.query(
+        `INSERT INTO public.task_labels
+        (workspace_id, project_id, task_id, label_id) VALUES ($1,$2,$3,$4)`,
+        [current.workspaceId, newProjectId, id, labelId],
+      );
+    }
+  }
+
+  for (const dependency of bundle.dependencies) {
+    const prerequisite = taskIdOf.get(dependency.prerequisite_task_id);
+    const dependent = taskIdOf.get(dependency.dependent_task_id);
+    if (prerequisite === undefined || dependent === undefined)
+      throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.task_dependencies
+      (workspace_id, project_id, prerequisite_task_id, dependent_task_id, created_by_id, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [
+        current.workspaceId,
+        newProjectId,
+        prerequisite,
+        dependent,
+        map.required(dependency.created_by_id),
+        dependency.created_at,
+      ],
+    );
+  }
+
+  for (const blocker of bundle.manual_blockers) {
+    const taskId = taskIdOf.get(blocker.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.manual_blockers
+      (id, workspace_id, project_id, task_id, reason, set_by_id, set_at, cleared_by_id, cleared_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        idOf('blocker', blocker.id),
+        current.workspaceId,
+        newProjectId,
+        taskId,
+        blocker.reason,
+        map.required(blocker.set_by_id),
+        blocker.set_at,
+        blocker.cleared_at === null
+          ? null
+          : map.required(blocker.cleared_by_id!),
+        blocker.cleared_at,
+      ],
+    );
+  }
+
+  for (const completion of bundle.task_completions) {
+    const taskId = taskIdOf.get(completion.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.task_completions
+      (id, workspace_id, project_id, task_id, generation, author_id, result, created_at)
+       VALUES ($1,$2,$3,$4,NULL,$5,$6,$7)`,
+      [
+        idOf('completion', completion.id),
+        current.workspaceId,
+        newProjectId,
+        taskId,
+        map.required(completion.author_id),
+        completion.result,
+        completion.created_at,
+      ],
+    );
+  }
+
+  for (const question of bundle.questions) {
+    const id = idOf('question', question.id);
+    questionIdOf.set(question.id, id);
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.questions
+      (id, workspace_id, project_id, task_id, requester_id, addressee_id, text,
+       choices, blocking, state, version, answer_revision, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14)`,
+      [
+        id,
+        current.workspaceId,
+        newProjectId,
+        question.task_id === null ? null : taskIdOf.get(question.task_id)!,
+        map.required(question.requester_id),
+        map.required(question.addressee_id),
+        question.text,
+        JSON.stringify(question.choices),
+        question.blocking,
+        question.state,
+        question.version,
+        question.answer_revision,
+        question.created_at,
+        question.updated_at,
+      ],
+    );
+  }
+
+  for (const revision of bundle.answer_revisions) {
+    const questionId = questionIdOf.get(revision.question_id);
+    if (questionId === undefined) throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.answer_revisions
+      (id, workspace_id, project_id, question_id, revision, question_version,
+       author_id, answer, choice, choice_text, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        idOf('answerRevision', revision.id),
+        current.workspaceId,
+        newProjectId,
+        questionId,
+        revision.revision,
+        revision.question_version,
+        map.required(revision.author_id),
+        revision.answer,
+        revision.choice,
+        revision.choice_text,
+        revision.created_at,
+      ],
+    );
+  }
+
+  for (const event of bundle.question_events) {
+    const questionId = questionIdOf.get(event.question_id);
+    if (questionId === undefined) throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.question_events
+      (id, workspace_id, project_id, question_id, question_version, event,
+       author_id, reason, state, addressee_id, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        idOf('questionEvent', event.id),
+        current.workspaceId,
+        newProjectId,
+        questionId,
+        event.question_version,
+        event.event,
+        map.required(event.author_id),
+        event.reason,
+        event.state,
+        map.required(event.addressee_id),
+        event.created_at,
+      ],
+    );
+  }
+
+  const claimGenerations = new Set<string>();
+  for (const progress of bundle.task_progress) {
+    const taskId = taskIdOf.get(progress.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    const generationId = idOf('claimGeneration', progress.generation);
+    if (claimGenerations.has(generationId)) continue;
+    claimGenerations.add(generationId);
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.claims
+      (generation, workspace_id, project_id, task_id, principal_id, acquired_at, state, closed_at, closed_by_id)
+       VALUES ($1,$2,$3,$4,$5,$6,'released',clock_timestamp(),$7)
+       ON CONFLICT (generation) DO NOTHING`,
+      [
+        generationId,
+        current.workspaceId,
+        newProjectId,
+        taskId,
+        current.principalId,
+        progress.created_at,
+        current.principalId,
+      ],
+    );
+  }
+
+  for (const progress of bundle.task_progress) {
+    const taskId = taskIdOf.get(progress.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.task_progress
+      (id, workspace_id, project_id, task_id, generation, author_id, kind,
+       note, question_id, released, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [
+        idOf('progress', progress.id),
+        current.workspaceId,
+        newProjectId,
+        taskId,
+        idOf('claimGeneration', progress.generation),
+        map.required(progress.author_id),
+        progress.kind,
+        progress.note,
+        progress.question_id === null
+          ? null
+          : questionIdOf.get(progress.question_id)!,
+        progress.released,
+        progress.created_at,
+      ],
+    );
+  }
+
+  for (const comment of bundle.comments) {
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.comments
+      (id, workspace_id, project_id, task_id, question_id, author_id, text, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [
+        idOf('comment', comment.id),
+        current.workspaceId,
+        newProjectId,
+        comment.task_id === null ? null : taskIdOf.get(comment.task_id)!,
+        comment.question_id === null
+          ? null
+          : questionIdOf.get(comment.question_id)!,
+        map.required(comment.author_id),
+        comment.text,
+        comment.created_at,
+      ],
+    );
+  }
+
+  if (write) {
+    await currentProof(client, current);
+    await audit(client, current, 'project_imported', newProjectId, {
+      strategy: 'create_new',
+      created,
+      skipped,
+      warning_count: warnings.size,
+    });
+  }
+
+  return projectImportResponseSchema.parse({
+    strategy: 'create_new',
+    dry_run: !write,
+    project_id: write ? newProjectId : null,
+    created,
+    skipped,
+    appended_history: appended,
+    warnings: boundedWarnings(warnings),
+  });
+}
+
+/** Conservative append-only merge plan; writes only when `write` is true. */
+async function mergeImport(
+  client: PoolClient,
+  current: Actor,
+  projectId: string,
+  bundle: ProjectExport,
+  write: boolean,
+): Promise<ProjectImportResponse> {
+  const workspaceId = current.workspaceId;
+  const warnings = new Set<string>();
+  const map = await principalMap(client, current, warnings);
+  previewPrincipalWarnings(bundle, map, warnings);
+
+  const created = emptyImportCounts();
+  const skipped = emptyImportCounts();
+  const appended = emptyAppendedHistory();
+
+  const existingLabels = await client.query<{ id: string; name_key: string }>(
+    `SELECT id, lower(name) AS name_key FROM public.project_labels
+     WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingIdeas = await client.query<{ id: string }>(
+    'SELECT id FROM public.ideas WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const existingTasks = await client.query<{ id: string; number: number }>(
+    'SELECT id, number FROM public.tasks WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const existingDependencies = await client.query<{
+    prerequisite: string;
+    dependent: string;
+  }>(
+    `SELECT prerequisite_task_id AS prerequisite, dependent_task_id AS dependent
+     FROM public.task_dependencies WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingBlockers = await client.query<{
+    id: string;
+    task_id: string;
+    active: boolean;
+  }>(
+    `SELECT id, task_id, (cleared_at IS NULL) AS active FROM public.manual_blockers
+     WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingCompletions = await client.query<{ id: string }>(
+    'SELECT id FROM public.task_completions WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const existingQuestions = await client.query<{ id: string }>(
+    'SELECT id FROM public.questions WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const existingRevisions = await client.query<{
+    id: string;
+    question_id: string;
+    revision: number;
+  }>(
+    `SELECT id, question_id, revision FROM public.answer_revisions
+     WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingEvents = await client.query<{
+    id: string;
+    question_id: string;
+    question_version: number;
+  }>(
+    `SELECT id, question_id, question_version FROM public.question_events
+     WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingProgress = await client.query<{ id: string }>(
+    'SELECT id FROM public.task_progress WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const existingComments = await client.query<{ id: string }>(
+    'SELECT id FROM public.comments WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const nextRow = await client.query<{ next_task_number: number }>(
+    'SELECT next_task_number FROM public.projects WHERE workspace_id=$1 AND id=$2',
+    [workspaceId, projectId],
+  );
+
+  const labelIds = new Set(existingLabels.rows.map((row) => row.id));
+  const labelNames = new Map(
+    existingLabels.rows.map((row) => [row.name_key, row.id]),
+  );
+  const ideaIds = new Set(existingIdeas.rows.map((row) => row.id));
+  const taskIds = new Set(existingTasks.rows.map((row) => row.id));
+  const taskNumbers = new Map(
+    existingTasks.rows.map((row) => [row.number, row.id]),
+  );
+  const usedNumbers = new Set(existingTasks.rows.map((row) => row.number));
+  const currentNext = nextRow.rows[0]?.next_task_number ?? 1;
+  let nextNumber = currentNext;
+  const dependencyPairs = new Set(
+    existingDependencies.rows.map(
+      (row) => `${row.prerequisite}->${row.dependent}`,
+    ),
+  );
+  const blockerIds = new Set(existingBlockers.rows.map((row) => row.id));
+  const activeBlockerTaskIds = new Set(
+    existingBlockers.rows.filter((row) => row.active).map((row) => row.task_id),
+  );
+  const completionIds = new Set(existingCompletions.rows.map((row) => row.id));
+  const questionIds = new Set(existingQuestions.rows.map((row) => row.id));
+  const revisionIds = new Set(existingRevisions.rows.map((row) => row.id));
+  const revisionKeys = new Set(
+    existingRevisions.rows.map((row) => `${row.question_id}:${row.revision}`),
+  );
+  const eventIds = new Set(existingEvents.rows.map((row) => row.id));
+  const eventKeys = new Set(
+    existingEvents.rows.map(
+      (row) => `${row.question_id}:${row.question_version}`,
+    ),
+  );
+  const progressIds = new Set(existingProgress.rows.map((row) => row.id));
+  const commentIds = new Set(existingComments.rows.map((row) => row.id));
+
+  const labelIdOf = new Map<string, string>();
+  const ideaIdOf = new Map<string, string>();
+  const taskIdOf = new Map<string, string>();
+  const questionIdOf = new Map<string, string>();
+  const detId = (kind: string, oldId: string): string =>
+    deterministicUuid(`${projectId}:${kind}:${oldId}`);
+
+  for (const label of bundle.labels) {
+    const candidate = detId('label', label.id);
+    const matched = labelIds.has(label.id)
+      ? label.id
+      : labelIds.has(candidate)
+        ? candidate
+        : (labelNames.get(label.name.toLowerCase()) ?? null);
+    if (matched !== null) {
+      skipped.labels++;
+      labelIdOf.set(label.id, matched);
+      continue;
+    }
+    labelIdOf.set(label.id, candidate);
+    created.labels++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.project_labels
+        (id, workspace_id, project_id, name, color, description, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          label.name,
+          label.color,
+          label.description,
+          label.created_at,
+          label.updated_at,
+        ],
+      );
+    }
+  }
+
+  for (const idea of bundle.ideas) {
+    const candidate = detId('idea', idea.id);
+    const matched = ideaIds.has(idea.id)
+      ? idea.id
+      : ideaIds.has(candidate)
+        ? candidate
+        : null;
+    const targetId = matched ?? candidate;
+    ideaIdOf.set(idea.id, targetId);
+    if (matched !== null) {
+      skipped.ideas++;
+      continue;
+    }
+    created.ideas++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.ideas
+        (id, workspace_id, project_id, title, description, created_by_id,
+         created_at, updated_at, converted_at, converted_by_id, trashed_at, trashed_by_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          idea.title,
+          idea.description,
+          map.required(idea.created_by_id),
+          idea.created_at,
+          idea.updated_at,
+          idea.converted_at,
+          idea.converted_at === null
+            ? null
+            : map.required(idea.converted_by_id!),
+          idea.trashed_at,
+          idea.trashed_at === null ? null : map.required(idea.trashed_by_id!),
+        ],
+      );
+      for (const oldLabelId of idea.label_ids) {
+        const labelId = labelIdOf.get(oldLabelId);
+        if (labelId === undefined) throw new DomainError('service_unavailable');
+        await client.query(
+          `INSERT INTO public.idea_labels
+          (workspace_id, project_id, idea_id, label_id) VALUES ($1,$2,$3,$4)`,
+          [workspaceId, projectId, targetId, labelId],
+        );
+      }
+    }
+  }
+
+  for (const task of sortTasksTopologically(bundle.tasks)) {
+    const candidate = detId('task', task.id);
+    let matched: string | null = null;
+    if (taskIds.has(task.id)) matched = task.id;
+    else if (taskIds.has(candidate)) matched = candidate;
+    else {
+      const byNumber = taskNumbers.get(task.number);
+      if (byNumber !== undefined) matched = byNumber;
+    }
+    if (matched !== null) {
+      skipped.tasks++;
+      taskIdOf.set(task.id, matched);
+      continue;
+    }
+    let number = task.number;
+    if (usedNumbers.has(number)) {
+      while (usedNumbers.has(nextNumber)) nextNumber++;
+      number = nextNumber;
+    }
+    usedNumbers.add(number);
+    nextNumber = Math.max(nextNumber, number + 1);
+    taskIdOf.set(task.id, candidate);
+    created.tasks++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.tasks
+        (id, workspace_id, project_id, parent_id, origin_idea_id, number, title,
+         description, acceptance_criteria, lifecycle, assignee_id, pull_enabled,
+         priority, position, due_date, created_by_id, trashed_at, trashed_by_id,
+         created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::date,$16,$17,$18,$19,$20)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          task.parent_id === null ? null : taskIdOf.get(task.parent_id)!,
+          task.origin_idea_id === null
+            ? null
+            : ideaIdOf.get(task.origin_idea_id)!,
+          number,
+          task.title,
+          task.description,
+          task.acceptance_criteria,
+          task.lifecycle,
+          map.optional(task.assignee_id),
+          task.pull_enabled,
+          task.priority,
+          task.position,
+          task.due_date,
+          map.required(task.created_by_id),
+          task.trashed_at,
+          task.trashed_at === null ? null : map.required(task.trashed_by_id!),
+          task.created_at,
+          task.updated_at,
+        ],
+      );
+      for (const oldLabelId of task.label_ids) {
+        const labelId = labelIdOf.get(oldLabelId);
+        if (labelId === undefined) throw new DomainError('service_unavailable');
+        await client.query(
+          `INSERT INTO public.task_labels
+          (workspace_id, project_id, task_id, label_id) VALUES ($1,$2,$3,$4)`,
+          [workspaceId, projectId, candidate, labelId],
+        );
+      }
+    }
+  }
+
+  for (const dependency of bundle.dependencies) {
+    const prerequisite = taskIdOf.get(dependency.prerequisite_task_id);
+    const dependent = taskIdOf.get(dependency.dependent_task_id);
+    if (prerequisite === undefined || dependent === undefined)
+      throw new DomainError('service_unavailable');
+    const key = `${prerequisite}->${dependent}`;
+    if (dependencyPairs.has(key)) {
+      skipped.dependencies++;
+      continue;
+    }
+    dependencyPairs.add(key);
+    created.dependencies++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.task_dependencies
+        (workspace_id, project_id, prerequisite_task_id, dependent_task_id, created_by_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6)`,
+        [
+          workspaceId,
+          projectId,
+          prerequisite,
+          dependent,
+          map.required(dependency.created_by_id),
+          dependency.created_at,
+        ],
+      );
+    }
+  }
+
+  for (const blocker of bundle.manual_blockers) {
+    const taskId = taskIdOf.get(blocker.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    const candidate = detId('blocker', blocker.id);
+    const matched = blockerIds.has(blocker.id)
+      ? blocker.id
+      : blockerIds.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      skipped.manual_blockers++;
+      continue;
+    }
+    if (blocker.cleared_at === null && activeBlockerTaskIds.has(taskId)) {
+      skipped.manual_blockers++;
+      continue;
+    }
+    if (blocker.cleared_at === null) activeBlockerTaskIds.add(taskId);
+    created.manual_blockers++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.manual_blockers
+        (id, workspace_id, project_id, task_id, reason, set_by_id, set_at, cleared_by_id, cleared_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          taskId,
+          blocker.reason,
+          map.required(blocker.set_by_id),
+          blocker.set_at,
+          blocker.cleared_at === null
+            ? null
+            : map.required(blocker.cleared_by_id!),
+          blocker.cleared_at,
+        ],
+      );
+    }
+  }
+
+  for (const completion of bundle.task_completions) {
+    const taskId = taskIdOf.get(completion.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    const candidate = detId('completion', completion.id);
+    const matched = completionIds.has(completion.id)
+      ? completion.id
+      : completionIds.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      skipped.task_completions++;
+      continue;
+    }
+    created.task_completions++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.task_completions
+        (id, workspace_id, project_id, task_id, generation, author_id, result, created_at)
+         VALUES ($1,$2,$3,$4,NULL,$5,$6,$7)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          taskId,
+          map.required(completion.author_id),
+          completion.result,
+          completion.created_at,
+        ],
+      );
+    }
+  }
+
+  for (const question of bundle.questions) {
+    const candidate = detId('question', question.id);
+    const matched = questionIds.has(question.id)
+      ? question.id
+      : questionIds.has(candidate)
+        ? candidate
+        : null;
+    const targetId = matched ?? candidate;
+    questionIdOf.set(question.id, targetId);
+    if (matched !== null) {
+      skipped.questions++;
+      continue;
+    }
+    created.questions++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.questions
+        (id, workspace_id, project_id, task_id, requester_id, addressee_id, text,
+         choices, blocking, state, version, answer_revision, created_at, updated_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12,$13,$14)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          question.task_id === null ? null : taskIdOf.get(question.task_id)!,
+          map.required(question.requester_id),
+          map.required(question.addressee_id),
+          question.text,
+          JSON.stringify(question.choices),
+          question.blocking,
+          question.state,
+          question.version,
+          question.answer_revision,
+          question.created_at,
+          question.updated_at,
+        ],
+      );
+    }
+  }
+
+  for (const revision of bundle.answer_revisions) {
+    const questionId = questionIdOf.get(revision.question_id);
+    if (questionId === undefined) throw new DomainError('service_unavailable');
+    const candidate = detId('answerRevision', revision.id);
+    const key = `${questionId}:${revision.revision}`;
+    const matched =
+      revisionIds.has(revision.id) ||
+      revisionIds.has(candidate) ||
+      revisionKeys.has(key);
+    if (matched) {
+      skipped.answer_revisions++;
+      continue;
+    }
+    revisionIds.add(candidate);
+    revisionKeys.add(key);
+    appended.answer_revisions++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.answer_revisions
+        (id, workspace_id, project_id, question_id, revision, question_version,
+         author_id, answer, choice, choice_text, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          questionId,
+          revision.revision,
+          revision.question_version,
+          map.required(revision.author_id),
+          revision.answer,
+          revision.choice,
+          revision.choice_text,
+          revision.created_at,
+        ],
+      );
+    }
+  }
+
+  for (const event of bundle.question_events) {
+    const questionId = questionIdOf.get(event.question_id);
+    if (questionId === undefined) throw new DomainError('service_unavailable');
+    const candidate = detId('questionEvent', event.id);
+    const key = `${questionId}:${event.question_version}`;
+    const matched =
+      eventIds.has(event.id) || eventIds.has(candidate) || eventKeys.has(key);
+    if (matched) {
+      skipped.question_events++;
+      continue;
+    }
+    eventIds.add(candidate);
+    eventKeys.add(key);
+    appended.question_events++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.question_events
+        (id, workspace_id, project_id, question_id, question_version, event,
+         author_id, reason, state, addressee_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          questionId,
+          event.question_version,
+          event.event,
+          map.required(event.author_id),
+          event.reason,
+          event.state,
+          map.required(event.addressee_id),
+          event.created_at,
+        ],
+      );
+    }
+  }
+
+  const claimGenerations = new Set<string>();
+  for (const entry of bundle.task_progress) {
+    const taskId = taskIdOf.get(entry.task_id);
+    if (taskId === undefined) throw new DomainError('service_unavailable');
+    const candidate = detId('progress', entry.id);
+    const matched = progressIds.has(entry.id)
+      ? entry.id
+      : progressIds.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      skipped.task_progress++;
+      continue;
+    }
+    progressIds.add(candidate);
+    appended.task_progress++;
+    const generationId = detId('claimGeneration', entry.generation);
+    if (!claimGenerations.has(generationId)) {
+      claimGenerations.add(generationId);
+      if (write) {
+        await client.query(
+          `INSERT INTO public.claims
+          (generation, workspace_id, project_id, task_id, principal_id, acquired_at, state, closed_at, closed_by_id)
+           VALUES ($1,$2,$3,$4,$5,$6,'released',clock_timestamp(),$7)
+           ON CONFLICT (generation) DO NOTHING`,
+          [
+            generationId,
+            workspaceId,
+            projectId,
+            taskId,
+            current.principalId,
+            entry.created_at,
+            current.principalId,
+          ],
+        );
+      }
+    }
+    if (write) {
+      await client.query(
+        `INSERT INTO public.task_progress
+        (id, workspace_id, project_id, task_id, generation, author_id, kind,
+         note, question_id, released, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          taskId,
+          generationId,
+          map.required(entry.author_id),
+          entry.kind,
+          entry.note,
+          entry.question_id === null
+            ? null
+            : questionIdOf.get(entry.question_id)!,
+          entry.released,
+          entry.created_at,
+        ],
+      );
+    }
+  }
+
+  for (const comment of bundle.comments) {
+    const candidate = detId('comment', comment.id);
+    const matched = commentIds.has(comment.id)
+      ? comment.id
+      : commentIds.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      skipped.comments++;
+      continue;
+    }
+    commentIds.add(candidate);
+    appended.comments++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.comments
+        (id, workspace_id, project_id, task_id, question_id, author_id, text, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          comment.task_id === null ? null : taskIdOf.get(comment.task_id)!,
+          comment.question_id === null
+            ? null
+            : questionIdOf.get(comment.question_id)!,
+          map.required(comment.author_id),
+          comment.text,
+          comment.created_at,
+        ],
+      );
+    }
+  }
+
+  if (write) {
+    let maxUsed = 0;
+    for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
+    const newNext = Math.max(currentNext, maxUsed + 1);
+    await client.query(
+      `UPDATE public.projects SET next_task_number=$1
+       WHERE workspace_id=$2 AND id=$3`,
+      [newNext, workspaceId, projectId],
+    );
+    await currentProof(client, current);
+    await audit(client, current, 'project_imported', projectId, {
+      strategy: 'merge_append_only',
+      created,
+      skipped,
+      appended_history: appended,
+      warning_count: warnings.size,
+    });
+  }
+
+  return projectImportResponseSchema.parse({
+    strategy: 'merge_append_only',
+    dry_run: !write,
+    project_id: projectId,
+    created,
+    skipped,
+    appended_history: appended,
+    warnings: boundedWarnings(warnings),
+  });
+}
+
+export async function importProjectCreate(
+  pool: Pool,
+  suppliedActor: Actor,
+  suppliedKey: string,
+  suppliedInput: ProjectImportCreateRequest,
+): Promise<WriteResult<ProjectImportResponse>> {
+  const actor = actorInput(suppliedActor);
+  const key = parsed(idempotencyKeySchema, suppliedKey);
+  const input = parsed(projectImportCreateRequestSchema, suppliedInput);
+  const valid = validateProjectExportBundle(input.bundle);
+  if (!valid.ok) throw new DomainError('validation_failed');
+
+  if (input.dry_run) {
+    return asActor(pool, actor, undefined, async (client, current, owner) => {
+      if (!owner) throw new DomainError('forbidden');
+      const value = await createImport(client, current, input, false);
+      return { value, replayed: false };
+    });
+  }
+
+  await purgeExpired(pool);
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    if (!owner) throw new DomainError('forbidden');
+    return idempotent(
+      client,
+      current,
+      null,
+      'project.import_create',
+      key,
+      input,
+      200,
+      projectImportResponseSchema,
+      () => createImport(client, current, input, true),
+      (res) => res.project_id!,
+    );
+  });
+}
+
+export async function importProjectMerge(
+  pool: Pool,
+  suppliedActor: Actor,
+  suppliedProjectId: string,
+  suppliedKey: string,
+  suppliedInput: ProjectImportMergeRequest,
+): Promise<WriteResult<ProjectImportResponse>> {
+  const actor = actorInput(suppliedActor);
+  const key = parsed(idempotencyKeySchema, suppliedKey);
+  const input = parsed(projectImportMergeRequestSchema, suppliedInput);
+  const valid = validateProjectExportBundle(input.bundle);
+  if (!valid.ok) throw new DomainError('validation_failed');
+  const projectId = uuid(suppliedProjectId);
+
+  if (!input.dry_run) await purgeExpired(pool);
+  return asActor(pool, actor, projectId, async (client, current, owner) => {
+    if (!owner) throw new DomainError('forbidden');
+    const targetProject = await authorizedProject(
+      client,
+      current,
+      owner,
+      projectId,
+      'write',
+    );
+    writable(targetProject);
+    if (input.dry_run) {
+      const value = await mergeImport(
+        client,
+        current,
+        projectId,
+        input.bundle,
+        false,
+      );
+      return { value, replayed: false };
+    }
+    return idempotent(
+      client,
+      current,
+      projectId,
+      'project.import_merge',
+      key,
+      input,
+      200,
+      projectImportResponseSchema,
+      () => mergeImport(client, current, projectId, input.bundle, true),
+      (res) => res.project_id!,
+    );
+  });
+}

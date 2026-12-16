@@ -313,3 +313,44 @@ including access matrices, SQL constraints, versions/races, idempotency, calenda
 boundaries, microsecond pagination, audit rollback and current-proof tampering.
 For image compatibility and database restore, see the [runtime guide](RUNTIME.md)
 and [migration policy](DATABASE.md#ordered-migrations).
+
+## Versioned project export and conservative import
+
+`GET /api/v1/projects/{project_id}/export` requires `project:read` and returns one
+JSON bundle read from a single `REPEATABLE READ` snapshot transaction that performs
+no writes. The response is a private download: `Content-Disposition: attachment`
+with an `arkebraid-project-<project_id>.json` filename and
+`Cache-Control: no-store`. The bundle declares `format:
+"arkebraid.project.export"` and `schema_version: 1`, and contains the project
+metadata (name, description, objective, working_rules, status, `repo_url`,
+`repo_default_branch`, `repo_monorepo_dir`, timestamps), `participants`,
+`labels`, `ideas`, `tasks`, `dependencies`, `external_dependencies`,
+`manual_blockers`, `task_completions`, `questions`, `answer_revisions`,
+`question_events`, `task_progress`, `comments` and `external_links`.
+`participants` carry only `id`, `kind` and `display_name`; credentials, API
+tokens, sessions and notification bindings are never exported.
+
+`POST /api/v1/projects/import` is owner-only (cookie session with CSRF and an
+`Idempotency-Key`) and accepts `strategy: "create_new"` (default), `dry_run` and
+an optional `project_name`. The body limit is 10 MiB (10,485,760 bytes). The
+bundle is validated before any database transaction: unique ids and task
+numbers, case-insensitively unique label names, referential integrity, and
+acyclicity of both the task parent tree and the dependency graph. Source ids are
+remapped deterministically to fresh UUIDs, so repeated imports are idempotent
+and distinct projects never share primary keys. Historical claims are imported
+as `released`; no active ghost claims are created. `dry_run` returns the same
+report without writing.
+
+`POST /api/v1/projects/{project_id}/import` is owner-only and requires a writable
+target project. It accepts `strategy: "merge_append_only"` (default) and
+`dry_run`. The conservative merge never overwrites existing project, task, idea
+or question fields. It inserts only missing entities and appends missing
+append-only history (`answer_revisions`, `question_events`, `task_progress`,
+`comments`) with plain `INSERT`; already-present rows are reported as skipped.
+
+Both imports return `strategy`, `dry_run`, `project_id`, `created`/`skipped`
+counts, `appended_history` counts and bounded `warnings`, plus
+`Idempotency-Replayed`. A committed non-dry-run import records the
+`project_imported` audit event with the actor, target project and
+strategy/count metadata only. `external_dependencies` cannot be linked during a
+project-scoped import and are surfaced as warnings rather than imported.

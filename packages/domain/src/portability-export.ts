@@ -1,0 +1,531 @@
+import { projectExportSchema, type ProjectExport } from '@arkebraid/contracts';
+import {
+  actorInput,
+  authorizedProject,
+  currentProof,
+  fenceActor,
+  project,
+  readTransaction,
+  uuid,
+  type Actor,
+  type Pool,
+} from './context.js';
+
+const instant = (value: Date | string): string => new Date(value).toISOString();
+
+const instantOrNull = (value: Date | string | null): string | null =>
+  value === null ? null : new Date(value).toISOString();
+
+interface ExportLabelRow {
+  id: string;
+  name: string;
+  color: string;
+  description: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface ExportIdeaRow {
+  id: string;
+  title: string;
+  description: string;
+  created_by_id: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+  converted_at: Date | string | null;
+  converted_by_id: string | null;
+  trashed_at: Date | string | null;
+  trashed_by_id: string | null;
+  label_ids: string[];
+}
+
+interface ExportTaskRow {
+  id: string;
+  number: number;
+  title: string;
+  description: string;
+  acceptance_criteria: string;
+  lifecycle: 'open' | 'in_progress' | 'done' | 'cancelled';
+  priority: 'low' | 'normal' | 'high' | 'urgent';
+  position: number;
+  due_date: string | null;
+  pull_enabled: boolean;
+  parent_id: string | null;
+  origin_idea_id: string | null;
+  assignee_id: string | null;
+  created_by_id: string;
+  trashed_at: Date | string | null;
+  trashed_by_id: string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+  label_ids: string[];
+}
+
+interface ExportDependencyRow {
+  prerequisite_task_id: string;
+  dependent_task_id: string;
+  created_by_id: string;
+  created_at: Date | string;
+}
+
+interface ExportManualBlockerRow {
+  id: string;
+  task_id: string;
+  reason: string;
+  set_by_id: string;
+  set_at: Date | string;
+  cleared_by_id: string | null;
+  cleared_at: Date | string | null;
+}
+
+interface ExportTaskCompletionRow {
+  id: string;
+  task_id: string;
+  author_id: string;
+  result: string;
+  created_at: Date | string;
+}
+
+interface ExportQuestionRow {
+  id: string;
+  task_id: string | null;
+  requester_id: string;
+  addressee_id: string;
+  text: string;
+  choices: string[];
+  blocking: boolean;
+  state: 'open' | 'answered' | 'withdrawn';
+  version: number;
+  answer_revision: number;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface ExportAnswerRevisionRow {
+  id: string;
+  question_id: string;
+  revision: number;
+  question_version: number;
+  author_id: string;
+  answer: string;
+  choice: number | null;
+  choice_text: string | null;
+  created_at: Date | string;
+}
+
+interface ExportQuestionEventRow {
+  id: string;
+  question_id: string;
+  question_version: number;
+  event:
+    | 'created'
+    | 'answered'
+    | 'revised'
+    | 'withdrawn'
+    | 'reopened'
+    | 'reassigned';
+  author_id: string;
+  reason: string;
+  state: 'open' | 'answered' | 'withdrawn';
+  addressee_id: string;
+  created_at: Date | string;
+}
+
+interface ExportTaskProgressRow {
+  id: string;
+  task_id: string;
+  generation: string;
+  author_id: string;
+  kind: 'result' | 'handoff';
+  note: string;
+  question_id: string | null;
+  released: boolean;
+  created_at: Date | string;
+}
+
+interface ExportCommentRow {
+  id: string;
+  task_id: string | null;
+  question_id: string | null;
+  author_id: string;
+  text: string;
+  created_at: Date | string;
+}
+
+interface ExportParticipantRow {
+  id: string;
+  kind: 'human' | 'agent';
+  display_name: string;
+}
+
+function exportLabel(row: ExportLabelRow) {
+  return {
+    id: row.id,
+    name: row.name,
+    color: row.color,
+    description: row.description,
+    created_at: instant(row.created_at),
+    updated_at: instant(row.updated_at),
+  };
+}
+
+function exportIdea(row: ExportIdeaRow) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    created_by_id: row.created_by_id,
+    label_ids: row.label_ids,
+    created_at: instant(row.created_at),
+    updated_at: instant(row.updated_at),
+    converted_at: instantOrNull(row.converted_at),
+    converted_by_id: row.converted_by_id,
+    trashed_at: instantOrNull(row.trashed_at),
+    trashed_by_id: row.trashed_by_id,
+  };
+}
+
+function exportTask(row: ExportTaskRow) {
+  return {
+    id: row.id,
+    number: row.number,
+    title: row.title,
+    description: row.description,
+    acceptance_criteria: row.acceptance_criteria,
+    lifecycle: row.lifecycle,
+    priority: row.priority,
+    position: row.position,
+    due_date: row.due_date,
+    pull_enabled: row.pull_enabled,
+    parent_id: row.parent_id,
+    origin_idea_id: row.origin_idea_id,
+    assignee_id: row.assignee_id,
+    created_by_id: row.created_by_id,
+    label_ids: row.label_ids,
+    trashed_at: instantOrNull(row.trashed_at),
+    trashed_by_id: row.trashed_by_id,
+    created_at: instant(row.created_at),
+    updated_at: instant(row.updated_at),
+  };
+}
+
+function exportDependency(row: ExportDependencyRow) {
+  return {
+    prerequisite_task_id: row.prerequisite_task_id,
+    dependent_task_id: row.dependent_task_id,
+    created_by_id: row.created_by_id,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportManualBlocker(row: ExportManualBlockerRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    reason: row.reason,
+    set_by_id: row.set_by_id,
+    set_at: instant(row.set_at),
+    cleared_by_id: row.cleared_by_id,
+    cleared_at: instantOrNull(row.cleared_at),
+  };
+}
+
+function exportTaskCompletion(row: ExportTaskCompletionRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    author_id: row.author_id,
+    result: row.result,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportQuestion(row: ExportQuestionRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    requester_id: row.requester_id,
+    addressee_id: row.addressee_id,
+    text: row.text,
+    choices: row.choices,
+    blocking: row.blocking,
+    state: row.state,
+    version: row.version,
+    answer_revision: row.answer_revision,
+    created_at: instant(row.created_at),
+    updated_at: instant(row.updated_at),
+  };
+}
+
+function exportAnswerRevision(row: ExportAnswerRevisionRow) {
+  return {
+    id: row.id,
+    question_id: row.question_id,
+    revision: row.revision,
+    question_version: row.question_version,
+    author_id: row.author_id,
+    answer: row.answer,
+    choice: row.choice,
+    choice_text: row.choice_text,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportQuestionEvent(row: ExportQuestionEventRow) {
+  return {
+    id: row.id,
+    question_id: row.question_id,
+    question_version: row.question_version,
+    event: row.event,
+    author_id: row.author_id,
+    reason: row.reason,
+    state: row.state,
+    addressee_id: row.addressee_id,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportTaskProgress(row: ExportTaskProgressRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    generation: row.generation,
+    author_id: row.author_id,
+    kind: row.kind,
+    note: row.note,
+    question_id: row.question_id,
+    released: row.released,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportComment(row: ExportCommentRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    question_id: row.question_id,
+    author_id: row.author_id,
+    text: row.text,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportParticipant(row: ExportParticipantRow) {
+  return {
+    id: row.id,
+    kind: row.kind,
+    display_name: row.display_name,
+  };
+}
+
+/**
+ * Read-only, repeatable-read project export. It never takes a project write
+ * lock and copies only stable record ids plus sanitized public fields, so no
+ * credential, session, token or notification binding can leave the database.
+ */
+export async function exportProject(
+  pool: Pool,
+  suppliedActor: Actor,
+  suppliedProjectId: string,
+): Promise<ProjectExport> {
+  const actor = actorInput(suppliedActor);
+  const projectId = uuid(suppliedProjectId);
+  return readTransaction(pool, async (client) => {
+    const owner = await fenceActor(client, actor);
+    const selected = await authorizedProject(
+      client,
+      actor,
+      owner,
+      projectId,
+      'read',
+    );
+    const proj = project(selected);
+
+    const now = await client.query<{ now: Date | string }>(
+      'SELECT clock_timestamp() AS now',
+    );
+
+    const labels = await client.query<ExportLabelRow>(
+      `SELECT id, name, color, description, created_at, updated_at
+       FROM public.project_labels
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY lower(name) ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const ideas = await client.query<ExportIdeaRow>(
+      `SELECT i.id, i.title, i.description, i.created_by_id, i.created_at, i.updated_at,
+         i.converted_at, i.converted_by_id, i.trashed_at, i.trashed_by_id,
+         COALESCE(il.label_ids, '{}'::uuid[]) AS label_ids
+       FROM public.ideas i
+       LEFT JOIN LATERAL (
+         SELECT array_agg(label_id ORDER BY label_id) AS label_ids
+         FROM public.idea_labels
+         WHERE workspace_id=i.workspace_id AND project_id=i.project_id AND idea_id=i.id
+       ) il ON TRUE
+       WHERE i.workspace_id=$1 AND i.project_id=$2
+       ORDER BY i.created_at ASC, i.id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const tasks = await client.query<ExportTaskRow>(
+      `SELECT t.id, t.number, t.title, t.description, t.acceptance_criteria, t.lifecycle,
+         t.priority, t.position, t.due_date::text AS due_date, t.pull_enabled, t.parent_id,
+         t.origin_idea_id, t.assignee_id, t.created_by_id, t.trashed_at, t.trashed_by_id,
+         t.created_at, t.updated_at,
+         COALESCE(tl.label_ids, '{}'::uuid[]) AS label_ids
+       FROM public.tasks t
+       LEFT JOIN LATERAL (
+         SELECT array_agg(label_id ORDER BY label_id) AS label_ids
+         FROM public.task_labels
+         WHERE workspace_id=t.workspace_id AND project_id=t.project_id AND task_id=t.id
+       ) tl ON TRUE
+       WHERE t.workspace_id=$1 AND t.project_id=$2
+       ORDER BY t.number ASC, t.id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const dependencies = await client.query<ExportDependencyRow>(
+      `SELECT prerequisite_task_id, dependent_task_id, created_by_id, created_at
+       FROM public.task_dependencies
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY dependent_task_id ASC, prerequisite_task_id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const manualBlockers = await client.query<ExportManualBlockerRow>(
+      `SELECT id, task_id, reason, set_by_id, set_at, cleared_by_id, cleared_at
+       FROM public.manual_blockers
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY set_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const taskCompletions = await client.query<ExportTaskCompletionRow>(
+      `SELECT id, task_id, author_id, result, created_at
+       FROM public.task_completions
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const questions = await client.query<ExportQuestionRow>(
+      `SELECT id, task_id, requester_id, addressee_id, text, choices, blocking, state,
+         version, answer_revision, created_at, updated_at
+       FROM public.questions
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const answerRevisions = await client.query<ExportAnswerRevisionRow>(
+      `SELECT id, question_id, revision, question_version, author_id, answer, choice,
+         choice_text, created_at
+       FROM public.answer_revisions
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY question_id ASC, revision ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const questionEvents = await client.query<ExportQuestionEventRow>(
+      `SELECT id, question_id, question_version, event, author_id, reason, state,
+         addressee_id, created_at
+       FROM public.question_events
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY question_id ASC, question_version ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const taskProgress = await client.query<ExportTaskProgressRow>(
+      `SELECT id, task_id, generation, author_id, kind, note, question_id, released,
+         created_at
+       FROM public.task_progress
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const comments = await client.query<ExportCommentRow>(
+      `SELECT id, task_id, question_id, author_id, text, created_at
+       FROM public.comments
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const principalIds = new Set<string>();
+    const reference = (value: string | null): void => {
+      if (value !== null) principalIds.add(value);
+    };
+    for (const row of ideas.rows) {
+      reference(row.created_by_id);
+      reference(row.converted_by_id);
+      reference(row.trashed_by_id);
+    }
+    for (const row of tasks.rows) {
+      reference(row.created_by_id);
+      reference(row.assignee_id);
+      reference(row.trashed_by_id);
+    }
+    for (const row of dependencies.rows) reference(row.created_by_id);
+    for (const row of manualBlockers.rows) {
+      reference(row.set_by_id);
+      reference(row.cleared_by_id);
+    }
+    for (const row of taskCompletions.rows) reference(row.author_id);
+    for (const row of questions.rows) {
+      reference(row.requester_id);
+      reference(row.addressee_id);
+    }
+    for (const row of answerRevisions.rows) reference(row.author_id);
+    for (const row of questionEvents.rows) {
+      reference(row.author_id);
+      reference(row.addressee_id);
+    }
+    for (const row of taskProgress.rows) reference(row.author_id);
+    for (const row of comments.rows) reference(row.author_id);
+
+    const participants = await client.query<ExportParticipantRow>(
+      `SELECT id, kind, display_name
+       FROM public.principals
+       WHERE workspace_id=$1 AND id = ANY($2::uuid[])
+       ORDER BY id ASC`,
+      [actor.workspaceId, [...principalIds]],
+    );
+
+    await currentProof(client, actor);
+
+    return projectExportSchema.parse({
+      format: 'arkebraid.project.export',
+      schema_version: 1,
+      exported_at: instant(now.rows[0]!.now),
+      project: {
+        id: proj.id,
+        name: proj.name,
+        description: proj.description,
+        objective: proj.objective,
+        working_rules: proj.working_rules,
+        status: proj.status,
+        repo_url: proj.repo_url,
+        repo_default_branch: proj.repo_default_branch,
+        repo_monorepo_dir: proj.repo_monorepo_dir,
+        created_at: proj.created_at,
+        updated_at: proj.updated_at,
+      },
+      participants: participants.rows.map(exportParticipant),
+      labels: labels.rows.map(exportLabel),
+      ideas: ideas.rows.map(exportIdea),
+      tasks: tasks.rows.map(exportTask),
+      dependencies: dependencies.rows.map(exportDependency),
+      external_dependencies: [],
+      manual_blockers: manualBlockers.rows.map(exportManualBlocker),
+      task_completions: taskCompletions.rows.map(exportTaskCompletion),
+      questions: questions.rows.map(exportQuestion),
+      answer_revisions: answerRevisions.rows.map(exportAnswerRevision),
+      question_events: questionEvents.rows.map(exportQuestionEvent),
+      task_progress: taskProgress.rows.map(exportTaskProgress),
+      comments: comments.rows.map(exportComment),
+      external_links: [],
+    });
+  });
+}
