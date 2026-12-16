@@ -561,8 +561,8 @@ async function createImport(
     await client.query(
       `INSERT INTO public.task_progress
       (id, workspace_id, project_id, task_id, generation, author_id, kind,
-       note, question_id, released, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+       note, question_id, released, handoff_receipt, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12)`,
       [
         idOf('progress', progress.id),
         current.workspaceId,
@@ -576,6 +576,9 @@ async function createImport(
           ? null
           : questionIdOf.get(progress.question_id)!,
         progress.released,
+        progress.handoff_receipt === null
+          ? null
+          : JSON.stringify(progress.handoff_receipt),
         progress.created_at,
       ],
     );
@@ -1214,8 +1217,8 @@ async function mergeImport(
       await client.query(
         `INSERT INTO public.task_progress
         (id, workspace_id, project_id, task_id, generation, author_id, kind,
-         note, question_id, released, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+         note, question_id, released, handoff_receipt, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12)`,
         [
           candidate,
           workspaceId,
@@ -1229,6 +1232,9 @@ async function mergeImport(
             ? null
             : questionIdOf.get(entry.question_id)!,
           entry.released,
+          entry.handoff_receipt === null
+            ? null
+            : JSON.stringify(entry.handoff_receipt),
           entry.created_at,
         ],
       );

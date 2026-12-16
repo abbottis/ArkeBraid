@@ -18,6 +18,9 @@ const result =
 describe('execution command contracts', () => {
   it('requires a strict empty claim intent and a generation for release', () => {
     expect(taskClaimSchema.parse({})).toEqual({});
+    expect(
+      taskClaimSchema.parse({ acknowledged_handoff_id: generation }),
+    ).toEqual({ acknowledged_handoff_id: generation });
     expect(taskReleaseSchema.parse({ generation })).toEqual({ generation });
     for (const value of [
       undefined,
@@ -26,6 +29,9 @@ describe('execution command contracts', () => {
       { generation },
       { principal_id: principalId },
       { assignee_id: principalId },
+      { acknowledged_handoff_id: null },
+      { acknowledged_handoff_id: 'invalid' },
+      { acknowledged_handoff_id: generation, principal_id: principalId },
     ])
       expect(taskClaimSchema.safeParse(value).success).toBe(false);
     for (const value of [
@@ -181,6 +187,7 @@ describe('public execution projections', () => {
     expect(activeClaimSchema.parse(claim)).toEqual({
       ...claim,
       last_progress_at: null,
+      acknowledged_handoff_id: null,
     });
     expect(taskCompletionSchema.parse(completion)).toEqual(completion);
     expect(

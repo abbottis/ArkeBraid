@@ -74,6 +74,7 @@ const task = {
     principal,
     acquired_at: instant,
     last_progress_at: null,
+    acknowledged_handoff_id: null,
   },
   completion: null,
   blocking_question_count: 0,
@@ -398,6 +399,8 @@ const defaultRoute: Handler = (path, options) => {
   if (endpoint === `/projects/${projectId}/view-preferences`)
     return viewPreferences;
   if (endpoint === `/projects/${projectId}/activity`)
+    return { activity: [], returned: 0, next_cursor: null };
+  if (endpoint === `/tasks/${taskId}/activity`)
     return { activity: [], returned: 0, next_cursor: null };
   if (endpoint === `/projects/${projectId}/ideas`)
     return options?.method === 'POST'
@@ -1501,6 +1504,63 @@ describe('P2.5 MCP tool mapping', () => {
         `/tasks/${taskId}/links/${linkId}`,
         { method: 'DELETE', version, idempotencyKey: key },
       ],
+    ]);
+  });
+
+  it('acknowledges a handoff on claim, forwards structured receipts and scopes activity to a task', async () => {
+    const { client, seen } = await testPair();
+    const claim = await client.callTool({
+      name: 'start_task',
+      arguments: {
+        task_id: taskId,
+        expected_version: version,
+        idempotency_key: key,
+        acknowledged_handoff_id: generation,
+      },
+    });
+    expect(claim.isError).not.toBe(true);
+    const receipt = {
+      summary: 'Structured handoff',
+      open_items: ['Confirm the release'],
+      blockers: [],
+      suggested_next_actor_id: ownerId,
+    };
+    const handedOff = await client.callTool({
+      name: 'handoff',
+      arguments: {
+        task_id: taskId,
+        expected_version: version,
+        generation,
+        idempotency_key: key,
+        receipt,
+      },
+    });
+    expect(handedOff.isError).not.toBe(true);
+    const activity = await client.callTool({
+      name: 'list_activity',
+      arguments: { task_id: taskId, limit: 3 },
+    });
+    expect(activity.isError).not.toBe(true);
+    expect(seen.mock.calls).toEqual([
+      [
+        `/tasks/${taskId}/claim`,
+        {
+          method: 'POST',
+          body: { acknowledged_handoff_id: generation },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+      [
+        `/tasks/${taskId}/handoff`,
+        {
+          method: 'POST',
+          body: { generation, note: '', release: true, receipt },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+      [`/tasks/${taskId}/activity?limit=3`, undefined],
     ]);
   });
 });

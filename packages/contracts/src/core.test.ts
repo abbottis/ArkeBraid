@@ -796,7 +796,14 @@ describe('readiness policy and handoff readiness contracts', () => {
     expect(activeClaimSchema.parse(claim)).toEqual({
       ...claim,
       last_progress_at: null,
+      acknowledged_handoff_id: null,
     });
+    expect(
+      activeClaimSchema.parse({
+        ...claim,
+        acknowledged_handoff_id: taskId,
+      }).acknowledged_handoff_id,
+    ).toBe(taskId);
     expect(
       activeClaimSchema.parse({ ...claim, last_progress_at: task.updated_at })
         .last_progress_at,

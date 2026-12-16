@@ -105,12 +105,14 @@ describe('task execution panel', () => {
           },
           acquired_at: '2026-01-02T03:04:05.000Z',
           last_progress_at: null,
+          acknowledged_handoff_id: null,
         },
       }),
     });
     expect(markup).toContain('task-claim-holder');
     expect(markup).toContain('task-claim-started');
     expect(markup).toContain('No saved progress yet');
+    expect(markup).not.toContain('task-claim-acknowledged');
     expect(markup).toContain('task-release');
     expect(markup).toContain('task-done');
   });
@@ -129,12 +131,15 @@ describe('task execution panel', () => {
           },
           acquired_at: '2026-01-02T03:04:05.000Z',
           last_progress_at: '2026-01-03T04:05:06.000Z',
+          acknowledged_handoff_id: '77777777-7777-4777-8777-777777777777',
         },
       }),
     });
     expect(markup).toContain('task-claim-holder');
     expect(markup).toContain('Claimed by Rival');
     expect(markup).toContain('task-claim-started');
+    expect(markup).toContain('task-claim-acknowledged');
+    expect(markup).toContain('Handoff acknowledged');
     expect(markup).toContain('Last saved ');
     expect(markup).not.toContain('No saved progress yet');
     expect(markup).toContain('recovery-action');

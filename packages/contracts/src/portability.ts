@@ -5,6 +5,7 @@ import {
   repoUrlSchema,
   taskLifecycleSchema,
 } from './core.js';
+import { handoffReceiptSchema } from './questions.js';
 import { exportExternalLinkSchema } from './links.js';
 import {
   labelColorSchema,
@@ -170,6 +171,7 @@ export const exportTaskProgressSchema = z.strictObject({
   question_id: uuid.nullable(),
   released: z.boolean(),
   created_at: instant,
+  handoff_receipt: handoffReceiptSchema.nullable().default(null),
 });
 
 export const exportCommentSchema = z

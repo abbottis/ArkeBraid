@@ -141,6 +141,13 @@
       "when": 1797436538409,
       "tag": "0019_claim_activity_and_readiness",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797447192323,
+      "tag": "0020_handoff_receipts_and_task_activity",
+      "breakpoints": true
     }
   ]
 }

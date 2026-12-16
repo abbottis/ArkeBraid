@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  activityListResponseSchema,
   taskDependencyListResponseSchema,
   taskManualBlockerWriteSchema,
   taskProgressListResponseSchema,
   taskSchema,
+  type Activity,
   type Task,
   type TaskDependencyListResponse,
   type TaskProgress,
@@ -41,6 +43,12 @@ const readProgress: ReadPage<TaskProgress> = async (api, path, signal) => {
     signal,
   });
   return { items: result.progress, nextCursor: result.next_cursor };
+};
+const readTaskActivity: ReadPage<Activity> = async (api, path, signal) => {
+  const result = await api.request(path, activityListResponseSchema, {
+    signal,
+  });
+  return { items: result.activity, nextCursor: result.next_cursor };
 };
 
 function Dependencies({
@@ -129,6 +137,43 @@ function Progress({
             </time>
           </div>
           {item.note && <p className="user-content">{item.note}</p>}
+          {item.handoff_receipt !== null && (
+            <div
+              className="handoff-receipt-box"
+              data-testid={`task-progress-receipt-${item.id}`}
+            >
+              {item.handoff_receipt.summary && (
+                <p className="user-content">
+                  <strong>{t('receiptSummary')}:</strong>{' '}
+                  {item.handoff_receipt.summary}
+                </p>
+              )}
+              {item.handoff_receipt.open_items.length > 0 && (
+                <>
+                  <strong>{t('receiptOpenItems')}</strong>
+                  <ul>
+                    {item.handoff_receipt.open_items.map((entry, idx) => (
+                      <li key={idx} className="user-content">
+                        {entry}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+              {item.handoff_receipt.blockers.length > 0 && (
+                <>
+                  <strong>{t('receiptBlockers')}</strong>
+                  <ul>
+                    {item.handoff_receipt.blockers.map((entry, idx) => (
+                      <li key={idx} className="user-content">
+                        {entry}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )}
           {item.question_id && (
             <a
               className="text-button"
@@ -137,6 +182,47 @@ function Progress({
               {t('openLinkedQuestion')}
             </a>
           )}
+        </article>
+      )}
+    />
+  );
+}
+
+function TaskActivity({
+  api,
+  task,
+  draft,
+}: {
+  api: ApiClient;
+  task: Task;
+  draft: PreferenceDraft;
+}) {
+  const { t } = useTranslation(['collaboration', 'tasks']);
+  const collection = useCollection(
+    api,
+    `/tasks/${task.id}/activity`,
+    readTaskActivity,
+  );
+  const zone = validTimezone(draft.timezone) ? draft.timezone : 'UTC';
+  return (
+    <Collection
+      empty={t('collaboration:activityEmpty')}
+      more={t('collaboration:activityMore')}
+      collection={collection}
+      render={(entry) => (
+        <article
+          className="task-progress-entry"
+          data-testid={`task-activity-row-${entry.id}`}
+        >
+          <div className="task-row-meta">
+            <strong>{t(`collaboration:events.${entry.event}`)}</strong>
+            {entry.actor && (
+              <span className="user-content">{entry.actor.display_name}</span>
+            )}
+            <time dateTime={entry.created_at}>
+              {formatInstant(entry.created_at, draft.locale, zone)}
+            </time>
+          </div>
         </article>
       )}
     />
@@ -303,7 +389,7 @@ export function TaskPlanning({
   onTaskOpen: (id: string) => void;
   onChanged: () => void;
 }) {
-  const { t } = useTranslation('taskPlanning');
+  const { t } = useTranslation(['taskPlanning', 'tasks', 'collaboration']);
   const [planningOpen, setPlanningOpen] = useState(false);
   const [progressOpen, setProgressOpen] = useState(false);
   return (
@@ -353,6 +439,10 @@ export function TaskPlanning({
             <Progress key={task.version} api={api} task={task} draft={draft} />
           </div>
         )}
+      </details>
+      <details className="task-audit-details" data-testid="task-audit-trail">
+        <summary>{t('collaboration:taskActivity')}</summary>
+        <TaskActivity api={api} task={task} draft={draft} />
       </details>
     </>
   );

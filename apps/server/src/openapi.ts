@@ -27,6 +27,7 @@ import {
   commentListResponseSchema,
   commentSchema,
   errorEnvelopeSchema,
+  handoffReceiptSchema,
   idempotencyKeySchema,
   labelIdSchema,
   ideaConvertSchema,
@@ -431,11 +432,13 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           properties: { note: { type: 'string', pattern: '\\S' } },
         },
         { required: ['question'] },
+        { required: ['receipt'] },
       ],
     },
     Question: jsonSchema(questionSchema),
     AnswerRevision: jsonSchema(answerRevisionSchema),
     QuestionHistory: jsonSchema(questionHistorySchema),
+    HandoffReceipt: jsonSchema(handoffReceiptSchema),
     TaskProgress: jsonSchema(taskProgressSchema),
     QuestionWriteResponse: jsonSchema(questionWriteResponseSchema),
     TaskProgressResponse: jsonSchema(taskProgressResponseSchema),
@@ -2587,6 +2590,23 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               taskId,
               ...queryParameters(questionHistoryQuerySchema),
             ],
+          },
+        ),
+      },
+      '/api/v1/tasks/{task_id}/activity': {
+        get: operation(
+          'listTaskActivity',
+          'Read bounded append-only audit activity for one task',
+          {
+            200: response(
+              'ActivityListResponse',
+              'Bounded task activity timeline ordered newest first.',
+            ),
+          },
+          {
+            parameters: [taskId, ...queryParameters(activityListQuerySchema)],
+            description:
+              'Task read ACL required. Returns server-attributed append-only events for the task without private metadata.',
           },
         ),
       },

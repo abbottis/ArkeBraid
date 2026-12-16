@@ -1,5 +1,6 @@
 import type { NotificationDeliveryPayload } from '@arkebraid/contracts';
 import { sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   boolean,
   check,
@@ -524,6 +525,13 @@ export const activityLog = pgTable(
       table.createdAt.desc(),
       table.id.desc(),
     ),
+    index('activity_log_workspace_task_timeline_idx').on(
+      table.workspaceId,
+      sql`left(${table.metadata}->>'project_id', 37)`,
+      sql`(case when left(${table.event}, 5) = 'task_' then ${table.subjectId}::text else left(${table.metadata}->>'task_id', 37) end)`,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
     check('activity_log_event_nonblank', sql`${table.event} ~ '[^[:space:]]'`),
     check(
       'activity_log_metadata_object',
@@ -817,6 +825,21 @@ export const manualBlockers = pgTable(
   ],
 );
 
+// `claims` and `taskProgress` reference each other. The deferred getter keeps
+// TypeScript from inferring a circular table type while the foreign key stays in
+// Drizzle's schema metadata, so `pnpm db:generate` still diffs it.
+const acknowledgedHandoffTarget = (): [
+  AnyPgColumn,
+  AnyPgColumn,
+  AnyPgColumn,
+  AnyPgColumn,
+] => [
+  taskProgress.workspaceId,
+  taskProgress.projectId,
+  taskProgress.taskId,
+  taskProgress.id,
+];
+
 export const claims = pgTable(
   'claims',
   {
@@ -838,8 +861,19 @@ export const claims = pgTable(
     closedById: uuid('closed_by_id'),
     recoveryReason: text('recovery_reason'),
     recoveredById: uuid('recovered_by_id'),
+    acknowledgedHandoffId: uuid('acknowledged_handoff_id'),
   },
   (table) => [
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.acknowledgedHandoffId,
+      ],
+      foreignColumns: acknowledgedHandoffTarget(),
+      name: 'claims_acknowledged_handoff_fk',
+    }),
     foreignKey({
       columns: [table.workspaceId, table.projectId, table.taskId],
       foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
@@ -1347,6 +1381,12 @@ export const taskProgress = pgTable(
     authorId: uuid('author_id').notNull(),
     kind: text('kind', { enum: ['result', 'handoff'] }).notNull(),
     note: text('note').default('').notNull(),
+    handoffReceipt: jsonb('handoff_receipt').$type<{
+      summary: string;
+      open_items: string[];
+      blockers: string[];
+      suggested_next_actor_id: string | null;
+    } | null>(),
     questionId: uuid('question_id'),
     released: boolean('released').default(false).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -1396,6 +1436,16 @@ export const taskProgress = pgTable(
       table.createdAt.desc(),
       table.id.desc(),
     ),
+    unique('task_progress_workspace_project_task_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.id,
+    ),
+    check(
+      'task_progress_handoff_receipt_shape',
+      sql`${table.handoffReceipt} is null or (${table.kind} = 'handoff' and jsonb_typeof(${table.handoffReceipt}) = 'object')`,
+    ),
     check(
       'task_progress_note_bounded',
       sql`char_length(${table.note}) <= 20000`,
@@ -1405,7 +1455,7 @@ export const taskProgress = pgTable(
       sql`(
       ${table.kind} = 'result' and ${table.note} ~ '[^[:space:]]' and ${table.questionId} is null and not ${table.released}
     ) or (
-      ${table.kind} = 'handoff' and (${table.note} ~ '[^[:space:]]' or ${table.questionId} is not null)
+      ${table.kind} = 'handoff' and (${table.note} ~ '[^[:space:]]' or ${table.questionId} is not null or ${table.handoffReceipt} is not null)
     )`,
     ),
   ],

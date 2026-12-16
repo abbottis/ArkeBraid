@@ -22,22 +22,30 @@ access, a current strong quoted `If-Match` and an `Idempotency-Key` with the
 also require the existing CSRF/origin checks. Actors and project containment
 come from current authentication and the stored task, never body fields.
 
-| Suffix     | Strict JSON body                                              | Effect                                                                           |
-| ---------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `claim`    | `{}`; an absent body also normalises to `{}`                  | Acquire a fresh generation, assign permitted unassigned work, set `in_progress`  |
-| `release`  | `{generation}`                                                | Close the caller's current generation; preserve assignment and `in_progress`     |
-| `complete` | `{mode:"claimed", generation, result?}`                       | Complete the caller's current generation and store its result atomically         |
-| `complete` | `{mode:"quick", result?}`                                     | Human-only atomic assign, claim and completion for own/unassigned eligible work  |
-| `complete` | `{mode:"grouping", result?}`                                  | Finish a group after its live children are closed or moved, retaining assignment |
-| `recover`  | `{action:"release", generation, reason}`                      | Owner-only invalidation; preserve assignment and unfinished state                |
-| `recover`  | `{action:"start", generation:UUID\|null, reason}`             | Explicit owner takeover with a fresh generation assigned to the owner            |
-| `recover`  | `{action:"complete", generation:UUID\|null, reason, result?}` | Explicit owner takeover and completion in one transaction                        |
+| Suffix     | Strict JSON body                                                             | Effect                                                                                                            |
+| ---------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `claim`    | `{}` or `{acknowledged_handoff_id?}`; an absent body also normalises to `{}` | Acquire a fresh generation, assign permitted unassigned work, set `in_progress`, optionally acknowledge a handoff |
+| `release`  | `{generation}`                                                               | Close the caller's current generation; preserve assignment and `in_progress`                                      |
+| `complete` | `{mode:"claimed", generation, result?}`                                      | Complete the caller's current generation and store its result atomically                                          |
+| `complete` | `{mode:"quick", result?}`                                                    | Human-only atomic assign, claim and completion for own/unassigned eligible work                                   |
+| `complete` | `{mode:"grouping", result?}`                                                 | Finish a group after its live children are closed or moved, retaining assignment                                  |
+| `recover`  | `{action:"release", generation, reason}`                                     | Owner-only invalidation; preserve assignment and unfinished state                                                 |
+| `recover`  | `{action:"start", generation:UUID\|null, reason}`                            | Explicit owner takeover with a fresh generation assigned to the owner                                             |
+| `recover`  | `{action:"complete", generation:UUID\|null, reason, result?}`                | Explicit owner takeover and completion in one transaction                                                         |
 
 `generation` is a UUID. Recovery's explicit `null` means that the caller expects
 no active execution; it fails if another execution has appeared. Release always
 requires an existing generation. Unknown fields, including supplied actors,
 versions, project selectors or recovery flags on other commands, fail validation.
 The normal human Start button calls `claim`; there is no duplicate `/start` route.
+
+`claim` accepts an optional `acknowledged_handoff_id` UUID. Inside the claim
+transaction it is validated against `task_progress` for the same workspace,
+project and task with `kind = 'handoff'`; an unknown, foreign or non-handoff ID
+fails with `400 validation_failed`. The accepted ID is recorded in the
+`task_claimed` audit metadata and projected on the new claim as
+`active_claim.acknowledged_handoff_id`; omitting it leaves the claim without an
+acknowledgement.
 
 Results default to empty and accept at most 20,000 Unicode code points. Recovery
 requires a nonblank reason of at most 1,000 code points. Supported Unicode,
@@ -91,11 +99,12 @@ unfinished `in_progress` work and tasks with live children.
 
 Every Task response now includes:
 
-- `active_claim`: null or `{generation, principal_id, principal:{id,kind,display_name}, acquired_at, last_progress_at}`.
+- `active_claim`: null or `{generation, principal_id, principal:{id,kind,display_name}, acquired_at, last_progress_at, acknowledged_handoff_id}`.
   `acquired_at` is the claim start. `last_progress_at` is the creation time of
   the latest saved result or handoff progress for that generation; it is null
   until the first `POST /results` or `POST /handoff` and is preserved on the
-  released claim row after a handoff release.
+  released claim row after a handoff release. `acknowledged_handoff_id` is the
+  handoff progress ID the claim acknowledged, or null.
 - `completion`: null or the latest `{id, generation, author_id, result, created_at}`
   for a currently done task. The generation is null for grouping completion.
   Reopening preserves prior completion rows while clearing the current projection.

@@ -155,6 +155,7 @@ const progress = {
   note: 'Saved progress',
   question_id: null,
   released: false,
+  handoff_receipt: null,
   created_at: instant,
 };
 const nextTask = { ...task, version: 8, blocking_question_count: 1 };

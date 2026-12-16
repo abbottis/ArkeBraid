@@ -66,6 +66,7 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'POST /api/v1/projects/:project_id/archive': 'project:write',
   'POST /api/v1/projects/:project_id/unarchive': 'project:write',
   'GET /api/v1/projects/:project_id/activity': 'project:read',
+  'GET /api/v1/tasks/:task_id/activity': 'task:read',
   'GET /api/v1/projects/:project_id/context': 'project:read',
   'GET /api/v1/projects/:project_id/ideas': 'project:read',
   'POST /api/v1/projects/:project_id/ideas': 'project:write',

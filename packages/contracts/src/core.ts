@@ -146,7 +146,9 @@ export const taskPatchSchema = z
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined));
 
-export const taskClaimSchema = z.strictObject({});
+export const taskClaimSchema = z.strictObject({
+  acknowledged_handoff_id: z.uuid().optional(),
+});
 export const taskReleaseSchema = z.strictObject({ generation: z.uuid() });
 export const taskMoveSchema = z
   .strictObject({
@@ -213,6 +215,7 @@ export const activeClaimSchema = z.strictObject({
   principal: taskPrincipalSchema,
   acquired_at: z.iso.datetime(),
   last_progress_at: z.iso.datetime().nullable().default(null),
+  acknowledged_handoff_id: z.uuid().nullable().default(null),
 });
 export const taskCompletionSchema = z.strictObject({
   id: z.uuid(),

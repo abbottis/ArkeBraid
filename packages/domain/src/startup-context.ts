@@ -6,6 +6,7 @@ import {
   type ContextQuery,
   type ContextReadyTask,
   type ContextTask,
+  type HandoffReceipt,
   type ProjectContext,
   type Question,
   type ReadyTask,
@@ -241,6 +242,7 @@ interface HandoffRow {
   note: string;
   question_id: string | null;
   released: boolean;
+  handoff_receipt?: HandoffReceipt | null;
   created_at: Date;
   cursor_created_at: string;
   task_number: number;
@@ -261,6 +263,7 @@ function handoffValue(row: HandoffRow): ContextHandoff {
     note_truncated: note.truncated,
     question_id: row.question_id,
     released: row.released,
+    handoff_receipt: row.handoff_receipt ?? null,
     created_at: row.created_at.toISOString(),
     task: {
       id: row.task_id,
@@ -399,7 +402,7 @@ export async function getProjectContext(
     const handoffLimit = limit + 1;
     const handoffResult = await client.query<HandoffRow>(
       `SELECT p.id, p.task_id, p.generation, p.author_id, p.kind, p.note,
-              p.question_id, p.released, p.created_at,
+              p.question_id, p.released, p.handoff_receipt, p.created_at,
               to_char(p.created_at AT TIME ZONE 'UTC',
                 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at,
               t.number AS task_number, t.title AS task_title,

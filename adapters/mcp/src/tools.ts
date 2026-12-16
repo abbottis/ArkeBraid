@@ -44,6 +44,7 @@ import {
   readyTaskQuerySchema,
   readyTaskResponseSchema,
   searchResponseSchema,
+  taskClaimSchema,
   taskCompleteSchema,
   taskCreateSchema,
   taskDependencyListResponseSchema,
@@ -127,6 +128,18 @@ const questionsQuery = questionListQuerySchema
     ({ project_id, task_id }) =>
       (project_id === undefined) !== (task_id === undefined),
     'Provide exactly one project_id or task_id.',
+  );
+const activityScopeInput = z
+  .strictObject({
+    project_id: projectIdSchema.optional(),
+    task_id: taskIdSchema.optional(),
+    ...activityListQuerySchema.shape,
+    limit,
+  })
+  .refine(
+    ({ project_id, task_id }) =>
+      (project_id === undefined) !== (task_id === undefined),
+    'Provide exactly one of project_id or task_id.',
   );
 const askInput = taskQuestionCreateSchema
   .extend({
@@ -661,13 +674,19 @@ export function registerArkeBraidTools(
   register(
     'start_task',
     'Claim eligible work and obtain the current execution generation.',
-    taskWrite,
+    taskWrite.extend({
+      acknowledged_handoff_id: taskClaimSchema.shape.acknowledged_handoff_id,
+    }),
     'keyed-write',
     (input) =>
       client.request(
         `/tasks/${input.task_id}/claim`,
         taskSchema,
-        versionedWrite(input, {}),
+        versionedWrite(input, {
+          ...(input.acknowledged_handoff_id === undefined
+            ? {}
+            : { acknowledged_handoff_id: input.acknowledged_handoff_id }),
+        }),
       ),
   );
   register(
@@ -838,6 +857,7 @@ export function registerArkeBraidTools(
           note: input.note,
           release: input.release,
           ...(input.question ? { question: input.question } : {}),
+          ...(input.receipt ? { receipt: input.receipt } : {}),
         }),
       ),
   );
@@ -1130,12 +1150,17 @@ export function registerArkeBraidTools(
 
   register(
     'list_activity',
-    'Read a bounded page of workspace activity for one project.',
-    projectSelector.extend({ ...activityListQuerySchema.shape, limit }),
+    'Read a bounded page of workspace activity for one project or task.',
+    activityScopeInput,
     'read',
-    ({ project_id, ...query }) =>
+    ({ project_id, task_id, ...query }) =>
       client.request(
-        queryPath(`/projects/${project_id}/activity`, query),
+        queryPath(
+          task_id !== undefined
+            ? `/tasks/${task_id}/activity`
+            : `/projects/${project_id}/activity`,
+          query,
+        ),
         activityListResponseSchema,
       ),
   );

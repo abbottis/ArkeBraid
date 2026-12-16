@@ -204,6 +204,7 @@ function makeBundle(): ProjectExport {
         question_id: null,
         released: false,
         created_at: instant,
+        handoff_receipt: null,
       },
     ],
     comments: [

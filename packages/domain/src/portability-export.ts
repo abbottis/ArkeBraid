@@ -1,4 +1,8 @@
-import { projectExportSchema, type ProjectExport } from '@arkebraid/contracts';
+import {
+  projectExportSchema,
+  type HandoffReceipt,
+  type ProjectExport,
+} from '@arkebraid/contracts';
 import {
   actorInput,
   authorizedProject,
@@ -140,6 +144,7 @@ interface ExportTaskProgressRow {
   note: string;
   question_id: string | null;
   released: boolean;
+  handoff_receipt: HandoffReceipt | null;
   created_at: Date | string;
 }
 
@@ -312,6 +317,7 @@ function exportTaskProgress(row: ExportTaskProgressRow) {
     note: row.note,
     question_id: row.question_id,
     released: row.released,
+    handoff_receipt: row.handoff_receipt ?? null,
     created_at: instant(row.created_at),
   };
 }
@@ -474,7 +480,7 @@ export async function exportProject(
 
     const taskProgress = await client.query<ExportTaskProgressRow>(
       `SELECT id, task_id, generation, author_id, kind, note, question_id, released,
-         created_at
+         handoff_receipt, created_at
        FROM public.task_progress
        WHERE workspace_id=$1 AND project_id=$2
        ORDER BY created_at ASC, id ASC`,

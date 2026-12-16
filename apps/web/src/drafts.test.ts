@@ -172,6 +172,7 @@ describe('task payloads', () => {
         principal: { id: actorId, kind: 'human', display_name: 'Me' },
         acquired_at: '2026-01-01T00:00:00.000Z',
         last_progress_at: null,
+        acknowledged_handoff_id: null,
       },
     });
     const draft = {

@@ -35,7 +35,7 @@ import {
 export { DomainError, projectLockKey } from './context.js';
 export { transitionProject } from './project-lifecycle.js';
 export { evaluateTaskReadiness } from './readiness.js';
-export { listProjectActivity } from './activity.js';
+export { listProjectActivity, listTaskActivity } from './activity.js';
 export {
   getProjectViewPreferences,
   updateProjectViewPreferences,

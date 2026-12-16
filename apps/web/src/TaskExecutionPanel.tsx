@@ -48,7 +48,7 @@ export function TaskExecutionPanel({
   onComplete,
   onRecover,
 }: TaskExecutionPanelProps) {
-  const { t } = useTranslation('tasks');
+  const { t } = useTranslation(['tasks', 'taskPlanning']);
   const claim = task.active_claim;
   const ownClaim = claim !== null && claim.principal_id === actorId;
   const foreignClaim = claim !== null && claim.principal_id !== actorId;
@@ -100,6 +100,14 @@ export function TaskExecutionPanel({
               time: formatTaskInstant(claim.acquired_at, draft),
             })}
           </p>
+          {claim.acknowledged_handoff_id !== null && (
+            <p
+              className="claim-timestamps field-help"
+              data-testid="task-claim-acknowledged"
+            >
+              {t('taskPlanning:acknowledgedHandoff')}
+            </p>
+          )}
           <p
             className="claim-timestamps field-help"
             data-testid="task-claim-last-saved"

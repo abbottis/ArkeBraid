@@ -18,6 +18,7 @@ import {
   completeTask,
   DomainError,
   getTask,
+  listTaskActivity,
   listTaskDependencies,
   moveTask,
   recoverTask,
@@ -45,6 +46,7 @@ vi.mock('@arkebraid/domain', async (original) => ({
   removeTaskDependency: vi.fn(),
   setTaskManualBlocker: vi.fn(),
   getTask: vi.fn(),
+  listTaskActivity: vi.fn(),
   listTaskDependencies: vi.fn(),
 }));
 vi.mock('../auth/identity.js', () => ({ authenticateRequest: vi.fn() }));
@@ -197,6 +199,11 @@ describe('execution HTTP integration', () => {
       return identity;
     });
     vi.mocked(getTask).mockResolvedValue(task);
+    vi.mocked(listTaskActivity).mockResolvedValue({
+      activity: [],
+      returned: 0,
+      next_cursor: null,
+    });
     vi.mocked(listTaskDependencies).mockResolvedValue({
       items: [],
       returned: 0,
@@ -273,6 +280,69 @@ describe('execution HTTP integration', () => {
     expect(listTaskDependencies).toHaveBeenCalledTimes(2);
   });
 
+  it('reads task activity under read scope, rejects invalid queries and acknowledges handoffs on claim', async () => {
+    const url = `/api/v1/tasks/${taskId}/activity`;
+    const activity = {
+      id: '00000000-0000-4000-8000-000000000100',
+      project_id: projectId,
+      event: 'task_created',
+      subject_id: taskId,
+      subject_kind: 'task',
+      actor: null,
+      created_at: '2026-11-15T00:00:00.001Z',
+    } as const;
+    vi.mocked(listTaskActivity).mockResolvedValueOnce({
+      activity: [activity],
+      returned: 1,
+      next_cursor: 'YQ',
+    });
+
+    const first = await app.inject({ method: 'GET', url });
+    expect(first.statusCode).toBe(200);
+    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.json()).toEqual({
+      activity: [activity],
+      returned: 1,
+      next_cursor: 'YQ',
+    });
+    expect(getTask).toHaveBeenLastCalledWith(pool, actor, taskId, 'read');
+
+    const second = await app.inject({
+      method: 'GET',
+      url: `${url}?limit=2&cursor=Yg`,
+    });
+    expect(second.statusCode).toBe(200);
+    expect(listTaskActivity).toHaveBeenLastCalledWith(pool, actor, taskId, {
+      limit: 2,
+      cursor: 'Yg',
+    });
+
+    const invalid = await app.inject({
+      method: 'GET',
+      url: `${url}?direction=all`,
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(invalid.json().error.code).toBe('validation_failed');
+    expect(listTaskActivity).toHaveBeenCalledTimes(2);
+
+    const acknowledgedHandoffId = '00000000-0000-4000-8000-000000000101';
+    const claim = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${taskId}/claim`,
+      headers,
+      payload: { acknowledged_handoff_id: acknowledgedHandoffId },
+    });
+    expect(claim.statusCode).toBe(200);
+    expect(claimTask).toHaveBeenCalledWith(
+      pool,
+      actor,
+      taskId,
+      1,
+      headers['idempotency-key'],
+      { acknowledged_handoff_id: acknowledgedHandoffId },
+    );
+  });
+
   it('normalizes omitted claim body and a strict empty object to the same intent', async () => {
     for (const payload of [undefined, {}]) {
       const response = await app.inject({
@@ -310,6 +380,7 @@ describe('execution HTTP integration', () => {
           },
           acquired_at: '2026-11-15T00:30:00.000Z',
           last_progress_at: null,
+          acknowledged_handoff_id: null,
         },
       };
       vi.mocked(getTask).mockResolvedValue(later);

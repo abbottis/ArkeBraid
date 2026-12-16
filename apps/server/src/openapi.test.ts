@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(104);
+    expect(operations()).toHaveLength(105);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -849,6 +849,61 @@ describe('released OpenAPI transport contract', () => {
       document.paths['/api/v1/tasks/{task_id}/progress']!.get!.responses['200']!
         .description,
     ).toMatch(/descending exact creation-time/);
+  });
+
+  it('documents structured handoff receipts, claim acknowledgements and task activity', () => {
+    const schemas = document.components.schemas;
+    expect(schemas.HandoffReceipt!.properties).toMatchObject({
+      summary: { type: 'string' },
+      open_items: { type: 'array' },
+      blockers: { type: 'array' },
+      suggested_next_actor_id: { default: null },
+    });
+    expect(
+      (schemas.TaskHandoff!.properties as Record<string, unknown>).receipt,
+    ).toMatchObject({
+      properties: {
+        summary: { type: 'string' },
+        open_items: { type: 'array' },
+        blockers: { type: 'array' },
+        suggested_next_actor_id: { default: null },
+      },
+    });
+    expect(schemas.TaskHandoff!.anyOf as unknown[]).toContainEqual({
+      required: ['receipt'],
+    });
+    const handoffReceiptProgress = JSON.stringify(
+      (schemas.TaskProgress!.properties as Record<string, unknown>)
+        .handoff_receipt,
+    );
+    expect(handoffReceiptProgress).toContain('"default":null');
+    expect(handoffReceiptProgress).toContain('open_items');
+    expect(handoffReceiptProgress).toContain('blockers');
+    expect(schemas.TaskClaim!.properties).toMatchObject({
+      acknowledged_handoff_id: { type: 'string', format: 'uuid' },
+    });
+    expect(
+      JSON.stringify(
+        (schemas.Task!.properties as Record<string, unknown>).active_claim,
+      ),
+    ).toContain('acknowledged_handoff_id');
+
+    const activity = document.paths['/api/v1/tasks/{task_id}/activity']!.get!;
+    expect(activity.operationId).toBe('listTaskActivity');
+    expect(activity.parameters).toEqual(
+      expect.arrayContaining([
+        { $ref: '#/components/parameters/TaskId' },
+        expect.objectContaining({ name: 'limit', in: 'query' }),
+        expect.objectContaining({ name: 'cursor', in: 'query' }),
+      ]),
+    );
+    expect(activity.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ActivityListResponse' },
+        },
+      },
+    });
   });
 
   it('describes execution progress and question blockers while separating pending delivery obligations', () => {

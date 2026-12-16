@@ -20,6 +20,7 @@ import {
   taskQuestionCreateSchema,
   taskResultSchema,
   type AnswerRevision,
+  type HandoffReceipt,
   type InboxPreviewItem,
   type InboxPreviewResponse,
   type Question,
@@ -709,6 +710,7 @@ function progress(value: unknown): TaskProgress {
     note: value.note,
     question_id: value.question_id,
     released: value.released,
+    handoff_receipt: value.handoff_receipt ?? null,
     created_at: instant(value.created_at),
   });
 }
@@ -741,10 +743,11 @@ async function insertProgress(
   note: string,
   questionId: string | null,
   released: boolean,
+  handoffReceipt: HandoffReceipt | null = null,
 ): Promise<TaskProgress> {
   const saved = await client.query(
     `INSERT INTO public.task_progress(workspace_id,project_id,task_id,generation,author_id,kind,note,
-      question_id,released,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()) RETURNING *`,
+      question_id,released,handoff_receipt,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,clock_timestamp()) RETURNING *`,
     [
       actor.workspaceId,
       task.project_id,
@@ -755,6 +758,7 @@ async function insertProgress(
       note,
       questionId,
       released,
+      handoffReceipt === null ? null : JSON.stringify(handoffReceipt),
     ],
   );
   return progress(saved.rows[0]);
@@ -889,6 +893,7 @@ export async function handoffTask(
             input.note,
             q?.id ?? null,
             input.release,
+            input.receipt ?? null,
           );
           // Record progress before an optional release closes the claim so the
           // timestamp survives on the now-released claim row.
@@ -929,6 +934,7 @@ export async function handoffTask(
             progress_id: saved.id,
             question_id: q?.id ?? null,
             released: input.release,
+            has_receipt: input.receipt !== undefined,
           });
           await enqueueWebhookEvent(client, {
             workspaceId: current.workspaceId,

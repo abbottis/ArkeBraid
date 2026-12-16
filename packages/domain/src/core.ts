@@ -63,6 +63,7 @@ const TASK_COLUMNS = `t.id,t.workspace_id,t.project_id,t.number,t.title,t.descri
   a.display_name AS assignee_name,a.kind AS assignee_kind,
   c.generation AS claim_generation,c.principal_id AS claim_principal_id,
   c.acquired_at AS claim_acquired_at,c.last_progress_at AS claim_last_progress_at,
+  c.acknowledged_handoff_id AS claim_acknowledged_handoff_id,
   h.display_name AS claim_principal_name,h.kind AS claim_principal_kind,
   r.id AS completion_id,r.generation AS completion_generation,r.author_id AS completion_author_id,
   r.result AS completion_result,r.created_at AS completion_created_at,
@@ -154,6 +155,7 @@ type TaskRow = Omit<
   claim_principal_id: string | null;
   claim_acquired_at: Date | string | null;
   claim_last_progress_at: Date | string | null;
+  claim_acknowledged_handoff_id: string | null;
   project_status: 'active' | 'paused' | 'archived';
   project_readiness_policy: ProjectReadinessPolicy;
   claim_principal_name: string | null;
@@ -233,6 +235,7 @@ function task(row: TaskRow): Task {
               row.claim_last_progress_at === null
                 ? null
                 : new Date(row.claim_last_progress_at).toISOString(),
+            acknowledged_handoff_id: row.claim_acknowledged_handoff_id ?? null,
           },
     completion:
       row.completion_id === null

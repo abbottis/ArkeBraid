@@ -140,6 +140,7 @@ Resource templates expose the same scoped reads.
 | `GET /api/v1/questions/:question_id/comments`             | `list_comments`                                                 |
 | `POST /api/v1/questions/:question_id/comments`            | `add_comment`                                                   |
 | `GET /api/v1/projects/:project_id/activity`               | `list_activity`                                                 |
+| `GET /api/v1/tasks/:task_id/activity`                     | `list_activity`                                                 |
 | `GET /api/v1/projects/:project_id/ideas`                  | `list_ideas`                                                    |
 | `POST /api/v1/projects/:project_id/ideas`                 | `create_idea`                                                   |
 | `GET /api/v1/ideas/:idea_id`                              | `get_idea`                                                      |
@@ -213,6 +214,10 @@ together. Use the current parent version from `get_task`. Ready selection
 excludes groups. `move_task` preserves the contract rule that `position` and
 `relative` are mutually exclusive, and that `parent_id: null` is paired with an
 absent `parent_version`.
+
+`list_activity` accepts either `project_id` or `task_id`, `handoff` accepts
+optional structured `receipt` fields instead of a free-text note, and
+`start_task` can acknowledge a prior handoff with `acknowledged_handoff_id`.
 
 Ready reads exclude tasks with unsatisfied prerequisites or active manual
 blockers. The project summary includes the unsatisfied prerequisite count and

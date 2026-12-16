@@ -25,6 +25,10 @@
    before the next write.
 4. Only then write `save_result`, `handoff` or `complete_task`.
 
+After a structured handoff, pass the handoff progress ID as
+`acknowledged_handoff_id` to `start_task` when resuming, and check the receipt's
+`open_items` and `blockers` before continuing. The receipt is advisory metadata.
+
 Never reuse a generation after a restart without confirming the claim state.
 Never reuse an idempotency key for a different operation or payload.
 

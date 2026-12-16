@@ -128,12 +128,14 @@ async function acquire(
   actor: Actor,
   task: Task,
   reason: string | null = null,
+  acknowledgedHandoffId: string | null = null,
 ): Promise<string> {
   const generation = randomUUID();
   await client.query(
     `INSERT INTO public.claims
-    (generation,workspace_id,project_id,task_id,principal_id,acquired_at,recovery_reason,recovered_by_id)
-    VALUES ($1,$2,$3,$4,$5,clock_timestamp(),$6,$7)`,
+    (generation,workspace_id,project_id,task_id,principal_id,acquired_at,recovery_reason,recovered_by_id,
+      acknowledged_handoff_id)
+    VALUES ($1,$2,$3,$4,$5,clock_timestamp(),$6,$7,$8)`,
     [
       generation,
       actor.workspaceId,
@@ -142,6 +144,7 @@ async function acquire(
       actor.principalId,
       reason,
       reason === null ? null : actor.principalId,
+      acknowledgedHandoffId,
     ],
   );
   return generation;
@@ -263,6 +266,17 @@ export async function claimTask(
     'writer',
     async (client, current, project, previous) => {
       liveTask(project, previous);
+      let acknowledgedHandoffId: string | null = null;
+      if (input.acknowledged_handoff_id !== undefined) {
+        acknowledgedHandoffId = uuid(input.acknowledged_handoff_id);
+        const receipt = await client.query(
+          `SELECT id FROM public.task_progress
+          WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4 AND kind='handoff'
+          FOR SHARE`,
+          [current.workspaceId, project.id, previous.id, acknowledgedHandoffId],
+        );
+        if (receipt.rowCount !== 1) throw new DomainError('validation_failed');
+      }
       activeProject(project);
       // A concurrent successful acquisition is reported even when it also advanced the version.
       if (previous.active_claim !== null)
@@ -279,7 +293,13 @@ export async function claimTask(
         )
           throw new DomainError('not_ready_for_handoff');
       }
-      const generation = await acquire(client, current, previous);
+      const generation = await acquire(
+        client,
+        current,
+        previous,
+        null,
+        acknowledgedHandoffId,
+      );
       await update(
         client,
         current,
@@ -293,6 +313,9 @@ export async function claimTask(
         previous_assignee_id: previous.assignee_id,
         assignee_id: current.principalId,
         selection_reason: selectionReason(current, previous),
+        ...(acknowledgedHandoffId === null
+          ? {}
+          : { acknowledged_handoff_id: acknowledgedHandoffId }),
       });
       await enqueueWebhookEvent(client, {
         workspaceId: current.workspaceId,
