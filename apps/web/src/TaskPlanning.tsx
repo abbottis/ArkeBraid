@@ -29,6 +29,11 @@ import {
 import { lifecycleKey, taskNumber } from './TaskHierarchy.js';
 
 type Dependency = TaskDependencyListResponse['items'][number] & { id: string };
+function isRedactedDependencyTask(
+  task: Dependency['task'],
+): task is Extract<Dependency['task'], { redacted: true }> {
+  return 'redacted' in task && task.redacted === true;
+}
 const readDependencies: ReadPage<Dependency> = async (api, path, signal) => {
   const result = await api.request(path, taskDependencyListResponseSchema, {
     signal,
@@ -76,31 +81,51 @@ function Dependencies({
       empty={t('emptyDependencies')}
       more={t('tasks:loadMore')}
       collection={collection}
-      render={({ task: related, satisfied }) => (
-        <button
-          type="button"
-          className="task-row"
-          onClick={() => onTaskOpen(related.id)}
-        >
-          <span className="task-number">
-            {taskNumber(locale, related.number)}
-          </span>
-          <span className="task-row-main">
-            <span className="task-row-title">{related.title}</span>
-            <span className="task-row-meta">
-              <span className={`status-pill status-${related.lifecycle}`}>
-                {t(`tasks:${lifecycleKey[related.lifecycle]}`)}
+      render={({ task: related, satisfied, cross_project: crossProject }) => {
+        if (isRedactedDependencyTask(related)) {
+          return (
+            <span className="task-row" aria-disabled="true">
+              <span className="task-row-main">
+                <span className="task-row-title">
+                  {t('redactedDependency')}
+                </span>
               </span>
-              <span>
-                {t(satisfied ? 'dependencySatisfied' : 'dependencyWaiting')}
-              </span>
-              {related.trashed && (
-                <span className="task-trashed-tag">{t('tasks:trashed')}</span>
-              )}
             </span>
-          </span>
-        </button>
-      )}
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="task-row"
+            onClick={() => onTaskOpen(related.id)}
+          >
+            <span className="task-number">
+              {taskNumber(locale, related.number)}
+            </span>
+            <span className="task-row-main">
+              <span className="task-row-title">
+                {related.title}
+                {crossProject && (
+                  <span className="badge badge-muted">
+                    {t('crossProjectBadge')}
+                  </span>
+                )}
+              </span>
+              <span className="task-row-meta">
+                <span className={`status-pill status-${related.lifecycle}`}>
+                  {t(`tasks:${lifecycleKey[related.lifecycle]}`)}
+                </span>
+                <span>
+                  {t(satisfied ? 'dependencySatisfied' : 'dependencyWaiting')}
+                </span>
+                {related.trashed && (
+                  <span className="task-trashed-tag">{t('tasks:trashed')}</span>
+                )}
+              </span>
+            </span>
+          </button>
+        );
+      }}
     />
   );
 }

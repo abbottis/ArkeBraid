@@ -234,19 +234,30 @@ export const taskDependenciesQuerySchema = z.strictObject({
   limit,
   cursor: cursor.optional(),
 });
+export const taskDependencyPeerSchema = z.strictObject({
+  id: taskIdSchema,
+  project_id: z.uuid().optional(),
+  number: positiveInteger,
+  title: authoredNameSchema,
+  lifecycle: taskLifecycleSchema,
+  version: positiveInteger,
+  trashed: z.boolean(),
+  redacted: z.literal(false).optional(),
+});
+export const taskDependencyRedactedPeerSchema = z.strictObject({
+  id: taskIdSchema,
+  redacted: z.literal(true),
+});
 export const taskDependencyListResponseSchema = z.strictObject({
   items: z.array(
     z.strictObject({
       prerequisite_task_id: taskIdSchema,
       dependent_task_id: taskIdSchema,
-      task: z.strictObject({
-        id: taskIdSchema,
-        number: positiveInteger,
-        title: authoredNameSchema,
-        lifecycle: taskLifecycleSchema,
-        version: positiveInteger,
-        trashed: z.boolean(),
-      }),
+      cross_project: z.boolean().default(false),
+      task: z.union([
+        taskDependencyPeerSchema,
+        taskDependencyRedactedPeerSchema,
+      ]),
       satisfied: z.boolean(),
     }),
   ),

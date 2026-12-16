@@ -224,6 +224,7 @@ describe('loadMigrationManifest', () => {
       '0021_human_subusers_roles',
       '0022_user_invitations_and_subuser_notifications',
       '0023_stronger_signin',
+      '0024_cross_project_dependencies',
     ]);
   });
 

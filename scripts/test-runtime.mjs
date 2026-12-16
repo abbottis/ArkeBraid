@@ -54,6 +54,7 @@ const addedMigrationTags = [
   '0021_human_subusers_roles',
   '0022_user_invitations_and_subuser_notifications',
   '0023_stronger_signin',
+  '0024_cross_project_dependencies',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -293,6 +294,7 @@ const additivePreviousColumns = {
   claims: ['last_progress_at', 'acknowledged_handoff_id'],
   task_progress: ['handoff_receipt'],
   project_access: ['role'],
+  task_dependencies: ['prerequisite_project_id'],
 };
 function snapshotQuery({
   normalized = true,

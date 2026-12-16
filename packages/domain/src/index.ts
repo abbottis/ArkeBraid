@@ -33,7 +33,7 @@ import {
   lockProject,
   authorizedProject,
 } from './context.js';
-export { DomainError, projectLockKey } from './context.js';
+export { DomainError, lockProjects, projectLockKey } from './context.js';
 export { transitionProject } from './project-lifecycle.js';
 export { evaluateTaskReadiness } from './readiness.js';
 export { listProjectActivity, listTaskActivity } from './activity.js';

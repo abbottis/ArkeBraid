@@ -169,6 +169,13 @@
       "when": 1797455020674,
       "tag": "0023_stronger_signin",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797460723735,
+      "tag": "0024_cross_project_dependencies",
+      "breakpoints": true
     }
   ]
 }

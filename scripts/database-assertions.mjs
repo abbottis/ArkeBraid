@@ -480,9 +480,9 @@ try {
         [ids.otherTask, ids.workspace, ids.otherProject, ids.owner],
       );
       const insert = `INSERT INTO task_dependencies (
-        workspace_id, project_id, prerequisite_task_id, dependent_task_id, created_by_id
-      ) VALUES ($1, $2, $3, $4, $5)`;
-      const scope = [ids.workspace, ids.generalProject];
+        workspace_id, project_id, prerequisite_project_id, prerequisite_task_id, dependent_task_id, created_by_id
+      ) VALUES ($1, $2, $3, $4, $5, $6)`;
+      const scope = [ids.workspace, ids.generalProject, ids.generalProject];
       const edge = [...scope, ids.childTask, ids.parentTask, ids.owner];
       for (const invalid of [
         [...scope, ids.otherTask, ids.parentTask, ids.owner],

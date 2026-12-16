@@ -36,8 +36,9 @@ import { bumpRelatedTasks, checkAncestors, unfinished } from './hierarchy.js';
 
 import { taskCommand, liveTask } from './task-command.js';
 import {
+  bumpDependentTasks,
   checkWaitCycle,
-  dependentTaskIds,
+  dependentTaskTargets,
   evaluateTaskReadiness,
   selectionReason,
 } from './readiness.js';
@@ -45,7 +46,7 @@ import { enqueueWebhookEvent } from './webhook-writer.js';
 
 type ActiveClaim = NonNullable<Task['active_claim']>;
 
-function isReadyLeaf(project: ProjectRow, task: Task): boolean {
+function isReadyLeaf(project: Pick<ProjectRow, 'status'>, task: Task): boolean {
   return (
     project.status === 'active' &&
     task.trashed_at === null &&
@@ -228,14 +229,9 @@ async function update(
     unfinished(lifecycle) === unfinished(task.lifecycle)
       ? null
       : task.parent_id;
-  const dependents =
-    (lifecycle === 'done') !== (task.lifecycle === 'done')
-      ? await dependentTaskIds(client, actor, task.project_id, task.id)
-      : [];
-  await bumpRelatedTasks(client, actor, task.project_id, [
-    parentId,
-    ...dependents,
-  ]);
+  await bumpRelatedTasks(client, actor, task.project_id, [parentId]);
+  if ((lifecycle === 'done') !== (task.lifecycle === 'done'))
+    await bumpDependentTasks(client, actor, task.project_id, task.id);
 }
 
 function versions(task: Task) {
@@ -476,18 +472,24 @@ export async function completeTask(
         },
       });
       if (project.status === 'active') {
-        const deps = await dependentTaskIds(
+        const targets = await dependentTaskTargets(
           client,
           current,
           project.id,
           previous.id,
         );
-        for (const depId of deps) {
-          const dep = await taskRow(client, current, depId, project.id);
-          if (isReadyLeaf(project, dep))
+        for (const target of targets) {
+          if (target.project_status !== 'active') continue;
+          const dep = await taskRow(
+            client,
+            current,
+            target.task_id,
+            target.project_id,
+          );
+          if (isReadyLeaf({ status: target.project_status }, dep))
             await enqueueWebhookEvent(client, {
               workspaceId: current.workspaceId,
-              projectId: project.id,
+              projectId: target.project_id,
               eventType: 'task.ready',
               data: {
                 task_id: dep.id,

@@ -42,8 +42,8 @@ import { bumpRelatedTasks, checkAncestors, unfinished } from './hierarchy.js';
 import { replaceTaskLabelsIn, validateProjectLabelIds } from './labels.js';
 import { writeTaskAssignmentNotification } from './notification-writer.js';
 import {
+  bumpDependentTasks,
   checkWaitCycle,
-  dependentTaskIds,
   evaluateTaskReadiness,
   satisfiedPrerequisite,
   selectionReason,
@@ -94,7 +94,8 @@ const TASK_FROM = `public.tasks AS t JOIN public.projects AS p
   CROSS JOIN LATERAL (
     SELECT count(*)::integer AS blocking_prerequisite_count
     FROM public.task_dependencies d
-    JOIN public.tasks p ON p.workspace_id=d.workspace_id AND p.project_id=d.project_id
+    JOIN public.tasks p ON p.workspace_id=d.workspace_id
+      AND p.project_id=d.prerequisite_project_id
       AND p.id=d.prerequisite_task_id
     WHERE d.workspace_id=t.workspace_id AND d.project_id=t.project_id AND d.dependent_task_id=t.id
       AND NOT (${satisfiedPrerequisite})
@@ -919,19 +920,11 @@ async function trashState(
             throw new DomainError('conflict_stale_version');
           if (restore && unfinished(previous.lifecycle))
             await checkWaitCycle(client, current, selected.id, previous.id);
-          const dependents =
-            previous.lifecycle === 'done'
-              ? await dependentTaskIds(
-                  client,
-                  current,
-                  selected.id,
-                  previous.id,
-                )
-              : [];
           await bumpRelatedTasks(client, current, selected.id, [
             previous.parent_id,
-            ...dependents,
           ]);
+          if (previous.lifecycle === 'done')
+            await bumpDependentTasks(client, current, selected.id, previous.id);
           await audit(
             client,
             current,

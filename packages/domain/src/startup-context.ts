@@ -491,7 +491,8 @@ export async function getProjectContext(
              ON d.workspace_id=t.workspace_id AND d.project_id=t.project_id
             AND d.dependent_task_id=t.id
            JOIN public.tasks p
-             ON p.workspace_id=d.workspace_id AND p.project_id=d.project_id
+             ON p.workspace_id=d.workspace_id
+            AND p.project_id=d.prerequisite_project_id
             AND p.id=d.prerequisite_task_id
            WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.id = ANY($3::uuid[])
              AND NOT (p.lifecycle='done' AND p.trashed_at IS NULL)

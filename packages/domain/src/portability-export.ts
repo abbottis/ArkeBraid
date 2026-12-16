@@ -14,6 +14,7 @@ import {
   type Actor,
   type Pool,
 } from './context.js';
+import { satisfiedPrerequisite } from './readiness.js';
 
 const instant = (value: Date | string): string => new Date(value).toISOString();
 
@@ -68,8 +69,10 @@ interface ExportTaskRow {
 interface ExportDependencyRow {
   prerequisite_task_id: string;
   dependent_task_id: string;
+  prerequisite_project_id: string;
   created_by_id: string;
   created_at: Date | string;
+  satisfied: boolean;
 }
 
 interface ExportManualBlockerRow {
@@ -427,11 +430,14 @@ export async function exportProject(
       [actor.workspaceId, projectId],
     );
 
-    const dependencies = await client.query<ExportDependencyRow>(
-      `SELECT prerequisite_task_id, dependent_task_id, created_by_id, created_at
-       FROM public.task_dependencies
-       WHERE workspace_id=$1 AND project_id=$2
-       ORDER BY dependent_task_id ASC, prerequisite_task_id ASC`,
+    const dependencyRows = await client.query<ExportDependencyRow>(
+      `SELECT d.prerequisite_task_id, d.dependent_task_id, d.prerequisite_project_id,
+          d.created_by_id, d.created_at, (${satisfiedPrerequisite}) AS satisfied
+       FROM public.task_dependencies d
+       JOIN public.tasks p ON p.workspace_id = d.workspace_id
+         AND p.project_id = d.prerequisite_project_id AND p.id = d.prerequisite_task_id
+       WHERE d.workspace_id=$1 AND d.project_id=$2
+       ORDER BY d.dependent_task_id ASC, d.prerequisite_task_id ASC`,
       [actor.workspaceId, projectId],
     );
 
@@ -519,7 +525,7 @@ export async function exportProject(
       reference(row.assignee_id);
       reference(row.trashed_by_id);
     }
-    for (const row of dependencies.rows) reference(row.created_by_id);
+    for (const row of dependencyRows.rows) reference(row.created_by_id);
     for (const row of manualBlockers.rows) {
       reference(row.set_by_id);
       reference(row.cleared_by_id);
@@ -569,8 +575,18 @@ export async function exportProject(
       labels: labels.rows.map(exportLabel),
       ideas: ideas.rows.map(exportIdea),
       tasks: tasks.rows.map(exportTask),
-      dependencies: dependencies.rows.map(exportDependency),
-      external_dependencies: [],
+      dependencies: dependencyRows.rows
+        .filter((row) => row.prerequisite_project_id === projectId)
+        .map(exportDependency),
+      external_dependencies: dependencyRows.rows
+        .filter((row) => row.prerequisite_project_id !== projectId)
+        .map((row) => ({
+          direction: 'prerequisite' as const,
+          local_task_id: row.dependent_task_id,
+          external_project_ref: row.prerequisite_project_id,
+          external_task_ref: row.prerequisite_task_id,
+          satisfied: row.satisfied,
+        })),
       manual_blockers: manualBlockers.rows.map(exportManualBlocker),
       task_completions: taskCompletions.rows.map(exportTaskCompletion),
       questions: questions.rows.map(exportQuestion),

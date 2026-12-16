@@ -263,6 +263,15 @@ export async function lockProject(
   ]);
 }
 
+/** Acquire every project lock in ascending UUID order so concurrent writes cannot deadlock. */
+export async function lockProjects(
+  client: PoolClient,
+  ids: readonly string[],
+): Promise<void> {
+  const unique = [...new Set(ids.map((id) => uuid(id)))].sort();
+  for (const id of unique) await lockProject(client, id);
+}
+
 export async function transaction<T>(
   pool: Pool,
   operation: (client: PoolClient) => Promise<T>,

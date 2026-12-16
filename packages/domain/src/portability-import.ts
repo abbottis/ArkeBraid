@@ -394,10 +394,11 @@ async function createImport(
     if (!write) continue;
     await client.query(
       `INSERT INTO public.task_dependencies
-      (workspace_id, project_id, prerequisite_task_id, dependent_task_id, created_by_id, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
+      (workspace_id, project_id, prerequisite_project_id, prerequisite_task_id, dependent_task_id, created_by_id, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
       [
         current.workspaceId,
+        newProjectId,
         newProjectId,
         prerequisite,
         dependent,
@@ -973,10 +974,11 @@ async function mergeImport(
     if (write) {
       await client.query(
         `INSERT INTO public.task_dependencies
-        (workspace_id, project_id, prerequisite_task_id, dependent_task_id, created_by_id, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6)`,
+        (workspace_id, project_id, prerequisite_project_id, prerequisite_task_id, dependent_task_id, created_by_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
         [
           workspaceId,
+          projectId,
           projectId,
           prerequisite,
           dependent,

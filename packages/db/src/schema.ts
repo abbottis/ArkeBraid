@@ -741,6 +741,7 @@ export const taskDependencies = pgTable(
   {
     workspaceId: uuid('workspace_id').notNull(),
     projectId: uuid('project_id').notNull(),
+    prerequisiteProjectId: uuid('prerequisite_project_id').notNull(),
     prerequisiteTaskId: uuid('prerequisite_task_id').notNull(),
     dependentTaskId: uuid('dependent_task_id').notNull(),
     createdById: uuid('created_by_id').notNull(),
@@ -759,7 +760,11 @@ export const taskDependencies = pgTable(
       name: 'task_dependencies_pair_pk',
     }),
     foreignKey({
-      columns: [table.workspaceId, table.projectId, table.prerequisiteTaskId],
+      columns: [
+        table.workspaceId,
+        table.prerequisiteProjectId,
+        table.prerequisiteTaskId,
+      ],
       foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
       name: 'task_dependencies_prerequisite_fk',
     }),
@@ -775,7 +780,7 @@ export const taskDependencies = pgTable(
     }),
     index('task_dependencies_prerequisite_idx').on(
       table.workspaceId,
-      table.projectId,
+      table.prerequisiteProjectId,
       table.prerequisiteTaskId,
       table.dependentTaskId,
     ),

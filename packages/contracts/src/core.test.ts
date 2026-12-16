@@ -645,11 +645,74 @@ describe('readiness commands and projections', () => {
       satisfied: false,
     };
     const page = { items: [edge], returned: 1, next_cursor: null };
-    expect(taskDependencyListResponseSchema.parse(page)).toEqual(page);
+    expect(taskDependencyListResponseSchema.parse(page)).toEqual({
+      ...page,
+      items: [{ ...edge, cross_project: false }],
+    });
     expect(
       taskDependencyListResponseSchema.safeParse({
         ...page,
         items: [{ ...edge, task: { ...edge.task, trashed: 'true' } }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts cross-project dependency peers with their source project', () => {
+    const foreignProject = '00000000-0000-4000-8000-000000000006';
+    const page = {
+      items: [
+        {
+          prerequisite_task_id: taskId,
+          dependent_task_id: '00000000-0000-4000-8000-000000000005',
+          cross_project: true,
+          task: {
+            id: taskId,
+            project_id: foreignProject,
+            number: 7,
+            title: 'Foreign prerequisite',
+            lifecycle: 'in_progress',
+            version: 3,
+            trashed: false,
+          },
+          satisfied: false,
+        },
+      ],
+      returned: 1,
+      next_cursor: null,
+    };
+    expect(taskDependencyListResponseSchema.parse(page)).toEqual(page);
+  });
+
+  it('replaces inaccessible dependency peers with a redacted stub', () => {
+    const edge = {
+      prerequisite_task_id: taskId,
+      dependent_task_id: '00000000-0000-4000-8000-000000000005',
+      task: { id: taskId, redacted: true },
+      satisfied: false,
+    };
+    const page = { items: [edge], returned: 1, next_cursor: null };
+    expect(taskDependencyListResponseSchema.parse(page)).toEqual({
+      ...page,
+      items: [{ ...edge, cross_project: false }],
+    });
+    for (const leaked of [
+      { title: 'Hidden prerequisite' },
+      { lifecycle: 'open' },
+      { number: 1 },
+      { version: 1 },
+      { trashed: false },
+      { project_id: projectId },
+    ])
+      expect(
+        taskDependencyListResponseSchema.safeParse({
+          ...page,
+          items: [{ ...edge, task: { ...edge.task, ...leaked } }],
+        }).success,
+      ).toBe(false);
+    expect(
+      taskDependencyListResponseSchema.safeParse({
+        ...page,
+        items: [{ ...edge, task: { ...edge.task, redacted: false } }],
       }).success,
     ).toBe(false);
   });
