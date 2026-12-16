@@ -100,6 +100,15 @@ are absent from discovery rather than denied at call time.
 | `POST /api/v1/auth/login`                                       | Excluded: human owner credential/session                        |
 | `POST /api/v1/auth/accept-invite`                               | Excluded: public invite acceptance                              |
 | `POST /api/v1/auth/logout`                                      | Excluded: human owner session                                   |
+| `GET /api/v1/auth/mfa`                                          | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/mfa/enroll`                                  | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/mfa/confirm`                                 | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/mfa/disable`                                 | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/mfa/verify`                                  | Excluded: human MFA/OIDC authentication                         |
+| `GET /api/v1/auth/oidc/config`                                  | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/oidc/start`                                  | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/oidc/callback`                               | Excluded: human MFA/OIDC authentication                         |
+| `POST /api/v1/auth/oidc/unlink`                                 | Excluded: human MFA/OIDC authentication                         |
 | `GET /api/v1/me`                                                | `get_me`                                                        |
 | `GET /api/v1/agents`                                            | Excluded: owner-only agent administration                       |
 | `POST /api/v1/agents`                                           | Excluded: owner-only agent administration                       |

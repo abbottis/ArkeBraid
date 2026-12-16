@@ -105,6 +105,28 @@ export const acceptInviteResponseSchema = z.strictObject({
 });
 export type AcceptInviteResponse = z.infer<typeof acceptInviteResponseSchema>;
 
+export const loginSuccessResponseSchema = z.strictObject({
+  principal: principalSchema,
+  workspace_role: workspaceRoleSchema.optional(),
+  csrf_token: z.string().min(1),
+});
+
+export const loginChallengeResponseSchema = z.strictObject({
+  mfa_required: z.literal(true),
+  csrf_token: z.string().min(1),
+});
+
+export const loginResponseSchema = z.union([
+  loginSuccessResponseSchema,
+  loginChallengeResponseSchema,
+]);
+
+export type LoginSuccessResponse = z.infer<typeof loginSuccessResponseSchema>;
+export type LoginChallengeResponse = z.infer<
+  typeof loginChallengeResponseSchema
+>;
+export type LoginResponse = z.infer<typeof loginResponseSchema>;
+
 export const AUTH_LIMITS = {
   loginIpMax: 10,
   loginWindowMs: 60_000,
@@ -170,3 +192,4 @@ export * from './notifications.js';
 export * from './labels.js';
 export * from './portability.js';
 export * from './webhooks.js';
+export * from './security.js';

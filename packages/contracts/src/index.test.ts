@@ -6,6 +6,16 @@ import {
   errorEnvelopeSchema,
   identityResponseSchema,
   loginRequestSchema,
+  loginResponseSchema,
+  mfaCodeRequestSchema,
+  mfaConfirmResponseSchema,
+  mfaDisableResponseSchema,
+  mfaEnrollResponseSchema,
+  mfaStatusResponseSchema,
+  oidcCallbackRequestSchema,
+  oidcConfigResponseSchema,
+  oidcStartResponseSchema,
+  oidcUnlinkResponseSchema,
   passwordSchema,
   principalSchema,
   projectMemberGrantSchema,
@@ -579,5 +589,202 @@ describe('acceptInviteRequestSchema', () => {
     { token: valid.token },
   ])('rejects malformed accept invite payloads %j', (value) => {
     expect(acceptInviteRequestSchema.safeParse(value).success).toBe(false);
+  });
+});
+
+describe('mfa contracts', () => {
+  const status = {
+    enabled: true,
+    verified_at: '2026-12-16T12:00:00.000Z',
+    remaining_recovery_codes: 8,
+    oidc_linked: false,
+    oidc_configured: true,
+  };
+
+  it('round-trips an MFA status response with an optional verification time', () => {
+    expect(mfaStatusResponseSchema.parse(status)).toEqual(status);
+    expect(
+      mfaStatusResponseSchema.parse({
+        ...status,
+        enabled: false,
+        verified_at: null,
+        remaining_recovery_codes: 0,
+      }).verified_at,
+    ).toBeNull();
+  });
+
+  it.each([
+    { ...status, remaining_recovery_codes: -1 },
+    { ...status, remaining_recovery_codes: 1.5 },
+    { ...status, verified_at: 'not-a-date' },
+    { ...status, enabled: 'true' },
+    { ...status, extra: true },
+  ])('rejects a malformed MFA status response %j', (value) => {
+    expect(mfaStatusResponseSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('accepts an enrollment secret and otpauth URI', () => {
+    const enroll = {
+      secret: 'a'.repeat(16),
+      otpauth_uri: 'otpauth://totp/ArkeBraid:owner@example.test?secret=ABC',
+    };
+    expect(mfaEnrollResponseSchema.parse(enroll)).toEqual(enroll);
+  });
+
+  it.each([
+    {
+      secret: 'a'.repeat(15),
+      otpauth_uri: 'otpauth://totp/ArkeBraid:owner@example.test',
+    },
+    {
+      secret: 'a'.repeat(16),
+      otpauth_uri: 'https://example.test/otpauth',
+    },
+    { secret: 'a'.repeat(16), otpauth_uri: 'otpauth://hotp/ArkeBraid' },
+  ])('rejects a malformed enrollment response %j', (value) => {
+    expect(mfaEnrollResponseSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('accepts a six digit TOTP code and a dashed recovery code', () => {
+    for (const code of ['123456', 'XXXXX-XXXXX']) {
+      expect(mfaCodeRequestSchema.parse({ code })).toEqual({ code });
+    }
+  });
+
+  it('trims surrounding whitespace before validating the code', () => {
+    expect(mfaCodeRequestSchema.parse({ code: '  123456  ' })).toEqual({
+      code: '123456',
+    });
+  });
+
+  it.each([
+    '12345',
+    'a'.repeat(33),
+    '123 456',
+    'ABC!123',
+    '12345\n',
+    '      ',
+    123456,
+    {},
+  ])('rejects an invalid MFA code %j', (code) => {
+    expect(mfaCodeRequestSchema.safeParse({ code }).success).toBe(false);
+  });
+
+  it('returns exactly one enabled confirmation with bounded recovery codes', () => {
+    const confirm = { enabled: true, recovery_codes: ['ABCDE-FGHIJ'] };
+    expect(mfaConfirmResponseSchema.parse(confirm)).toEqual(confirm);
+    expect(
+      mfaConfirmResponseSchema.parse({
+        enabled: true,
+        recovery_codes: Array.from({ length: 16 }, () => 'ABCDE-FGHIJ'),
+      }).recovery_codes,
+    ).toHaveLength(16);
+  });
+
+  it.each([
+    { enabled: false, recovery_codes: ['ABCDE-FGHIJ'] },
+    { enabled: true, recovery_codes: [] },
+    {
+      enabled: true,
+      recovery_codes: Array.from({ length: 17 }, () => 'ABCDE-FGHIJ'),
+    },
+    { enabled: true, recovery_codes: ['ABC'] },
+    { enabled: true, recovery_codes: ['A'.repeat(33)] },
+    { enabled: true, recovery_codes: 'ABCDE-FGHIJ' },
+  ])('rejects a malformed MFA confirmation %j', (value) => {
+    expect(mfaConfirmResponseSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('requires an explicit disabled flag', () => {
+    expect(mfaDisableResponseSchema.parse({ enabled: false })).toEqual({
+      enabled: false,
+    });
+    expect(mfaDisableResponseSchema.safeParse({ enabled: true }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe('oidc contracts', () => {
+  it('round-trips the configuration and start responses', () => {
+    expect(oidcConfigResponseSchema.parse({ enabled: true })).toEqual({
+      enabled: true,
+    });
+    const authorizationUrl =
+      'https://issuer.example.test/authorize?client_id=arkebraid';
+    expect(
+      oidcStartResponseSchema.parse({ authorization_url: authorizationUrl }),
+    ).toEqual({ authorization_url: authorizationUrl });
+  });
+
+  it.each([{ authorization_url: 'not-a-url' }, { authorization_url: '' }])(
+    'rejects a malformed OIDC start response %j',
+    (value) => {
+      expect(oidcStartResponseSchema.safeParse(value).success).toBe(false);
+    },
+  );
+
+  it('parses a callback with trimmed bounded parameters', () => {
+    expect(
+      oidcCallbackRequestSchema.parse({
+        code: '  auth-code  ',
+        state: 'a'.repeat(16),
+      }),
+    ).toEqual({ code: 'auth-code', state: 'a'.repeat(16) });
+  });
+
+  it.each([
+    { code: '', state: 'a'.repeat(16) },
+    { code: '   ', state: 'a'.repeat(16) },
+    { code: 'auth-code', state: 'a'.repeat(15) },
+    { code: 'auth-code', state: 'a'.repeat(257) },
+    { code: 'a'.repeat(2049), state: 'a'.repeat(16) },
+    { code: 'auth-code', state: 'a'.repeat(16), extra: true },
+  ])('rejects a malformed OIDC callback request %j', (value) => {
+    expect(oidcCallbackRequestSchema.safeParse(value).success).toBe(false);
+  });
+
+  it('confirms an unlinked OIDC identity', () => {
+    expect(oidcUnlinkResponseSchema.parse({ oidc_linked: false })).toEqual({
+      oidc_linked: false,
+    });
+    expect(
+      oidcUnlinkResponseSchema.safeParse({ oidc_linked: true }).success,
+    ).toBe(false);
+  });
+});
+
+describe('loginResponseSchema', () => {
+  const csrfToken = 'csrf-token';
+  const success = {
+    principal,
+    workspace_role: 'owner',
+    csrf_token: csrfToken,
+  };
+  const challenge = { mfa_required: true, csrf_token: csrfToken };
+
+  it('accepts the authenticated variant with an optional workspace role', () => {
+    expect(loginResponseSchema.parse(success)).toEqual(success);
+    const withoutRole = { principal, csrf_token: csrfToken };
+    expect(loginResponseSchema.parse(withoutRole)).toEqual(withoutRole);
+    expect(loginResponseSchema.parse(withoutRole)).not.toHaveProperty(
+      'workspace_role',
+    );
+  });
+
+  it('accepts the MFA challenge variant', () => {
+    expect(loginResponseSchema.parse(challenge)).toEqual(challenge);
+  });
+
+  it.each([
+    { principal, csrf_token: '' },
+    { principal },
+    { mfa_required: false, csrf_token: csrfToken },
+    { mfa_required: true },
+    { ...success, mfa_required: true },
+    { mfa_required: true, principal, csrf_token: csrfToken },
+    { csrf_token: csrfToken },
+  ])('rejects an ambiguous or malformed login response %j', (value) => {
+    expect(loginResponseSchema.safeParse(value).success).toBe(false);
   });
 });

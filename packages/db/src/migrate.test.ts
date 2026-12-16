@@ -223,6 +223,7 @@ describe('loadMigrationManifest', () => {
       '0020_handoff_receipts_and_task_activity',
       '0021_human_subusers_roles',
       '0022_user_invitations_and_subuser_notifications',
+      '0023_stronger_signin',
     ]);
   });
 

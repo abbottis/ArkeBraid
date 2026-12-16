@@ -248,15 +248,24 @@ export function Login({
   onDisplay,
   onLogin,
   expired,
+  mfaChallenge = false,
+  onMfaVerify,
+  oidcEnabled = false,
+  onOidcStart,
 }: {
   draft: PreferenceDraft;
   onDisplay: (patch: Partial<PreferenceDraft>) => void;
   onLogin: (login: string, password: string) => Promise<void>;
   expired: boolean;
+  mfaChallenge?: boolean;
+  onMfaVerify?: (code: string) => Promise<void>;
+  oidcEnabled?: boolean;
+  onOidcStart?: () => Promise<void>;
 }) {
-  const { t } = useTranslation(['auth', 'common']);
+  const { t } = useTranslation(['auth', 'common', 'workspace']);
   const [login, setLogin] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -276,6 +285,31 @@ export function Login({
     setError(null);
     try {
       await onLogin(parsed.data.login, parsed.data.password);
+    } catch (failure) {
+      if (!aborted(failure)) setError(errorCode(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function verifyMfa(event: FormEvent) {
+    event.preventDefault();
+    if (busy || onMfaVerify === undefined) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onMfaVerify(mfaCode);
+    } catch (failure) {
+      if (!aborted(failure)) setError(errorCode(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function startOidc() {
+    if (busy || onOidcStart === undefined) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onOidcStart();
     } catch (failure) {
       if (!aborted(failure)) setError(errorCode(failure));
     } finally {
@@ -307,69 +341,129 @@ export function Login({
           <p className="page-description">{t('loginHint')}</p>
           {expired && <Notice tone="info">{t('sessionExpired')}</Notice>}
           {error && <ErrorNotice code={error} id="login-error" />}
-          <form onSubmit={(event) => void submit(event)} noValidate>
-            <div className="form-field">
-              <label htmlFor="login-username">{t('login')}</label>
-              <input
-                ref={input}
-                id="login-username"
-                data-testid="login-username"
-                name="username"
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                required
-                maxLength={128}
-                value={login}
-                onChange={(event) => setLogin(event.target.value)}
-                aria-invalid={error === 'validation_failed'}
-                aria-describedby={error ? 'login-error' : undefined}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="login-password">{t('password')}</label>
-              <div className="password-wrap">
+          {mfaChallenge ? (
+            <form onSubmit={(event) => void verifyMfa(event)} noValidate>
+              <h2 className="login-challenge-title">
+                {t('security.mfaChallengeTitle', { ns: 'workspace' })}
+              </h2>
+              <p className="page-description">
+                {t('security.mfaChallengeSubtitle', { ns: 'workspace' })}
+              </p>
+              <div className="form-field">
+                <label htmlFor="login-mfa-code">
+                  {t('security.mfaCodeLabel', { ns: 'workspace' })}
+                </label>
                 <input
-                  id="login-password"
-                  data-testid="login-password"
-                  name="password"
-                  type={visible ? 'text' : 'password'}
-                  autoComplete="current-password"
+                  id="login-mfa-code"
+                  data-testid="login-mfa-code"
+                  name="mfa-code"
+                  autoComplete="one-time-code"
+                  autoCapitalize="none"
+                  inputMode="numeric"
+                  spellCheck={false}
                   required
-                  maxLength={512}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  maxLength={32}
+                  value={mfaCode}
+                  onChange={(event) => setMfaCode(event.target.value)}
                   aria-invalid={error === 'validation_failed'}
                   aria-describedby={error ? 'login-error' : undefined}
                 />
+              </div>
+              <button
+                type="submit"
+                className="button button-primary login-submit"
+                data-testid="login-mfa-submit"
+                disabled={busy}
+              >
+                {busy ? (
+                  <LoaderCircle size={18} className="spin" aria-hidden="true" />
+                ) : null}
+                {t('security.mfaVerifySubmit', { ns: 'workspace' })}
+                {!busy && <ArrowRight size={18} aria-hidden="true" />}
+              </button>
+            </form>
+          ) : (
+            <>
+              <form onSubmit={(event) => void submit(event)} noValidate>
+                <div className="form-field">
+                  <label htmlFor="login-username">{t('login')}</label>
+                  <input
+                    ref={input}
+                    id="login-username"
+                    data-testid="login-username"
+                    name="username"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required
+                    maxLength={128}
+                    value={login}
+                    onChange={(event) => setLogin(event.target.value)}
+                    aria-invalid={error === 'validation_failed'}
+                    aria-describedby={error ? 'login-error' : undefined}
+                  />
+                </div>
+                <div className="form-field">
+                  <label htmlFor="login-password">{t('password')}</label>
+                  <div className="password-wrap">
+                    <input
+                      id="login-password"
+                      data-testid="login-password"
+                      name="password"
+                      type={visible ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      required
+                      maxLength={512}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      aria-invalid={error === 'validation_failed'}
+                      aria-describedby={error ? 'login-error' : undefined}
+                    />
+                    <button
+                      type="button"
+                      className="icon-button reveal-password"
+                      aria-label={t(visible ? 'hidePassword' : 'showPassword')}
+                      aria-pressed={visible}
+                      onClick={() => setVisible((value) => !value)}
+                    >
+                      {visible ? (
+                        <EyeOff size={19} aria-hidden="true" />
+                      ) : (
+                        <Eye size={19} aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="submit"
+                  className="button button-primary login-submit"
+                  data-testid="login-submit"
+                  disabled={busy}
+                >
+                  {busy ? (
+                    <LoaderCircle
+                      size={18}
+                      className="spin"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  {t(busy ? 'submitting' : 'submit')}
+                  {!busy && <ArrowRight size={18} aria-hidden="true" />}
+                </button>
+              </form>
+              {oidcEnabled && onOidcStart && (
                 <button
                   type="button"
-                  className="icon-button reveal-password"
-                  aria-label={t(visible ? 'hidePassword' : 'showPassword')}
-                  aria-pressed={visible}
-                  onClick={() => setVisible((value) => !value)}
+                  className="button button-secondary login-oidc"
+                  data-testid="login-oidc-start"
+                  disabled={busy}
+                  onClick={() => void startOidc()}
                 >
-                  {visible ? (
-                    <EyeOff size={19} aria-hidden="true" />
-                  ) : (
-                    <Eye size={19} aria-hidden="true" />
-                  )}
+                  {t('security.oidcSignIn', { ns: 'workspace' })}
                 </button>
-              </div>
-            </div>
-            <button
-              type="submit"
-              className="button button-primary login-submit"
-              data-testid="login-submit"
-              disabled={busy}
-            >
-              {busy ? (
-                <LoaderCircle size={18} className="spin" aria-hidden="true" />
-              ) : null}
-              {t(busy ? 'submitting' : 'submit')}
-              {!busy && <ArrowRight size={18} aria-hidden="true" />}
-            </button>
-          </form>
+              )}
+            </>
+          )}
           <div className="login-display">
             <DisplayControls draft={draft} onChange={onDisplay} />
           </div>

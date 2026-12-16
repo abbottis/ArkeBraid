@@ -2248,3 +2248,102 @@ export const notificationChannelChallenges = pgTable(
     ),
   ],
 );
+
+export const mfaTotpFactors = pgTable(
+  'mfa_totp_factors',
+  {
+    principalId: uuid('principal_id').primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    verifiedAt: timestamp('verified_at', { withTimezone: true }),
+    lastUsedStep: integer('last_used_step'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'mfa_totp_factors_workspace_membership_fk',
+    }),
+    check(
+      'mfa_totp_factors_secret_ciphertext_nonblank',
+      sql`${table.secretCiphertext} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'mfa_totp_factors_last_used_step_nonnegative',
+      sql`${table.lastUsedStep} is null or ${table.lastUsedStep} >= 0`,
+    ),
+  ],
+);
+
+export const mfaRecoveryCodes = pgTable(
+  'mfa_recovery_codes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    codeHash: text('code_hash').notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'mfa_recovery_codes_workspace_membership_fk',
+    }),
+    uniqueIndex('mfa_recovery_codes_principal_hash_unique').on(
+      table.principalId,
+      table.codeHash,
+    ),
+    check(
+      'mfa_recovery_codes_code_hash_valid',
+      sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`,
+    ),
+  ],
+);
+
+export const oidcIdentities = pgTable(
+  'oidc_identities',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'oidc_identities_workspace_membership_fk',
+    }),
+    uniqueIndex('oidc_identities_issuer_subject_unique').on(
+      table.issuer,
+      table.subject,
+    ),
+    uniqueIndex('oidc_identities_principal_issuer_unique').on(
+      table.workspaceId,
+      table.principalId,
+      table.issuer,
+    ),
+    check(
+      'oidc_identities_issuer_valid',
+      sql`${table.issuer} ~ '^https://' and char_length(${table.issuer}) <= 500`,
+    ),
+    check(
+      'oidc_identities_subject_valid',
+      sql`${table.subject} ~ '[^[:space:]]' and char_length(${table.subject}) <= 255`,
+    ),
+  ],
+);

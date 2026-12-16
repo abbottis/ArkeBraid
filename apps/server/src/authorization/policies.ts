@@ -44,6 +44,15 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'POST /api/v1/auth/accept-invite': 'public',
   'POST /api/v1/auth/logout': 'identity',
   'GET /api/v1/me': 'identity',
+  'GET /api/v1/auth/mfa': 'identity',
+  'POST /api/v1/auth/mfa/enroll': 'identity',
+  'POST /api/v1/auth/mfa/confirm': 'identity',
+  'POST /api/v1/auth/mfa/disable': 'identity',
+  'POST /api/v1/auth/mfa/verify': 'public',
+  'GET /api/v1/auth/oidc/config': 'public',
+  'POST /api/v1/auth/oidc/start': 'public',
+  'POST /api/v1/auth/oidc/callback': 'public',
+  'POST /api/v1/auth/oidc/unlink': 'identity',
   'GET /api/v1/users': 'owner',
   'POST /api/v1/users/invitations': 'owner',
   'POST /api/v1/users/invitations/:invitation_id/revoke': 'owner',
@@ -174,6 +183,11 @@ const publicRoutes = new Set([
   'HEAD /api/v1/auth/csrf',
   'POST /api/v1/auth/login',
   'POST /api/v1/auth/accept-invite',
+  'POST /api/v1/auth/mfa/verify',
+  'GET /api/v1/auth/oidc/config',
+  'HEAD /api/v1/auth/oidc/config',
+  'POST /api/v1/auth/oidc/start',
+  'POST /api/v1/auth/oidc/callback',
 ]);
 
 /** A missing or wrongly scoped policy is a startup error, including on child plugins. */

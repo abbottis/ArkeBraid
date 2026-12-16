@@ -43,6 +43,13 @@ import {
   identityResponseSchema,
   inboxPreviewResponseSchema,
   loginRequestSchema,
+  loginResponseSchema,
+  loginSuccessResponseSchema,
+  mfaCodeRequestSchema,
+  mfaConfirmResponseSchema,
+  mfaDisableResponseSchema,
+  mfaEnrollResponseSchema,
+  mfaStatusResponseSchema,
   notificationChannelSchema,
   notificationIdSchema,
   notificationInboxQuerySchema,
@@ -57,6 +64,10 @@ import {
   notificationVerificationConfirmSchema,
   notificationVerificationStartResponseSchema,
   notificationVerificationStartSchema,
+  oidcCallbackRequestSchema,
+  oidcConfigResponseSchema,
+  oidcStartResponseSchema,
+  oidcUnlinkResponseSchema,
   preferencePatchSchema,
   preferencesResponseSchema,
   projectContextResponseSchema,
@@ -146,7 +157,6 @@ import {
   workspaceUserListResponseSchema,
   workspaceUserSchema,
   workspaceUserStateResponseSchema,
-  workspaceRoleSchema,
 } from '@arkebraid/contracts';
 import { sessionCookieName, type AuthConfig } from './auth/config.js';
 
@@ -323,16 +333,17 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       required: ['csrf_token'],
       properties: { csrf_token: { type: 'string', minLength: 1 } },
     },
-    LoginResponse: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['principal', 'csrf_token'],
-      properties: {
-        principal: ref('Principal'),
-        csrf_token: { type: 'string', minLength: 1 },
-        workspace_role: jsonSchema(workspaceRoleSchema),
-      },
-    },
+    LoginResponse: jsonSchema(loginResponseSchema),
+    LoginSuccessResponse: jsonSchema(loginSuccessResponseSchema),
+    MfaStatusResponse: jsonSchema(mfaStatusResponseSchema),
+    MfaEnrollResponse: jsonSchema(mfaEnrollResponseSchema),
+    MfaCodeRequest: jsonSchema(mfaCodeRequestSchema, 'input'),
+    MfaConfirmResponse: jsonSchema(mfaConfirmResponseSchema),
+    MfaDisableResponse: jsonSchema(mfaDisableResponseSchema),
+    OidcConfigResponse: jsonSchema(oidcConfigResponseSchema),
+    OidcStartResponse: jsonSchema(oidcStartResponseSchema),
+    OidcCallbackRequest: jsonSchema(oidcCallbackRequestSchema, 'input'),
+    OidcUnlinkResponse: jsonSchema(oidcUnlinkResponseSchema),
     PreferencesResponse: jsonSchema(savedPreferences),
     PreferencesPatch: {
       ...jsonSchema(preferencePatchSchema, 'input'),
@@ -1000,6 +1011,186 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ...mutation,
             description:
               'Cookie/CSRF only; Authorization is rejected. Revocation prevents stale request saves from restoring the session.',
+          },
+        ),
+      },
+      '/api/v1/auth/mfa': {
+        get: operation(
+          'getMfaStatus',
+          'Read the current MFA and OIDC link status',
+          {
+            200: response(
+              'MfaStatusResponse',
+              'Current MFA enrollment, recovery code count and OIDC link status.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'Requires a live human owner session. Agent principals and project-domain access are forbidden.',
+          },
+        ),
+      },
+      '/api/v1/auth/mfa/enroll': {
+        post: operation(
+          'enrollMfa',
+          'Start TOTP enrollment for the owner account',
+          {
+            200: response(
+              'MfaEnrollResponse',
+              'New TOTP secret and otpauth URI; a valid code is required to confirm.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Enrollment stays pending until confirmed with a valid code; enrolling again replaces the pending secret.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/auth/mfa/confirm': {
+        post: operation(
+          'confirmMfaEnrollment',
+          'Confirm TOTP enrollment and issue recovery codes',
+          {
+            200: response(
+              'MfaConfirmResponse',
+              'MFA enabled; the recovery codes are disclosed once.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            requestBody: jsonBody('MfaCodeRequest'),
+            ...mutation,
+            description:
+              'Requires a live human owner session and a pending enrollment. Recovery codes are returned once and never stored in readable form. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/mfa/disable': {
+        post: operation(
+          'disableMfa',
+          'Disable MFA for the owner account',
+          {
+            200: response(
+              'MfaDisableResponse',
+              'MFA disabled; recovery codes are revoked.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            requestBody: jsonBody('MfaCodeRequest'),
+            ...mutation,
+            description:
+              'Requires a live human owner session and a valid current TOTP or recovery code. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/mfa/verify': {
+        post: operation(
+          'verifyMfa',
+          'Complete sign-in with a TOTP or recovery code',
+          {
+            200: response(
+              'LoginSuccessResponse',
+              'Owner identity and a fresh CSRF token; the public session generation rotates.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('MfaCodeRequest'),
+            ...mutation,
+            description:
+              'Public MFA challenge completion. Cookie/CSRF protection only; Authorization is rejected. The pending challenge is bound to the anonymous session and expires. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/oidc/config': {
+        get: operation(
+          'getOidcConfig',
+          'Read whether OIDC sign-in is available',
+          {
+            200: response(
+              'OidcConfigResponse',
+              'Whether OIDC sign-in is configured for this deployment.',
+            ),
+          },
+          {
+            security: [],
+            description:
+              'Public deployment capability flag; no account or identity disclosure.',
+          },
+        ),
+      },
+      '/api/v1/auth/oidc/start': {
+        post: operation(
+          'startOidc',
+          'Start the OIDC authorization code flow',
+          {
+            200: response(
+              'OidcStartResponse',
+              'Provider authorization URL; the pending state is bound to the session.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            ...mutation,
+            description:
+              'Public OIDC start. Cookie/CSRF protection only; Authorization is rejected. The pending state is single-use and expires.',
+          },
+        ),
+      },
+      '/api/v1/auth/oidc/callback': {
+        post: operation(
+          'completeOidc',
+          'Complete OIDC sign-in with the provider code',
+          {
+            200: response(
+              'LoginResponse',
+              'Owner identity and a fresh CSRF token, or an MFA challenge.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('OidcCallbackRequest'),
+            ...mutation,
+            description:
+              'Public OIDC callback. Cookie/CSRF protection only; Authorization is rejected. A pending MFA challenge returns the login challenge response. Body limit: 4096 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/oidc/unlink': {
+        post: operation(
+          'unlinkOidc',
+          'Unlink the OIDC identity from the owner account',
+          {
+            200: response(
+              'OidcUnlinkResponse',
+              'OIDC identity unlinked; password sign-in remains available.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Unlinking preserves the local password credential.',
           },
         ),
       },

@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(116);
+    expect(operations()).toHaveLength(125);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -42,8 +42,10 @@ describe('released OpenAPI transport contract', () => {
       'delete',
     );
     expect(
-      Object.keys(document.paths).some((path) =>
-        /lifecycle|access|admin|register|\/start$/.test(path),
+      Object.keys(document.paths).some(
+        (path) =>
+          path !== '/api/v1/auth/oidc/start' &&
+          /lifecycle|access|admin|register|\/start$/.test(path),
       ),
     ).toBe(false);
   });
@@ -104,9 +106,26 @@ describe('released OpenAPI transport contract', () => {
         .workspace_role,
     ).toMatchObject({ enum: ['owner', 'member'] });
     expect(
-      (schemas.LoginResponse!.properties as Record<string, unknown>)
+      (schemas.LoginSuccessResponse!.properties as Record<string, unknown>)
         .workspace_role,
     ).toMatchObject({ enum: ['owner', 'member'] });
+    const loginVariants = (schemas.LoginResponse!.anyOf ??
+      schemas.LoginResponse!.oneOf) as {
+      properties: Record<string, unknown>;
+    }[];
+    expect(
+      loginVariants.some((variant) =>
+        Object.prototype.hasOwnProperty.call(
+          variant.properties,
+          'mfa_required',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      loginVariants.some((variant) =>
+        Object.prototype.hasOwnProperty.call(variant.properties, 'principal'),
+      ),
+    ).toBe(true);
     expect(
       (schemas.Project!.properties as Record<string, unknown>).current_role,
     ).toMatchObject({
@@ -266,6 +285,38 @@ describe('released OpenAPI transport contract', () => {
     expect(responses['429']?.headers).toMatchObject({
       'Retry-After': { schema: { type: 'integer', minimum: 1 } },
     });
+  });
+
+  it('documents the MFA and OIDC owner flows with their published schemas', () => {
+    for (const [path, method, operationId, schema] of [
+      ['/api/v1/auth/mfa', 'get', 'getMfaStatus', 'MfaStatusResponse'],
+      ['/api/v1/auth/mfa/enroll', 'post', 'enrollMfa', 'MfaEnrollResponse'],
+      [
+        '/api/v1/auth/mfa/confirm',
+        'post',
+        'confirmMfaEnrollment',
+        'MfaConfirmResponse',
+      ],
+      ['/api/v1/auth/mfa/disable', 'post', 'disableMfa', 'MfaDisableResponse'],
+      ['/api/v1/auth/mfa/verify', 'post', 'verifyMfa', 'LoginSuccessResponse'],
+      [
+        '/api/v1/auth/oidc/config',
+        'get',
+        'getOidcConfig',
+        'OidcConfigResponse',
+      ],
+      ['/api/v1/auth/oidc/start', 'post', 'startOidc', 'OidcStartResponse'],
+      ['/api/v1/auth/oidc/callback', 'post', 'completeOidc', 'LoginResponse'],
+      ['/api/v1/auth/oidc/unlink', 'post', 'unlinkOidc', 'OidcUnlinkResponse'],
+    ] as const) {
+      const operation = document.paths[path]![method]!;
+      expect(operation.operationId).toBe(operationId);
+      expect(operation.responses['200']?.content).toEqual({
+        'application/json': {
+          schema: { $ref: `#/components/schemas/${schema}` },
+        },
+      });
+    }
   });
 
   it('documents workspace user administration and notification verification', () => {

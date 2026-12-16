@@ -9,6 +9,18 @@ declare module 'fastify' {
     credentialVersion?: number;
     _csrf?: string;
     __fastifySessionMetadata?: { generation: string };
+    mfaPending?: {
+      principalId: string;
+      workspaceId: string;
+      credentialVersion: number;
+      expiresAt: number;
+    };
+    oidcPending?: {
+      state: string;
+      nonce: string;
+      codeVerifier: string;
+      expiresAt: number;
+    };
   }
   interface FastifyRequest {
     authIdentity: AuthIdentity | null;

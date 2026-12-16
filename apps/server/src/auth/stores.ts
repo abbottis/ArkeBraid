@@ -138,6 +138,54 @@ function serializeSession(session: unknown) {
     }
   }
 
+  const mfaPending = session.mfaPending;
+  if (mfaPending !== undefined && mfaPending !== null) {
+    if (
+      !isObject(mfaPending) ||
+      typeof mfaPending.principalId !== 'string' ||
+      !UUID.test(mfaPending.principalId) ||
+      typeof mfaPending.workspaceId !== 'string' ||
+      !UUID.test(mfaPending.workspaceId) ||
+      typeof mfaPending.credentialVersion !== 'number' ||
+      !Number.isInteger(mfaPending.credentialVersion) ||
+      mfaPending.credentialVersion < 1 ||
+      mfaPending.credentialVersion > 2_147_483_647 ||
+      typeof mfaPending.expiresAt !== 'number' ||
+      !Number.isSafeInteger(mfaPending.expiresAt)
+    ) {
+      throw storageError();
+    }
+    data.mfaPending = {
+      principalId: mfaPending.principalId,
+      workspaceId: mfaPending.workspaceId,
+      credentialVersion: mfaPending.credentialVersion,
+      expiresAt: mfaPending.expiresAt,
+    };
+  }
+
+  const oidcPending = session.oidcPending;
+  if (oidcPending !== undefined && oidcPending !== null) {
+    if (
+      !isObject(oidcPending) ||
+      typeof oidcPending.state !== 'string' ||
+      oidcPending.state.length === 0 ||
+      typeof oidcPending.nonce !== 'string' ||
+      oidcPending.nonce.length === 0 ||
+      typeof oidcPending.codeVerifier !== 'string' ||
+      oidcPending.codeVerifier.length === 0 ||
+      typeof oidcPending.expiresAt !== 'number' ||
+      !Number.isSafeInteger(oidcPending.expiresAt)
+    ) {
+      throw storageError();
+    }
+    data.oidcPending = {
+      state: oidcPending.state,
+      nonce: oidcPending.nonce,
+      codeVerifier: oidcPending.codeVerifier,
+      expiresAt: oidcPending.expiresAt,
+    };
+  }
+
   let principalId: string | null = null;
   let workspaceId: string | null = null;
   let credentialVersion: number | null = null;

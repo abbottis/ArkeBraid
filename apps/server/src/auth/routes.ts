@@ -38,6 +38,7 @@ import { projectRoutes } from '../authorization/projects.js';
 import { memberRoutes } from '../authorization/members.js';
 import { agentRoutes } from './agent-routes.js';
 import { userRoutes } from './users-routes.js';
+import { mfaOidcRoutes } from './mfa-oidc-routes.js';
 import { preferencesRoutes } from '../preferences/routes.js';
 import { taskRoutes } from '../tasks/routes.js';
 import { ideaRoutes } from '../ideas/routes.js';
@@ -328,7 +329,7 @@ export const authRoutes: FastifyPluginAsync<{
         'Request limit exceeded.',
       );
     else {
-      request.log.error('Authentication operation failed');
+      request.log.error(error, 'Authentication operation failed');
       failure = new AuthHttpError(500, 'internal_error', 'Operation failed.');
     }
     if (failure.retryAfter) reply.header('Retry-After', failure.retryAfter);
@@ -391,7 +392,7 @@ export const authRoutes: FastifyPluginAsync<{
         throw unauthenticated();
       }
       const previousSession = request.session;
-      const { found, csrfToken } = await sessionStore
+      const outcome = await sessionStore
         .withTransaction(async (client) => {
           const found = await getHumanIdentity(
             client,
@@ -403,7 +404,22 @@ export const authRoutes: FastifyPluginAsync<{
             { lock: true },
           );
           if (!found) throw unauthenticated();
+          const mfa = await client.query(
+            'SELECT 1 FROM public.mfa_totp_factors WHERE workspace_id = $1 AND principal_id = $2 AND verified_at IS NOT NULL FOR SHARE',
+            [found.workspaceId, found.principalId],
+          );
           await request.session.regenerate();
+          if (mfa.rowCount === 1) {
+            request.session.mfaPending = {
+              principalId: found.principalId,
+              workspaceId: found.workspaceId,
+              credentialVersion: found.credentialVersion,
+              expiresAt: Date.now() + 5 * 60_000,
+            };
+            const csrfToken = await reply.generateCsrf();
+            await request.session.save();
+            return { mfa_required: true as const, csrf_token: csrfToken };
+          }
           request.session.principalId = found.principalId;
           request.session.workspaceId = found.workspaceId;
           request.session.credentialVersion = found.credentialVersion;
@@ -414,13 +430,17 @@ export const authRoutes: FastifyPluginAsync<{
             actorId: found.principalId,
             event: 'owner_login_succeeded',
           });
-          return { found, csrfToken };
+          return { mfa_required: false as const, found, csrf_token: csrfToken };
         })
         .catch((error: unknown) => {
           // PostgreSQL rollback must also restore the generation seen by onSend.
           request.session = previousSession;
           throw error;
         });
+      if (outcome.mfa_required) {
+        return { mfa_required: true, csrf_token: outcome.csrf_token };
+      }
+      const { found, csrf_token: csrfToken } = outcome;
       return {
         principal: {
           id: found.principalId,
@@ -511,6 +531,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(projectRoutes, { pool });
   await app.register(memberRoutes, { pool });
   await app.register(userRoutes, { pool });
+  await app.register(mfaOidcRoutes, { pool, config, sessionStore });
   await app.register(agentRoutes, { pool, config });
   await app.register(preferencesRoutes, { pool });
   await app.register(taskRoutes, { pool });

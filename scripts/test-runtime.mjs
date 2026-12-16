@@ -53,6 +53,7 @@ const addedMigrationTags = [
   '0020_handoff_receipts_and_task_activity',
   '0021_human_subusers_roles',
   '0022_user_invitations_and_subuser_notifications',
+  '0023_stronger_signin',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -281,6 +282,9 @@ const businessTables = [
   'task_external_links',
   'user_invitations',
   'notification_channel_challenges',
+  'mfa_totp_factors',
+  'mfa_recovery_codes',
+  'oidc_identities',
 ];
 // Columns added by migrations 0019-0021 did not exist in the schema-fifteen baseline.
 // Strip them from previous-release snapshots so a real upgrade does not look changed.

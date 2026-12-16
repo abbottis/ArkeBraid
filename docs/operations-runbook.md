@@ -91,6 +91,22 @@ and operate backups for a self-hosted workspace.
    must be enabled and have the captured binding before the worker will send.
 5. Keep the UI free of destination edits. Owners opt in/out; operators attest.
 
+## MFA and OIDC recovery
+
+If a human principal loses a TOTP device or an SSO binding must be corrected,
+use the trusted local auth admin CLI with the deployment's `DATABASE_URL`:
+
+- `pnpm auth:admin reset-mfa` clears that principal's TOTP factor and recovery
+  codes so password sign-in works again.
+- `pnpm auth:admin unlink-oidc` removes the explicit OIDC binding without
+  touching the password account.
+- `pnpm auth:admin link-oidc` explicitly binds an issuer and subject pair to an
+  existing human principal. OIDC never auto-provisions accounts.
+
+Run these from the protected operator shell against the live database. They do
+not read interactive terminal credentials and never print secrets; confirm the
+target principal out of band before changing sign-in state.
+
 ## Worker health and restart
 
 - App liveness/readiness: `/health/live` and `/health/ready`. Readiness includes

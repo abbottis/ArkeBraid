@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Check, Clock3, LoaderCircle, Palette } from 'lucide-react';
 import { DisplayControls, ErrorNotice, Notice } from './components.js';
 import type { ApiClient } from './api.js';
+import { AccountSecurity } from './AccountSecurity.js';
 import { NotificationPreferences } from './NotificationPreferences.js';
 import { NotificationDeliveries } from './NotificationDeliveries.js';
 import { Webhooks } from './Webhooks.js';
@@ -154,6 +155,7 @@ export function Settings({
           </button>
         </div>
       </form>
+      <AccountSecurity api={api} />
       {workspaceRole === 'owner' && (
         <>
           <WorkspaceUsers api={api} />

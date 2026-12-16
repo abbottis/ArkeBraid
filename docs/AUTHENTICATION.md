@@ -20,6 +20,10 @@ before listening. The metadata seed is separate and creates no credentials.
 | `SESSION_SECRET`        | Generate a private random secret with at least 32 characters. The public `development-only-` example is rejected in production. Changing it invalidates existing signed cookies.                                               |
 | `SESSION_COOKIE_SECURE` | Defaults to `true`; production rejects `false`. Local HTTP development explicitly uses `false`.                                                                                                                                |
 | `TRUSTED_PROXIES`       | Empty by default. Explicit IP addresses or restricted IPv4/IPv6 CIDRs only. Set the actual immediate proxy addresses after target-host inspection; never use `true`, `*` or an all-address CIDR.                               |
+| `OIDC_ISSUER_URL`       | Optional HTTPS OIDC issuer base URL. OIDC stays disabled while unset. All four OIDC variables must be configured together.                                                                                                     |
+| `OIDC_CLIENT_ID`        | Confidential client identifier registered at the issuer. Never logged or exposed to anonymous callers.                                                                                                                         |
+| `OIDC_CLIENT_SECRET`    | Confidential client secret for the issuer. Keep it in protected environment configuration; never log, print or commit it.                                                                                                      |
+| `OIDC_REDIRECT_URI`     | Exact redirect URI registered with the issuer. Must match the deployment origin and the path the browser returns to.                                                                                                           |
 
 The Compose example is explicitly local HTTP development. Do not copy its public
 development secret into production. Generate the production value outside Git
@@ -76,7 +80,16 @@ All routes are under `/api/v1`; machine fields and errors are English.
 | Method and route                                   | Contract                                                                                                                                                                                                                                                                                                                                     |
 | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GET /auth/csrf`                                   | Creates a short-lived anonymous session and returns `{csrf_token}`. Retain its cookie.                                                                                                                                                                                                                                                       |
-| `POST /auth/login`                                 | Strict JSON `{login,password}`, session cookie and `X-CSRF-Token` required. Returns `{principal,csrf_token}` and a rotated cookie/session generation.                                                                                                                                                                                        |
+| `POST /auth/login`                                 | Strict JSON `{login,password}`, session cookie and `X-CSRF-Token` required. Returns `{principal,csrf_token}` and a rotated cookie/session generation, or `{mfa_required:true,csrf_token}` when the principal has MFA enabled.                                                                                                                |
+| `GET /auth/mfa`                                    | Live human session. Returns `{enabled,verified_at,remaining_recovery_codes,oidc_linked,oidc_configured}`.                                                                                                                                                                                                                                    |
+| `POST /auth/mfa/enroll`                            | Live human session, CSRF required. Starts TOTP enrollment and discloses the Base32 secret and `otpauth://` URI exactly once.                                                                                                                                                                                                                 |
+| `POST /auth/mfa/confirm`                           | Live human session, CSRF required. Strict JSON `{code}`; confirms the factor with its first code and discloses the recovery codes exactly once. Returns `{enabled:true,recovery_codes}`.                                                                                                                                                     |
+| `POST /auth/mfa/disable`                           | Live human session, CSRF required. Strict JSON `{code}`; disables the factor after a valid code. Returns `{enabled:false}`.                                                                                                                                                                                                                  |
+| `POST /auth/mfa/verify`                            | Second step of a challenged login. Strict JSON `{code}`; accepts one TOTP or unused recovery code and returns `{principal,csrf_token}`.                                                                                                                                                                                                      |
+| `GET /auth/oidc/config`                            | Public capability probe. Returns `{enabled}` so the login page can offer SSO without disclosing issuer details.                                                                                                                                                                                                                              |
+| `POST /auth/oidc/start`                            | CSRF required. Creates the PKCE authorization request and returns `{authorization_url}`.                                                                                                                                                                                                                                                     |
+| `POST /auth/oidc/callback`                         | Public redirect target. Strict JSON `{code,state}`; exchanges the authorization response for an already linked identity and returns `{principal,csrf_token}` or `{mfa_required:true,csrf_token}`.                                                                                                                                            |
+| `POST /auth/oidc/unlink`                           | Live human session, CSRF required. Removes the explicit OIDC binding. Returns `{oidc_linked:false}`.                                                                                                                                                                                                                                         |
 | `GET /me`                                          | Owner session or named agent Bearer token. Returns `{principal:{id,workspace_id,kind,display_name}}`.                                                                                                                                                                                                                                        |
 | `POST /auth/logout`                                | Owner session cookie and the current CSRF token; revokes the session and clears its cookie; HTTP 204.                                                                                                                                                                                                                                        |
 | `POST /users/invitations`                          | Live human owner session, CSRF required. Strict JSON `{login,display_name,project_id?,project_role?}`; the optional project grant fields must appear together. One-time token disclosure; client must not retry on ambiguous delivery. Returns `{invitation,invite_token}` with HTTP 201; the raw `ab_inv_` token is disclosed exactly once. |
@@ -107,6 +120,70 @@ Any Authorization header selects Bearer authentication. An invalid header never
 falls back to an owner cookie. Agent tokens can call the project API according
 to their grants. Owner login, logout and credential administration require the
 appropriate owner session or trusted local command.
+
+## Multi-factor authentication
+
+MFA is opt-in per human principal and adds a second sign-in step. Enrollment,
+status and removal live under **Settings → Security** through `GET /auth/mfa`,
+`POST /auth/mfa/enroll`, `POST /auth/mfa/confirm` and `POST /auth/mfa/disable`.
+
+The factor is an RFC 6238 TOTP secret: 20 random bytes encoded as Base32 with
+SHA-1, six digits and a 30-second step, verified with a one-step window.
+Secrets are encrypted at rest with AES-256-GCM; the key is derived with
+HKDF-SHA-256 from `SESSION_SECRET` (an explicit 32-byte deployment key may
+override it) and each ciphertext is stored as `v1:iv:tag:ciphertext`.
+`last_used_step` rejects replay of a code at or below the last accepted step.
+
+Confirming enrollment discloses eight single-use recovery codes in `XXXXX-XXXXX`
+form. The alphabet excludes `0`, `O`, `1` and `I`. Only SHA-256 digests are
+stored. Codes are disclosed exactly once, kept in component state only and
+never written to browser storage.
+
+When a principal has MFA enabled, `POST /auth/login` returns
+`{mfa_required:true,csrf_token}` instead of a session. The browser keeps the
+rotated CSRF token and shows the second-step prompt. `POST /auth/mfa/verify`
+accepts one TOTP or unused recovery code and returns the usual
+`{principal,csrf_token}` success envelope; no authenticated session exists
+until that call succeeds. A failed second step leaves the visitor in the
+anonymous challenge state and produces the same generic authentication failure
+envelope as login. Logout and session invalidation clear the challenge.
+
+Local recovery uses the trusted auth admin CLI described in the
+[operations runbook](operations-runbook.md):
+
+- `reset-mfa` clears a principal's TOTP factor and recovery codes.
+- `unlink-oidc` removes a principal's explicit OIDC binding.
+- `link-oidc` explicitly binds an issuer and subject pair to an existing human
+  principal.
+
+These commands read `DATABASE_URL` like every other local command, accept their
+target through protected environment input rather than terminal arguments, and
+never print secrets.
+
+## Single sign-on (OIDC)
+
+OIDC is opt-in and requires all of `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`,
+`OIDC_CLIENT_SECRET` and `OIDC_REDIRECT_URI`; leaving them unset disables SSO.
+The issuer must be an HTTPS base URL whose `/.well-known/openid-configuration`
+document is reachable, and `OIDC_REDIRECT_URI` must exactly match the redirect
+URI registered with the issuer. `/auth/oidc/config` reports only `{enabled}`,
+so the login page can offer SSO without disclosing issuer or client details.
+
+`POST /auth/oidc/start` creates an authorization request using PKCE with the
+S256 challenge method and a fresh `state`, then redirects the browser with
+`window.location.assign`. The callback query parameters are removed from the
+address bar before `POST /auth/oidc/callback` exchanges them, and the response
+is either the normal login success envelope or an MFA challenge. An unusable
+callback falls back to the ordinary identity probe instead of stranding the
+visitor on the boot gate.
+
+Binding is explicit and there is no auto-provisioning: an unlinked issuer and
+subject pair cannot create or silently match a workspace account. An operator
+links an existing human principal with `link-oidc`; the browser can only
+unlink through Settings. Issuer URLs are constrained to HTTPS, subjects are
+non-space values bounded like other machine fields, and only the issuer,
+subject and workspace/principal linkage are persisted — no provider tokens or
+claims are retained.
 
 ## Human subuser invitations
 
