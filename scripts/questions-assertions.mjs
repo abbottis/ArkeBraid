@@ -3300,7 +3300,21 @@ try {
           () => pool.query(`DELETE FROM public.${table} WHERE id=$1`, [id]),
           '55000',
         );
-        await sqlFailure(() => pool.query(`TRUNCATE public.${table}`), '55000');
+        if (table === 'task_progress') {
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table}`),
+            '0A000',
+          );
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table} CASCADE`),
+            '55000',
+          );
+        } else {
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table}`),
+            '55000',
+          );
+        }
       }
       assert.equal((await answersOf(question.id)).length, 1);
       assert.equal((await historyOf(question.id)).length, 2);
