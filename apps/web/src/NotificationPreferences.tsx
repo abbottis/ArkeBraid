@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   notificationPreferenceResponseSchema,
   notificationPreferencesResponseSchema,
+  notificationVerificationStartResponseSchema,
   type NotificationChannel,
 } from '@arkebraid/contracts';
 import { aborted, ApiFailure, type ApiClient } from './api.js';
@@ -13,8 +14,191 @@ import './notifications.css';
 type Preferences = ReturnType<
   typeof notificationPreferencesResponseSchema.parse
 >['channels'];
+type Preference = Preferences[NotificationChannel];
 const channelNames = ['email', 'telegram'] as const;
 const preferencePath = '/notification-preferences';
+
+function ChannelBinding({
+  api,
+  channel,
+  details,
+  disabled,
+  onUpdated,
+  onError,
+}: {
+  api: ApiClient;
+  channel: NotificationChannel;
+  details: Preference;
+  disabled: boolean;
+  onUpdated: (preference: Preference) => void;
+  onError: (code: string) => void;
+}) {
+  const { t } = useTranslation('notifications');
+  const [destination, setDestination] = useState('');
+  const [code, setCode] = useState('');
+  const [pending, setPending] = useState(false);
+  const [awaitingCode, setAwaitingCode] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  async function unbind() {
+    if (pending) return;
+    setPending(true);
+    setNotice(null);
+    try {
+      const response = await api.request(
+        `${preferencePath}/${channel}/binding`,
+        notificationPreferenceResponseSchema,
+        { method: 'DELETE', csrf: true },
+      );
+      onUpdated(response.preference);
+      setAwaitingCode(false);
+      setDestination('');
+      setCode('');
+    } catch (failure) {
+      if (!aborted(failure)) onError(errorCode(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function start() {
+    const target = destination.trim();
+    if (pending || !target) return;
+    setPending(true);
+    setNotice(null);
+    try {
+      await api.request(
+        `${preferencePath}/${channel}/verify`,
+        notificationVerificationStartResponseSchema,
+        {
+          method: 'POST',
+          body: { destination: target },
+          csrf: true,
+        },
+      );
+      setAwaitingCode(true);
+      setCode('');
+    } catch (failure) {
+      if (!aborted(failure)) onError(errorCode(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function confirm() {
+    const entered = code.trim();
+    if (pending || !entered) return;
+    setPending(true);
+    setNotice(null);
+    try {
+      const response = await api.request(
+        `${preferencePath}/${channel}/verify/confirm`,
+        notificationPreferenceResponseSchema,
+        {
+          method: 'POST',
+          body: { code: entered },
+          csrf: true,
+        },
+      );
+      onUpdated(response.preference);
+      setAwaitingCode(false);
+      setDestination('');
+      setCode('');
+      setNotice(t('verifySuccess'));
+    } catch (failure) {
+      if (!aborted(failure)) onError(errorCode(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="notification-channel-binding">
+      {details.verified ? (
+        <button
+          type="button"
+          className="button button-secondary"
+          disabled={disabled || pending}
+          data-testid={`notification-unbind-${channel}`}
+          onClick={() => void unbind()}
+        >
+          {t('unbindChannel')}
+        </button>
+      ) : (
+        <div className="notification-channel-verify">
+          {awaitingCode ? (
+            <>
+              <div className="form-field">
+                <label htmlFor={`notification-verify-code-${channel}`}>
+                  {t('verifyCodeLabel')}
+                </label>
+                <input
+                  id={`notification-verify-code-${channel}`}
+                  data-testid={`notification-verify-code-${channel}`}
+                  autoComplete="one-time-code"
+                  maxLength={32}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="button button-primary"
+                disabled={disabled || pending || !code.trim()}
+                data-testid={`notification-verify-confirm-${channel}`}
+                onClick={() => void confirm()}
+              >
+                {t('verifyConfirm')}
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="form-field">
+                <label
+                  className="sr-only"
+                  htmlFor={`notification-verify-destination-${channel}`}
+                >
+                  {t('verifyHeading')}
+                </label>
+                <input
+                  id={`notification-verify-destination-${channel}`}
+                  data-testid={`notification-verify-destination-${channel}`}
+                  type="text"
+                  autoComplete="off"
+                  maxLength={254}
+                  placeholder={t(
+                    channel === 'email'
+                      ? 'verifyDestinationPlaceholderEmail'
+                      : 'verifyDestinationPlaceholderTelegram',
+                  )}
+                  value={destination}
+                  onChange={(event) => setDestination(event.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="button button-secondary"
+                disabled={disabled || pending || !destination.trim()}
+                data-testid={`notification-verify-start-${channel}`}
+                onClick={() => void start()}
+              >
+                {t('verifyStart')}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {notice && (
+        <Notice
+          tone="success"
+          testId={`notification-verify-success-${channel}`}
+        >
+          {notice}
+        </Notice>
+      )}
+    </div>
+  );
+}
 
 function readPreferences(api: ApiClient, signal: AbortSignal) {
   return api.request(preferencePath, notificationPreferencesResponseSchema, {
@@ -168,6 +352,18 @@ export function NotificationPreferences({ api }: { api: ApiClient }) {
                   )}
                   {t(`allow_${channel}`)}
                 </button>
+                <ChannelBinding
+                  api={api}
+                  channel={channel}
+                  details={details}
+                  disabled={busy !== null || error !== null}
+                  onUpdated={(preference) =>
+                    setChannels((current) =>
+                      current ? { ...current, [channel]: preference } : current,
+                    )
+                  }
+                  onError={setError}
+                />
               </li>
             );
           })}

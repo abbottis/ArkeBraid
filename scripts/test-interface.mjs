@@ -370,10 +370,10 @@ try {
          [f.assignedAgentId,INITIAL_WORKSPACE_ID,'agent','Browser fixture agent']);
        await d.pool.query('INSERT INTO memberships(workspace_id,principal_id,role) VALUES($1,$2,$3)',
          [INITIAL_WORKSPACE_ID,f.assignedAgentId,'member']);
-       await d.pool.query('INSERT INTO project_access(workspace_id,project_id,principal_id,level) VALUES($1,$2,$3,$4)',
-         [INITIAL_WORKSPACE_ID,f.projectId,f.assignedAgentId,'write']);
-       await d.pool.query('INSERT INTO project_access(workspace_id,project_id,principal_id,level) VALUES($1,$2,$3,$4)',
-         [INITIAL_WORKSPACE_ID,f.collaborationProjectId,f.assignedAgentId,'write']);
+       await d.pool.query('INSERT INTO project_access(workspace_id,project_id,principal_id,level,role) VALUES($1,$2,$3,$4,$5)',
+         [INITIAL_WORKSPACE_ID,f.projectId,f.assignedAgentId,'write','contributor']);
+       await d.pool.query('INSERT INTO project_access(workspace_id,project_id,principal_id,level,role) VALUES($1,$2,$3,$4,$5)',
+         [INITIAL_WORKSPACE_ID,f.collaborationProjectId,f.assignedAgentId,'write','contributor']);
        const agent=await issueAgentCredentials(d.pool,{principalId:f.assignedAgentId,label:'Isolated browser fixture',expiresAt:new Date(Date.now()+3600000)});
        await d.pool.query('INSERT INTO tasks(id,workspace_id,project_id,number,title,description,assignee_id,position,created_by_id) VALUES($1,$2,$3,1,$4,$5,$6,1,$7)',
          [f.assignedTaskId,INITIAL_WORKSPACE_ID,f.projectId,'Agent-owned planning task','Keep the named assignment.',f.assignedAgentId,f.ownerId]);
@@ -381,8 +381,8 @@ try {
          [f.archivedTaskId,INITIAL_WORKSPACE_ID,f.archivedProjectId,'Archived historical task','Archived task description.','Archived acceptance text.',f.ownerId]);
        await d.pool.query('UPDATE projects SET next_task_number=2 WHERE id=ANY($1::uuid[])',[[f.projectId,f.archivedProjectId]]);
        for(const projectId of [f.executionProjectId,f.pausedProjectId])
-         await d.pool.query('INSERT INTO project_access(workspace_id,project_id,principal_id,level) VALUES($1,$2,$3,$4)',
-           [INITIAL_WORKSPACE_ID,projectId,f.assignedAgentId,'write']);
+         await d.pool.query('INSERT INTO project_access(workspace_id,project_id,principal_id,level,role) VALUES($1,$2,$3,$4,$5)',
+           [INITIAL_WORKSPACE_ID,projectId,f.assignedAgentId,'write','contributor']);
        const executionFixtures=[
          [f.foreignClaimTaskId,f.executionProjectId,1,'Foreign active execution',f.assignedAgentId,f.foreignClaimGeneration],
          [f.foreignUnclaimedTaskId,f.executionProjectId,2,'Foreign assigned unclaimed work',f.assignedAgentId,null],

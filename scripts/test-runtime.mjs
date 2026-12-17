@@ -44,7 +44,18 @@ const previousMigrationTags = [
   '0013_outbox_delivery_state',
   '0014_notification_delivery_payload',
 ];
-const addedMigrationTags = ['0015_project_saved_views', '0016_project_labels'];
+const addedMigrationTags = [
+  '0015_project_saved_views',
+  '0016_project_labels',
+  '0017_outgoing_webhooks',
+  '0018_task_external_links',
+  '0019_claim_activity_and_readiness',
+  '0020_handoff_receipts_and_task_activity',
+  '0021_human_subusers_roles',
+  '0022_user_invitations_and_subuser_notifications',
+  '0023_stronger_signin',
+  '0024_cross_project_dependencies',
+];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
 const suffix = randomBytes(5).toString('hex');
@@ -267,7 +278,24 @@ const businessTables = [
   'project_labels',
   'task_labels',
   'idea_labels',
+  'webhook_endpoints',
+  'webhook_deliveries',
+  'task_external_links',
+  'user_invitations',
+  'notification_channel_challenges',
+  'mfa_totp_factors',
+  'mfa_recovery_codes',
+  'oidc_identities',
 ];
+// Columns added by migrations 0019-0021 did not exist in the schema-fifteen baseline.
+// Strip them from previous-release snapshots so a real upgrade does not look changed.
+const additivePreviousColumns = {
+  projects: ['readiness_policy'],
+  claims: ['last_progress_at', 'acknowledged_handoff_id'],
+  task_progress: ['handoff_receipt'],
+  project_access: ['role'],
+  task_dependencies: ['prerequisite_project_id'],
+};
 function snapshotQuery({
   normalized = true,
   ledger = false,
@@ -282,6 +310,9 @@ function snapshotQuery({
         "(to_jsonb(t)-'expires_at'-'data') || jsonb_build_object('data',t.data-'cookie')";
     if (normalized && table === 'auth_rate_limits')
       projection = "jsonb_build_object('key_hash',t.key_hash)";
+    if (tables === previousBusinessTables)
+      for (const column of additivePreviousColumns[table] ?? [])
+        projection += `-'${column}'`;
     return (
       "'" +
       table +
@@ -1609,6 +1640,9 @@ try {
         'project_labels',
         'task_labels',
         'idea_labels',
+        'webhook_endpoints',
+        'webhook_deliveries',
+        'task_external_links',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

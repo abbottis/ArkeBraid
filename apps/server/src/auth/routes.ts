@@ -5,8 +5,8 @@ import rateLimit from '@fastify/rate-limit';
 import type { FastifyPluginAsync } from 'fastify';
 import { loginRequestSchema, AUTH_LIMITS } from '@arkebraid/contracts';
 import {
-  getOwnerAccount,
-  getOwnerIdentity,
+  getHumanAccount,
+  getHumanIdentity,
   writeAuthAudit,
   type Database,
 } from '@arkebraid/db';
@@ -35,7 +35,10 @@ import {
   taskIdSchema,
 } from '@arkebraid/contracts';
 import { projectRoutes } from '../authorization/projects.js';
+import { memberRoutes } from '../authorization/members.js';
 import { agentRoutes } from './agent-routes.js';
+import { userRoutes } from './users-routes.js';
+import { mfaOidcRoutes } from './mfa-oidc-routes.js';
 import { preferencesRoutes } from '../preferences/routes.js';
 import { taskRoutes } from '../tasks/routes.js';
 import { ideaRoutes } from '../ideas/routes.js';
@@ -44,6 +47,8 @@ import { portabilityRoutes } from '../portability/routes.js';
 import { notificationRoutes } from '../notifications/routes.js';
 import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
+import { linkRoutes } from '../links/routes.js';
+import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
 
 type Pool = Database['pool'];
@@ -75,6 +80,7 @@ export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
   conflict_dependency_exists: 409,
   conflict_cross_project_dependency: 409,
   conflict_label_exists: 409,
+  conflict_link_exists: 409,
   task_grouping: 409,
   conflict_open_children: 409,
   conflict_hierarchy: 409,
@@ -86,6 +92,8 @@ export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
   conflict_idea_converted: 409,
   invalid_transition: 409,
   notification_binding_unavailable: 409,
+  webhook_not_configured: 503,
+  not_ready_for_handoff: 409,
 };
 
 export const authRoutes: FastifyPluginAsync<{
@@ -181,7 +189,11 @@ export const authRoutes: FastifyPluginAsync<{
   });
   app.addHook('preHandler', async (request) => {
     const policy = request.routeOptions.config.accessPolicy;
-    if (policy === 'project:read' || policy === 'project:write') {
+    if (
+      policy === 'project:read' ||
+      policy === 'project:write' ||
+      policy === 'project:maintain'
+    ) {
       const selected = projectIdSchema.safeParse(
         (request.params as Record<string, unknown>).project_id,
       );
@@ -196,7 +208,11 @@ export const authRoutes: FastifyPluginAsync<{
         pool,
         request.authActor,
         selected.data,
-        policy === 'project:read' ? 'read' : 'write',
+        policy === 'project:read'
+          ? 'read'
+          : policy === 'project:write'
+            ? 'write'
+            : 'maintain',
       );
     }
     if (policy === 'task:read' || policy === 'task:write') {
@@ -313,7 +329,7 @@ export const authRoutes: FastifyPluginAsync<{
         'Request limit exceeded.',
       );
     else {
-      request.log.error('Authentication operation failed');
+      request.log.error(error, 'Authentication operation failed');
       failure = new AuthHttpError(500, 'internal_error', 'Operation failed.');
     }
     if (failure.retryAfter) reply.header('Retry-After', failure.retryAfter);
@@ -360,7 +376,7 @@ export const authRoutes: FastifyPluginAsync<{
           'Invalid login request.',
         );
       const { login, password } = parsed.data;
-      const account = await getOwnerAccount(pool, login);
+      const account = await getHumanAccount(pool, login);
       if (
         !(await verifyPassword(account?.passwordHash, password)) ||
         !account
@@ -376,9 +392,9 @@ export const authRoutes: FastifyPluginAsync<{
         throw unauthenticated();
       }
       const previousSession = request.session;
-      const { found, csrfToken } = await sessionStore
+      const outcome = await sessionStore
         .withTransaction(async (client) => {
-          const found = await getOwnerIdentity(
+          const found = await getHumanIdentity(
             client,
             {
               principalId: account.principalId,
@@ -388,7 +404,22 @@ export const authRoutes: FastifyPluginAsync<{
             { lock: true },
           );
           if (!found) throw unauthenticated();
+          const mfa = await client.query(
+            'SELECT 1 FROM public.mfa_totp_factors WHERE workspace_id = $1 AND principal_id = $2 AND verified_at IS NOT NULL FOR SHARE',
+            [found.workspaceId, found.principalId],
+          );
           await request.session.regenerate();
+          if (mfa.rowCount === 1) {
+            request.session.mfaPending = {
+              principalId: found.principalId,
+              workspaceId: found.workspaceId,
+              credentialVersion: found.credentialVersion,
+              expiresAt: Date.now() + 5 * 60_000,
+            };
+            const csrfToken = await reply.generateCsrf();
+            await request.session.save();
+            return { mfa_required: true as const, csrf_token: csrfToken };
+          }
           request.session.principalId = found.principalId;
           request.session.workspaceId = found.workspaceId;
           request.session.credentialVersion = found.credentialVersion;
@@ -399,13 +430,17 @@ export const authRoutes: FastifyPluginAsync<{
             actorId: found.principalId,
             event: 'owner_login_succeeded',
           });
-          return { found, csrfToken };
+          return { mfa_required: false as const, found, csrf_token: csrfToken };
         })
         .catch((error: unknown) => {
           // PostgreSQL rollback must also restore the generation seen by onSend.
           request.session = previousSession;
           throw error;
         });
+      if (outcome.mfa_required) {
+        return { mfa_required: true, csrf_token: outcome.csrf_token };
+      }
+      const { found, csrf_token: csrfToken } = outcome;
       return {
         principal: {
           id: found.principalId,
@@ -413,6 +448,7 @@ export const authRoutes: FastifyPluginAsync<{
           kind: found.kind,
           display_name: found.displayName,
         },
+        workspace_role: found.workspaceRole,
         csrf_token: csrfToken,
       };
     },
@@ -428,6 +464,7 @@ export const authRoutes: FastifyPluginAsync<{
         kind: found.kind,
         display_name: found.displayName,
       },
+      workspace_role: found.workspaceRole,
     };
   });
 
@@ -444,7 +481,7 @@ export const authRoutes: FastifyPluginAsync<{
       const previousSession = request.session;
       await sessionStore
         .withTransaction(async (client) => {
-          const owner = await getOwnerIdentity(
+          const owner = await getHumanIdentity(
             client,
             {
               principalId: found.principalId,
@@ -492,15 +529,26 @@ export const authRoutes: FastifyPluginAsync<{
   );
 
   await app.register(projectRoutes, { pool });
+  await app.register(memberRoutes, { pool });
+  await app.register(userRoutes, { pool });
+  await app.register(mfaOidcRoutes, { pool, config, sessionStore });
   await app.register(agentRoutes, { pool, config });
   await app.register(preferencesRoutes, { pool });
   await app.register(taskRoutes, { pool });
+  await app.register(linkRoutes, {
+    pool,
+    githubToken: config.githubReadonlyToken,
+  });
   await app.register(ideaRoutes, { pool });
   await app.register(labelRoutes, { pool });
   await app.register(portabilityRoutes, { pool });
   await app.register(questionRoutes, { pool });
   await app.register(notificationRoutes, { pool });
   await app.register(collaborationRoutes, { pool });
+  await app.register(webhookRoutes, {
+    pool,
+    webhookSecretKey: config.webhookSecretKey ?? null,
+  });
   await app.register(openApiRoutes, { config });
 
   app.setNotFoundHandler((request, reply) =>

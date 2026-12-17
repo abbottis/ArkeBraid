@@ -61,14 +61,26 @@ export const taskResultSchema = z.strictObject({
   generation: z.uuid(),
   result: text,
 });
+export const handoffReceiptSchema = z.strictObject({
+  summary: authoredTextSchema(2_000).default(''),
+  open_items: z.array(nonblank(500)).max(20).default([]),
+  blockers: z.array(nonblank(500)).max(20).default([]),
+  suggested_next_actor_id: z.uuid().nullable().default(null),
+});
 export const taskHandoffSchema = z
   .strictObject({
     generation: z.uuid(),
     note: authoredTextSchema(20_000).default(''),
     release: z.boolean().default(true),
     question: taskQuestionCreateSchema.optional(),
+    receipt: handoffReceiptSchema.optional(),
   })
-  .refine((value) => /\S/u.test(value.note) || value.question !== undefined);
+  .refine(
+    (value) =>
+      /\S/u.test(value.note) ||
+      value.question !== undefined ||
+      value.receipt !== undefined,
+  );
 
 export const answerRevisionSchema = z
   .strictObject({
@@ -148,11 +160,14 @@ export const taskProgressSchema = z
     question_id: questionIdSchema.nullable(),
     released: z.boolean(),
     created_at: z.iso.datetime(),
+    handoff_receipt: handoffReceiptSchema.nullable().default(null),
   })
   .refine((value) =>
     value.kind === 'result'
       ? /\S/u.test(value.note) && value.question_id === null && !value.released
-      : /\S/u.test(value.note) || value.question_id !== null,
+      : /\S/u.test(value.note) ||
+        value.question_id !== null ||
+        value.handoff_receipt !== null,
   );
 
 export const questionListQuerySchema = z.strictObject({
@@ -228,6 +243,7 @@ export type QuestionAnswer = z.infer<typeof questionAnswerSchema>;
 export type QuestionReason = z.infer<typeof questionReasonSchema>;
 export type QuestionReassign = z.infer<typeof questionReassignSchema>;
 export type TaskResult = z.infer<typeof taskResultSchema>;
+export type HandoffReceipt = z.infer<typeof handoffReceiptSchema>;
 export type TaskHandoff = z.infer<typeof taskHandoffSchema>;
 export type AnswerRevision = z.infer<typeof answerRevisionSchema>;
 export type Question = z.infer<typeof questionSchema>;

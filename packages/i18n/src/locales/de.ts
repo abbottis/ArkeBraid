@@ -204,6 +204,8 @@ export const de = {
     not_found: 'Dies wurde nicht gefunden.',
     notification_binding_unavailable:
       'Dieses Zustellziel ist nicht mehr verfügbar. Verbinde den Kanal erneut, bevor du es erneut versuchst.',
+    webhook_not_configured:
+      'Webhook-Signierung ist auf diesem Server nicht konfiguriert.',
     rate_limited: 'Zu viele Anfragen. Bitte versuche es gleich erneut.',
     internal_error: 'Etwas ist schiefgelaufen. Bitte versuche es erneut.',
     service_unavailable: 'Der Dienst ist vorübergehend nicht verfügbar.',
@@ -230,6 +232,8 @@ export const de = {
     blocked_prerequisite:
       'Mindestens eine Voraussetzung für diese Aufgabe ist nicht erfüllt.',
     blocked_manual: 'Diese Aufgabe hat einen manuellen Blocker.',
+    not_ready_for_handoff:
+      'Diese Aufgabe erfüllt die Bereitstellungs-Anforderungen des Projekts nicht.',
     conflict_dependency_cycle:
       'Diese Änderung würde einen Kreis aus Abhängigkeiten erzeugen.',
     conflict_dependency_exists: 'Diese Abhängigkeit besteht bereits.',
@@ -237,6 +241,8 @@ export const de = {
       'Aufgabenabhängigkeiten müssen im selben Projekt bleiben.',
     conflict_label_exists:
       'Ein Label mit diesem Namen existiert in diesem Projekt bereits.',
+    conflict_link_exists:
+      'Dieser GitHub-Link ist bereits mit dieser Aufgabe verknüpft.',
     task_grouping:
       'Diese Aufgabe gruppiert Unteraufgaben und kann nicht übernommen werden.',
     conflict_open_children:
@@ -378,6 +384,21 @@ export const de = {
     viewNameInvalid: 'Gib einen Namen mit 1 bis 80 Zeichen ein.',
     taskCount_one: '{{count, number}} Aufgabe',
     taskCount_other: '{{count, number}} Aufgaben',
+    claimStartedAt: 'Gestartet {{time}}',
+    lastSavedAt: 'Zuletzt gespeichert {{time}}',
+    noSavedProgress: 'Noch kein gespeicherter Fortschritt',
+    readinessTitle: 'Übergabe-Bereitschaft',
+    readinessReady: 'Bereit für die Übergabe',
+    readinessNeedsAttention: 'Hinweise vor der Übergabe ({{mode}})',
+    readinessMissing_description: 'Aufgabenbeschreibung ergänzen',
+    readinessMissing_acceptance_criteria: 'Akzeptanzkriterien ergänzen',
+    readinessMissing_blocking_question: 'Offene Pflichtfragen klären',
+    readinessMissing_blocking_prerequisite:
+      'Vorausgesetzte Aufgaben abschließen',
+    readinessMissing_manual_blocker: 'Manuelle Blockierung aufheben',
+    readinessMissing_not_leaf: 'Teilaufgaben abschließen',
+    readinessMissing_project_inactive:
+      'Aufgabe geschlossen, im Papierkorb oder Projekt inaktiv',
   },
   questions: {
     title: 'Fragen',

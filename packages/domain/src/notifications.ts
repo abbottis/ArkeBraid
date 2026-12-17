@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomInt, randomUUID } from 'node:crypto';
 import {
   notificationChannelSchema,
   notificationInboxQuerySchema,
@@ -7,6 +7,9 @@ import {
   notificationPreferencePatchSchema,
   notificationPreferenceResponseSchema,
   notificationPreferencesResponseSchema,
+  notificationVerificationConfirmSchema,
+  notificationVerificationStartResponseSchema,
+  notificationVerificationStartSchema,
   type NotificationChannel,
   type NotificationPreference,
 } from '@arkebraid/contracts';
@@ -34,13 +37,30 @@ const defaultPreference: NotificationPreference = {
 };
 const preferenceColumns = 'enabled,binding_id IS NOT NULL AS verified,version';
 
+/**
+ * A destination is acceptable when it fits the channel's stored shape: an
+ * email within 254 UTF-8 bytes matching the local@domain form, or a Telegram
+ * chat id of 1-16 significant digits.
+ */
+function validNotificationDestination(
+  channel: NotificationChannel,
+  destination: string,
+): boolean {
+  return channel === 'email'
+    ? Buffer.byteLength(destination, 'utf8') <= 254 &&
+        /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(
+          destination,
+        )
+    : /^[1-9][0-9]{0,15}$/.test(destination);
+}
+
 function asHuman<T>(
   pool: Pool,
   actor: Actor,
   run: (client: PoolClient, actor: Actor) => Promise<T>,
 ): Promise<T> {
-  return asActor(pool, actor, undefined, (client, current, owner) => {
-    if (!owner) throw new DomainError('forbidden');
+  return asActor(pool, actor, undefined, (client, current) => {
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     return run(client, current);
   });
 }
@@ -227,27 +247,29 @@ export async function attestNotificationBinding(
   suppliedWorkspace: string,
   suppliedChannel: unknown,
   destination: string | null,
+  suppliedPrincipalId?: string,
 ): Promise<boolean> {
   const workspace = uuid(suppliedWorkspace);
   const channel = notificationChannelSchema.safeParse(suppliedChannel);
   if (
     !channel.success ||
     (destination !== null &&
-      (channel.data === 'email'
-        ? Buffer.byteLength(destination, 'utf8') > 254 ||
-          !/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/.test(
-            destination,
-          )
-        : !/^[1-9][0-9]{0,15}$/.test(destination)))
+      !validNotificationDestination(channel.data, destination))
   )
     throw new DomainError('validation_failed');
+  // An explicit principal targets that human member; otherwise the single
+  // workspace owner is attested, preserving the original admin behaviour.
+  const targetId =
+    suppliedPrincipalId === undefined ? null : uuid(suppliedPrincipalId);
   return transaction(pool, async (client) => {
     const { rows } = await client.query<{ id: string }>(
       `SELECT p.id FROM public.principals p JOIN public.memberships m
       ON m.workspace_id=p.workspace_id AND m.principal_id=p.id
-      WHERE p.workspace_id=$1 AND p.kind='human' AND p.status='active' AND m.role='owner'
+      WHERE p.workspace_id=$1 AND p.kind='human' AND p.status='active'
+        AND m.role IN ('owner','member')
+        AND ($2::uuid IS NULL OR p.id=$2)
       FOR SHARE OF p,m`,
-      [workspace],
+      [workspace, targetId],
     );
     const owner = rows[0]?.id;
     if (!owner) throw new DomainError('not_found');
@@ -287,5 +309,211 @@ export async function attestNotificationBinding(
       },
     );
     return true;
+  });
+}
+
+/**
+ * Self-service unbinding of one channel. Any active human session may clear
+ * its own verified destination; the channel is left disabled and unverified.
+ */
+export async function unbindNotificationChannel(
+  pool: Pool,
+  actor: Actor,
+  suppliedChannel: unknown,
+) {
+  const channel = notificationChannelSchema.safeParse(suppliedChannel);
+  if (!channel.success) throw new DomainError('validation_failed');
+  return asHuman(pool, actor, async (client, current) => {
+    const cleared = await client.query<{ version: number }>(
+      `UPDATE public.notification_channels SET
+        destination=NULL,binding_id=NULL,verified_at=NULL,enabled=false,
+        version=version+1
+      WHERE workspace_id=$1 AND principal_id=$2 AND channel=$3
+      RETURNING version`,
+      [current.workspaceId, current.principalId, channel.data],
+    );
+    const row = cleared.rows[0];
+    let preference: NotificationPreference;
+    if (row === undefined) {
+      const inserted = await client.query<NotificationPreference>(
+        `INSERT INTO public.notification_channels(workspace_id,principal_id,channel,enabled)
+        VALUES($1,$2,$3,false)
+        ON CONFLICT (workspace_id,principal_id,channel) DO NOTHING
+        RETURNING ${preferenceColumns}`,
+        [current.workspaceId, current.principalId, channel.data],
+      );
+      preference = inserted.rows[0] ?? defaultPreference;
+    } else {
+      preference = { enabled: false, verified: false, version: row.version };
+    }
+    await auditPreference(
+      client,
+      current.workspaceId,
+      current.principalId,
+      'notification_binding_updated',
+      {
+        channel: channel.data,
+        verified: false,
+        source: 'self_service',
+        version: preference.version,
+      },
+    );
+    return notificationPreferenceResponseSchema.parse({
+      channel: channel.data,
+      preference,
+    });
+  });
+}
+
+/**
+ * Start self-service verification of a channel destination. A fresh 6-digit
+ * code is stored hashed with a 15 minute expiry, and any previous open
+ * challenge for the same channel is consumed first. The delivery callback runs
+ * inside the transaction, so a failed hand-off rolls the challenge back.
+ */
+export async function startNotificationVerification(
+  pool: Pool,
+  actor: Actor,
+  suppliedChannel: unknown,
+  suppliedInput: unknown,
+  deliverCode: (input: {
+    channel: NotificationChannel;
+    destination: string;
+    code: string;
+  }) => Promise<void>,
+) {
+  const channel = notificationChannelSchema.safeParse(suppliedChannel);
+  const input = notificationVerificationStartSchema.safeParse(suppliedInput);
+  if (
+    !channel.success ||
+    !input.success ||
+    !validNotificationDestination(channel.data, input.data.destination)
+  )
+    throw new DomainError('validation_failed');
+
+  const destination = input.data.destination;
+  return asHuman(pool, actor, async (client, current) => {
+    const code = randomInt(100_000, 1_000_000).toString();
+    const codeHash = createHash('sha256').update(code).digest('hex');
+    await client.query(
+      `UPDATE public.notification_channel_challenges SET consumed_at=clock_timestamp()
+      WHERE workspace_id=$1 AND principal_id=$2 AND channel=$3
+        AND consumed_at IS NULL`,
+      [current.workspaceId, current.principalId, channel.data],
+    );
+    const started = await client.query<{ expires_at: string }>(
+      `INSERT INTO public.notification_channel_challenges
+        (workspace_id,principal_id,channel,destination,code_hash,expires_at)
+      VALUES($1,$2,$3,$4,$5,clock_timestamp() + interval '15 minutes')
+      RETURNING to_char(expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS expires_at`,
+      [
+        current.workspaceId,
+        current.principalId,
+        channel.data,
+        destination,
+        codeHash,
+      ],
+    );
+    const expiresAt = started.rows[0]?.expires_at;
+    if (expiresAt === undefined) throw new DomainError('service_unavailable');
+    await deliverCode({ channel: channel.data, destination, code });
+    return notificationVerificationStartResponseSchema.parse({
+      channel: channel.data,
+      expires_at: expiresAt,
+    });
+  });
+}
+
+/**
+ * Confirm a self-service verification code. A wrong code increments the
+ * bounded attempt counter and is committed (locking the challenge at five
+ * attempts) before the caller is told the code was rejected.
+ */
+export async function confirmNotificationVerification(
+  pool: Pool,
+  actor: Actor,
+  suppliedChannel: unknown,
+  suppliedInput: unknown,
+) {
+  const channel = notificationChannelSchema.safeParse(suppliedChannel);
+  const input = notificationVerificationConfirmSchema.safeParse(suppliedInput);
+  if (!channel.success || !input.success)
+    throw new DomainError('validation_failed');
+
+  const confirmed = await asHuman(pool, actor, async (client, current) => {
+    const locked = await client.query<{
+      id: string;
+      destination: string;
+      code_hash: string;
+      attempts: number;
+      expired: boolean;
+    }>(
+      `SELECT id,destination,code_hash,attempts,
+          (expires_at <= clock_timestamp()) AS expired
+      FROM public.notification_channel_challenges
+      WHERE workspace_id=$1 AND principal_id=$2 AND channel=$3
+        AND consumed_at IS NULL
+      FOR UPDATE`,
+      [current.workspaceId, current.principalId, channel.data],
+    );
+    const challenge = locked.rows[0];
+    if (challenge === undefined || challenge.expired || challenge.attempts >= 5)
+      throw new DomainError('validation_failed');
+
+    const codeHash = createHash('sha256').update(input.data.code).digest('hex');
+    if (challenge.code_hash !== codeHash) {
+      const attempts = challenge.attempts + 1;
+      await client.query(
+        `UPDATE public.notification_channel_challenges
+        SET attempts=$2,
+          consumed_at = CASE WHEN $2 >= 5 THEN clock_timestamp() ELSE consumed_at END
+        WHERE id=$1`,
+        [challenge.id, attempts],
+      );
+      return { ok: false as const };
+    }
+
+    await client.query(
+      `UPDATE public.notification_channel_challenges SET consumed_at=clock_timestamp()
+      WHERE id=$1`,
+      [challenge.id],
+    );
+    const saved = await client.query<NotificationPreference>(
+      `INSERT INTO public.notification_channels AS c
+        (workspace_id,principal_id,channel,destination,binding_id,verified_at)
+      VALUES($1,$2,$3,$4,$5,clock_timestamp())
+      ON CONFLICT (workspace_id,principal_id,channel) DO UPDATE
+        SET destination=EXCLUDED.destination,binding_id=EXCLUDED.binding_id,
+           verified_at=EXCLUDED.verified_at,version=c.version+1
+      RETURNING ${preferenceColumns}`,
+      [
+        current.workspaceId,
+        current.principalId,
+        channel.data,
+        challenge.destination,
+        randomUUID(),
+      ],
+    );
+    const preference = saved.rows[0];
+    if (preference === undefined) throw new DomainError('service_unavailable');
+    await auditPreference(
+      client,
+      current.workspaceId,
+      current.principalId,
+      'notification_binding_updated',
+      {
+        channel: channel.data,
+        verified: true,
+        source: 'self_service',
+        version: preference.version,
+      },
+    );
+    return { ok: true as const, preference };
+  });
+
+  if (!confirmed.ok) throw new DomainError('validation_failed');
+  return notificationPreferenceResponseSchema.parse({
+    channel: channel.data,
+    preference: confirmed.preference,
   });
 }

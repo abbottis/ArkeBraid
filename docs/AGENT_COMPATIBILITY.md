@@ -27,8 +27,10 @@ skill directory without changing its instruction files.
 | OpenClaw     | Agent workspace `skills/` or user `~/.openclaw/skills`                    | `mcp.servers.arkebraid` on the Gateway using stdio. The Gateway host needs the adapter and the protected token setup.                                               | Documented transport and skill format. Gateway and agent policy checks pending. [Skills](https://docs.openclaw.ai/tools/skills) · [MCP](https://docs.openclaw.ai/tools/mcp).                                                                                                                                                |
 
 The generic MCP SDK client negotiated stdio with the built adapter, discovered
-all 53 tools and called `get_me` against a loopback fixture. The client-specific
-checks above exercise separate discovery, configuration and approval behavior.
+the full MCP tool surface (59 tools, or the 19-tool core profile when
+`ARKEBRAID_MCP_PROFILE=core` is set) and called `get_me` against a loopback
+fixture. The client-specific checks above exercise separate discovery,
+configuration and approval behavior.
 
 ## Verify another client
 

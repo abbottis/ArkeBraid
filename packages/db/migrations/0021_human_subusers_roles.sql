@@ -1,0 +1,4 @@
+ALTER TABLE "project_access" ADD COLUMN "role" text DEFAULT 'viewer' NOT NULL;--> statement-breakpoint
+UPDATE "project_access" SET "role" = CASE WHEN "level" = 'write' THEN 'contributor' ELSE 'viewer' END;--> statement-breakpoint
+ALTER TABLE "project_access" ADD CONSTRAINT "project_access_role_valid" CHECK ("project_access"."role" in ('viewer', 'contributor', 'maintainer'));--> statement-breakpoint
+ALTER TABLE "project_access" ADD CONSTRAINT "project_access_role_level_consistent" CHECK (("project_access"."role" = 'viewer' and "project_access"."level" = 'read') or ("project_access"."role" in ('contributor', 'maintainer') and "project_access"."level" = 'write'));

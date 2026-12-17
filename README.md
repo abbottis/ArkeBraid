@@ -25,8 +25,10 @@
 
 - Plan projects with lists or kanban boards, tasks and subtasks, dependencies, saved views and an idea inbox.
 - Keep decisions with the work through addressed questions, answers and task handoffs.
-- Give agents scoped project access through MCP. Claims track who is working on a task, and handoffs record progress and unfinished work.
-- Use the responsive interface with keyboard navigation, light and dark themes, and English, German, Spanish or French. Email and Telegram delivery are optional.
+- Give agents scoped project access through MCP. Claims track who is working on a task, and handoffs record progress and unfinished work. Choose `core`, `planning` or `full` tool profiles to match the work.
+- Organize work with project labels and triage filters, export and import projects as versioned JSON, deliver signed outgoing webhooks, and link GitHub pull requests and commits to tasks.
+- Verify readiness with claim progress timestamps and a handoff checklist, acknowledge handoffs with structured receipts, and connect prerequisites across projects in the same workspace.
+- Invite project-scoped human subusers (`viewer`, `contributor`, `maintainer`) who own their notifications, protect sign-in with TOTP MFA or opt-in OIDC, and use the responsive interface with keyboard navigation, light and dark themes, and English, German, Spanish or French. Email and Telegram delivery are optional.
 
 ## Run locally
 

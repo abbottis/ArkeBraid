@@ -57,7 +57,7 @@ export const labelRoutes: FastifyPluginAsync<{
   );
   app.post(
     '/projects/:project_id/labels',
-    { bodyLimit: 4096, config: { accessPolicy: 'project:write' } },
+    { bodyLimit: 4096, config: { accessPolicy: 'project:maintain' } },
     async (request, reply) => {
       const projectId = selected(request.authorizedProject).id;
       const key = idempotencyKey(request.headers['idempotency-key']);
@@ -86,7 +86,7 @@ export const labelRoutes: FastifyPluginAsync<{
   );
   app.patch(
     '/projects/:project_id/labels/:label_id',
-    { bodyLimit: 4096, config: { accessPolicy: 'project:write' } },
+    { bodyLimit: 4096, config: { accessPolicy: 'project:maintain' } },
     async (request, reply) => {
       const labelId = labelSelector(request.params as Record<string, unknown>);
       const version = expectedVersion(request.headers['if-match']);
@@ -108,7 +108,7 @@ export const labelRoutes: FastifyPluginAsync<{
   );
   app.delete(
     '/projects/:project_id/labels/:label_id',
-    { bodyLimit: 4096, config: { accessPolicy: 'project:write' } },
+    { bodyLimit: 4096, config: { accessPolicy: 'project:maintain' } },
     async (request, reply) => {
       const labelId = labelSelector(request.params as Record<string, unknown>);
       const version = expectedVersion(request.headers['if-match']);

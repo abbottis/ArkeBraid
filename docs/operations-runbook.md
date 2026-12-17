@@ -91,14 +91,30 @@ and operate backups for a self-hosted workspace.
    must be enabled and have the captured binding before the worker will send.
 5. Keep the UI free of destination edits. Owners opt in/out; operators attest.
 
+## MFA and OIDC recovery
+
+If a human principal loses a TOTP device or an SSO binding must be corrected,
+use the trusted local auth admin CLI with the deployment's `DATABASE_URL`:
+
+- `pnpm auth:admin reset-mfa` clears that principal's TOTP factor and recovery
+  codes so password sign-in works again.
+- `pnpm auth:admin unlink-oidc` removes the explicit OIDC binding without
+  touching the password account.
+- `pnpm auth:admin link-oidc` explicitly binds an issuer and subject pair to an
+  existing human principal. OIDC never auto-provisions accounts.
+
+Run these from the protected operator shell against the live database. They do
+not read interactive terminal credentials and never print secrets; confirm the
+target principal out of band before changing sign-in state.
+
 ## Worker health and restart
 
 - App liveness/readiness: `/health/live` and `/health/ready`. Readiness includes
   PostgreSQL reachability and the exact expected migration ledger.
 - Worker liveness is `127.0.0.1:3001/health/live` inside its container. Its
-  scope is `idle_lifecycle` when neither the SMTP nor Telegram block is
-  configured, and `outbox_transport` when either configured transport block is
-  fully configured. It never claims that a provider accepted or a recipient read
+  scope is `idle_lifecycle` when neither notifications nor webhooks are
+  configured, and `outbox_transport` when at least one subsystem is fully
+  configured. It never claims that a provider accepted or a recipient read
   anything.
 - All Compose services use `restart: unless-stopped`. An unexpected process exit
   restarts; an explicit stop stays stopped. A failed health probe alone does not
@@ -111,6 +127,30 @@ and operate backups for a self-hosted workspace.
   reclaims the obligation under a fresh attempt token. Use the documented
   restart and reclaim path or an explicit manual retry where the binding is
   unchanged.
+
+## Outgoing webhooks
+
+Outgoing webhooks are opt-in and independent of the human notification
+transports. The worker runs the webhook outbox only when `WEBHOOK_SECRET_KEY`
+is set; otherwise the webhook subsystem stays idle while notifications may
+still run, and vice versa. A present but invalid webhook configuration fails
+worker startup instead of silently idling.
+
+- `WEBHOOK_SECRET_KEY` is required for webhook administration and delivery. It
+  is either 64 hex characters or any passphrase of at least 32 bytes (stretched
+  with SHA-256). It encrypts the per-endpoint signing secrets at rest and is
+  never logged. Keep it out of repository history and support tickets. When it
+  is unset, webhook mutations fail closed with `503 webhook_not_configured` and
+  the read routes report `configured: false`.
+- `WEBHOOK_TIMEOUT_MS` bounds one delivery request. It defaults to `10000` and
+  must be between `1000` and `60000`. `WEBHOOK_ALLOW_LOOPBACK` defaults to
+  `false`; enable it only for local testing so loopback targets are rejected in
+  normal operation.
+- The [notifications Compose file](../docker-compose.notifications.yml) forwards
+  `WEBHOOK_SECRET_KEY` and `WEBHOOK_TIMEOUT_MS` to the worker. Load it together
+  with the base Compose file as shown above so webhook settings reach the worker.
+- Webhook signing, SSRF protection, delivery states and retry bounds are
+  documented in [WEBHOOKS_API.md](WEBHOOKS_API.md).
 
 ## Safe retry versus dead-letter and rebinding
 

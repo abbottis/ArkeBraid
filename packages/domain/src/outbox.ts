@@ -171,6 +171,7 @@ const bindingError = `CASE
   WHEN NOT c.enabled OR c.verified_at IS NULL OR c.destination IS NULL
     THEN 'binding_disabled'
   WHEN rp.kind <> 'human' OR rp.status <> 'active' OR m.workspace_id IS NULL
+    OR (m.role <> 'owner' AND pa.principal_id IS NULL)
     THEN 'recipient_inactive'
   ELSE NULL
 END`;
@@ -184,7 +185,10 @@ LEFT JOIN public.notification_channels c
   ON c.workspace_id=n.workspace_id AND c.principal_id=n.recipient_id AND c.channel=d.channel
 LEFT JOIN public.memberships m
   ON m.workspace_id=n.workspace_id AND m.principal_id=n.recipient_id
- AND m.role='owner'`;
+ AND m.role IN ('owner','member')
+LEFT JOIN public.project_access pa
+  ON pa.workspace_id=n.workspace_id AND pa.project_id=n.project_id
+ AND pa.principal_id=n.recipient_id`;
 
 interface CandidateRow {
   id: string;

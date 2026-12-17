@@ -29,6 +29,10 @@ See [setup](references/setup.md) before the first run.
 
 ## Read-only connection check
 
+Worker setups set `ARKEBRAID_MCP_PROFILE=core` (19 execution, clarification and
+PR-link tools); `planning` and `full` are optional for triage and project
+administration.
+
 Run this check before claiming or resuming anything. It changes no task,
 question, inbox or claim state.
 
@@ -59,7 +63,8 @@ envelope and codes.
    [task selection](references/task-selection.md): the owner's delegated
    objective first, then the existing queue order of priority, position,
    creation timestamp and stable ID. Leave stored priority and position
-   unchanged.
+   unchanged. `get_task`, `list_ready_tasks` and `get_project_context` report
+   `active_claim.last_progress_at` and `readiness` alongside the task state.
 3. Re-read `get_task {task_id}` immediately before claiming. Claim with
    `start_task {task_id, expected_version, idempotency_key}`. The response
    carries the claim `generation`; keep it for every later write.

@@ -36,12 +36,28 @@ import { bumpRelatedTasks, checkAncestors, unfinished } from './hierarchy.js';
 
 import { taskCommand, liveTask } from './task-command.js';
 import {
+  bumpDependentTasks,
   checkWaitCycle,
-  dependentTaskIds,
+  dependentTaskTargets,
+  evaluateTaskReadiness,
   selectionReason,
 } from './readiness.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 type ActiveClaim = NonNullable<Task['active_claim']>;
+
+function isReadyLeaf(project: Pick<ProjectRow, 'status'>, task: Task): boolean {
+  return (
+    project.status === 'active' &&
+    task.trashed_at === null &&
+    task.lifecycle === 'open' &&
+    task.active_claim === null &&
+    task.child_count === 0 &&
+    task.blocking_question_count === 0 &&
+    task.blocking_prerequisite_count === 0 &&
+    task.manual_blocker === null
+  );
+}
 
 function activeProject(project: ProjectRow): void {
   writable(project);
@@ -113,12 +129,14 @@ async function acquire(
   actor: Actor,
   task: Task,
   reason: string | null = null,
+  acknowledgedHandoffId: string | null = null,
 ): Promise<string> {
   const generation = randomUUID();
   await client.query(
     `INSERT INTO public.claims
-    (generation,workspace_id,project_id,task_id,principal_id,acquired_at,recovery_reason,recovered_by_id)
-    VALUES ($1,$2,$3,$4,$5,clock_timestamp(),$6,$7)`,
+    (generation,workspace_id,project_id,task_id,principal_id,acquired_at,recovery_reason,recovered_by_id,
+      acknowledged_handoff_id)
+    VALUES ($1,$2,$3,$4,$5,clock_timestamp(),$6,$7,$8)`,
     [
       generation,
       actor.workspaceId,
@@ -127,6 +145,7 @@ async function acquire(
       actor.principalId,
       reason,
       reason === null ? null : actor.principalId,
+      acknowledgedHandoffId,
     ],
   );
   return generation;
@@ -210,14 +229,9 @@ async function update(
     unfinished(lifecycle) === unfinished(task.lifecycle)
       ? null
       : task.parent_id;
-  const dependents =
-    (lifecycle === 'done') !== (task.lifecycle === 'done')
-      ? await dependentTaskIds(client, actor, task.project_id, task.id)
-      : [];
-  await bumpRelatedTasks(client, actor, task.project_id, [
-    parentId,
-    ...dependents,
-  ]);
+  await bumpRelatedTasks(client, actor, task.project_id, [parentId]);
+  if ((lifecycle === 'done') !== (task.lifecycle === 'done'))
+    await bumpDependentTasks(client, actor, task.project_id, task.id);
 }
 
 function versions(task: Task) {
@@ -248,6 +262,17 @@ export async function claimTask(
     'writer',
     async (client, current, project, previous) => {
       liveTask(project, previous);
+      let acknowledgedHandoffId: string | null = null;
+      if (input.acknowledged_handoff_id !== undefined) {
+        acknowledgedHandoffId = uuid(input.acknowledged_handoff_id);
+        const receipt = await client.query(
+          `SELECT id FROM public.task_progress
+          WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4 AND kind='handoff'
+          FOR SHARE`,
+          [current.workspaceId, project.id, previous.id, acknowledgedHandoffId],
+        );
+        if (receipt.rowCount !== 1) throw new DomainError('validation_failed');
+      }
       activeProject(project);
       // A concurrent successful acquisition is reported even when it also advanced the version.
       if (previous.active_claim !== null)
@@ -256,7 +281,21 @@ export async function claimTask(
       versioned(previous, expectedVersion);
       await selectable(client, current, previous);
       unblocked(previous);
-      const generation = await acquire(client, current, previous);
+      if (project.readiness_policy.mode === 'strict') {
+        const readiness = evaluateTaskReadiness(previous, project);
+        if (
+          readiness.missing.includes('description') ||
+          readiness.missing.includes('acceptance_criteria')
+        )
+          throw new DomainError('not_ready_for_handoff');
+      }
+      const generation = await acquire(
+        client,
+        current,
+        previous,
+        null,
+        acknowledgedHandoffId,
+      );
       await update(
         client,
         current,
@@ -270,6 +309,19 @@ export async function claimTask(
         previous_assignee_id: previous.assignee_id,
         assignee_id: current.principalId,
         selection_reason: selectionReason(current, previous),
+        ...(acknowledgedHandoffId === null
+          ? {}
+          : { acknowledged_handoff_id: acknowledgedHandoffId }),
+      });
+      await enqueueWebhookEvent(client, {
+        workspaceId: current.workspaceId,
+        projectId: project.id,
+        eventType: 'task.claimed',
+        data: {
+          task_id: previous.id,
+          generation,
+          assignee_id: current.principalId,
+        },
       });
       return taskRow(client, current, previous.id, project.id);
     },
@@ -312,6 +364,12 @@ export async function releaseTask(
       await audit(client, current, 'task_released', previous.id, {
         ...versions(previous),
         generation: claim.generation,
+      });
+      await enqueueWebhookEvent(client, {
+        workspaceId: current.workspaceId,
+        projectId: project.id,
+        eventType: 'task.released',
+        data: { task_id: previous.id, generation: claim.generation },
       });
       return taskRow(client, current, previous.id, project.id);
     },
@@ -403,6 +461,44 @@ export async function completeTask(
         previous_assignee_id: previous.assignee_id,
         assignee_id: assignee,
       });
+      await enqueueWebhookEvent(client, {
+        workspaceId: current.workspaceId,
+        projectId: project.id,
+        eventType: 'task.completed',
+        data: {
+          task_id: previous.id,
+          generation,
+          mode: input.mode,
+        },
+      });
+      if (project.status === 'active') {
+        const targets = await dependentTaskTargets(
+          client,
+          current,
+          project.id,
+          previous.id,
+        );
+        for (const target of targets) {
+          if (target.project_status !== 'active') continue;
+          const dep = await taskRow(
+            client,
+            current,
+            target.task_id,
+            target.project_id,
+          );
+          if (isReadyLeaf({ status: target.project_status }, dep))
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: target.project_id,
+              eventType: 'task.ready',
+              data: {
+                task_id: dep.id,
+                number: dep.number,
+                unblocked_by_task_id: previous.id,
+              },
+            });
+        }
+      }
       return taskRow(client, current, previous.id, project.id);
     },
   );
@@ -824,6 +920,21 @@ function changeClosedState(
           lifecycle,
         },
       );
+      if (reopen && project.status === 'active') {
+        const reopened = await taskRow(
+          client,
+          current,
+          previous.id,
+          project.id,
+        );
+        if (isReadyLeaf(project, reopened))
+          await enqueueWebhookEvent(client, {
+            workspaceId: current.workspaceId,
+            projectId: project.id,
+            eventType: 'task.ready',
+            data: { task_id: reopened.id, number: reopened.number },
+          });
+      }
       return taskRow(client, current, previous.id, project.id);
     },
   );

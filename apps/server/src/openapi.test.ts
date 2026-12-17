@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(92);
+    expect(operations()).toHaveLength(125);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -42,10 +42,95 @@ describe('released OpenAPI transport contract', () => {
       'delete',
     );
     expect(
-      Object.keys(document.paths).some((path) =>
-        /lifecycle|access|admin|register|\/start$/.test(path),
+      Object.keys(document.paths).some(
+        (path) =>
+          path !== '/api/v1/auth/oidc/start' &&
+          /lifecycle|access|admin|register|\/start$/.test(path),
       ),
     ).toBe(false);
+  });
+
+  it('documents project human role members and workspace/current role fields', () => {
+    const collection = document.paths['/api/v1/projects/{project_id}/members']!;
+    expect(Object.keys(collection)).toEqual(['get']);
+    expect(collection.get!.operationId).toBe('listProjectMembers');
+    expect(collection.get!.parameters).toEqual([
+      { $ref: '#/components/parameters/ProjectId' },
+    ]);
+    expect(collection.get!.responses['200']).toMatchObject({
+      headers: { 'Cache-Control': { schema: { const: 'no-store' } } },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMemberListResponse' },
+        },
+      },
+    });
+
+    const member =
+      document.paths['/api/v1/projects/{project_id}/members/{principal_id}']!;
+    expect(Object.keys(member)).toEqual(['put', 'delete']);
+    expect(member.put!.operationId).toBe('setProjectMemberRole');
+    expect(member.delete!.operationId).toBe('removeProjectMember');
+    for (const operation of [member.put!, member.delete!])
+      expect(operation.parameters).toEqual([
+        { $ref: '#/components/parameters/ProjectId' },
+        { $ref: '#/components/parameters/PrincipalId' },
+        expect.objectContaining({ name: 'X-CSRF-Token', required: true }),
+      ]);
+    expect(member.put!.requestBody).toMatchObject({
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMemberGrant' },
+        },
+      },
+    });
+    expect(member.put!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMember' },
+        },
+      },
+    });
+    expect(member.delete!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ProjectMemberRevokeResponse' },
+        },
+      },
+    });
+
+    const schemas = document.components.schemas;
+    expect(
+      (schemas.IdentityResponse!.properties as Record<string, unknown>)
+        .workspace_role,
+    ).toMatchObject({ enum: ['owner', 'member'] });
+    expect(
+      (schemas.LoginSuccessResponse!.properties as Record<string, unknown>)
+        .workspace_role,
+    ).toMatchObject({ enum: ['owner', 'member'] });
+    const loginVariants = (schemas.LoginResponse!.anyOf ??
+      schemas.LoginResponse!.oneOf) as {
+      properties: Record<string, unknown>;
+    }[];
+    expect(
+      loginVariants.some((variant) =>
+        Object.prototype.hasOwnProperty.call(
+          variant.properties,
+          'mfa_required',
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      loginVariants.some((variant) =>
+        Object.prototype.hasOwnProperty.call(variant.properties, 'principal'),
+      ),
+    ).toBe(true);
+    expect(
+      (schemas.Project!.properties as Record<string, unknown>).current_role,
+    ).toMatchObject({
+      enum: ['owner', 'maintainer', 'contributor', 'viewer'],
+    });
   });
 
   it('documents private project view preferences and their virtual initial version', () => {
@@ -200,6 +285,95 @@ describe('released OpenAPI transport contract', () => {
     expect(responses['429']?.headers).toMatchObject({
       'Retry-After': { schema: { type: 'integer', minimum: 1 } },
     });
+  });
+
+  it('documents the MFA and OIDC owner flows with their published schemas', () => {
+    for (const [path, method, operationId, schema] of [
+      ['/api/v1/auth/mfa', 'get', 'getMfaStatus', 'MfaStatusResponse'],
+      ['/api/v1/auth/mfa/enroll', 'post', 'enrollMfa', 'MfaEnrollResponse'],
+      [
+        '/api/v1/auth/mfa/confirm',
+        'post',
+        'confirmMfaEnrollment',
+        'MfaConfirmResponse',
+      ],
+      ['/api/v1/auth/mfa/disable', 'post', 'disableMfa', 'MfaDisableResponse'],
+      ['/api/v1/auth/mfa/verify', 'post', 'verifyMfa', 'LoginSuccessResponse'],
+      [
+        '/api/v1/auth/oidc/config',
+        'get',
+        'getOidcConfig',
+        'OidcConfigResponse',
+      ],
+      ['/api/v1/auth/oidc/start', 'post', 'startOidc', 'OidcStartResponse'],
+      ['/api/v1/auth/oidc/callback', 'post', 'completeOidc', 'LoginResponse'],
+      ['/api/v1/auth/oidc/unlink', 'post', 'unlinkOidc', 'OidcUnlinkResponse'],
+    ] as const) {
+      const operation = document.paths[path]![method]!;
+      expect(operation.operationId).toBe(operationId);
+      expect(operation.responses['200']?.content).toEqual({
+        'application/json': {
+          schema: { $ref: `#/components/schemas/${schema}` },
+        },
+      });
+    }
+  });
+
+  it('documents workspace user administration and notification verification', () => {
+    const acceptInvite = document.paths['/api/v1/auth/accept-invite']!.post!;
+    expect(acceptInvite.operationId).toBe('acceptInvite');
+    expect(acceptInvite.security).toEqual([]);
+    expect(acceptInvite.parameters).toContainEqual(
+      expect.objectContaining({ name: 'X-CSRF-Token', required: true }),
+    );
+    expect(acceptInvite.responses['201']?.headers).not.toHaveProperty(
+      'Idempotency-Replayed',
+    );
+
+    const users = document.paths['/api/v1/users']!;
+    expect(Object.keys(users)).toEqual(['get']);
+    expect(users.get!.operationId).toBe('listWorkspaceUsers');
+
+    const invitations = document.paths['/api/v1/users/invitations']!.post!;
+    expect(invitations.operationId).toBe('issueUserInvitation');
+    expect(invitations.parameters).not.toContainEqual({
+      $ref: '#/components/parameters/IdempotencyKey',
+    });
+    expect(invitations.responses['201']?.headers).not.toHaveProperty(
+      'Idempotency-Replayed',
+    );
+    expect(invitations.description).toMatch(/must not retry/);
+
+    const revoke =
+      document.paths['/api/v1/users/invitations/{invitation_id}/revoke']!.post!;
+    expect(revoke.operationId).toBe('revokeUserInvitation');
+    expect(revoke.parameters).toContainEqual({
+      $ref: '#/components/parameters/InvitationId',
+    });
+
+    const disable =
+      document.paths['/api/v1/users/{principal_id}/disable']!.post!;
+    expect(disable.operationId).toBe('disableWorkspaceUser');
+    expect(disable.parameters).toContainEqual({
+      $ref: '#/components/parameters/PrincipalId',
+    });
+
+    const binding =
+      document.paths['/api/v1/notification-preferences/{channel}/binding']!
+        .delete!;
+    expect(binding.operationId).toBe('deleteNotificationBinding');
+
+    const verify =
+      document.paths['/api/v1/notification-preferences/{channel}/verify']!
+        .post!;
+    expect(verify.operationId).toBe('startNotificationVerification');
+
+    const confirm =
+      document.paths[
+        '/api/v1/notification-preferences/{channel}/verify/confirm'
+      ]!.post!;
+    expect(confirm.operationId).toBe('confirmNotificationVerification');
+    expect(confirm.responses['413']).toBeDefined();
   });
 
   it('describes conditional cookie CSRF, strong versions, and scoped 24-hour idempotency', () => {
@@ -377,6 +551,7 @@ describe('released OpenAPI transport contract', () => {
         'completion',
         'blocking_question_count',
         'blocking_prerequisite_count',
+        'external_link_count',
         'manual_blocker',
         'parent_id',
         'origin_idea_id',
@@ -387,6 +562,7 @@ describe('released OpenAPI transport contract', () => {
         'position',
         'due_date',
         'labels',
+        'readiness',
         'version',
         'created_by_id',
         'trashed_at',
@@ -849,6 +1025,61 @@ describe('released OpenAPI transport contract', () => {
     ).toMatch(/descending exact creation-time/);
   });
 
+  it('documents structured handoff receipts, claim acknowledgements and task activity', () => {
+    const schemas = document.components.schemas;
+    expect(schemas.HandoffReceipt!.properties).toMatchObject({
+      summary: { type: 'string' },
+      open_items: { type: 'array' },
+      blockers: { type: 'array' },
+      suggested_next_actor_id: { default: null },
+    });
+    expect(
+      (schemas.TaskHandoff!.properties as Record<string, unknown>).receipt,
+    ).toMatchObject({
+      properties: {
+        summary: { type: 'string' },
+        open_items: { type: 'array' },
+        blockers: { type: 'array' },
+        suggested_next_actor_id: { default: null },
+      },
+    });
+    expect(schemas.TaskHandoff!.anyOf as unknown[]).toContainEqual({
+      required: ['receipt'],
+    });
+    const handoffReceiptProgress = JSON.stringify(
+      (schemas.TaskProgress!.properties as Record<string, unknown>)
+        .handoff_receipt,
+    );
+    expect(handoffReceiptProgress).toContain('"default":null');
+    expect(handoffReceiptProgress).toContain('open_items');
+    expect(handoffReceiptProgress).toContain('blockers');
+    expect(schemas.TaskClaim!.properties).toMatchObject({
+      acknowledged_handoff_id: { type: 'string', format: 'uuid' },
+    });
+    expect(
+      JSON.stringify(
+        (schemas.Task!.properties as Record<string, unknown>).active_claim,
+      ),
+    ).toContain('acknowledged_handoff_id');
+
+    const activity = document.paths['/api/v1/tasks/{task_id}/activity']!.get!;
+    expect(activity.operationId).toBe('listTaskActivity');
+    expect(activity.parameters).toEqual(
+      expect.arrayContaining([
+        { $ref: '#/components/parameters/TaskId' },
+        expect.objectContaining({ name: 'limit', in: 'query' }),
+        expect.objectContaining({ name: 'cursor', in: 'query' }),
+      ]),
+    );
+    expect(activity.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/ActivityListResponse' },
+        },
+      },
+    });
+  });
+
   it('describes execution progress and question blockers while separating pending delivery obligations', () => {
     for (const action of ['results', 'handoff']) {
       const operation =
@@ -946,6 +1177,134 @@ describe('released OpenAPI transport contract', () => {
     expect(recipients.get!.description).toMatch(/project write grant/);
     expect(inbox.get!.security).toEqual([{ cookieAuth: [] }]);
     expect(inbox.get!.description).toMatch(/preserves notification read state/);
+  });
+
+  it('documents owner-only outgoing webhooks and delivery ledger routes', () => {
+    const webhooks = document.paths['/api/v1/webhooks']!;
+    const endpoint = document.paths['/api/v1/webhooks/{webhook_id}']!;
+    const rotate =
+      document.paths['/api/v1/webhooks/{webhook_id}/rotate-secret']!;
+    const ping = document.paths['/api/v1/webhooks/{webhook_id}/ping']!;
+    const deliveries = document.paths['/api/v1/webhook-deliveries']!;
+    const retry =
+      document.paths['/api/v1/webhook-deliveries/{delivery_id}/retry']!;
+
+    expect(Object.keys(webhooks)).toEqual(['get', 'post']);
+    expect(Object.keys(endpoint)).toEqual(['patch', 'delete']);
+    expect(Object.keys(rotate)).toEqual(['post']);
+    expect(Object.keys(ping)).toEqual(['post']);
+    expect(Object.keys(deliveries)).toEqual(['get']);
+    expect(Object.keys(retry)).toEqual(['post']);
+
+    expect(document.components.parameters.WebhookId).toMatchObject({
+      name: 'webhook_id',
+      in: 'path',
+      required: true,
+    });
+    expect(document.components.parameters.WebhookDeliveryId).toMatchObject({
+      name: 'delivery_id',
+      in: 'path',
+      required: true,
+    });
+
+    for (const operation of [
+      webhooks.get!,
+      webhooks.post!,
+      endpoint.patch!,
+      endpoint.delete!,
+      rotate.post!,
+      ping.post!,
+      deliveries.get!,
+      retry.post!,
+    ])
+      expect(operation.security).toEqual([{ cookieAuth: [] }]);
+
+    expect(webhooks.get!.parameters).toHaveLength(1);
+    expect(webhooks.get!.parameters?.[0]).toMatchObject({
+      name: 'project_id',
+      in: 'query',
+      required: false,
+    });
+    expect(webhooks.get!.description).toMatch(
+      /Secret ciphertexts are never returned/,
+    );
+
+    expect(webhooks.post!.responses['201']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/WebhookSecretResponse' },
+        },
+      },
+    });
+    expect(webhooks.post!.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/WebhookEndpointCreate' },
+        },
+      },
+    });
+    expect(webhooks.post!.parameters).toEqual([
+      { $ref: '#/components/parameters/IdempotencyKey' },
+      expect.objectContaining({ name: 'X-CSRF-Token', required: true }),
+    ]);
+
+    for (const operation of [
+      endpoint.patch!,
+      endpoint.delete!,
+      rotate.post!,
+      ping.post!,
+    ])
+      expect(operation.parameters).toContainEqual({
+        $ref: '#/components/parameters/WebhookId',
+      });
+    for (const operation of [endpoint.delete!, rotate.post!, ping.post!])
+      expect(operation.requestBody).toMatchObject({
+        required: false,
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/EmptyCommand' },
+          },
+        },
+      });
+    expect(endpoint.patch!.requestBody).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/WebhookEndpointPatch' },
+        },
+      },
+    });
+
+    expect(endpoint.patch!.responses['200']?.headers).toHaveProperty('ETag');
+    for (const operation of [endpoint.delete!, rotate.post!, ping.post!])
+      expect(operation.responses['200']?.headers).toHaveProperty(
+        'Idempotency-Replayed',
+      );
+    expect(endpoint.delete!.responses['200']?.headers).toHaveProperty('ETag');
+    expect(rotate.post!.responses['200']?.headers).toHaveProperty('ETag');
+
+    expect(retry.post!.parameters).toContainEqual({
+      $ref: '#/components/parameters/WebhookDeliveryId',
+    });
+    expect(retry.post!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(deliveries.get!.description).toMatch(
+      /Signing secrets and full payloads are never exposed/,
+    );
+
+    for (const operation of [
+      webhooks.post!,
+      endpoint.patch!,
+      rotate.post!,
+      ping.post!,
+      retry.post!,
+    ])
+      expect(operation.description).toMatch(/webhook_not_configured/);
   });
 
   it('documents bare creation responses, versioned patches, and empty command bodies', () => {
@@ -1069,6 +1428,143 @@ describe('released OpenAPI transport contract', () => {
         },
       }),
     );
+  });
+
+  it('documents lightweight GitHub task link routes and schemas', () => {
+    const routes = document.paths;
+    const collection = routes['/api/v1/tasks/{task_id}/links']!;
+    expect(Object.keys(collection)).toEqual(['get', 'post']);
+    expect(collection.get!.operationId).toBe('listTaskLinks');
+    expect(collection.get!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+    ]);
+    expect(collection.get!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLinkListResponse' },
+        },
+      },
+    });
+    expect(collection.get!.description).toMatch(
+      /never affect execution, claims or readiness/,
+    );
+
+    expect(collection.post!.operationId).toBe('addTaskLink');
+    expect(collection.post!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+      { $ref: '#/components/parameters/IfMatch' },
+      { $ref: '#/components/parameters/IdempotencyKey' },
+      { $ref: '#/components/parameters/CsrfToken' },
+    ]);
+    expect(collection.post!.requestBody).toMatchObject({
+      required: true,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLinkCreate' },
+        },
+      },
+    });
+    expect(collection.post!.responses['201']).toMatchObject({
+      headers: {
+        Location: { description: 'Canonical URL of the link resource.' },
+        'Idempotency-Replayed': expect.any(Object),
+      },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLink' },
+        },
+      },
+    });
+    expect(collection.post!.description).toMatch(/conflict_link_exists/);
+    expect(collection.post!.description).toMatch(/4096 bytes/);
+    expect(collection.post!['x-csrf-required-for-cookie-auth']).toBe(true);
+    expect(collection.post!.responses).toHaveProperty('409');
+    expect(collection.post!.responses).toHaveProperty('413');
+
+    const detail = routes['/api/v1/tasks/{task_id}/links/{link_id}']!;
+    expect(Object.keys(detail)).toEqual(['delete']);
+    expect(detail.delete!.operationId).toBe('removeTaskLink');
+    expect(detail.delete!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+      { $ref: '#/components/parameters/LinkId' },
+      { $ref: '#/components/parameters/IfMatch' },
+      { $ref: '#/components/parameters/IdempotencyKey' },
+      { $ref: '#/components/parameters/CsrfToken' },
+    ]);
+    expect(detail.delete!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(detail.delete!.responses['200']).toMatchObject({
+      headers: { 'Idempotency-Replayed': expect.any(Object) },
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLink' },
+        },
+      },
+    });
+    expect(detail.delete!.responses).toHaveProperty('409');
+    expect(detail.delete!.responses).toHaveProperty('413');
+
+    const sync = routes['/api/v1/tasks/{task_id}/links/{link_id}/sync']!;
+    expect(Object.keys(sync)).toEqual(['post']);
+    expect(sync.post!.operationId).toBe('syncTaskLinkStatus');
+    expect(sync.post!.parameters).toEqual([
+      { $ref: '#/components/parameters/TaskId' },
+      { $ref: '#/components/parameters/LinkId' },
+    ]);
+    expect(sync.post!.requestBody).toMatchObject({
+      required: false,
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/EmptyCommand' },
+        },
+      },
+    });
+    expect(sync.post!.responses['200']).toMatchObject({
+      content: {
+        'application/json': {
+          schema: { $ref: '#/components/schemas/TaskExternalLink' },
+        },
+      },
+    });
+    expect(sync.post!.description).toMatch(/cached_state and cached_synced_at/);
+    expect(sync.post!.responses).toHaveProperty('409');
+    expect(sync.post!.responses).toHaveProperty('413');
+
+    expect(document.components.parameters.LinkId).toMatchObject({
+      name: 'link_id',
+      in: 'path',
+      required: true,
+    });
+    const schemas = document.components.schemas;
+    expect(schemas.TaskExternalLink).toMatchObject({
+      additionalProperties: false,
+      required: expect.arrayContaining([
+        'id',
+        'task_id',
+        'provider',
+        'kind',
+        'url',
+      ]),
+      properties: { provider: { const: 'github' } },
+    });
+    expect(schemas.TaskExternalLinkCreate).toMatchObject({
+      additionalProperties: false,
+      required: ['ref'],
+      properties: {
+        progress_id: { default: null },
+        title: { default: '' },
+      },
+    });
+    expect(schemas.TaskExternalLinkListResponse).toMatchObject({
+      additionalProperties: false,
+      required: ['links', 'returned'],
+    });
   });
 
   it('documents versioned project export and conservative import routes', () => {
@@ -1391,15 +1887,22 @@ describe('automated OpenAPI contract matrix', () => {
   it('keeps 201 Location headers consistent for resource creation routes', () => {
     const withLocation = [
       'createProject',
+      'createWebhook',
       'createProjectLabel',
       'createIdea',
       'createTask',
+      'addTaskLink',
       'convertIdea',
       'createSavedView',
       'createProjectQuestion',
       'createTaskQuestion',
     ];
-    const withoutLocation = ['createTaskComment', 'createQuestionComment'];
+    const withoutLocation = [
+      'createTaskComment',
+      'createQuestionComment',
+      'acceptInvite',
+      'issueUserInvitation',
+    ];
     // Every 201 operation must be classified here. createAgent and
     // issueAgentToken intentionally return 200, so they are not listed; a future
     // 201 response on any route fails until it is added to one of the lists.

@@ -53,6 +53,7 @@ Pi, global or project configuration:
 pi mcp add -l arkebraid \
   --env ARKEBRAID_API_URL='${ARKEBRAID_API_URL}' \
   --env ARKEBRAID_API_TOKEN='${ARKEBRAID_API_TOKEN}' \
+  --env ARKEBRAID_MCP_PROFILE='core' \
   --exposure deferred \
   --description 'ArkeBraid project tasks' \
   -- node /absolute/path/to/adapters/mcp/dist/index.js
@@ -66,8 +67,15 @@ variables.
 [mcp_servers.arkebraid]
 command = "node"
 args = ["/absolute/path/to/adapters/mcp/dist/index.js"]
-env_vars = ["ARKEBRAID_API_URL", "ARKEBRAID_API_TOKEN"]
+env_vars = ["ARKEBRAID_API_URL", "ARKEBRAID_API_TOKEN", "ARKEBRAID_MCP_PROFILE"]
 ```
+
+`ARKEBRAID_MCP_PROFILE` selects the registered tool surface. Use `core` for
+worker setups: 19 execution, clarification and PR-link tools, the recommended
+default in client setups. `planning` (53 tools) adds workspace and project
+discovery, task planning, triage, comments, ideas and labels. `full` (all 59
+tools) adds project settings, lifecycle and preferences and is the fallback
+default in `0.x` when the variable is unset.
 
 Check the environment and tool discovery with the read-only connection check in
 `SKILL.md`. A runtime can allow reads while requiring approval for writes.

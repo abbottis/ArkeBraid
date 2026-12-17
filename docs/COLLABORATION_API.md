@@ -48,6 +48,36 @@ text and owner recovery reasons are outside this projection. Reads never change
 history or acknowledge progress. The activity endpoint projects rows from the
 existing immutable audit log, with an index for project reads.
 
+## Task activity
+
+`GET /api/v1/tasks/{task_id}/activity` returns `{activity, returned, next_cursor}`
+for one task the caller can read (`task:read`). It uses the same page sizes and
+a distinct actor- and task-scoped opaque cursor. Ordering is newest first by
+exact creation time and stable ID. Rows contain the event name, scoped subject
+kind and ID, the current actor projection (or `null`), project ID, event ID and
+UTC timestamp. The read projects the append-only `activity_log` for that task;
+authentication and access administration stay private, and raw metadata, comment
+text and owner recovery reasons are outside this projection. Reads never change
+history or acknowledge progress.
+
+## Handoff receipts
+
+`POST /api/v1/tasks/{task_id}/handoff` accepts an optional structured `receipt`
+object alongside `note` and `question`:
+
+- `summary`: authored text, default `""`, at most 2,000 Unicode code points.
+- `open_items`: array of nonblank strings, default `[]`, at most 20 entries of
+  at most 500 code points each.
+- `blockers`: array of nonblank strings, default `[]`, at most 20 entries of at
+  most 500 code points each.
+- `suggested_next_actor_id`: a UUID or `null`, default `null`.
+
+A receipt-only handoff is valid: a nonblank `note` or a `question` is not
+required when `receipt` is supplied. The receipt is stored on the handoff
+`task_progress` row as `handoff_receipt` and returned by the progress read. It
+is advisory metadata for the next actor and does not by itself reassign the task
+or change eligibility.
+
 ## Trash and retention
 
 - List a project's trashed tasks with `GET /tasks?project_id={id}&trashed=true`

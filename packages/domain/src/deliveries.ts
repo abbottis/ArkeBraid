@@ -15,12 +15,14 @@ import {
 import { audit } from './core.js';
 
 /**
- * Owner-facing delivery visibility and explicit manual retry (P5.2/P5.5).
+ * Human-session delivery visibility and explicit manual retry (P5.2/P5.5).
  *
- * Retries only revive jobs in a terminal delivery state. They never
- * re-target an obligation: the exact verified binding captured when the
- * delivery was created must still be the current binding, and the stored
- * locale/template version are preserved unchanged.
+ * Every active human session sees and retries only its own obligations. A
+ * retry only revives jobs in a terminal delivery state and only when the
+ * recipient still holds the exact verified binding captured when the delivery
+ * was created: an owner may retry any obligation, a member only within a
+ * project they still have access to. The stored locale/template version are
+ * preserved unchanged.
  */
 export interface DeliveryListQuery {
   readonly limit: number;
@@ -47,13 +49,13 @@ function parseDelivery(row: unknown): NotificationDeliveryItem {
   return notificationDeliveryItemSchema.parse(row);
 }
 
-async function asWorkspaceOwner<T>(
+async function asHumanSession<T>(
   pool: Pool,
   actor: Actor,
   run: (client: PoolClient, current: Actor) => Promise<T>,
 ): Promise<T> {
-  return asActor(pool, actor, undefined, async (client, current, owner) => {
-    if (!owner) throw new DomainError('forbidden');
+  return asActor(pool, actor, undefined, async (client, current) => {
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     return run(client, current);
   });
 }
@@ -63,7 +65,7 @@ export async function listNotificationDeliveries(
   actor: Actor,
   query: DeliveryListQuery,
 ): Promise<NotificationDeliveryListResponse> {
-  return asWorkspaceOwner(pool, actor, async (client) => {
+  return asHumanSession(pool, actor, async (client) => {
     const limit = Math.max(1, Math.min(100, query.limit));
     const state =
       query.state === undefined || query.state === 'all'
@@ -99,7 +101,7 @@ export async function retryNotificationDelivery(
   suppliedDeliveryId: string,
 ): Promise<NotificationDeliveryRetryResponse> {
   const deliveryId = uuid(suppliedDeliveryId);
-  return asWorkspaceOwner(pool, actor, async (client, current) => {
+  return asHumanSession(pool, actor, async (client, current) => {
     const selected = await client.query<
       Record<string, unknown> & {
         binding_id: string | null;
@@ -123,13 +125,21 @@ export async function retryNotificationDelivery(
     const binding = await client.query<{ binding_id: string }>(
       `SELECT c.binding_id
        FROM public.notification_channels c
+       JOIN public.notifications n
+         ON n.workspace_id=c.workspace_id
+        AND n.recipient_id=c.principal_id AND n.id=$5
        JOIN public.principals rp
          ON rp.workspace_id=c.workspace_id AND rp.id=c.principal_id
         AND rp.kind='human' AND rp.status='active'
        JOIN public.memberships m
          ON m.workspace_id=c.workspace_id AND m.principal_id=c.principal_id
-        AND m.role='owner'
+        AND m.role IN ('owner','member')
        WHERE c.workspace_id=$1 AND c.principal_id=$2 AND c.channel=$3
+         AND (m.role='owner'
+           OR EXISTS (SELECT 1 FROM public.project_access pa
+               WHERE pa.workspace_id=n.workspace_id
+                 AND pa.project_id=n.project_id
+                 AND pa.principal_id=rp.id))
          AND c.enabled AND c.verified_at IS NOT NULL AND c.destination IS NOT NULL
          AND c.binding_id=$4
        FOR SHARE OF c,m`,
@@ -138,6 +148,7 @@ export async function retryNotificationDelivery(
         delivery.recipient_id as string,
         delivery.channel,
         delivery.binding_id,
+        delivery.notification_id as string,
       ],
     );
     if (binding.rows[0]?.binding_id === undefined)

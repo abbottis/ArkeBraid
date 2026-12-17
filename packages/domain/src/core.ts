@@ -16,6 +16,7 @@ import {
   type TaskCreate,
   type TaskListQuery,
   type TaskPatch,
+  type ProjectReadinessPolicy,
 } from '@arkebraid/contracts';
 import {
   type Actor,
@@ -41,11 +42,13 @@ import { bumpRelatedTasks, checkAncestors, unfinished } from './hierarchy.js';
 import { replaceTaskLabelsIn, validateProjectLabelIds } from './labels.js';
 import { writeTaskAssignmentNotification } from './notification-writer.js';
 import {
+  bumpDependentTasks,
   checkWaitCycle,
-  dependentTaskIds,
+  evaluateTaskReadiness,
   satisfiedPrerequisite,
   selectionReason,
 } from './readiness.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 export interface WriteResult<T> {
   value: T;
@@ -59,17 +62,25 @@ const TASK_COLUMNS = `t.id,t.workspace_id,t.project_id,t.number,t.title,t.descri
   to_char(t.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at,
   a.display_name AS assignee_name,a.kind AS assignee_kind,
   c.generation AS claim_generation,c.principal_id AS claim_principal_id,
-  c.acquired_at AS claim_acquired_at,h.display_name AS claim_principal_name,h.kind AS claim_principal_kind,
+  c.acquired_at AS claim_acquired_at,c.last_progress_at AS claim_last_progress_at,
+  c.acknowledged_handoff_id AS claim_acknowledged_handoff_id,
+  h.display_name AS claim_principal_name,h.kind AS claim_principal_kind,
   r.id AS completion_id,r.generation AS completion_generation,r.author_id AS completion_author_id,
   r.result AS completion_result,r.created_at AS completion_created_at,
   (SELECT count(*)::integer FROM public.questions AS b
     WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id
       AND b.task_id=t.id AND b.blocking AND b.state='open') AS blocking_question_count,
+  (SELECT count(*)::integer FROM public.task_external_links AS l
+    WHERE l.workspace_id=t.workspace_id AND l.project_id=t.project_id
+      AND l.task_id=t.id) AS external_link_count,
   children.child_count,children.open_child_count,deps.blocking_prerequisite_count,
   mb.id AS manual_blocker_id,mb.reason AS manual_blocker_reason,
   mb.set_by_id AS manual_blocker_author_id,mb.set_at AS manual_blocker_set_at,
+  p.status AS project_status,p.readiness_policy AS project_readiness_policy,
   COALESCE(lbl.labels, '[]'::jsonb) AS labels`;
-const TASK_FROM = `public.tasks AS t LEFT JOIN public.principals AS a
+const TASK_FROM = `public.tasks AS t JOIN public.projects AS p
+  ON p.workspace_id=t.workspace_id AND p.id=t.project_id
+  LEFT JOIN public.principals AS a
   ON a.workspace_id=t.workspace_id AND a.id=t.assignee_id
   LEFT JOIN public.claims AS c ON c.workspace_id=t.workspace_id AND c.project_id=t.project_id
     AND c.task_id=t.id AND c.state='active'
@@ -83,7 +94,8 @@ const TASK_FROM = `public.tasks AS t LEFT JOIN public.principals AS a
   CROSS JOIN LATERAL (
     SELECT count(*)::integer AS blocking_prerequisite_count
     FROM public.task_dependencies d
-    JOIN public.tasks p ON p.workspace_id=d.workspace_id AND p.project_id=d.project_id
+    JOIN public.tasks p ON p.workspace_id=d.workspace_id
+      AND p.project_id=d.prerequisite_project_id
       AND p.id=d.prerequisite_task_id
     WHERE d.workspace_id=t.workspace_id AND d.project_id=t.project_id AND d.dependent_task_id=t.id
       AND NOT (${satisfiedPrerequisite})
@@ -123,11 +135,13 @@ const PATCH_FIELDS = [
 ] as const;
 type TaskRow = Omit<
   Task,
+  | 'external_link_count'
   | 'labels'
   | 'assignee'
   | 'active_claim'
   | 'completion'
   | 'manual_blocker'
+  | 'readiness'
   | 'created_at'
   | 'updated_at'
   | 'trashed_at'
@@ -141,6 +155,10 @@ type TaskRow = Omit<
   claim_generation: string | null;
   claim_principal_id: string | null;
   claim_acquired_at: Date | string | null;
+  claim_last_progress_at: Date | string | null;
+  claim_acknowledged_handoff_id: string | null;
+  project_status: 'active' | 'paused' | 'archived';
+  project_readiness_policy: ProjectReadinessPolicy;
   claim_principal_name: string | null;
   claim_principal_kind: 'human' | 'agent' | null;
   completion_id: string | null;
@@ -152,6 +170,7 @@ type TaskRow = Omit<
   manual_blocker_reason: string | null;
   manual_blocker_author_id: string | null;
   manual_blocker_set_at: Date | string | null;
+  external_link_count?: number;
   labels?: unknown;
 };
 
@@ -181,6 +200,7 @@ function task(row: TaskRow): Task {
     updated_at: new Date(row.updated_at).toISOString(),
     blocking_question_count: row.blocking_question_count,
     blocking_prerequisite_count: row.blocking_prerequisite_count,
+    external_link_count: row.external_link_count ?? 0,
     manual_blocker:
       row.manual_blocker_id === null
         ? null
@@ -212,6 +232,11 @@ function task(row: TaskRow): Task {
               kind: row.claim_principal_kind,
             },
             acquired_at: new Date(row.claim_acquired_at!).toISOString(),
+            last_progress_at:
+              row.claim_last_progress_at === null
+                ? null
+                : new Date(row.claim_last_progress_at).toISOString(),
+            acknowledged_handoff_id: row.claim_acknowledged_handoff_id ?? null,
           },
     completion:
       row.completion_id === null
@@ -224,6 +249,25 @@ function task(row: TaskRow): Task {
             created_at: new Date(row.completion_created_at!).toISOString(),
           },
     labels: row.labels ?? [],
+    readiness: evaluateTaskReadiness(
+      {
+        description: row.description,
+        acceptance_criteria: row.acceptance_criteria,
+        blocking_question_count: row.blocking_question_count,
+        blocking_prerequisite_count: row.blocking_prerequisite_count,
+        manual_blocker: row.manual_blocker_id === null ? null : {},
+        child_count: row.child_count,
+        trashed_at:
+          row.trashed_at === null
+            ? null
+            : new Date(row.trashed_at).toISOString(),
+        lifecycle: row.lifecycle,
+      },
+      {
+        status: row.project_status,
+        readiness_policy: row.project_readiness_policy,
+      },
+    ),
   });
 }
 
@@ -269,7 +313,7 @@ export async function purgeExpired(pool: Pool): Promise<void> {
 export async function idempotent<T>(
   client: PoolClient,
   actor: Actor,
-  projectId: string | null,
+  projectId: string | null | undefined,
   operation: string,
   key: string,
   intent: unknown,
@@ -298,7 +342,7 @@ export async function idempotent<T>(
   const previous = await client.query<{
     request_hash: string;
     response: unknown;
-    project_id: string;
+    project_id: string | null;
     resource_id: string;
     response_status: number;
   }>(
@@ -312,8 +356,11 @@ export async function idempotent<T>(
     if (saved.request_hash !== requestHash)
       throw new DomainError('idempotency_conflict');
     // Workspace creation has no pre-existing project selector. Recheck access to the recorded one.
-    if (projectId === null)
-      await authorizedProject(client, actor, true, saved.project_id, 'write');
+    if (projectId === undefined) {
+      if (saved.project_id !== null)
+        throw new DomainError('idempotency_conflict');
+    } else if (projectId === null)
+      await authorizedProject(client, actor, true, saved.project_id!, 'write');
     else if (saved.project_id !== projectId)
       throw new DomainError('idempotency_conflict');
     const value = schema.parse(saved.response);
@@ -325,7 +372,8 @@ export async function idempotent<T>(
     return { value, replayed: true };
   }
   const value = await execute();
-  const targetProject = projectId ?? resourceId(value);
+  const targetProject =
+    projectId === undefined ? null : (projectId ?? resourceId(value));
   await currentProof(client, actor);
   await client.query(
     `INSERT INTO public.idempotency_records
@@ -476,7 +524,7 @@ async function validAssignee(
   if (!person || person.status !== 'active' || !member.rows[0])
     throw new DomainError('validation_failed');
   if (person.kind === 'human' && member.rows[0].role === 'owner') return;
-  if (person.kind !== 'agent' || member.rows[0].role !== 'member')
+  if (member.rows[0].role !== 'member')
     throw new DomainError('validation_failed');
   const acl = await client.query<AccessRow>(
     `SELECT level,pull_enabled FROM public.project_access
@@ -525,8 +573,8 @@ export async function createProject(
       async () => {
         const inserted = await client.query<ProjectRow>(
           `INSERT INTO public.projects AS p
-        (workspace_id,name,description,objective,working_rules,repo_url,repo_default_branch,repo_monorepo_dir)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${COLUMNS}`,
+        (workspace_id,name,description,objective,working_rules,repo_url,repo_default_branch,repo_monorepo_dir,readiness_policy)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING ${COLUMNS}`,
           [
             current.workspaceId,
             input.name,
@@ -536,6 +584,13 @@ export async function createProject(
             input.repo_url ?? null,
             input.repo_default_branch ?? null,
             input.repo_monorepo_dir ?? null,
+            JSON.stringify(
+              input.readiness_policy ?? {
+                mode: 'advisory',
+                require_description: true,
+                require_acceptance_criteria: false,
+              },
+            ),
           ],
         );
         const row = inserted.rows[0];
@@ -543,7 +598,7 @@ export async function createProject(
         await audit(client, current, 'project_created', row.id, {
           version: row.version,
         });
-        return project(row);
+        return project({ ...row, current_role: 'owner' });
       },
     );
   });
@@ -626,6 +681,31 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
   });
   const created = await taskRow(client, current, id, input.project_id);
   await writeTaskAssignmentNotification(client, current, created);
+  await enqueueWebhookEvent(client, {
+    workspaceId: current.workspaceId,
+    projectId: input.project_id,
+    eventType: 'task.created',
+    data: {
+      task_id: created.id,
+      number: created.number,
+      lifecycle: created.lifecycle,
+      origin_idea_id: created.origin_idea_id,
+    },
+  });
+  if (
+    selected.status === 'active' &&
+    created.lifecycle === 'open' &&
+    created.child_count === 0 &&
+    created.blocking_question_count === 0 &&
+    created.blocking_prerequisite_count === 0 &&
+    created.manual_blocker === null
+  )
+    await enqueueWebhookEvent(client, {
+      workspaceId: current.workspaceId,
+      projectId: input.project_id,
+      eventType: 'task.ready',
+      data: { task_id: created.id, number: created.number },
+    });
   return created;
 }
 
@@ -840,19 +920,11 @@ async function trashState(
             throw new DomainError('conflict_stale_version');
           if (restore && unfinished(previous.lifecycle))
             await checkWaitCycle(client, current, selected.id, previous.id);
-          const dependents =
-            previous.lifecycle === 'done'
-              ? await dependentTaskIds(
-                  client,
-                  current,
-                  selected.id,
-                  previous.id,
-                )
-              : [];
           await bumpRelatedTasks(client, current, selected.id, [
             previous.parent_id,
-            ...dependents,
           ]);
+          if (previous.lifecycle === 'done')
+            await bumpDependentTasks(client, current, selected.id, previous.id);
           await audit(
             client,
             current,

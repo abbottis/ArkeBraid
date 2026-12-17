@@ -36,6 +36,33 @@ export const projectSettings = {
     importSummary:
       'Created: {{created}} · Skipped: {{skipped}} · Appended history: {{appended}}',
     importWarnings: 'Warnings',
+    readinessPolicyTitle: 'Handoff readiness policy',
+    readinessMode: 'Enforcement mode',
+    readinessModeAdvisory: 'Advisory (warn only)',
+    readinessModeStrict:
+      'Strict (require description/criteria before claiming)',
+    requireDescription: 'Require task description',
+    requireAcceptanceCriteria: 'Require acceptance criteria',
+    membersHeading: 'Project members',
+    membersHelp:
+      'Grant workspace humans viewer, contributor, or maintainer access to this project.',
+    memberSelect: 'Human member',
+    memberSelectPlaceholder: 'Choose a member…',
+    memberRole: 'Role',
+    memberGrant: 'Grant access',
+    memberRemove: 'Remove',
+    membersEmpty:
+      'No additional human members have access to this project yet.',
+    memberUnavailable:
+      'No additional active human members are available to add.',
+    memberDisabled: 'Disabled',
+    roles: {
+      owner: 'Owner',
+      maintainer: 'Maintainer',
+      contributor: 'Contributor',
+      viewer: 'Viewer',
+    },
+    readOnlyNotice: 'You have read-only viewer access on this project.',
   },
   de: {
     ideas: 'Ideen',
@@ -75,6 +102,33 @@ export const projectSettings = {
     importSummary:
       'Neu: {{created}} · Übersprungen: {{skipped}} · Ergänzte Historie: {{appended}}',
     importWarnings: 'Hinweise',
+    readinessPolicyTitle: 'Übergabe-Readiness-Regel',
+    readinessMode: 'Prüfmodus',
+    readinessModeAdvisory: 'Hinweisend (nur Warnung)',
+    readinessModeStrict: 'Strikt (Pflichtfelder vor Claim erzwingen)',
+    requireDescription: 'Aufgabenbeschreibung verlangen',
+    requireAcceptanceCriteria: 'Akzeptanzkriterien verlangen',
+    membersHeading: 'Projektmitglieder',
+    membersHelp:
+      'Weisen Sie Workspace-Mitgliedern Betrachter-, Mitwirkenden- oder Betreuer-Rechte für dieses Projekt zu.',
+    memberSelect: 'Mitglied auswählen',
+    memberSelectPlaceholder: 'Mitglied wählen…',
+    memberRole: 'Rolle',
+    memberGrant: 'Zugriff gewähren',
+    memberRemove: 'Entfernen',
+    membersEmpty:
+      'Bisher haben keine weiteren menschlichen Mitglieder Zugriff auf dieses Projekt.',
+    memberUnavailable:
+      'Keine weiteren aktiven menschlichen Mitglieder zum Hinzufügen verfügbar.',
+    memberDisabled: 'Deaktiviert',
+    roles: {
+      owner: 'Eigentümer',
+      maintainer: 'Betreuer',
+      contributor: 'Mitwirkender',
+      viewer: 'Betrachter',
+    },
+    readOnlyNotice:
+      'Sie haben schreibgeschützten Betrachter-Zugriff in diesem Projekt.',
   },
   es: {
     ideas: 'Ideas',
@@ -113,6 +167,32 @@ export const projectSettings = {
     importSummary:
       'Creados: {{created}} · Omitidos: {{skipped}} · Historial añadido: {{appended}}',
     importWarnings: 'Avisos',
+    readinessPolicyTitle: 'Política de preparación',
+    readinessMode: 'Modo de validación',
+    readinessModeAdvisory: 'Informativo (solo aviso)',
+    readinessModeStrict: 'Estricto (exigir campos antes de reclamar)',
+    requireDescription: 'Exigir descripción de la tarea',
+    requireAcceptanceCriteria: 'Exigir criterios de aceptación',
+    membersHeading: 'Miembros del proyecto',
+    membersHelp:
+      'Asigne acceso de lector, colaborador o mantenedor a miembros humanos del espacio de trabajo.',
+    memberSelect: 'Miembro humano',
+    memberSelectPlaceholder: 'Elegir miembro…',
+    memberRole: 'Rol',
+    memberGrant: 'Conceder acceso',
+    memberRemove: 'Quitar',
+    membersEmpty:
+      'Ningún otro miembro humano tiene acceso a este proyecto todavía.',
+    memberUnavailable:
+      'No hay otros miembros humanos activos disponibles para añadir.',
+    memberDisabled: 'Deshabilitado',
+    roles: {
+      owner: 'Propietario',
+      maintainer: 'Mantenedor',
+      contributor: 'Colaborador',
+      viewer: 'Lector',
+    },
+    readOnlyNotice: 'Tiene acceso de solo lectura (lector) en este proyecto.',
   },
   fr: {
     ideas: 'Idées',
@@ -151,5 +231,31 @@ export const projectSettings = {
     importSummary:
       'Créés : {{created}} · Ignorés : {{skipped}} · Historique ajouté : {{appended}}',
     importWarnings: 'Avertissements',
+    readinessPolicyTitle: 'Règle de préparation',
+    readinessMode: 'Mode de validation',
+    readinessModeAdvisory: 'Informatif (avertissement seul)',
+    readinessModeStrict: 'Strict (exiger les champs avant réclamation)',
+    requireDescription: 'Exiger la description de la tâche',
+    requireAcceptanceCriteria: 'Exiger les critères d’acceptation',
+    membersHeading: 'Membres du projet',
+    membersHelp:
+      'Accordez un accès lecteur, contributeur ou mainteneur aux membres humains de l’espace de travail.',
+    memberSelect: 'Membre humain',
+    memberSelectPlaceholder: 'Choisir un membre…',
+    memberRole: 'Rôle',
+    memberGrant: 'Accorder l’accès',
+    memberRemove: 'Retirer',
+    membersEmpty: 'Aucun autre membre humain n’a encore accès à ce projet.',
+    memberUnavailable:
+      'Aucun autre membre humain actif n’est disponible pour être ajouté.',
+    memberDisabled: 'Désactivé',
+    roles: {
+      owner: 'Propriétaire',
+      maintainer: 'Mainteneur',
+      contributor: 'Contributeur',
+      viewer: 'Lecteur',
+    },
+    readOnlyNotice:
+      'Vous disposez d’un accès lecteur en lecture seule sur ce projet.',
   },
 } as const;

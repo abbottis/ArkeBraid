@@ -1,5 +1,7 @@
 import { isIP } from 'node:net';
+import { parseWebhookSecretKey } from '@arkebraid/domain';
 import { ConfigError, parseNodeEnv, type NodeEnv } from '../config.js';
+import { parseOidcConfig, type OidcConfig } from './oidc.js';
 
 export interface AuthConfig {
   /** Validated by loadAuthConfig; omitted only by callers that build a fixture by hand. */
@@ -8,6 +10,11 @@ export interface AuthConfig {
   readonly cookieSecure: boolean;
   readonly origin: string;
   readonly trustedProxies: readonly string[];
+  readonly webhookSecretKey?: Buffer | null;
+  readonly mfaSecretKey?: Buffer | null;
+  readonly oidc?: OidcConfig | null;
+  /** Optional GitHub token for read-only external link synchronization. */
+  readonly githubReadonlyToken?: string | undefined;
 }
 
 export function loadAuthConfig(
@@ -67,12 +74,34 @@ export function loadAuthConfig(
       );
     }
   }
+  let webhookSecretKey: Buffer | null;
+  try {
+    webhookSecretKey = parseWebhookSecretKey(env.WEBHOOK_SECRET_KEY);
+  } catch {
+    throw new ConfigError(
+      'WEBHOOK_SECRET_KEY must be at least 32 bytes or 64 hex characters',
+    );
+  }
+  let mfaSecretKey: Buffer | null;
+  try {
+    mfaSecretKey = parseWebhookSecretKey(env.MFA_SECRET_KEY);
+  } catch {
+    throw new ConfigError(
+      'MFA_SECRET_KEY must be at least 32 bytes or 64 hex characters',
+    );
+  }
+  const oidc = parseOidcConfig(env, parsed.origin, production);
+  const githubReadonlyToken = env.GITHUB_READONLY_TOKEN?.trim() || undefined;
   return {
     nodeEnv,
     sessionSecret,
     cookieSecure,
     origin: parsed.origin,
     trustedProxies,
+    webhookSecretKey,
+    mfaSecretKey,
+    oidc,
+    githubReadonlyToken,
   };
 }
 

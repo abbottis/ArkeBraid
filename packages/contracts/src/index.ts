@@ -3,8 +3,10 @@ import {
   authoredNameSchema,
   authoredTextSchema,
   optionalRepositoryMetadata,
+  projectReadinessPolicySchema,
 } from './core.js';
 import { projectIdSchema } from './projects.js';
+import { workspaceRoleSchema } from './roles.js';
 
 const unpairedSurrogate =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
@@ -31,6 +33,12 @@ export const loginRequestSchema = z.strictObject({
   password: passwordSchema,
 });
 
+export const acceptInviteRequestSchema = z.strictObject({
+  token: z.string().trim().min(16).max(256),
+  password: passwordSchema,
+  display_name: authoredNameSchema.optional(),
+});
+
 export const principalSchema = z.strictObject({
   id: z.uuid(),
   workspace_id: z.uuid(),
@@ -40,6 +48,8 @@ export const principalSchema = z.strictObject({
 
 export const identityResponseSchema = z.strictObject({
   principal: principalSchema,
+  // Optional so pre-milestone identity projections keep parsing.
+  workspace_role: workspaceRoleSchema.optional(),
 });
 
 export const errorEnvelopeSchema = z.strictObject({
@@ -68,6 +78,7 @@ export const errorEnvelopeSchema = z.strictObject({
       'blocked_question',
       'blocked_prerequisite',
       'blocked_manual',
+      'not_ready_for_handoff',
       'conflict_dependency_cycle',
       'conflict_dependency_exists',
       'conflict_cross_project_dependency',
@@ -75,6 +86,8 @@ export const errorEnvelopeSchema = z.strictObject({
       'conflict_open_children',
       'conflict_hierarchy',
       'conflict_label_exists',
+      'conflict_link_exists',
+      'webhook_not_configured',
     ]),
     message: z.string(),
     request_id: z.string(),
@@ -82,8 +95,37 @@ export const errorEnvelopeSchema = z.strictObject({
 });
 
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
+export type AcceptInviteRequest = z.infer<typeof acceptInviteRequestSchema>;
 export type Principal = z.infer<typeof principalSchema>;
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
+
+export const acceptInviteResponseSchema = z.strictObject({
+  principal: principalSchema,
+  workspace_role: workspaceRoleSchema,
+});
+export type AcceptInviteResponse = z.infer<typeof acceptInviteResponseSchema>;
+
+export const loginSuccessResponseSchema = z.strictObject({
+  principal: principalSchema,
+  workspace_role: workspaceRoleSchema.optional(),
+  csrf_token: z.string().min(1),
+});
+
+export const loginChallengeResponseSchema = z.strictObject({
+  mfa_required: z.literal(true),
+  csrf_token: z.string().min(1),
+});
+
+export const loginResponseSchema = z.union([
+  loginSuccessResponseSchema,
+  loginChallengeResponseSchema,
+]);
+
+export type LoginSuccessResponse = z.infer<typeof loginSuccessResponseSchema>;
+export type LoginChallengeResponse = z.infer<
+  typeof loginChallengeResponseSchema
+>;
+export type LoginResponse = z.infer<typeof loginResponseSchema>;
 
 export const AUTH_LIMITS = {
   loginIpMax: 10,
@@ -115,6 +157,7 @@ export const projectPatchSchema = z
     description: authoredTextSchema(20_000).optional(),
     objective: authoredTextSchema(20_000).optional(),
     working_rules: authoredTextSchema(20_000).optional(),
+    readiness_policy: projectReadinessPolicySchema.optional(),
     ...optionalRepositoryMetadata,
   })
   .refine((value) => Object.values(value).some((field) => field !== undefined));
@@ -136,7 +179,9 @@ export * from './preferences.js';
 export * from './project-view-preferences.js';
 export * from './saved-views.js';
 export * from './core.js';
+export * from './links.js';
 export * from './projects.js';
+export * from './roles.js';
 export * from './context.js';
 export * from './ideas.js';
 export * from './activity.js';
@@ -146,3 +191,5 @@ export * from './questions.js';
 export * from './notifications.js';
 export * from './labels.js';
 export * from './portability.js';
+export * from './webhooks.js';
+export * from './security.js';

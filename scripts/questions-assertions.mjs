@@ -577,7 +577,7 @@ try {
     [foreignProject, foreignWorkspace, 'Foreign question project'],
   );
   await pool.query(
-    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,pull_enabled) VALUES($1,$2,$3,'write',true)",
+    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role,pull_enabled) VALUES($1,$2,$3,'write','contributor',true)",
     [foreignWorkspace, foreignProject, foreignPrincipal],
   );
   await pool.query(
@@ -3300,7 +3300,21 @@ try {
           () => pool.query(`DELETE FROM public.${table} WHERE id=$1`, [id]),
           '55000',
         );
-        await sqlFailure(() => pool.query(`TRUNCATE public.${table}`), '55000');
+        if (table === 'task_progress') {
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table}`),
+            '0A000',
+          );
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table} CASCADE`),
+            '55000',
+          );
+        } else {
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table}`),
+            '55000',
+          );
+        }
       }
       assert.equal((await answersOf(question.id)).length, 1);
       assert.equal((await historyOf(question.id)).length, 2);
@@ -3422,7 +3436,7 @@ try {
             );
           else
             await holder.query(
-              "UPDATE public.project_access SET level='read',pull_enabled=false WHERE workspace_id=$1 AND project_id=$2 AND principal_id=$3",
+              "UPDATE public.project_access SET level='read',role='viewer',pull_enabled=false WHERE workspace_id=$1 AND project_id=$2 AND principal_id=$3",
               [workspace, project.id, who.principalId],
             );
           await holder.query('COMMIT');

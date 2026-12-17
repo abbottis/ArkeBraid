@@ -1,4 +1,8 @@
-import { projectExportSchema, type ProjectExport } from '@arkebraid/contracts';
+import {
+  projectExportSchema,
+  type HandoffReceipt,
+  type ProjectExport,
+} from '@arkebraid/contracts';
 import {
   actorInput,
   authorizedProject,
@@ -10,6 +14,7 @@ import {
   type Actor,
   type Pool,
 } from './context.js';
+import { satisfiedPrerequisite } from './readiness.js';
 
 const instant = (value: Date | string): string => new Date(value).toISOString();
 
@@ -64,8 +69,10 @@ interface ExportTaskRow {
 interface ExportDependencyRow {
   prerequisite_task_id: string;
   dependent_task_id: string;
+  prerequisite_project_id: string;
   created_by_id: string;
   created_at: Date | string;
+  satisfied: boolean;
 }
 
 interface ExportManualBlockerRow {
@@ -140,6 +147,7 @@ interface ExportTaskProgressRow {
   note: string;
   question_id: string | null;
   released: boolean;
+  handoff_receipt: HandoffReceipt | null;
   created_at: Date | string;
 }
 
@@ -149,6 +157,23 @@ interface ExportCommentRow {
   question_id: string | null;
   author_id: string;
   text: string;
+  created_at: Date | string;
+}
+
+interface ExportExternalLinkRow {
+  id: string;
+  task_id: string;
+  progress_id: string | null;
+  provider: 'github';
+  kind: 'pull_request' | 'commit';
+  repo_owner: string;
+  repo_name: string;
+  external_ref: string;
+  url: string;
+  title: string;
+  cached_state: 'open' | 'draft' | 'merged' | 'closed' | null;
+  cached_synced_at: Date | string | null;
+  created_by_id: string;
   created_at: Date | string;
 }
 
@@ -295,6 +320,7 @@ function exportTaskProgress(row: ExportTaskProgressRow) {
     note: row.note,
     question_id: row.question_id,
     released: row.released,
+    handoff_receipt: row.handoff_receipt ?? null,
     created_at: instant(row.created_at),
   };
 }
@@ -306,6 +332,25 @@ function exportComment(row: ExportCommentRow) {
     question_id: row.question_id,
     author_id: row.author_id,
     text: row.text,
+    created_at: instant(row.created_at),
+  };
+}
+
+function exportExternalLink(row: ExportExternalLinkRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    progress_id: row.progress_id,
+    provider: row.provider,
+    kind: row.kind,
+    repo_owner: row.repo_owner,
+    repo_name: row.repo_name,
+    external_ref: row.external_ref,
+    url: row.url,
+    title: row.title,
+    cached_state: row.cached_state,
+    cached_synced_at: instantOrNull(row.cached_synced_at),
+    created_by_id: row.created_by_id,
     created_at: instant(row.created_at),
   };
 }
@@ -385,11 +430,14 @@ export async function exportProject(
       [actor.workspaceId, projectId],
     );
 
-    const dependencies = await client.query<ExportDependencyRow>(
-      `SELECT prerequisite_task_id, dependent_task_id, created_by_id, created_at
-       FROM public.task_dependencies
-       WHERE workspace_id=$1 AND project_id=$2
-       ORDER BY dependent_task_id ASC, prerequisite_task_id ASC`,
+    const dependencyRows = await client.query<ExportDependencyRow>(
+      `SELECT d.prerequisite_task_id, d.dependent_task_id, d.prerequisite_project_id,
+          d.created_by_id, d.created_at, (${satisfiedPrerequisite}) AS satisfied
+       FROM public.task_dependencies d
+       JOIN public.tasks p ON p.workspace_id = d.workspace_id
+         AND p.project_id = d.prerequisite_project_id AND p.id = d.prerequisite_task_id
+       WHERE d.workspace_id=$1 AND d.project_id=$2
+       ORDER BY d.dependent_task_id ASC, d.prerequisite_task_id ASC`,
       [actor.workspaceId, projectId],
     );
 
@@ -438,7 +486,7 @@ export async function exportProject(
 
     const taskProgress = await client.query<ExportTaskProgressRow>(
       `SELECT id, task_id, generation, author_id, kind, note, question_id, released,
-         created_at
+         handoff_receipt, created_at
        FROM public.task_progress
        WHERE workspace_id=$1 AND project_id=$2
        ORDER BY created_at ASC, id ASC`,
@@ -448,6 +496,16 @@ export async function exportProject(
     const comments = await client.query<ExportCommentRow>(
       `SELECT id, task_id, question_id, author_id, text, created_at
        FROM public.comments
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
+    const externalLinks = await client.query<ExportExternalLinkRow>(
+      `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
+          external_ref, url, title, cached_state, cached_synced_at, created_by_id,
+          created_at
+       FROM public.task_external_links
        WHERE workspace_id=$1 AND project_id=$2
        ORDER BY created_at ASC, id ASC`,
       [actor.workspaceId, projectId],
@@ -467,7 +525,7 @@ export async function exportProject(
       reference(row.assignee_id);
       reference(row.trashed_by_id);
     }
-    for (const row of dependencies.rows) reference(row.created_by_id);
+    for (const row of dependencyRows.rows) reference(row.created_by_id);
     for (const row of manualBlockers.rows) {
       reference(row.set_by_id);
       reference(row.cleared_by_id);
@@ -484,6 +542,7 @@ export async function exportProject(
     }
     for (const row of taskProgress.rows) reference(row.author_id);
     for (const row of comments.rows) reference(row.author_id);
+    for (const row of externalLinks.rows) reference(row.created_by_id);
 
     const participants = await client.query<ExportParticipantRow>(
       `SELECT id, kind, display_name
@@ -516,8 +575,18 @@ export async function exportProject(
       labels: labels.rows.map(exportLabel),
       ideas: ideas.rows.map(exportIdea),
       tasks: tasks.rows.map(exportTask),
-      dependencies: dependencies.rows.map(exportDependency),
-      external_dependencies: [],
+      dependencies: dependencyRows.rows
+        .filter((row) => row.prerequisite_project_id === projectId)
+        .map(exportDependency),
+      external_dependencies: dependencyRows.rows
+        .filter((row) => row.prerequisite_project_id !== projectId)
+        .map((row) => ({
+          direction: 'prerequisite' as const,
+          local_task_id: row.dependent_task_id,
+          external_project_ref: row.prerequisite_project_id,
+          external_task_ref: row.prerequisite_task_id,
+          satisfied: row.satisfied,
+        })),
       manual_blockers: manualBlockers.rows.map(exportManualBlocker),
       task_completions: taskCompletions.rows.map(exportTaskCompletion),
       questions: questions.rows.map(exportQuestion),
@@ -525,7 +594,7 @@ export async function exportProject(
       question_events: questionEvents.rows.map(exportQuestionEvent),
       task_progress: taskProgress.rows.map(exportTaskProgress),
       comments: comments.rows.map(exportComment),
-      external_links: [],
+      external_links: externalLinks.rows.map(exportExternalLink),
     });
   });
 }

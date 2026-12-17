@@ -44,11 +44,16 @@ import {
   readyTaskQuerySchema,
   readyTaskResponseSchema,
   searchResponseSchema,
+  taskClaimSchema,
   taskCompleteSchema,
   taskCreateSchema,
   taskDependencyListResponseSchema,
   taskDependenciesQuerySchema,
   taskDependencyWriteSchema,
+  taskExternalLinkCreateSchema,
+  taskExternalLinkIdSchema,
+  taskExternalLinkListResponseSchema,
+  taskExternalLinkSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskIdSchema,
@@ -80,6 +85,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { ApiClientError, type ApiClient } from './client.js';
+import { MCP_PROFILE_TOOLS, type McpProfile } from './profiles.js';
 
 const limit = z.number().int().min(1).max(25).default(10);
 const contextLimit = z.number().int().min(1).max(10).default(5);
@@ -123,6 +129,18 @@ const questionsQuery = questionListQuerySchema
     ({ project_id, task_id }) =>
       (project_id === undefined) !== (task_id === undefined),
     'Provide exactly one project_id or task_id.',
+  );
+const activityScopeInput = z
+  .strictObject({
+    project_id: projectIdSchema.optional(),
+    task_id: taskIdSchema.optional(),
+    ...activityListQuerySchema.shape,
+    limit,
+  })
+  .refine(
+    ({ project_id, task_id }) =>
+      (project_id === undefined) !== (task_id === undefined),
+    'Provide exactly one of project_id or task_id.',
   );
 const askInput = taskQuestionCreateSchema
   .extend({
@@ -246,6 +264,27 @@ const manageLabelInput = z
     },
     'Create requires idempotency_key and name; update requires label_id, expected_version and at least one field; delete requires label_id, expected_version and idempotency_key.',
   );
+const manageLinkInput = z
+  .strictObject({
+    task_id: taskIdSchema,
+    action: z.enum(['add', 'remove']),
+    expected_version: expectedVersion,
+    idempotency_key: idempotencyKeySchema,
+    ref: taskExternalLinkCreateSchema.shape.ref.optional(),
+    progress_id: z.uuid().nullable().optional(),
+    title: taskExternalLinkCreateSchema.shape.title.removeDefault().optional(),
+    link_id: taskExternalLinkIdSchema.optional(),
+  })
+  .refine(
+    ({ action, ref, link_id, progress_id, title }) =>
+      action === 'add'
+        ? ref !== undefined && link_id === undefined
+        : link_id !== undefined &&
+          ref === undefined &&
+          progress_id === undefined &&
+          title === undefined,
+    'Add requires ref; remove requires link_id.',
+  );
 
 const contextualTextLimit = 600;
 const mimeType = 'application/json';
@@ -316,7 +355,9 @@ function taskSummary(task: Task | ReadyTask) {
     active_claim,
     blocking_question_count,
     blocking_prerequisite_count,
+    external_link_count,
     manual_blocker,
+    readiness,
   } = task;
   return {
     id,
@@ -332,7 +373,9 @@ function taskSummary(task: Task | ReadyTask) {
     active_claim,
     blocking_question_count,
     blocking_prerequisite_count,
+    external_link_count,
     manual_blocker_active: manual_blocker !== null,
+    readiness,
     ...('selection_reason' in task
       ? { selection_reason: task.selection_reason }
       : {}),
@@ -513,7 +556,9 @@ async function projectContext(
 export function registerArkeBraidTools(
   server: McpServer,
   client: AdapterClient,
+  options?: { profile?: McpProfile },
 ): void {
+  const allowed = MCP_PROFILE_TOOLS[options?.profile ?? 'full'];
   const register = <S extends z.ZodObject>(
     name: string,
     description: string,
@@ -521,6 +566,9 @@ export function registerArkeBraidTools(
     kind: 'read' | 'keyed-write' | 'write',
     action: (input: z.output<S>) => Promise<ToolSuccess>,
   ) => {
+    if (!MCP_PROFILE_TOOLS.full.has(name))
+      throw new Error(`Unknown MCP tool profile assignment: ${name}`);
+    if (!allowed.has(name)) return;
     const read = kind === 'read';
     server.registerTool(
       name,
@@ -632,13 +680,19 @@ export function registerArkeBraidTools(
   register(
     'start_task',
     'Claim eligible work and obtain the current execution generation.',
-    taskWrite,
+    taskWrite.extend({
+      acknowledged_handoff_id: taskClaimSchema.shape.acknowledged_handoff_id,
+    }),
     'keyed-write',
     (input) =>
       client.request(
         `/tasks/${input.task_id}/claim`,
         taskSchema,
-        versionedWrite(input, {}),
+        versionedWrite(input, {
+          ...(input.acknowledged_handoff_id === undefined
+            ? {}
+            : { acknowledged_handoff_id: input.acknowledged_handoff_id }),
+        }),
       ),
   );
   register(
@@ -809,6 +863,7 @@ export function registerArkeBraidTools(
           note: input.note,
           release: input.release,
           ...(input.question ? { question: input.question } : {}),
+          ...(input.receipt ? { receipt: input.receipt } : {}),
         }),
       ),
   );
@@ -1101,12 +1156,17 @@ export function registerArkeBraidTools(
 
   register(
     'list_activity',
-    'Read a bounded page of workspace activity for one project.',
-    projectSelector.extend({ ...activityListQuerySchema.shape, limit }),
+    'Read a bounded page of workspace activity for one project or task.',
+    activityScopeInput,
     'read',
-    ({ project_id, ...query }) =>
+    ({ project_id, task_id, ...query }) =>
       client.request(
-        queryPath(`/projects/${project_id}/activity`, query),
+        queryPath(
+          task_id !== undefined
+            ? `/tasks/${task_id}/activity`
+            : `/projects/${project_id}/activity`,
+          query,
+        ),
         activityListResponseSchema,
       ),
   );
@@ -1342,6 +1402,56 @@ export function registerArkeBraidTools(
         version,
         idempotencyKey,
       }),
+  );
+
+  register(
+    'list_task_links',
+    'List the external GitHub links recorded on a task.',
+    taskSelector,
+    'read',
+    ({ task_id }) =>
+      client.request(
+        `/tasks/${task_id}/links`,
+        taskExternalLinkListResponseSchema,
+      ),
+  );
+
+  register(
+    'manage_task_link',
+    'Add or remove an external GitHub link on a task using its current version.',
+    manageLinkInput,
+    'keyed-write',
+    ({
+      task_id,
+      action,
+      expected_version: version,
+      idempotency_key: idempotencyKey,
+      ref,
+      progress_id,
+      title,
+      link_id,
+    }) => {
+      if (action === 'add')
+        return client.request(
+          `/tasks/${task_id}/links`,
+          taskExternalLinkSchema,
+          {
+            method: 'POST',
+            body: {
+              ref,
+              ...(progress_id !== undefined ? { progress_id } : {}),
+              ...(title !== undefined ? { title } : {}),
+            },
+            version,
+            idempotencyKey,
+          },
+        );
+      return client.request(
+        `/tasks/${task_id}/links/${link_id}`,
+        taskExternalLinkSchema,
+        { method: 'DELETE', version, idempotencyKey },
+      );
+    },
   );
 }
 

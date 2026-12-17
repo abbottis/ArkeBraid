@@ -584,6 +584,7 @@ async function seedBlockersAndDependencies(
     dependencies.push([
       workspaceId,
       projectId,
+      projectId,
       taskIds[index % taskIds.length],
       taskIds[(index + 1) % taskIds.length],
       ownerId,
@@ -596,6 +597,7 @@ async function seedBlockersAndDependencies(
     [
       'workspace_id',
       'project_id',
+      'prerequisite_project_id',
       'prerequisite_task_id',
       'dependent_task_id',
       'created_by_id',

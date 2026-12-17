@@ -649,10 +649,11 @@ async function main() {
       ],
     );
     await database.pool.query(
-      `INSERT INTO public.task_dependencies (workspace_id, project_id, prerequisite_task_id, dependent_task_id, created_by_id)
-       VALUES ($1,$2,$3,$4,$5)`,
+      `INSERT INTO public.task_dependencies (workspace_id, project_id, prerequisite_project_id, prerequisite_task_id, dependent_task_id, created_by_id)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
       [
         workspaceId,
+        projectA.id,
         projectA.id,
         t.prerequisite.id,
         t.blockedPrerequisite.id,

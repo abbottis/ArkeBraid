@@ -1,10 +1,16 @@
 import type { Database } from '@arkebraid/db';
-import { projectSchema } from '@arkebraid/contracts';
+import {
+  projectSchema,
+  type EffectiveProjectRole,
+  type ProjectReadinessPolicy,
+  type ProjectRole,
+} from '@arkebraid/contracts';
 import type { PoolClient } from 'pg';
 export type { ProjectPatch } from '@arkebraid/contracts';
+export type { EffectiveProjectRole, ProjectRole } from '@arkebraid/contracts';
 
 export type Pool = Database['pool'];
-export type AccessLevel = 'read' | 'write';
+export type AccessLevel = 'read' | 'write' | 'maintain';
 export type Actor = {
   principalId: string;
   workspaceId: string;
@@ -29,6 +35,8 @@ export interface Project {
   repo_default_branch: string | null;
   repo_monorepo_dir: string | null;
   status: 'active' | 'paused' | 'archived';
+  readiness_policy: ProjectReadinessPolicy;
+  current_role?: EffectiveProjectRole | undefined;
   version: number;
   created_at: string;
   updated_at: string;
@@ -58,11 +66,14 @@ export type DomainErrorCode =
   | 'conflict_dependency_exists'
   | 'conflict_cross_project_dependency'
   | 'conflict_label_exists'
+  | 'conflict_link_exists'
   | 'task_grouping'
   | 'conflict_open_children'
   | 'conflict_hierarchy'
   | 'claim_invalid_generation'
-  | 'notification_binding_unavailable';
+  | 'not_ready_for_handoff'
+  | 'notification_binding_unavailable'
+  | 'webhook_not_configured';
 
 const MESSAGES: Record<DomainErrorCode, string> = {
   blocked_question: 'The task is waiting for an answer.',
@@ -75,6 +86,7 @@ const MESSAGES: Record<DomainErrorCode, string> = {
     'Task dependencies must stay within the same project.',
   conflict_label_exists:
     'A label with this name already exists in the project.',
+  conflict_link_exists: 'This GitHub link is already attached to the task.',
   task_grouping: 'A grouping task cannot be claimed or executed.',
   conflict_open_children: 'Close or move the unfinished child tasks first.',
   conflict_hierarchy: 'The task hierarchy does not permit this operation.',
@@ -83,6 +95,8 @@ const MESSAGES: Record<DomainErrorCode, string> = {
   conflict_foreign_claim: 'The task belongs to another participant.',
   claim_required: 'An execution claim is required.',
   claim_invalid_generation: 'The execution is no longer current.',
+  not_ready_for_handoff:
+    'The task does not meet the project readiness requirements.',
   idempotency_conflict:
     'The idempotency key was already used for different input.',
   task_trashed: 'The task is in trash.',
@@ -98,6 +112,7 @@ const MESSAGES: Record<DomainErrorCode, string> = {
   service_unavailable: 'The operation is temporarily unavailable.',
   notification_binding_unavailable:
     'The verified delivery destination is no longer available.',
+  webhook_not_configured: 'Webhook signing is not configured on this server.',
 };
 
 export class DomainError extends Error {
@@ -110,9 +125,11 @@ export class DomainError extends Error {
 export interface ProjectRow extends Omit<Project, 'created_at' | 'updated_at'> {
   created_at: Date | string;
   updated_at: Date | string;
+  current_role?: EffectiveProjectRole | undefined;
 }
 export interface AccessRow {
-  level: AccessLevel;
+  level: 'read' | 'write';
+  role?: ProjectRole;
   pull_enabled: boolean;
 }
 const UUID =
@@ -127,9 +144,10 @@ export const PATCH_FIELDS = [
   'repo_url',
   'repo_default_branch',
   'repo_monorepo_dir',
+  'readiness_policy',
 ] as const;
 export const COLUMNS =
-  'p.id, p.workspace_id, p.name, p.description, p.objective, p.working_rules, p.repo_url, p.repo_default_branch, p.repo_monorepo_dir, p.status, p.version, p.created_at, p.updated_at';
+  'p.id, p.workspace_id, p.name, p.description, p.objective, p.working_rules, p.repo_url, p.repo_default_branch, p.repo_monorepo_dir, p.status, p.readiness_policy, p.version, p.created_at, p.updated_at';
 
 export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -219,8 +237,12 @@ export function actorInput(value: Actor): Actor {
 export function project(row: ProjectRow): Project {
   // The nullable column predates public reads and may contain a private URL.
   const repoUrl = projectSchema.shape.repo_url.safeParse(row.repo_url);
+  const { current_role: currentRole, ...rest } = row;
   return {
-    ...row,
+    ...rest,
+    // Keep absent roles out of the projected object so JSON and strict
+    // equality comparisons never see an explicit `undefined` key.
+    ...(currentRole === undefined ? {} : { current_role: currentRole }),
     repo_url: repoUrl.success ? repoUrl.data : null,
     created_at: new Date(row.created_at).toISOString(),
     updated_at: new Date(row.updated_at).toISOString(),
@@ -239,6 +261,15 @@ export async function lockProject(
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
     projectLockKey(id),
   ]);
+}
+
+/** Acquire every project lock in ascending UUID order so concurrent writes cannot deadlock. */
+export async function lockProjects(
+  client: PoolClient,
+  ids: readonly string[],
+): Promise<void> {
+  const unique = [...new Set(ids.map((id) => uuid(id)))].sort();
+  for (const id of unique) await lockProject(client, id);
 }
 
 export async function transaction<T>(
@@ -333,9 +364,13 @@ export async function fenceActor(
     'SELECT role FROM public.memberships WHERE workspace_id = $1 AND principal_id = $2 FOR SHARE',
     [actor.workspaceId, actor.principalId],
   );
+  const memberRole = membership.rows[0]?.role;
+  if (proof.kind === 'api_token' && memberRole !== 'member')
+    throw new DomainError('unauthenticated');
   if (
-    membership.rows[0]?.role !==
-    (proof.kind === 'api_token' ? 'member' : 'owner')
+    proof.kind === 'session' &&
+    memberRole !== 'owner' &&
+    memberRole !== 'member'
   )
     throw new DomainError('unauthenticated');
 
@@ -355,7 +390,7 @@ export async function fenceActor(
     if (session.rowCount !== 1) throw new DomainError('unauthenticated');
   }
   await currentProof(client, actor);
-  return proof.kind === 'session';
+  return proof.kind === 'session' && memberRole === 'owner';
 }
 
 /** Wall-clock checks occur after lock waits, and again immediately before commit. */
@@ -425,16 +460,29 @@ export async function authorizedProject(
   );
   const row = found.rows[0];
   if (row === undefined) throw new DomainError('not_found');
-  if (!owner) {
-    const acl = await client.query<AccessRow>(
-      `SELECT level, pull_enabled FROM public.project_access
-      WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR SHARE`,
-      [actor.workspaceId, id, actor.principalId],
-    );
-    const access = acl.rows[0];
-    if (access === undefined) throw new DomainError('not_found');
-    if (level === 'write' && access.level !== 'write')
+  if (owner) {
+    row.current_role = 'owner';
+    return row;
+  }
+  const acl = await client.query<AccessRow>(
+    `SELECT level, role, pull_enabled FROM public.project_access
+    WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR SHARE`,
+    [actor.workspaceId, id, actor.principalId],
+  );
+  const access = acl.rows[0];
+  if (access === undefined) throw new DomainError('not_found');
+  const role: ProjectRole =
+    access.role ?? (access.level === 'write' ? 'contributor' : 'viewer');
+  if (level === 'write' && access.level !== 'write')
+    throw new DomainError('forbidden');
+  if (level === 'maintain') {
+    if (
+      actor.proof.kind === 'session'
+        ? role !== 'maintainer'
+        : access.level !== 'write'
+    )
       throw new DomainError('forbidden');
   }
+  row.current_role = role;
   return row;
 }

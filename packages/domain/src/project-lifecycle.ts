@@ -54,7 +54,7 @@ export async function transitionProject(
       current,
       owner,
       id,
-      'write',
+      'maintain',
       true,
     );
     if (previous.version !== expectedVersion)
@@ -113,6 +113,6 @@ export async function transitionProject(
       version: row.version,
       affected_task_count: Number(taskVersions.changed),
     });
-    return project(row);
+    return project({ ...row, current_role: previous.current_role });
   });
 }

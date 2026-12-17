@@ -54,6 +54,7 @@ const identity: AuthIdentity = {
   kind: 'agent',
   displayName: 'Fixture agent',
   credentialVersion: 1,
+  workspaceRole: 'owner',
   tokenId,
 };
 const project = {
@@ -66,6 +67,11 @@ const project = {
   repo_url: null,
   repo_default_branch: null,
   repo_monorepo_dir: null,
+  readiness_policy: {
+    mode: 'advisory' as const,
+    require_description: true,
+    require_acceptance_criteria: false,
+  },
   status: 'active' as const,
   version: 2,
   created_at: instant,

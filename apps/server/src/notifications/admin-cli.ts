@@ -78,6 +78,7 @@ async function runVerifyTelegram(): Promise<number> {
       workspace,
       'telegram',
       matched.chatId,
+      process.env.PRINCIPAL_ID,
     );
   } catch {
     changed = undefined;
@@ -132,6 +133,7 @@ async function run(): Promise<number> {
       workspace,
       channel.data,
       destination,
+      process.env.PRINCIPAL_ID,
     );
   } catch {
     changed = undefined;

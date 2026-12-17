@@ -107,6 +107,33 @@ describe('project boundaries', () => {
     },
   );
 
+  it('accepts an optional readiness policy on create and patch', () => {
+    const readinessPolicy = {
+      mode: 'strict',
+      require_description: false,
+      require_acceptance_criteria: true,
+    };
+    expect(projectCreateSchema.parse({ name: 'Plan' })).not.toHaveProperty(
+      'readiness_policy',
+    );
+    expect(
+      projectCreateSchema.parse({
+        name: 'Plan',
+        readiness_policy: readinessPolicy,
+      }),
+    ).toMatchObject({ readiness_policy: readinessPolicy });
+    expect(
+      projectPatchSchema.parse({ readiness_policy: readinessPolicy }),
+    ).toEqual({ readiness_policy: readinessPolicy });
+    for (const value of [
+      { readiness_policy: { mode: 'blocking' } },
+      { readiness_policy: { require_description: 'yes' } },
+      { readiness_policy: { unknown: true } },
+      { readiness_policy: undefined },
+    ])
+      expect(projectPatchSchema.safeParse(value).success).toBe(false);
+  });
+
   it('fills repository fields when replaying a pre-P3.4 project projection', () => {
     const oldProject = {
       id: '00000000-0000-4000-8000-000000000001',
@@ -125,6 +152,11 @@ describe('project boundaries', () => {
       repo_url: null,
       repo_default_branch: null,
       repo_monorepo_dir: null,
+      readiness_policy: {
+        mode: 'advisory',
+        require_description: true,
+        require_acceptance_criteria: false,
+      },
     });
     expect(
       projectSchema.safeParse({

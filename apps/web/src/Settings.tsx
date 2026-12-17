@@ -2,13 +2,17 @@ import { useTranslation } from 'react-i18next';
 import { Check, Clock3, LoaderCircle, Palette } from 'lucide-react';
 import { DisplayControls, ErrorNotice, Notice } from './components.js';
 import type { ApiClient } from './api.js';
+import { AccountSecurity } from './AccountSecurity.js';
 import { NotificationPreferences } from './NotificationPreferences.js';
 import { NotificationDeliveries } from './NotificationDeliveries.js';
+import { Webhooks } from './Webhooks.js';
 import { Agents } from './Agents.js';
+import { WorkspaceUsers } from './WorkspaceUsers.js';
 import type { PreferenceDraft, Preferences } from './preferences.js';
 
 export function Settings({
   api,
+  workspaceRole = 'owner',
   draft,
   saved,
   onChange,
@@ -21,6 +25,7 @@ export function Settings({
   success,
 }: {
   api: ApiClient;
+  workspaceRole?: 'owner' | 'member';
   draft: PreferenceDraft;
   saved: Preferences;
   onChange: (patch: Partial<PreferenceDraft>) => void;
@@ -150,7 +155,14 @@ export function Settings({
           </button>
         </div>
       </form>
-      <Agents api={api} locale={draft.locale} timezone={draft.timezone} />
+      <AccountSecurity api={api} />
+      {workspaceRole === 'owner' && (
+        <>
+          <WorkspaceUsers api={api} />
+          <Agents api={api} locale={draft.locale} timezone={draft.timezone} />
+          <Webhooks api={api} />
+        </>
+      )}
       <NotificationPreferences api={api} />
       <NotificationDeliveries api={api} />
     </>

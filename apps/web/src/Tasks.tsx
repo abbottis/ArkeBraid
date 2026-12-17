@@ -57,12 +57,15 @@ import {
   taskNumber,
 } from './TaskHierarchy.js';
 import { TaskPlanning } from './TaskPlanning.js';
+import { TaskLinks } from './TaskLinks.js';
 import { TaskAssignee } from './TaskAssignee.js';
 import { TaskCreateForm } from './TaskCreateForm.js';
 import { TaskFiltersBar } from './TaskFiltersBar.js';
 import { TaskLabelChips, TaskLabelPicker } from './TaskLabelPicker.js';
 import { KanbanSection } from './KanbanSection.js';
 import { TaskDetailPanel, useCompactTaskDetail } from './TaskDetailPanel.js';
+import { TaskExecutionPanel } from './TaskExecutionPanel.js';
+import { TaskReadinessSummary } from './TaskReadinessSummary.js';
 import { ProjectViewSaveNotice } from './ProjectViewSaveNotice.js';
 import { SavedViewBar, SavedViewPanel, useSavedViews } from './SavedViews.js';
 import { taskExecutionAvailability } from './taskExecutionAvailability.js';
@@ -456,6 +459,7 @@ export function TaskSection({
           revision={`${revision}:${reload}`}
           onOpen={openTask}
           draftStore={draftStore}
+          timezone={draft.timezone}
         />
       ) : (
         <>
@@ -487,6 +491,7 @@ export function TaskSection({
                     onExpand={expandTask}
                     onOpen={openTask}
                     locale={draft.locale}
+                    timezone={draft.timezone}
                   />
                 </li>
               ))}
@@ -684,9 +689,12 @@ function TaskDetail({
   const mayTakeOver = !paused && blockers.length === 0;
   const recoveryAction = mayTakeOver ? execution.recoveryAction : 'release';
   const executionDisabled = busy || executionBusy || executionIntent !== null;
-  const { canStart, canUnclaimedDone, canClaimDone } =
-    taskExecutionAvailability(item, actorId, actorKind, status);
-  const canRelease = !isTrashed && !archived && ownClaim;
+  const { canUnclaimedDone, canClaimDone } = taskExecutionAvailability(
+    item,
+    actorId,
+    actorKind,
+    status,
+  );
   // Owner recovery is the only deliberate foreign takeover and always needs a
   // reason. Normal Start/Done never see a foreign assignment or claim.
   const recoveryVisible =
@@ -1283,208 +1291,30 @@ function TaskDetail({
           )}
         </Notice>
       ))}
+      <TaskReadinessSummary readiness={item.readiness} />
       {writing && !isTrashed && (
-        <section
-          className="task-execution"
-          aria-label={t('executionTitle')}
-          data-testid="task-execution"
-        >
-          <h3>{t('executionTitle')}</h3>
-          {paused && <p className="field-help">{t('pausedExecution')}</p>}
-          {claim && (
-            <p className="claim-holder" data-testid="task-claim-holder">
-              {ownClaim
-                ? t('claimHeldByYou')
-                : t('claimHeldByName', {
-                    name: claim.principal.display_name,
-                  })}
-            </p>
-          )}
-          {executionError && (
-            <ErrorNotice code={executionError} testId="task-execution-error" />
-          )}
-          {executionIntent && (
-            <div className="execution-actions">
-              <p className="field-help" data-testid="task-execution-pending">
-                {t('pendingExecution')}
-              </p>
-              <button
-                type="button"
-                className="button button-secondary"
-                data-testid="task-execution-retry"
-                disabled={executionBusy || busy}
-                onClick={() => void retryExecution()}
-              >
-                {t('retry', { ns: 'common' })}
-              </button>
-            </div>
-          )}
-          {(canClaimDone || canUnclaimedDone) && (
-            <div className="form-field">
-              <label htmlFor="task-result">{t('resultLabel')}</label>
-              <textarea
-                id="task-result"
-                data-testid="task-result"
-                value={execution.result}
-                maxLength={40_000}
-                rows={3}
-                onChange={(event) =>
-                  draftStore.updateExecution(projectId, taskId, {
-                    result: event.target.value,
-                  })
-                }
-              />
-              <p className="field-help">{t('resultHint')}</p>
-            </div>
-          )}
-          {canStart && (
-            <div className="execution-actions">
-              <button
-                type="button"
-                className="button button-primary"
-                data-testid="task-start"
-                disabled={executionDisabled}
-                onClick={submitClaim}
-              >
-                {t('start')}
-              </button>
-            </div>
-          )}
-          {canRelease && (
-            <div className="execution-actions">
-              <button
-                type="button"
-                className="button button-secondary"
-                data-testid="task-release"
-                disabled={executionDisabled}
-                onClick={submitRelease}
-              >
-                {t('release')}
-              </button>
-              {canClaimDone && (
-                <button
-                  type="button"
-                  className="button button-primary"
-                  data-testid="task-done"
-                  disabled={executionDisabled}
-                  onClick={submitComplete}
-                >
-                  {t('done')}
-                </button>
-              )}
-            </div>
-          )}
-          {canUnclaimedDone && (
-            <div className="execution-actions">
-              <button
-                type="button"
-                className="button button-primary"
-                data-testid="task-done"
-                disabled={executionDisabled}
-                onClick={submitComplete}
-              >
-                {t('done')}
-              </button>
-            </div>
-          )}
-          {recoveryVisible && (
-            <div className="recovery-panel">
-              <h4>{t('recoveryTitle')}</h4>
-              <p className="field-help">{t('recoveryDescription')}</p>
-              {recoveryValidation && (
-                <Notice
-                  tone="error"
-                  testId="recovery-validation"
-                  id="recovery-validation"
-                >
-                  {t(recoveryValidation)}
-                </Notice>
-              )}
-              <div className="form-field">
-                <label htmlFor="recovery-action">{t('recoveryAction')}</label>
-                <div className="select-wrap">
-                  <select
-                    id="recovery-action"
-                    data-testid="recovery-action"
-                    value={recoveryAction}
-                    onChange={(event) =>
-                      draftStore.updateExecution(projectId, taskId, {
-                        recoveryAction: event.target.value as
-                          'release' | 'start' | 'complete',
-                      })
-                    }
-                  >
-                    <option value="release" disabled={claim === null}>
-                      {t('recoveryRelease')}
-                    </option>
-                    {mayTakeOver && (
-                      <option value="start">{t('recoveryStart')}</option>
-                    )}
-                    {mayTakeOver && (
-                      <option value="complete">{t('recoveryComplete')}</option>
-                    )}
-                  </select>
-                </div>
-              </div>
-              {recoveryAction === 'release' && claim === null && (
-                <p className="field-help">{t('releaseUnavailable')}</p>
-              )}
-              <div className="form-field">
-                <label htmlFor="recovery-reason">{t('recoveryReason')}</label>
-                <textarea
-                  id="recovery-reason"
-                  data-testid="recovery-reason"
-                  value={execution.recoveryReason}
-                  maxLength={2_000}
-                  rows={3}
-                  required
-                  aria-invalid={recoveryValidation !== null}
-                  aria-describedby={
-                    recoveryValidation ? 'recovery-validation' : undefined
-                  }
-                  onChange={(event) => {
-                    setRecoveryValidation(null);
-                    draftStore.updateExecution(projectId, taskId, {
-                      recoveryReason: event.target.value,
-                    });
-                  }}
-                />
-                <p className="field-help">{t('recoveryReasonHint')}</p>
-              </div>
-              {recoveryAction === 'complete' && (
-                <div className="form-field">
-                  <label htmlFor="recovery-result">{t('resultLabel')}</label>
-                  <textarea
-                    id="recovery-result"
-                    data-testid="recovery-result"
-                    value={execution.result}
-                    maxLength={40_000}
-                    rows={3}
-                    onChange={(event) =>
-                      draftStore.updateExecution(projectId, taskId, {
-                        result: event.target.value,
-                      })
-                    }
-                  />
-                </div>
-              )}
-              <div className="form-actions">
-                <button
-                  type="button"
-                  className="button button-primary"
-                  data-testid="recovery-submit"
-                  disabled={
-                    executionDisabled ||
-                    (recoveryAction === 'release' && claim === null)
-                  }
-                  onClick={submitRecovery}
-                >
-                  {t('recoverySubmit')}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+        <TaskExecutionPanel
+          task={item}
+          actorId={actorId}
+          actorKind={actorKind}
+          projectStatus={status}
+          draft={draft}
+          execution={execution}
+          executionIntent={executionIntent}
+          executionError={executionError}
+          executionBusy={executionBusy}
+          recoveryValidation={recoveryValidation}
+          busy={busy}
+          onUpdateExecution={(patch) =>
+            draftStore.updateExecution(projectId, taskId, patch)
+          }
+          onClearRecoveryValidation={() => setRecoveryValidation(null)}
+          onRetryExecution={() => void retryExecution()}
+          onClaim={submitClaim}
+          onRelease={submitRelease}
+          onComplete={submitComplete}
+          onRecover={submitRecovery}
+        />
       )}
       {(keptResult || keptReason) && (
         <section
@@ -1753,6 +1583,7 @@ function TaskDetail({
               onExpand={(id, open) =>
                 draftStore.setTaskExpanded(projectId, id, open)
               }
+              timezone={draft.timezone}
             />
           )}
           {writing && !isTrashed && !terminal && !claim && (
@@ -1774,6 +1605,12 @@ function TaskDetail({
         busy={executionDisabled || conflict}
         onTaskOpen={onTaskOpen}
         onChanged={() => void refreshRelations()}
+      />
+      <TaskLinks
+        api={api}
+        task={item}
+        canWrite={writing && !isTrashed}
+        onTaskChanged={() => void refreshRelations()}
       />
       <Comments
         api={api}

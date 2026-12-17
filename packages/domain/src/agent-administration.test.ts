@@ -69,6 +69,7 @@ interface Grant {
   projectId: string;
   principalId: string;
   level: 'read' | 'write';
+  role: 'viewer' | 'contributor' | 'maintainer';
   pullEnabled: boolean;
 }
 
@@ -526,11 +527,13 @@ function route(
         projectId: params[1] as string,
         principalId: params[2] as string,
         level: params[3] as 'read' | 'write',
-        pullEnabled: params[4] as boolean,
+        role: params[4] as 'viewer' | 'contributor' | 'maintainer',
+        pullEnabled: params[5] as boolean,
       });
     } else {
       existing.level = params[3] as 'read' | 'write';
-      existing.pullEnabled = params[4] as boolean;
+      existing.role = params[4] as 'viewer' | 'contributor' | 'maintainer';
+      existing.pullEnabled = params[5] as boolean;
     }
     return empty;
   }

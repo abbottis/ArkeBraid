@@ -17,6 +17,7 @@ import {
   type AccessLevel,
   type AccessRow,
   type ProjectPatch,
+  type ProjectRole,
   DomainError,
   MAX_VERSION,
   PATCH_FIELDS,
@@ -32,9 +33,10 @@ import {
   lockProject,
   authorizedProject,
 } from './context.js';
-export { DomainError, projectLockKey } from './context.js';
+export { DomainError, lockProjects, projectLockKey } from './context.js';
 export { transitionProject } from './project-lifecycle.js';
-export { listProjectActivity } from './activity.js';
+export { evaluateTaskReadiness } from './readiness.js';
+export { listProjectActivity, listTaskActivity } from './activity.js';
 export {
   getProjectViewPreferences,
   updateProjectViewPreferences,
@@ -52,6 +54,9 @@ export {
   listNotifications,
   markNotificationRead,
   updateNotificationPreference,
+  unbindNotificationChannel,
+  startNotificationVerification,
+  confirmNotificationVerification,
 } from './notifications.js';
 export {
   listNotificationDeliveries,
@@ -83,14 +88,61 @@ export type {
   OutboxTransportErrorCode,
   OutboxTransports,
 } from './outbox.js';
+export {
+  parseWebhookSecretKey,
+  generateWebhookSecret,
+  encryptWebhookSecret,
+  decryptWebhookSecret,
+  signWebhookPayload,
+} from './webhook-crypto.js';
+export { enqueueWebhookEvent } from './webhook-writer.js';
+export {
+  listWebhooks,
+  createWebhook,
+  updateWebhook,
+  deleteWebhook,
+  rotateWebhookSecret,
+  pingWebhook,
+  listWebhookDeliveries,
+  retryWebhookDelivery,
+} from './webhooks.js';
+export {
+  processWebhookOutboxOnce,
+  WebhookTransportError,
+} from './webhook-outbox.js';
+export type {
+  WebhookTransport,
+  WebhookTransportErrorCode,
+  WebhookOutboxOptions,
+} from './webhook-outbox.js';
+export {
+  listWorkspaceUsers,
+  createUserInvitation,
+  revokeUserInvitation,
+  disableWorkspaceUser,
+  acceptUserInvitation,
+} from './workspace-users.js';
 export { createComment, listComments } from './comments.js';
+export {
+  listTaskLinks,
+  addTaskLink,
+  removeTaskLink,
+  syncTaskLinkStatus,
+} from './links.js';
 export { searchWorkspace } from './search.js';
 export type {
   Actor,
   Project,
   ProjectPatch,
   DomainErrorCode,
+  EffectiveProjectRole,
+  ProjectRole,
 } from './context.js';
+export {
+  listProjectMembers,
+  setProjectMemberRole,
+  removeProjectMember,
+} from './project-members.js';
 export {
   createProject,
   createTask,
@@ -183,17 +235,27 @@ export async function listProjects(
   const cursor = options.cursor === undefined ? null : uuid(options.cursor);
   const limit = options.limit;
   return asActor(pool, actor, undefined, async (client, current, owner) => {
-    const result = await client.query<ProjectRow>(
-      `SELECT ${COLUMNS} FROM public.projects AS p
+    const result = await client.query<
+      ProjectRow & { access_role?: ProjectRole | null }
+    >(
+      `SELECT ${COLUMNS}, a.role AS access_role FROM public.projects AS p
+      LEFT JOIN public.project_access AS a
+        ON a.workspace_id = p.workspace_id AND a.project_id = p.id AND a.principal_id = $3
       WHERE p.workspace_id = $1
-        AND ($2::boolean OR EXISTS (SELECT 1 FROM public.project_access AS a WHERE a.workspace_id = p.workspace_id AND a.project_id = p.id AND a.principal_id = $3))
+        AND ($2::boolean OR a.principal_id IS NOT NULL)
         AND ($4::uuid IS NULL OR p.id > $4::uuid)
       ORDER BY p.id ASC LIMIT $5`,
       [current.workspaceId, owner, current.principalId, cursor, limit + 1],
     );
     const rows = result.rows.slice(0, limit);
     return {
-      projects: rows.map(project),
+      projects: rows.map((row) => {
+        const { access_role, ...base } = row;
+        return project({
+          ...base,
+          current_role: owner ? 'owner' : (access_role ?? 'viewer'),
+        });
+      }),
       returned: rows.length,
       next_cursor: result.rows.length > limit ? rows.at(-1)!.id : null,
     };
@@ -207,7 +269,7 @@ export async function authorizeProject(
   level: AccessLevel,
 ): Promise<Project> {
   const id = uuid(suppliedId);
-  if (level !== 'read' && level !== 'write')
+  if (level !== 'read' && level !== 'write' && level !== 'maintain')
     throw new DomainError('validation_failed');
   return asActor(pool, actor, id, async (client, current, owner) =>
     project(await authorizedProject(client, current, owner, id, level)),
@@ -245,7 +307,7 @@ export async function updateProject(
       current,
       owner,
       id,
-      'write',
+      'maintain',
       true,
     );
     if (previous.status === 'archived')
@@ -261,8 +323,14 @@ export async function updateProject(
       .sort();
     const values: unknown[] = [current.workspaceId, id, expectedVersion];
     const assignments = fields.map((field) => {
-      values.push(patch[field]);
-      return `${field} = $${values.length}`;
+      values.push(
+        field === 'readiness_policy'
+          ? JSON.stringify(patch[field])
+          : patch[field],
+      );
+      return field === 'readiness_policy'
+        ? `${field} = $${values.length}::jsonb`
+        : `${field} = $${values.length}`;
     });
     const updated = await client.query<ProjectRow>(
       `UPDATE public.projects AS p SET ${assignments.join(', ')},
@@ -286,7 +354,7 @@ export async function updateProject(
         }),
       ],
     );
-    return project(row);
+    return project({ ...row, current_role: previous.current_role });
   });
 }
 
@@ -374,6 +442,7 @@ export async function setProjectAccess(
   const projectId = uuid(input.projectId);
   const principalId = uuid(input.principalId);
   const level = input.level;
+  const role: ProjectRole = level === 'write' ? 'contributor' : 'viewer';
   const pullEnabled = input.pullEnabled;
   return transaction(pool, async (client) => {
     await lockProject(client, projectId);
@@ -387,10 +456,10 @@ export async function setProjectAccess(
     if (before?.level === level && before.pull_enabled === pullEnabled)
       return { changed: false };
     await client.query(
-      `INSERT INTO public.project_access (workspace_id, project_id, principal_id, level, pull_enabled)
-      VALUES ($1, $2, $3, $4, $5) ON CONFLICT (project_id, principal_id) DO UPDATE
-      SET level = EXCLUDED.level, pull_enabled = EXCLUDED.pull_enabled`,
-      [INITIAL_WORKSPACE_ID, projectId, principalId, level, pullEnabled],
+      `INSERT INTO public.project_access (workspace_id, project_id, principal_id, level, role, pull_enabled)
+      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (project_id, principal_id) DO UPDATE
+      SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled`,
+      [INITIAL_WORKSPACE_ID, projectId, principalId, level, role, pullEnabled],
     );
     await accessAudit(client, projectId, principalId, before, {
       level,

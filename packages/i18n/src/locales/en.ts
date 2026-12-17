@@ -198,6 +198,7 @@ export const en = {
     not_found: 'This could not be found.',
     notification_binding_unavailable:
       'This delivery destination is no longer available. Reconnect the channel before retrying.',
+    webhook_not_configured: 'Webhook signing is not configured on this server.',
     rate_limited: 'Too many requests. Please try again shortly.',
     internal_error: 'Something went wrong. Please try again.',
     service_unavailable: 'The service is temporarily unavailable.',
@@ -222,6 +223,8 @@ export const en = {
     blocked_prerequisite:
       'This task has an unfinished or trashed prerequisite.',
     blocked_manual: 'This task has a manual blocker.',
+    not_ready_for_handoff:
+      'This task does not meet the project readiness requirements.',
     conflict_dependency_cycle:
       'This change would create a cycle between tasks.',
     conflict_dependency_exists: 'This dependency already exists.',
@@ -229,6 +232,7 @@ export const en = {
       'Task dependencies must stay within the same project.',
     conflict_label_exists:
       'A label with this name already exists in the project.',
+    conflict_link_exists: 'This GitHub link is already attached to the task.',
     task_grouping: 'This task groups subtasks and cannot be claimed.',
     conflict_open_children: 'Finish, cancel or move the open subtasks first.',
     conflict_hierarchy: 'The task hierarchy prevents this change.',
@@ -362,6 +366,20 @@ export const en = {
     viewNameInvalid: 'Enter a name between 1 and 80 characters.',
     taskCount_one: '{{count, number}} task',
     taskCount_other: '{{count, number}} tasks',
+    claimStartedAt: 'Started {{time}}',
+    lastSavedAt: 'Last saved {{time}}',
+    noSavedProgress: 'No saved progress yet',
+    readinessTitle: 'Handoff readiness',
+    readinessReady: 'Ready for handoff',
+    readinessNeedsAttention: 'Needs attention before handoff ({{mode}})',
+    readinessMissing_description: 'Add a task description',
+    readinessMissing_acceptance_criteria: 'Add acceptance criteria',
+    readinessMissing_blocking_question: 'Resolve open blocking questions',
+    readinessMissing_blocking_prerequisite: 'Complete prerequisite tasks',
+    readinessMissing_manual_blocker: 'Clear the manual blocker',
+    readinessMissing_not_leaf: 'Split or close subtasks',
+    readinessMissing_project_inactive:
+      'Task is closed, trashed, or the project is inactive',
   },
   questions: {
     title: 'Questions',

@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { FastifyPluginAsync } from 'fastify';
 import {
   AUTH_LIMITS,
+  acceptInviteRequestSchema,
+  acceptInviteResponseSchema,
   agentCreateSchema,
   agentDetailResponseSchema,
   agentGrantMetadataSchema,
@@ -17,6 +19,7 @@ import {
   agentTokenIssueSchema,
   agentTokenMetadataSchema,
   agentTokenRevokeResponseSchema,
+  availableWorkspaceHumanSchema,
   activityListQuerySchema,
   contextQuerySchema,
   activityListResponseSchema,
@@ -27,6 +30,7 @@ import {
   commentListResponseSchema,
   commentSchema,
   errorEnvelopeSchema,
+  handoffReceiptSchema,
   idempotencyKeySchema,
   labelIdSchema,
   ideaConvertSchema,
@@ -39,6 +43,13 @@ import {
   identityResponseSchema,
   inboxPreviewResponseSchema,
   loginRequestSchema,
+  loginResponseSchema,
+  loginSuccessResponseSchema,
+  mfaCodeRequestSchema,
+  mfaConfirmResponseSchema,
+  mfaDisableResponseSchema,
+  mfaEnrollResponseSchema,
+  mfaStatusResponseSchema,
   notificationChannelSchema,
   notificationIdSchema,
   notificationInboxQuerySchema,
@@ -50,6 +61,13 @@ import {
   notificationPreferenceResponseSchema,
   notificationPreferencesResponseSchema,
   notificationReadResponseSchema,
+  notificationVerificationConfirmSchema,
+  notificationVerificationStartResponseSchema,
+  notificationVerificationStartSchema,
+  oidcCallbackRequestSchema,
+  oidcConfigResponseSchema,
+  oidcStartResponseSchema,
+  oidcUnlinkResponseSchema,
   preferencePatchSchema,
   preferencesResponseSchema,
   projectContextResponseSchema,
@@ -63,6 +81,10 @@ import {
   projectLabelPatchSchema,
   projectLabelSchema,
   projectLifecycleActions,
+  projectMemberGrantSchema,
+  projectMemberListResponseSchema,
+  projectMemberRevokeResponseSchema,
+  projectMemberSchema,
   projectListQuerySchema,
   projectListResponseSchema,
   projectPatchSchema,
@@ -98,6 +120,10 @@ import {
   taskDependenciesQuerySchema,
   taskDependencyListResponseSchema,
   taskDependencyWriteSchema,
+  taskExternalLinkCreateSchema,
+  taskExternalLinkIdSchema,
+  taskExternalLinkListResponseSchema,
+  taskExternalLinkSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskLabelsWriteSchema,
@@ -115,6 +141,22 @@ import {
   taskReleaseSchema,
   taskResultSchema,
   taskSchema,
+  webhookDeliveryListQuerySchema,
+  webhookDeliveryListResponseSchema,
+  webhookDeliveryRetryResponseSchema,
+  webhookEndpointCreateSchema,
+  webhookEndpointPatchSchema,
+  webhookEndpointSchema,
+  webhookIdSchema,
+  webhookListResponseSchema,
+  webhookPingResponseSchema,
+  webhookSecretResponseSchema,
+  userInvitationCreateSchema,
+  userInvitationIssueResponseSchema,
+  userInvitationSchema,
+  workspaceUserListResponseSchema,
+  workspaceUserSchema,
+  workspaceUserStateResponseSchema,
 } from '@arkebraid/contracts';
 import { sessionCookieName, type AuthConfig } from './auth/config.js';
 
@@ -291,15 +333,17 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       required: ['csrf_token'],
       properties: { csrf_token: { type: 'string', minLength: 1 } },
     },
-    LoginResponse: {
-      type: 'object',
-      additionalProperties: false,
-      required: ['principal', 'csrf_token'],
-      properties: {
-        principal: ref('Principal'),
-        csrf_token: { type: 'string', minLength: 1 },
-      },
-    },
+    LoginResponse: jsonSchema(loginResponseSchema),
+    LoginSuccessResponse: jsonSchema(loginSuccessResponseSchema),
+    MfaStatusResponse: jsonSchema(mfaStatusResponseSchema),
+    MfaEnrollResponse: jsonSchema(mfaEnrollResponseSchema),
+    MfaCodeRequest: jsonSchema(mfaCodeRequestSchema, 'input'),
+    MfaConfirmResponse: jsonSchema(mfaConfirmResponseSchema),
+    MfaDisableResponse: jsonSchema(mfaDisableResponseSchema),
+    OidcConfigResponse: jsonSchema(oidcConfigResponseSchema),
+    OidcStartResponse: jsonSchema(oidcStartResponseSchema),
+    OidcCallbackRequest: jsonSchema(oidcCallbackRequestSchema, 'input'),
+    OidcUnlinkResponse: jsonSchema(oidcUnlinkResponseSchema),
     PreferencesResponse: jsonSchema(savedPreferences),
     PreferencesPatch: {
       ...jsonSchema(preferencePatchSchema, 'input'),
@@ -388,6 +432,11 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskLabelsWrite: jsonSchema(taskLabelsWriteSchema, 'input'),
     TaskDependencyWrite: jsonSchema(taskDependencyWriteSchema, 'input'),
     TaskDependencyListResponse: jsonSchema(taskDependencyListResponseSchema),
+    TaskExternalLink: jsonSchema(taskExternalLinkSchema),
+    TaskExternalLinkCreate: jsonSchema(taskExternalLinkCreateSchema, 'input'),
+    TaskExternalLinkListResponse: jsonSchema(
+      taskExternalLinkListResponseSchema,
+    ),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -412,11 +461,13 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           properties: { note: { type: 'string', pattern: '\\S' } },
         },
         { required: ['question'] },
+        { required: ['receipt'] },
       ],
     },
     Question: jsonSchema(questionSchema),
     AnswerRevision: jsonSchema(answerRevisionSchema),
     QuestionHistory: jsonSchema(questionHistorySchema),
+    HandoffReceipt: jsonSchema(handoffReceiptSchema),
     TaskProgress: jsonSchema(taskProgressSchema),
     QuestionWriteResponse: jsonSchema(questionWriteResponseSchema),
     TaskProgressResponse: jsonSchema(taskProgressResponseSchema),
@@ -466,6 +517,40 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     AgentGrant: jsonSchema(agentGrantSchema, 'input'),
     AgentGrantResponse: jsonSchema(agentGrantResponseSchema),
     AgentGrantRevokeResponse: jsonSchema(agentGrantRevokeResponseSchema),
+    ProjectMember: jsonSchema(projectMemberSchema),
+    AvailableWorkspaceHuman: jsonSchema(availableWorkspaceHumanSchema),
+    ProjectMemberListResponse: jsonSchema(projectMemberListResponseSchema),
+    ProjectMemberGrant: jsonSchema(projectMemberGrantSchema, 'input'),
+    ProjectMemberRevokeResponse: jsonSchema(projectMemberRevokeResponseSchema),
+    WebhookEndpoint: jsonSchema(webhookEndpointSchema),
+    WebhookEndpointCreate: jsonSchema(webhookEndpointCreateSchema, 'input'),
+    WebhookEndpointPatch: jsonSchema(webhookEndpointPatchSchema, 'input'),
+    WebhookSecretResponse: jsonSchema(webhookSecretResponseSchema),
+    WebhookListResponse: jsonSchema(webhookListResponseSchema),
+    WebhookDeliveryListResponse: jsonSchema(webhookDeliveryListResponseSchema),
+    WebhookDeliveryRetryResponse: jsonSchema(
+      webhookDeliveryRetryResponseSchema,
+    ),
+    WebhookPingResponse: jsonSchema(webhookPingResponseSchema),
+    AcceptInviteRequest: jsonSchema(acceptInviteRequestSchema, 'input'),
+    AcceptInviteResponse: jsonSchema(acceptInviteResponseSchema),
+    UserInvitationCreate: jsonSchema(userInvitationCreateSchema, 'input'),
+    UserInvitation: jsonSchema(userInvitationSchema),
+    UserInvitationIssueResponse: jsonSchema(userInvitationIssueResponseSchema),
+    WorkspaceUser: jsonSchema(workspaceUserSchema),
+    WorkspaceUserListResponse: jsonSchema(workspaceUserListResponseSchema),
+    WorkspaceUserStateResponse: jsonSchema(workspaceUserStateResponseSchema),
+    NotificationVerificationStart: jsonSchema(
+      notificationVerificationStartSchema,
+      'input',
+    ),
+    NotificationVerificationConfirm: jsonSchema(
+      notificationVerificationConfirmSchema,
+      'input',
+    ),
+    NotificationVerificationStartResponse: jsonSchema(
+      notificationVerificationStartResponseSchema,
+    ),
     ErrorEnvelope: jsonSchema(errorEnvelopeSchema),
     OpenApiDocument: {
       type: 'object',
@@ -583,6 +668,12 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const ideaId = parameter('IdeaId');
   const taskId = parameter('TaskId');
   const questionId = parameter('QuestionId');
+  const notificationChannel = {
+    name: 'channel',
+    in: 'path',
+    required: true,
+    schema: jsonSchema(notificationChannelSchema),
+  };
   const versioned = [parameter('IfMatch'), ...csrf];
   const etag = { ETag: versionHeader };
   const projectViewEtag = { ETag: projectViewVersionHeader };
@@ -743,6 +834,12 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           description:
             'Selector only; foreign or inaccessible labels are indistinguishable from missing records.',
         },
+        LinkId: {
+          name: 'link_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(taskExternalLinkIdSchema),
+        },
         QuestionId: {
           name: 'question_id',
           in: 'path',
@@ -774,6 +871,32 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(agentTokenIdSchema),
           description:
             'Selector only; foreign, missing or already revoked tokens are indistinguishable.',
+        },
+        WebhookId: {
+          name: 'webhook_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(webhookIdSchema),
+        },
+        WebhookDeliveryId: {
+          name: 'delivery_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(webhookIdSchema),
+        },
+        PrincipalId: {
+          name: 'principal_id',
+          in: 'path',
+          required: true,
+          description: 'The workspace human member UUID.',
+          schema: jsonSchema(z.uuid()),
+        },
+        InvitationId: {
+          name: 'invitation_id',
+          in: 'path',
+          required: true,
+          description: 'The invitation UUID.',
+          schema: jsonSchema(z.uuid()),
         },
         IfMatch: {
           name: 'If-Match',
@@ -850,6 +973,28 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           true,
         ),
       },
+      '/api/v1/auth/accept-invite': {
+        post: operation(
+          'acceptInvite',
+          'Accept a workspace invitation and create the human account',
+          {
+            201: response(
+              'AcceptInviteResponse',
+              'Invitation accepted; the new human principal is authenticated.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('AcceptInviteRequest'),
+            ...mutation,
+            description:
+              'Public invite acceptance. Cookie/CSRF protection only; Authorization is rejected. The one-time invite token is consumed atomically with the new principal and its audit record. Body limit: 4096 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
       '/api/v1/auth/logout': {
         post: operation(
           'logout',
@@ -869,12 +1014,265 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
         ),
       },
+      '/api/v1/auth/mfa': {
+        get: operation(
+          'getMfaStatus',
+          'Read the current MFA and OIDC link status',
+          {
+            200: response(
+              'MfaStatusResponse',
+              'Current MFA enrollment, recovery code count and OIDC link status.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'Requires a live human owner session. Agent principals and project-domain access are forbidden.',
+          },
+        ),
+      },
+      '/api/v1/auth/mfa/enroll': {
+        post: operation(
+          'enrollMfa',
+          'Start TOTP enrollment for the owner account',
+          {
+            200: response(
+              'MfaEnrollResponse',
+              'New TOTP secret and otpauth URI; a valid code is required to confirm.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Enrollment stays pending until confirmed with a valid code; enrolling again replaces the pending secret.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/auth/mfa/confirm': {
+        post: operation(
+          'confirmMfaEnrollment',
+          'Confirm TOTP enrollment and issue recovery codes',
+          {
+            200: response(
+              'MfaConfirmResponse',
+              'MFA enabled; the recovery codes are disclosed once.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            requestBody: jsonBody('MfaCodeRequest'),
+            ...mutation,
+            description:
+              'Requires a live human owner session and a pending enrollment. Recovery codes are returned once and never stored in readable form. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/mfa/disable': {
+        post: operation(
+          'disableMfa',
+          'Disable MFA for the owner account',
+          {
+            200: response(
+              'MfaDisableResponse',
+              'MFA disabled; recovery codes are revoked.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            requestBody: jsonBody('MfaCodeRequest'),
+            ...mutation,
+            description:
+              'Requires a live human owner session and a valid current TOTP or recovery code. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/mfa/verify': {
+        post: operation(
+          'verifyMfa',
+          'Complete sign-in with a TOTP or recovery code',
+          {
+            200: response(
+              'LoginSuccessResponse',
+              'Owner identity and a fresh CSRF token; the public session generation rotates.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('MfaCodeRequest'),
+            ...mutation,
+            description:
+              'Public MFA challenge completion. Cookie/CSRF protection only; Authorization is rejected. The pending challenge is bound to the anonymous session and expires. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/oidc/config': {
+        get: operation(
+          'getOidcConfig',
+          'Read whether OIDC sign-in is available',
+          {
+            200: response(
+              'OidcConfigResponse',
+              'Whether OIDC sign-in is configured for this deployment.',
+            ),
+          },
+          {
+            security: [],
+            description:
+              'Public deployment capability flag; no account or identity disclosure.',
+          },
+        ),
+      },
+      '/api/v1/auth/oidc/start': {
+        post: operation(
+          'startOidc',
+          'Start the OIDC authorization code flow',
+          {
+            200: response(
+              'OidcStartResponse',
+              'Provider authorization URL; the pending state is bound to the session.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            ...mutation,
+            description:
+              'Public OIDC start. Cookie/CSRF protection only; Authorization is rejected. The pending state is single-use and expires.',
+          },
+        ),
+      },
+      '/api/v1/auth/oidc/callback': {
+        post: operation(
+          'completeOidc',
+          'Complete OIDC sign-in with the provider code',
+          {
+            200: response(
+              'LoginResponse',
+              'Owner identity and a fresh CSRF token, or an MFA challenge.',
+            ),
+          },
+          {
+            security: [],
+            parameters: [{ ...createCsrfParameter(), required: true }],
+            requestBody: jsonBody('OidcCallbackRequest'),
+            ...mutation,
+            description:
+              'Public OIDC callback. Cookie/CSRF protection only; Authorization is rejected. A pending MFA challenge returns the login challenge response. Body limit: 4096 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/auth/oidc/unlink': {
+        post: operation(
+          'unlinkOidc',
+          'Unlink the OIDC identity from the owner account',
+          {
+            200: response(
+              'OidcUnlinkResponse',
+              'OIDC identity unlinked; password sign-in remains available.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Unlinking preserves the local password credential.',
+          },
+        ),
+      },
       '/api/v1/me': {
         get: operation(
           'getIdentity',
           'Read the current authenticated identity',
           {
             200: response('IdentityResponse', 'Public authenticated identity.'),
+          },
+        ),
+      },
+      '/api/v1/users': {
+        get: operation(
+          'listWorkspaceUsers',
+          'List the human owner workspace users and pending invitations',
+          {
+            200: response(
+              'WorkspaceUserListResponse',
+              'Workspace members and invitations visible to the owner.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'Requires a live human owner session. Agent principals and project-domain access are forbidden.',
+          },
+        ),
+      },
+      '/api/v1/users/invitations': {
+        post: operation(
+          'issueUserInvitation',
+          'Invite a human to the workspace or a project',
+          {
+            201: response(
+              'UserInvitationIssueResponse',
+              'Issued invitation and its one-time invite token.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [...csrf],
+            requestBody: jsonBody('UserInvitationCreate'),
+            ...mutation,
+            description:
+              'Workspace owner session required. Issues a one-time invitation token; client must not retry on ambiguous delivery.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/users/invitations/{invitation_id}/revoke': {
+        post: operation(
+          'revokeUserInvitation',
+          'Revoke a pending workspace invitation',
+          { 200: response('UserInvitation', 'Revoked invitation.') },
+          {
+            security: cookie,
+            parameters: [parameter('InvitationId'), ...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Revocation preserves the invitation history.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/users/{principal_id}/disable': {
+        post: operation(
+          'disableWorkspaceUser',
+          'Disable a workspace human member',
+          {
+            200: response(
+              'WorkspaceUserStateResponse',
+              'Updated member status.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [parameter('PrincipalId'), ...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Disabling revokes the member’s active sessions and preserves audit history.',
           },
         ),
       },
@@ -1025,6 +1423,71 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
         ),
       },
+      '/api/v1/projects/{project_id}/members': {
+        get: operation(
+          'listProjectMembers',
+          'List human members granted access to a project',
+          {
+            200: response(
+              'ProjectMemberListResponse',
+              'Human members and available workspace humans for this project.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [parameter('ProjectId')],
+            description:
+              'Requires a live human project maintainer or workspace owner session.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/members/{principal_id}': {
+        put: operation(
+          'setProjectMemberRole',
+          'Grant or update a human member’s project role',
+          {
+            200: response(
+              'ProjectMember',
+              'The updated project membership role.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('ProjectId'),
+              parameter('PrincipalId'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('ProjectMemberGrant'),
+            ...mutation,
+            description:
+              'Requires a live human project maintainer or workspace owner session. Agents are managed via /grants/{agent_id}.',
+          },
+          false,
+          true,
+        ),
+        delete: operation(
+          'removeProjectMember',
+          'Revoke a human member’s access to a project',
+          {
+            200: response(
+              'ProjectMemberRevokeResponse',
+              'Revocation result; revoked is false when no grant existed.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('ProjectId'),
+              parameter('PrincipalId'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            ...mutation,
+            description:
+              'Requires a live human project maintainer or workspace owner session.',
+          },
+        ),
+      },
       '/api/v1/preferences': {
         get: operation(
           'getPreferences',
@@ -1158,6 +1621,72 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           true,
         ),
       },
+      '/api/v1/notification-preferences/{channel}/binding': {
+        delete: operation(
+          'deleteNotificationBinding',
+          'Remove the verified destination binding for one notification channel',
+          {
+            200: response(
+              'NotificationPreferenceResponse',
+              'Channel preference with the binding removed and version incremented.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [notificationChannel, ...csrf],
+            ...mutation,
+            description:
+              'Requires a live human owner session. Removing the binding leaves the channel disabled and unverified.',
+          },
+          true,
+        ),
+      },
+      '/api/v1/notification-preferences/{channel}/verify': {
+        post: operation(
+          'startNotificationVerification',
+          'Start destination verification for one notification channel',
+          {
+            200: response(
+              'NotificationVerificationStartResponse',
+              'Verification expiry for the supplied destination.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [notificationChannel, ...csrf],
+            requestBody: jsonBody('NotificationVerificationStart'),
+            ...mutation,
+            description:
+              'Requires a live human owner session. Sends a one-time code to the destination; the code is never returned. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
+      '/api/v1/notification-preferences/{channel}/verify/confirm': {
+        post: operation(
+          'confirmNotificationVerification',
+          'Confirm destination verification for one notification channel',
+          {
+            200: response(
+              'NotificationPreferenceResponse',
+              'Verified channel with incremented version.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [notificationChannel, ...csrf],
+            requestBody: jsonBody('NotificationVerificationConfirm'),
+            ...mutation,
+            description:
+              'Requires a live human owner session. A valid code marks the channel verified atomically with its preference version. Body limit: 1024 bytes.',
+          },
+          false,
+          true,
+        ),
+      },
       '/api/v1/notification-deliveries': {
         get: operation(
           'listNotificationDeliveries',
@@ -1204,6 +1733,190 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             description:
               'Only failed or dead-letter deliveries are eligible, and only when the exact verified binding captured for the job is still current. The stored locale and template version are preserved; a destination change is never silently followed.',
           },
+          true,
+        ),
+      },
+      '/api/v1/webhooks': {
+        get: operation(
+          'listWebhooks',
+          'List workspace outgoing webhook endpoints',
+          {
+            200: response(
+              'WebhookListResponse',
+              'Configured webhook endpoints without secret ciphertexts.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              {
+                name: 'project_id',
+                in: 'query',
+                required: false,
+                schema: jsonSchema(taskIdSchema),
+              },
+            ],
+            description:
+              'Workspace owner session required. Secret ciphertexts are never returned.',
+          },
+        ),
+        post: operation(
+          'createWebhook',
+          'Create an outgoing webhook endpoint and return its signing secret once',
+          { 201: creation('WebhookSecretResponse') },
+          {
+            security: cookie,
+            parameters: [
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('WebhookEndpointCreate'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session required. Returns the generated signing secret once. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body limit: 16384 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhooks/{webhook_id}': {
+        patch: operation(
+          'updateWebhook',
+          'Update webhook destination, events or enabled status',
+          {
+            200: response('WebhookEndpoint', 'Updated webhook endpoint.', etag),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IfMatch'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: jsonBody('WebhookEndpointPatch'),
+            ...mutation,
+            description:
+              'Workspace owner session and current webhook version required. Enabling fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body limit: 16384 bytes.',
+          },
+          true,
+          true,
+        ),
+        delete: operation(
+          'deleteWebhook',
+          'Delete an outgoing webhook endpoint and its deliveries',
+          {
+            200: response(
+              'WebhookEndpoint',
+              'Deleted webhook endpoint, or the stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IfMatch'),
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Workspace owner session and current webhook version required. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhooks/{webhook_id}/rotate-secret': {
+        post: operation(
+          'rotateWebhookSecret',
+          'Rotate a webhook signing secret with a 24-hour dual-signing window',
+          {
+            200: response(
+              'WebhookSecretResponse',
+              'New signing secret returned once.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IfMatch'),
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Workspace owner session and current webhook version required. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhooks/{webhook_id}/ping': {
+        post: operation(
+          'pingWebhook',
+          'Queue a synthetic ping delivery to a webhook endpoint',
+          {
+            200: response('WebhookPingResponse', 'Queued ping delivery.', {
+              'Idempotency-Replayed': replayHeader,
+            }),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookId'),
+              parameter('IdempotencyKey'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Workspace owner session required. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/webhook-deliveries': {
+        get: operation(
+          'listWebhookDeliveries',
+          'List outgoing webhook delivery attempts and states',
+          {
+            200: response(
+              'WebhookDeliveryListResponse',
+              'Webhook delivery ledger.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: queryParameters(webhookDeliveryListQuerySchema),
+            description:
+              'Workspace owner session required. Signing secrets and full payloads are never exposed here.',
+          },
+        ),
+      },
+      '/api/v1/webhook-deliveries/{delivery_id}/retry': {
+        post: operation(
+          'retryWebhookDelivery',
+          'Manually requeue a failed or dead-letter webhook delivery',
+          {
+            200: response(
+              'WebhookDeliveryRetryResponse',
+              'Requeued pending webhook delivery.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              parameter('WebhookDeliveryId'),
+              { ...createCsrfParameter(), required: true },
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description:
+              'Workspace owner session required. Only failed or dead-letter deliveries on an enabled endpoint can be retried. Fails closed with 503 webhook_not_configured when WEBHOOK_SECRET_KEY is not set. Body must be absent or a strict empty object. Body limit: 4096 bytes.',
+          },
+          true,
           true,
         ),
       },
@@ -1659,6 +2372,95 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           true,
         ),
       },
+      '/api/v1/tasks/{task_id}/links': {
+        get: operation(
+          'listTaskLinks',
+          'List GitHub PR and commit links attached to a task',
+          {
+            200: response(
+              'TaskExternalLinkListResponse',
+              'GitHub PR and commit links attached to the task.',
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read ACL required. Links are informational references and never affect execution, claims or readiness.',
+          },
+        ),
+        post: operation(
+          'addTaskLink',
+          'Attach a GitHub PR or commit link to a task',
+          {
+            201: response(
+              'TaskExternalLink',
+              'Attached GitHub link, or the stored link on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the link resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskExternalLinkCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Normalizes GitHub PR and commit URLs or resolves #number/SHA against project.repo_url. Duplicates return 409 conflict_link_exists. Increments task.version atomically while preserving active claims. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/links/{link_id}': {
+        delete: operation(
+          'removeTaskLink',
+          'Remove a GitHub PR or commit link from a task',
+          {
+            200: response(
+              'TaskExternalLink',
+              'Removed GitHub link, or the stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              parameter('LinkId'),
+              parameter('IfMatch'),
+              ...keyed,
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Removes the reference and increments task.version atomically. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/links/{link_id}/sync': {
+        post: operation(
+          'syncTaskLinkStatus',
+          'Refresh the cached GitHub state of a task link',
+          {
+            200: response(
+              'TaskExternalLink',
+              'Link with refreshed cached GitHub state.',
+            ),
+          },
+          {
+            parameters: [taskId, parameter('LinkId')],
+            requestBody: commandBody,
+            ...mutation,
+            description:
+              'Task write ACL required. Explicit on-demand status check against GitHub REST API; updates cached_state and cached_synced_at only, without changing task version, lifecycle, claims or readiness. Body must be absent or a strict empty object. Body limit: 4096 bytes.',
+          },
+          true,
+          true,
+        ),
+      },
       '/api/v1/ideas/{idea_id}': {
         get: operation(
           'getIdea',
@@ -1862,7 +2664,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             parameters: [taskId, parameter('IfMatch'), ...keyed],
             requestBody: jsonBody('TaskDependencyWrite'),
             ...mutation,
-            description: `${idempotency} Write ACL and both current task versions required. Both tasks must belong to the same project; an accessible task in another project returns conflict_cross_project_dependency (409), while unknown or inaccessible tasks return not_found (404). The dependent is live and unfinished. The prerequisite may be open, in progress, done or cancelled but must be outside the trash. Edges that already exist return conflict_dependency_exists. Self-dependencies, cycles and hierarchy completion deadlocks return conflict_dependency_cycle. Both task versions increment atomically and active claims are preserved. Body limit: 4096 bytes.`,
+            description: `${idempotency} Write ACL and both current task versions required. Write ACL on the dependent project and at least read ACL on the prerequisite project within the same workspace are required; unknown or inaccessible targets return not_found (404). Cross-project prerequisites are permitted under canonical multi-project locking and workspace-wide cycle detection, while archived prerequisite projects remain immutable. The dependent is live and unfinished. The prerequisite may be open, in progress, done or cancelled but must be outside the trash. Edges that already exist return conflict_dependency_exists. Self-dependencies, cycles and hierarchy completion deadlocks return conflict_dependency_cycle. Both task versions increment atomically and active claims are preserved. Body limit: 4096 bytes.`,
           },
           true,
           true,
@@ -1875,7 +2677,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             parameters: [taskId, parameter('IfMatch'), ...keyed],
             requestBody: jsonBody('TaskDependencyWrite'),
             ...mutation,
-            description: `${idempotency} Write ACL and both current task versions required. Both tasks must belong to the same project; an accessible task in another project returns conflict_cross_project_dependency (409), while unknown or inaccessible tasks return not_found (404). The dependent is live and unfinished. An existing edge to a trashed prerequisite can be removed. Both task versions increment atomically and active claims are preserved. Body limit: 4096 bytes.`,
+            description: `${idempotency} Write ACL and both current task versions required. Write ACL on the dependent project and at least read ACL on the prerequisite project within the same workspace are required; unknown or inaccessible targets return not_found (404). Archived prerequisite projects remain immutable. The dependent is live and unfinished. An existing edge to a trashed prerequisite can be removed. Both task versions increment atomically and active claims are preserved. Body limit: 4096 bytes.`,
           },
           true,
           true,
@@ -2267,6 +3069,23 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               taskId,
               ...queryParameters(questionHistoryQuerySchema),
             ],
+          },
+        ),
+      },
+      '/api/v1/tasks/{task_id}/activity': {
+        get: operation(
+          'listTaskActivity',
+          'Read bounded append-only audit activity for one task',
+          {
+            200: response(
+              'ActivityListResponse',
+              'Bounded task activity timeline ordered newest first.',
+            ),
+          },
+          {
+            parameters: [taskId, ...queryParameters(activityListQuerySchema)],
+            description:
+              'Task read ACL required. Returns server-attributed append-only events for the task without private metadata.',
           },
         ),
       },
