@@ -33,10 +33,13 @@ const PREFERENCE_FIELDS = [
 function object(value) {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
-function keys(value, expected) {
+function keys(value, expected, optional = []) {
+  assert.ok(object(value), 'Runtime response has unexpected fields');
+  const present = Object.keys(value);
+  const allowed = new Set([...expected, ...optional]);
   assert.ok(
-    object(value) &&
-      Object.keys(value).sort().join('|') === [...expected].sort().join('|'),
+    expected.every((field) => field in value) &&
+      present.every((field) => allowed.has(field)),
     'Runtime response has unexpected fields',
   );
 }
@@ -73,7 +76,11 @@ function principal(value) {
   return value;
 }
 function project(value) {
-  keys(value, [...PROJECT_FIELDS, ...PROJECT_REPOSITORY_FIELDS]);
+  keys(
+    value,
+    [...PROJECT_FIELDS, ...PROJECT_REPOSITORY_FIELDS],
+    ['readiness_policy', 'current_role'],
+  );
   assert.ok(
     PROJECT_REPOSITORY_FIELDS.every(
       (field) => value[field] === null || typeof value[field] === 'string',
@@ -403,7 +410,7 @@ export class RuntimeClient {
       '/api/v1/auth/login',
       { body: { login: username, password }, csrf: true },
     );
-    keys(value, ['principal', 'csrf_token']);
+    keys(value, ['principal', 'csrf_token'], ['workspace_role']);
     assert.ok(
       typeof value.csrf_token === 'string' && value.csrf_token.length > 0,
       'Runtime login CSRF response is invalid',
@@ -414,7 +421,7 @@ export class RuntimeClient {
 
   async me() {
     const { value } = await this.#request('identity read', 'GET', '/api/v1/me');
-    keys(value, ['principal']);
+    keys(value, ['principal'], ['workspace_role']);
     principal(value.principal);
     return value;
   }

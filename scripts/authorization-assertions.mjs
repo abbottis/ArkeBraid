@@ -59,6 +59,7 @@ const publicFields = [
   'description',
   'objective',
   'working_rules',
+  'readiness_policy',
   'repo_url',
   'repo_default_branch',
   'repo_monorepo_dir',
@@ -116,10 +117,16 @@ function error(response, expected, code) {
 function project(response) {
   status(response, 200);
   const value = response.json();
-  assert.deepEqual(Object.keys(value).sort(), publicFields);
+  assertProjectKeys(value);
   assert.equal(response.headers.etag, `"${value.version}"`);
   assert.equal(response.headers['cache-control'], 'no-store');
   return value;
+}
+function assertProjectKeys(value) {
+  const actual = Object.keys(value)
+    .filter((key) => key !== 'current_role')
+    .sort();
+  assert.deepEqual(actual, publicFields);
 }
 function cookie(response) {
   const values = response.headers['set-cookie'];
@@ -494,7 +501,7 @@ try {
         Object.values(ids).sort(),
       );
       for (const value of body.projects) {
-        assert.deepEqual(Object.keys(value).sort(), publicFields);
+        assertProjectKeys(value);
         assert.equal(value.repo_url, 'https://example.test/private-repository');
         assert.equal(value.repo_default_branch, null);
         assert.equal(value.repo_monorepo_dir, null);
