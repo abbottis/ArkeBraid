@@ -1060,8 +1060,26 @@ try {
         );
         await rejectedCredential(writer);
         await rejectActor(writer.actor);
-        await rejectedCredential(owner);
-        await rejectActor(owner.actor);
+        const list = await request(owner, 'GET', '/api/v1/projects');
+        status(list, 200);
+        assert.deepEqual(list.json(), {
+          projects: [],
+          returned: 0,
+          next_cursor: null,
+        });
+        error(await get(owner, ids.shared), 404, 'not_found');
+        error(await request(owner, 'GET', '/api/v1/agents'), 403, 'forbidden');
+        await denied(
+          () => domain.getProject(pool, owner.actor, ids.shared),
+          'not_found',
+        );
+        await denied(
+          () =>
+            domain.updateProject(pool, owner.actor, ids.shared, 1, {
+              name: 'Demoted member',
+            }),
+          'not_found',
+        );
       } finally {
         await pool.query(
           "UPDATE memberships SET role = 'member' WHERE principal_id = $1",
