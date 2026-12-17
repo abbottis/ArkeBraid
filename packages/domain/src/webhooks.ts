@@ -473,9 +473,20 @@ export async function listWebhookDeliveries(
   secretKey: Buffer | null,
   suppliedQuery: unknown,
 ): Promise<WebhookDeliveryListResponse> {
+  const normalized =
+    typeof suppliedQuery === 'object' &&
+    suppliedQuery !== null &&
+    !Array.isArray(suppliedQuery) &&
+    'limit' in suppliedQuery &&
+    typeof (suppliedQuery as Record<string, unknown>).limit === 'number'
+      ? {
+          ...(suppliedQuery as Record<string, unknown>),
+          limit: String((suppliedQuery as Record<string, unknown>).limit),
+        }
+      : suppliedQuery;
   const query: WebhookDeliveryListQuery = parsed(
     webhookDeliveryListQuerySchema,
-    suppliedQuery,
+    normalized,
   );
   return asWorkspaceOwner(pool, actor, async (client) => {
     const values: unknown[] = [actor.workspaceId];
