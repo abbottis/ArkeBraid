@@ -447,8 +447,8 @@ export const authRoutes: FastifyPluginAsync<{
           workspace_id: found.workspaceId,
           kind: found.kind,
           display_name: found.displayName,
-          workspace_role: found.workspaceRole,
         },
+        workspace_role: found.workspaceRole,
         csrf_token: csrfToken,
       };
     },
@@ -463,8 +463,8 @@ export const authRoutes: FastifyPluginAsync<{
         workspace_id: found.workspaceId,
         kind: found.kind,
         display_name: found.displayName,
-        workspace_role: found.workspaceRole,
       },
+      workspace_role: found.workspaceRole,
     };
   });
 

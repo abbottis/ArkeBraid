@@ -408,7 +408,7 @@ export const mfaOidcRoutes: FastifyPluginAsync<{
           kind: verified.identity.kind,
           display_name: verified.identity.displayName ?? null,
         },
-        workspace_role: verified.identity.workspaceRole ?? null,
+        workspace_role: verified.identity.workspaceRole,
         csrf_token: verified.csrfToken,
       };
     },
@@ -669,7 +669,7 @@ export const mfaOidcRoutes: FastifyPluginAsync<{
               kind: identity.kind,
               display_name: identity.displayName ?? null,
             },
-            workspace_role: identity.workspaceRole ?? null,
+            workspace_role: identity.workspaceRole,
             csrf_token: csrfToken,
           };
         });

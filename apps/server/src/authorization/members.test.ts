@@ -10,6 +10,7 @@ import {
 import type { FastifyInstance, InjectOptions } from 'fastify';
 import type { AuthIdentity, Database } from '@arkebraid/db';
 import {
+  identityResponseSchema,
   projectMemberListResponseSchema,
   projectMemberSchema,
   projectMemberRevokeResponseSchema,
@@ -211,14 +212,14 @@ describe('project member HTTP integration', () => {
     const result = await request({ method: 'GET', url: '/api/v1/me' });
     expect(result.statusCode).toBe(200);
     expect(result.headers['cache-control']).toBe('no-store');
-    expect(result.json()).toEqual({
+    expect(identityResponseSchema.parse(result.json())).toEqual({
       principal: {
         id: principalId,
         workspace_id: workspaceId,
         kind: 'agent',
         display_name: 'Fixture agent',
-        workspace_role: 'member',
       },
+      workspace_role: 'member',
     });
   });
 });
