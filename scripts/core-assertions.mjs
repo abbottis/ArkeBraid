@@ -2038,7 +2038,7 @@ try {
       );
       const current = await getTask(writer, item.id);
       assert.equal(current.version, preResume.version + 1);
-      assert.deepEqual(current.active_claim, claimed.active_claim);
+      assert.deepEqual(current.active_claim, preResume.active_claim);
       const pauseAgain = project(
         await changeProject(owner, resumed, 'pause'),
         200,
