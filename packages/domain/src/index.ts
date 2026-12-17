@@ -354,7 +354,7 @@ export async function updateProject(
         }),
       ],
     );
-    return project(row);
+    return project({ ...row, current_role: previous.current_role });
   });
 }
 

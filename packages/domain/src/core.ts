@@ -598,7 +598,7 @@ export async function createProject(
         await audit(client, current, 'project_created', row.id, {
           version: row.version,
         });
-        return project(row);
+        return project({ ...row, current_role: 'owner' });
       },
     );
   });

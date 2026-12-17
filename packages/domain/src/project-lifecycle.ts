@@ -113,6 +113,6 @@ export async function transitionProject(
       version: row.version,
       affected_task_count: Number(taskVersions.changed),
     });
-    return project(row);
+    return project({ ...row, current_role: previous.current_role });
   });
 }

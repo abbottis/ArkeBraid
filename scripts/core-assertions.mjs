@@ -1671,7 +1671,10 @@ try {
         await getTask(owner, currentArchived.id),
         currentArchived,
       );
-      assert.deepEqual(await getProject(writer, otherProject.id), otherProject);
+      assert.deepEqual(await getProject(writer, otherProject.id), {
+        ...otherProject,
+        current_role: 'contributor',
+      });
       assert.deepEqual(await getTask(writer, otherItem.id), otherClaim);
       assert.equal(
         list(await request(owner, 'GET', readyPath(projects.archived.id)), true)
@@ -1734,7 +1737,10 @@ try {
         'invalid_transition',
       );
       assert.deepEqual(await projectStatusAudit(target.id), []);
-      assert.deepEqual(await getProject(writer, target.id), target);
+      assert.deepEqual(await getProject(writer, target.id), {
+        ...target,
+        current_role: 'contributor',
+      });
       assert.deepEqual(await getTask(writer, stored.id), stored);
 
       const paused = project(
