@@ -1832,7 +1832,10 @@ try {
             target.version + Number(transitionCommits),
           );
           if (transitionCommits)
-            assert.deepEqual(project(changeResponse, 200), committedProject);
+            assert.deepEqual(project(changeResponse, 200), {
+              ...committedProject,
+              current_role: 'owner',
+            });
           else error(changeResponse, 409, 'conflict_existing_claim');
 
           const committedTask = await getTask(writer, item.id);
