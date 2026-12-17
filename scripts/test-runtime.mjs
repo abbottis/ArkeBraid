@@ -560,8 +560,8 @@ function installCollaborationFixture() {
       VALUES('${workspaceId}','${agentId}','member');
     INSERT INTO public.preferences(workspace_id,principal_id)
       VALUES('${workspaceId}','${agentId}');
-    INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role,pull_enabled)
-      VALUES('${workspaceId}','${projectId}','${agentId}','write','contributor',false);
+    INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,pull_enabled)
+      VALUES('${workspaceId}','${projectId}','${agentId}','write',false);
     WITH allocated AS (
       UPDATE public.projects SET next_task_number=next_task_number+1
       WHERE id='${projectId}' RETURNING workspace_id,id,next_task_number-1 AS number

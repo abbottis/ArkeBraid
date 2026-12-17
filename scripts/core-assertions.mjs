@@ -3961,6 +3961,7 @@ try {
         {
           prerequisite_task_id: first.id,
           dependent_task_id: dependent.id,
+          cross_project: false,
           task: {
             id: dependent.id,
             title: linkedBoth.title,
