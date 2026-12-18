@@ -154,7 +154,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/ajv-compiler@4.0.7
+## @fastify/ajv-compiler@4.0.9
 
 Licence: MIT
 
@@ -513,7 +513,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/proxy-addr@5.1.2
+## @fastify/proxy-addr@5.1.3
 
 Licence: MIT
 
@@ -606,7 +606,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @fastify/session@11.2.1
+## @fastify/session@11.2.2
 
 Licence: MIT
 
@@ -869,7 +869,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## @types/node@26.6.11
+## @types/node@26.6.12
 
 Licence: MIT
 
@@ -1081,7 +1081,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## argon2@0.45.2
+## argon2@0.45.3
 
 Licence: MIT
 
@@ -2427,7 +2427,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## fast-json-stringify@7.3.6
+## fast-json-stringify@7.4.1
 
 Licence: MIT
 
@@ -2531,7 +2531,7 @@ The complete list of contributors can be found at:
 - https://github.com/garycourt/uri-js/graphs/contributors
 ~~~~
 
-## fast-uri@4.2.3
+## fast-uri@4.2.4
 
 Licence: BSD-3-Clause
 
@@ -2600,7 +2600,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## fastify@5.12.8
+## fastify@5.12.9
 
 Licence: MIT
 
@@ -2683,7 +2683,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## find-my-way@9.10.0
+## find-my-way@9.10.2
 
 Licence: MIT
 
@@ -3149,7 +3149,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## i18next@27.2.11
+## i18next@27.2.12
 
 Licence: MIT
 
@@ -3524,7 +3524,7 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ~~~~
 
-## light-my-request@6.8.1
+## light-my-request@6.8.4
 
 Licence: BSD-3-Clause
 
@@ -3629,7 +3629,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 ~~~~
 
-## lucide-react@1.88.0
+## lucide-react@1.91.0
 
 Licence: ISC
 
@@ -4095,7 +4095,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## nodemailer@10.6.4
+## nodemailer@10.6.7
 
 Licence: MIT-0
 
@@ -5578,7 +5578,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ~~~~
 
-## set-cookie-parser@3.2.2
+## set-cookie-parser@4.1.0
 
 Licence: MIT
 
