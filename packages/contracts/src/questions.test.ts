@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   answerRevisionSchema,
   errorEnvelopeSchema,
+  handoffReceiptSchema,
   projectQuestionCreateSchema,
   questionAnswerSchema,
   questionHistoryQuerySchema,
@@ -298,6 +299,47 @@ describe('current-generation intermediate result and handoff contracts', () => {
     ])
       expect(taskHandoffSchema.safeParse(value).success).toBe(false);
   });
+
+  it('accepts a structured handoff receipt without a note or nested question', () => {
+    const receipt = {
+      summary: '  Saved e\u0301 😀\r\n',
+      open_items: ['Follow up with the reviewer'],
+      blockers: ['Waiting on access'],
+      suggested_next_actor_id: principalId,
+    };
+    expect(handoffReceiptSchema.parse(receipt)).toEqual(receipt);
+    expect(handoffReceiptSchema.parse({})).toEqual({
+      summary: '',
+      open_items: [],
+      blockers: [],
+      suggested_next_actor_id: null,
+    });
+    expect(taskHandoffSchema.parse({ generation, receipt })).toEqual({
+      generation,
+      note: '',
+      release: true,
+      receipt,
+    });
+    for (const value of [
+      { generation },
+      { generation, receipt: null },
+      { generation, receipt: { summary: 'x'.repeat(2_001) } },
+      { generation, receipt: { open_items: [''] } },
+      { generation, receipt: { blockers: [' \n'] } },
+      {
+        generation,
+        receipt: {
+          open_items: Array.from({ length: 21 }, (_, n) => `item ${n}`),
+        },
+      },
+      {
+        generation,
+        receipt: { suggested_next_actor_id: 'not-a-uuid' },
+      },
+      { generation, receipt: { unexpected: true } },
+    ])
+      expect(taskHandoffSchema.safeParse(value).success).toBe(false);
+  });
 });
 
 describe('durable collaboration projections and scoped list contracts', () => {
@@ -366,7 +408,10 @@ describe('durable collaboration projections and scoped list contracts', () => {
       released: false,
       created_at: instant,
     };
-    expect(taskProgressSchema.parse(progress)).toEqual(progress);
+    expect(taskProgressSchema.parse(progress)).toEqual({
+      ...progress,
+      handoff_receipt: null,
+    });
     expect(
       taskProgressSchema.safeParse({ ...progress, released: true }).success,
     ).toBe(false);
@@ -389,6 +434,31 @@ describe('durable collaboration projections and scoped list contracts', () => {
         question_id: questionId,
       }).success,
     ).toBe(true);
+  });
+
+  it('accepts a receipt-only handoff with an empty note and no question', () => {
+    const progress = {
+      id: questionId,
+      task_id: taskId,
+      generation,
+      author_id: principalId,
+      kind: 'handoff',
+      note: '',
+      question_id: null,
+      released: true,
+      created_at: instant,
+      handoff_receipt: {
+        summary: 'Done step 1',
+        open_items: ['Check edge case'],
+        blockers: [],
+        suggested_next_actor_id: null,
+      },
+    };
+    expect(taskProgressSchema.parse(progress)).toEqual(progress);
+    expect(
+      taskProgressSchema.safeParse({ ...progress, handoff_receipt: null })
+        .success,
+    ).toBe(false);
   });
 
   it('keeps bounded action history and accepts the question blocker error contract', () => {

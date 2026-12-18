@@ -6,6 +6,7 @@ import {
   type ContextQuery,
   type ContextReadyTask,
   type ContextTask,
+  type HandoffReceipt,
   type ProjectContext,
   type Question,
   type ReadyTask,
@@ -241,6 +242,7 @@ interface HandoffRow {
   note: string;
   question_id: string | null;
   released: boolean;
+  handoff_receipt?: HandoffReceipt | null;
   created_at: Date;
   cursor_created_at: string;
   task_number: number;
@@ -261,6 +263,7 @@ function handoffValue(row: HandoffRow): ContextHandoff {
     note_truncated: note.truncated,
     question_id: row.question_id,
     released: row.released,
+    handoff_receipt: row.handoff_receipt ?? null,
     created_at: row.created_at.toISOString(),
     task: {
       id: row.task_id,
@@ -399,7 +402,7 @@ export async function getProjectContext(
     const handoffLimit = limit + 1;
     const handoffResult = await client.query<HandoffRow>(
       `SELECT p.id, p.task_id, p.generation, p.author_id, p.kind, p.note,
-              p.question_id, p.released, p.created_at,
+              p.question_id, p.released, p.handoff_receipt, p.created_at,
               to_char(p.created_at AT TIME ZONE 'UTC',
                 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at,
               t.number AS task_number, t.title AS task_title,
@@ -488,7 +491,8 @@ export async function getProjectContext(
              ON d.workspace_id=t.workspace_id AND d.project_id=t.project_id
             AND d.dependent_task_id=t.id
            JOIN public.tasks p
-             ON p.workspace_id=d.workspace_id AND p.project_id=d.project_id
+             ON p.workspace_id=d.workspace_id
+            AND p.project_id=d.prerequisite_project_id
             AND p.id=d.prerequisite_task_id
            WHERE t.workspace_id=$1 AND t.project_id=$2 AND t.id = ANY($3::uuid[])
              AND NOT (p.lifecycle='done' AND p.trashed_at IS NULL)

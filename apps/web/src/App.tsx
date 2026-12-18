@@ -22,10 +22,15 @@ import {
 } from 'lucide-react';
 import {
   identityResponseSchema,
+  loginResponseSchema,
+  loginSuccessResponseSchema,
+  oidcConfigResponseSchema,
+  oidcStartResponseSchema,
   preferencePatchSchema,
   preferencesResponseSchema,
 } from '@arkebraid/contracts';
 import { ApiClient, ApiFailure, aborted } from './api.js';
+import { AcceptInvite } from './AcceptInvite.js';
 import {
   Brand,
   DisplayControls,
@@ -122,6 +127,9 @@ export function App({ i18n }: { i18n: I18nInstance }) {
     'checking' | 'anonymous' | 'authenticated' | 'unavailable'
   >('checking');
   const [principal, setPrincipal] = useState<Principal | null>(null);
+  const [workspaceRole, setWorkspaceRole] = useState<'owner' | 'member'>(
+    'owner',
+  );
   const [draft, setDraft] = useState(readDisplayPreferences);
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -129,6 +137,12 @@ export function App({ i18n }: { i18n: I18nInstance }) {
   const [timezoneTouched, setTimezoneTouched] = useState(false);
   const [saved, setSaved] = useState<Preferences | null>(null);
   const [route, setRoute] = useState(routeFromHash);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    const match = /^#accept-invite\/([A-Za-z0-9_-]{16,256})$/.exec(
+      location.hash,
+    );
+    return match?.[1] ?? null;
+  });
   const [expired, setExpired] = useState(false);
   const [gateError, setGateError] = useState<string | null>(null);
   const [shellError, setShellError] = useState<string | null>(null);
@@ -137,7 +151,10 @@ export function App({ i18n }: { i18n: I18nInstance }) {
   const [conflict, setConflict] = useState(false);
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mfaChallenge, setMfaChallenge] = useState(false);
+  const [oidcEnabled, setOidcEnabled] = useState(false);
   const [revision, setRevision] = useState(0);
+  const oidcConfigAbort = useRef<AbortController | null>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
@@ -169,6 +186,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       clearContentDrafts(api);
       clearProjectSettingsDrafts(api);
       setPrincipal(null);
+      setWorkspaceRole('owner');
       setSaved(null);
       setConflict(false);
       setSettingsError(null);
@@ -177,6 +195,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       setSaving(false);
       setTimezoneTouched(false);
       setDraft((current) => ({ ...current, timezone: 'UTC' }));
+      setMfaChallenge(false);
       setExpired(true);
       setPhase('anonymous');
       drawer.current?.close();
@@ -206,15 +225,84 @@ export function App({ i18n }: { i18n: I18nInstance }) {
     [api, i18n],
   );
 
+  const openSession = useCallback(
+    async (
+      identity: Principal,
+      workspaceRole: 'owner' | 'member' | undefined,
+      csrfToken: string,
+      epoch: number,
+    ) => {
+      api.setCsrf(csrfToken);
+      setWorkspaceRole(workspaceRole ?? 'owner');
+      draftStore.clearAll();
+      clearContentDrafts(api);
+      clearProjectSettingsDrafts(api);
+      setPhase('checking');
+      try {
+        const response = await api.request(
+          '/preferences',
+          preferencesResponseSchema,
+        );
+        await activate(identity, response.preferences, epoch);
+      } catch (failure) {
+        if (aborted(failure) || api.epoch !== epoch) return;
+        setGateError(errorCode(failure));
+        setPhase('unavailable');
+      }
+    },
+    [api, activate, draftStore],
+  );
+
   const initialize = useCallback(async () => {
     api.invalidate();
     const epoch = api.epoch;
     setGateError(null);
     setPhase('checking');
+
+    if (typeof location !== 'undefined') {
+      const params = new URLSearchParams(location.search);
+      const code = params.get('code');
+      const state = params.get('state');
+      if (code && state) {
+        history.replaceState(null, '', location.pathname + location.hash);
+        try {
+          const response = await api.request(
+            '/auth/oidc/callback',
+            loginResponseSchema,
+            {
+              method: 'POST',
+              body: { code, state },
+              csrf: true,
+              ignoreUnauthorized: true,
+            },
+          );
+          if (api.epoch !== epoch) return;
+          if ('mfa_required' in response) {
+            api.setCsrf(response.csrf_token);
+            setMfaChallenge(true);
+            setPhase('anonymous');
+            return;
+          }
+          await openSession(
+            response.principal,
+            response.workspace_role,
+            response.csrf_token,
+            epoch,
+          );
+          return;
+        } catch (failure) {
+          if (aborted(failure) || api.epoch !== epoch) return;
+          // Fall through to the ordinary identity probe; a rejected callback
+          // must not strand the visitor on the boot gate.
+        }
+      }
+    }
+
     try {
       const identity = await api.request('/me', identityResponseSchema, {
         ignoreUnauthorized: true,
       });
+      setWorkspaceRole(identity.workspace_role ?? 'owner');
       const response = await api.request(
         '/preferences',
         preferencesResponseSchema,
@@ -222,21 +310,43 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       await activate(identity.principal, response.preferences, epoch);
     } catch (failure) {
       if (aborted(failure) || api.epoch !== epoch) return;
-      if (failure instanceof ApiFailure && failure.status === 401)
+      if (failure instanceof ApiFailure && failure.status === 401) {
         setPhase('anonymous');
-      else {
+        const controller = new AbortController();
+        oidcConfigAbort.current = controller;
+        try {
+          const config = await api.request(
+            '/auth/oidc/config',
+            oidcConfigResponseSchema,
+            { ignoreUnauthorized: true, signal: controller.signal },
+          );
+          setOidcEnabled(config.enabled);
+        } catch {
+          // OIDC availability is best-effort and never blocks sign-in.
+        }
+      } else {
         setGateError(errorCode(failure));
         setPhase('unavailable');
       }
     }
-  }, [api, activate]);
+  }, [api, activate, openSession]);
   useEffect(() => {
     void initialize();
-    return () => api.invalidate();
+    return () => {
+      oidcConfigAbort.current?.abort();
+      oidcConfigAbort.current = null;
+      api.invalidate();
+    };
   }, [api, initialize]);
 
   useEffect(() => {
-    const changed = () => setRoute(routeFromHash());
+    const changed = () => {
+      setRoute(routeFromHash());
+      const match = /^#accept-invite\/([A-Za-z0-9_-]{16,256})$/.exec(
+        location.hash,
+      );
+      setInviteToken(match?.[1] ?? null);
+    };
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
@@ -273,48 +383,55 @@ export function App({ i18n }: { i18n: I18nInstance }) {
 
   async function login(loginName: string, password: string) {
     const epoch = api.epoch;
+    const response = await api.request('/auth/login', loginResponseSchema, {
+      method: 'POST',
+      body: { login: loginName, password },
+      csrf: true,
+      ignoreUnauthorized: true,
+    });
+    if (api.epoch !== epoch) throw new DOMException('', 'AbortError');
+    if ('mfa_required' in response) {
+      api.setCsrf(response.csrf_token);
+      setMfaChallenge(true);
+      return;
+    }
+    await openSession(
+      response.principal,
+      response.workspace_role,
+      response.csrf_token,
+      epoch,
+    );
+  }
+
+  async function verifyMfa(code: string) {
+    const epoch = api.epoch;
     const response = await api.request(
-      '/auth/login',
-      {
-        parse(value: unknown) {
-          if (
-            typeof value !== 'object' ||
-            value === null ||
-            !('principal' in value) ||
-            !('csrf_token' in value) ||
-            typeof value.csrf_token !== 'string'
-          )
-            throw new ApiFailure('internal_error', 500);
-          return {
-            ...identityResponseSchema.parse({ principal: value.principal }),
-            csrf_token: value.csrf_token,
-          };
-        },
-      },
+      '/auth/mfa/verify',
+      loginSuccessResponseSchema,
       {
         method: 'POST',
-        body: { login: loginName, password },
+        body: { code },
         csrf: true,
         ignoreUnauthorized: true,
       },
     );
     if (api.epoch !== epoch) throw new DOMException('', 'AbortError');
-    api.setCsrf(response.csrf_token);
-    draftStore.clearAll();
-    clearContentDrafts(api);
-    clearProjectSettingsDrafts(api);
-    setPhase('checking');
-    try {
-      const preferences = await api.request(
-        '/preferences',
-        preferencesResponseSchema,
-      );
-      await activate(response.principal, preferences.preferences, epoch);
-    } catch (failure) {
-      if (aborted(failure) || api.epoch !== epoch) return;
-      setGateError(errorCode(failure));
-      setPhase('unavailable');
-    }
+    setMfaChallenge(false);
+    await openSession(
+      response.principal,
+      response.workspace_role,
+      response.csrf_token,
+      epoch,
+    );
+  }
+
+  async function startOidc() {
+    const response = await api.request(
+      '/auth/oidc/start',
+      oidcStartResponseSchema,
+      { method: 'POST', csrf: true, ignoreUnauthorized: true },
+    );
+    window.location.assign(response.authorization_url);
   }
 
   async function logout() {
@@ -337,12 +454,14 @@ export function App({ i18n }: { i18n: I18nInstance }) {
       clearContentDrafts(api);
       clearProjectSettingsDrafts(api);
       setPrincipal(null);
+      setWorkspaceRole('owner');
       setSaved(null);
       setConflict(false);
       setSettingsError(null);
       setSavedSuccess(false);
       setTimezoneTouched(false);
       setDraft((current) => ({ ...current, timezone: 'UTC' }));
+      setMfaChallenge(false);
       setExpired(false);
       setPhase('anonymous');
     } catch (failure) {
@@ -414,6 +533,16 @@ export function App({ i18n }: { i18n: I18nInstance }) {
   const dirty =
     saved !== null &&
     Object.keys(preferenceChanges(draft, saved, timezoneTouched)).length > 0;
+  if (inviteToken)
+    return (
+      <AcceptInvite
+        api={api}
+        token={inviteToken}
+        onDone={() => {
+          location.hash = '';
+        }}
+      />
+    );
   if (phase === 'checking' || phase === 'unavailable')
     return (
       <main
@@ -436,6 +565,10 @@ export function App({ i18n }: { i18n: I18nInstance }) {
         onDisplay={onDisplay}
         onLogin={login}
         expired={expired}
+        mfaChallenge={mfaChallenge}
+        onMfaVerify={verifyMfa}
+        oidcEnabled={oidcEnabled}
+        onOidcStart={startOidc}
       />
     );
   if (!principal || !saved) return null;
@@ -671,6 +804,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
           {route.kind === 'settings' ? (
             <Settings
               api={api}
+              workspaceRole={workspaceRole}
               draft={draft}
               saved={saved}
               onChange={onDisplay}
@@ -706,6 +840,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
               actorId={principal.id}
               actorKind={principal.kind}
               draftStore={draftStore}
+              workspaceRole={workspaceRole}
             />
           ) : (
             <ProjectList
@@ -713,6 +848,7 @@ export function App({ i18n }: { i18n: I18nInstance }) {
               draft={draft}
               revision={revision}
               draftStore={draftStore}
+              workspaceRole={workspaceRole}
             />
           )}
         </main>

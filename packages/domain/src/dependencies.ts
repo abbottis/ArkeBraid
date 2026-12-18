@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import {
+  idempotencyKeySchema,
   taskDependenciesQuerySchema,
   taskDependencyListResponseSchema,
   taskDependencyWriteSchema,
   taskManualBlockerWriteSchema,
+  taskSchema,
   type Task,
   type TaskDependenciesQuery,
   type TaskDependencyListResponse,
@@ -11,14 +13,27 @@ import {
   type TaskManualBlockerWrite,
 } from '@arkebraid/contracts';
 import {
+  authorizedProject,
   DomainError,
   currentProof,
+  fenceActor,
+  lockProjects,
+  positiveVersion,
   record,
+  transaction,
   uuid,
   type Actor,
   type Pool,
 } from './context.js';
-import { asTask, audit, parsed, taskRow, versioned } from './core.js';
+import {
+  asTask,
+  audit,
+  idempotent,
+  parsed,
+  purgeExpired,
+  taskRow,
+  versioned,
+} from './core.js';
 import { bumpRelatedTasks, unfinished } from './hierarchy.js';
 import {
   checkDependencyCycle,
@@ -26,6 +41,7 @@ import {
   satisfiedPrerequisite,
 } from './readiness.js';
 import { liveTask, taskCommand } from './task-command.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 function readCursor(
   cursor: string | undefined,
@@ -42,6 +58,21 @@ function readCursor(
   } catch {
     throw new DomainError('validation_failed');
   }
+}
+
+interface DependencyPeerRow {
+  prerequisite_task_id: string;
+  dependent_task_id: string;
+  cross_project: boolean;
+  peer_accessible: boolean;
+  peer_id: string;
+  peer_project_id: string;
+  peer_number: number;
+  peer_title: string;
+  peer_lifecycle: Task['lifecycle'];
+  peer_version: number;
+  peer_trashed: boolean;
+  satisfied: boolean;
 }
 
 export async function listTaskDependencies(
@@ -61,7 +92,7 @@ export async function listTaskDependencies(
     actor,
     id,
     'read',
-    async (client, current, project, task) => {
+    async (client, current, project, task, owner) => {
       const scope = [
         current.workspaceId,
         current.principalId,
@@ -74,28 +105,59 @@ export async function listTaskDependencies(
         .digest('base64url');
       const cursor = readCursor(query.cursor, fingerprint);
       const prerequisites = query.direction === 'prerequisites';
-      const selected = prerequisites
-        ? 'd.dependent_task_id'
-        : 'd.prerequisite_task_id';
       const counterpart = prerequisites
         ? 'd.prerequisite_task_id'
         : 'd.dependent_task_id';
-      const { rows } = await client.query<
-        TaskDependencyListResponse['items'][number]
-      >(
-        `SELECT d.prerequisite_task_id,d.dependent_task_id,
-        jsonb_build_object('id',peer.id,'number',peer.number,'title',peer.title,
-          'lifecycle',peer.lifecycle,'version',peer.version,'trashed',peer.trashed_at IS NOT NULL) AS task,
+      const { rows } = await client.query<DependencyPeerRow>(
+        `SELECT d.prerequisite_task_id, d.dependent_task_id,
+        (d.project_id <> d.prerequisite_project_id) AS cross_project,
+        ($6::boolean OR peer.project_id = $2 OR EXISTS (
+          SELECT 1 FROM public.project_access a
+          WHERE a.workspace_id = d.workspace_id AND a.project_id = peer.project_id
+            AND a.principal_id = $7
+        )) AS peer_accessible,
+        peer.id AS peer_id, peer.project_id AS peer_project_id,
+        peer.number AS peer_number, peer.title AS peer_title,
+        peer.lifecycle AS peer_lifecycle, peer.version AS peer_version,
+        (peer.trashed_at IS NOT NULL) AS peer_trashed,
         (${satisfiedPrerequisite}) AS satisfied
       FROM public.task_dependencies d
-      JOIN public.tasks p ON p.workspace_id=d.workspace_id AND p.project_id=d.project_id AND p.id=d.prerequisite_task_id
-      JOIN public.tasks peer ON peer.workspace_id=d.workspace_id AND peer.project_id=d.project_id AND peer.id=${counterpart}
-      WHERE d.workspace_id=$1 AND d.project_id=$2 AND ${selected}=$3
-        AND ($4::uuid IS NULL OR ${counterpart}>$4)
+      JOIN public.tasks p ON p.workspace_id = d.workspace_id
+        AND p.project_id = d.prerequisite_project_id AND p.id = d.prerequisite_task_id
+      JOIN public.tasks peer ON peer.workspace_id = d.workspace_id
+        AND peer.project_id = ${prerequisites ? 'd.prerequisite_project_id' : 'd.project_id'}
+        AND peer.id = ${counterpart}
+      WHERE d.workspace_id = $1
+        AND ${prerequisites ? 'd.project_id = $2 AND d.dependent_task_id = $3' : 'd.prerequisite_project_id = $2 AND d.prerequisite_task_id = $3'}
+        AND ($4::uuid IS NULL OR ${counterpart} > $4)
       ORDER BY ${counterpart} LIMIT $5`,
-        [current.workspaceId, project.id, task.id, cursor, query.limit + 1],
+        [
+          current.workspaceId,
+          project.id,
+          task.id,
+          cursor,
+          query.limit + 1,
+          owner,
+          current.principalId,
+        ],
       );
-      const items = rows.slice(0, query.limit);
+      const items = rows.slice(0, query.limit).map((row) => ({
+        prerequisite_task_id: row.prerequisite_task_id,
+        dependent_task_id: row.dependent_task_id,
+        cross_project: row.cross_project,
+        task: row.peer_accessible
+          ? {
+              id: row.peer_id,
+              ...(row.cross_project ? { project_id: row.peer_project_id } : {}),
+              number: row.peer_number,
+              title: row.peer_title,
+              lifecycle: row.peer_lifecycle,
+              version: row.peer_version,
+              trashed: row.peer_trashed,
+            }
+          : { id: row.peer_id, redacted: true as const },
+        satisfied: row.satisfied,
+      }));
       const last = items.at(-1);
       return taskDependencyListResponseSchema.parse({
         items,
@@ -120,113 +182,160 @@ async function changeDependency(
   supplied: TaskDependencyWrite,
   add: boolean,
 ) {
+  if (!positiveVersion(version)) throw new DomainError('validation_failed');
+  const idempotencyKey = parsed(idempotencyKeySchema, key);
+  const taskId = uuid(id);
   const input = parsed(taskDependencyWriteSchema, supplied);
   input.prerequisite_task_id = uuid(input.prerequisite_task_id);
-  return taskCommand(
-    pool,
-    actor,
-    id,
-    version,
-    key,
-    add ? 'dependency.add' : 'dependency.remove',
-    input,
-    'writer',
-    async (client, current, project, previous, owner) => {
-      liveTask(project, previous);
-      if (!unfinished(previous.lifecycle))
-        throw new DomainError('invalid_transition');
-      let prerequisite: Task;
-      try {
-        prerequisite = await taskRow(
+  await purgeExpired(pool);
+  return transaction(pool, async (client) => {
+    const dependent = await client.query<{ project_id: string }>(
+      'SELECT project_id FROM public.tasks WHERE workspace_id = $1 AND id = $2',
+      [actor.workspaceId, taskId],
+    );
+    const dependentProjectId = dependent.rows[0]?.project_id;
+    if (dependentProjectId === undefined) throw new DomainError('not_found');
+    const prerequisite = await client.query<{ project_id: string }>(
+      'SELECT project_id FROM public.tasks WHERE workspace_id = $1 AND id = $2',
+      [actor.workspaceId, input.prerequisite_task_id],
+    );
+    const prerequisiteProjectId = prerequisite.rows[0]?.project_id;
+    await lockProjects(
+      client,
+      prerequisiteProjectId
+        ? [dependentProjectId, prerequisiteProjectId]
+        : [dependentProjectId],
+    );
+    const owner = await fenceActor(client, actor);
+    const project = await authorizedProject(
+      client,
+      actor,
+      owner,
+      dependentProjectId,
+      'write',
+      true,
+    );
+    const previous = await taskRow(client, actor, taskId, project.id, true);
+    const result = await idempotent(
+      client,
+      actor,
+      project.id,
+      add ? 'task.dependency.add' : 'task.dependency.remove',
+      idempotencyKey,
+      { task_id: previous.id, version, input },
+      200,
+      taskSchema,
+      async () => {
+        liveTask(project, previous);
+        if (!unfinished(previous.lifecycle))
+          throw new DomainError('invalid_transition');
+        if (!prerequisiteProjectId) throw new DomainError('not_found');
+        const prerequisiteProject =
+          prerequisiteProjectId === project.id
+            ? project
+            : await authorizedProject(
+                client,
+                actor,
+                owner,
+                prerequisiteProjectId,
+                'read',
+              );
+        const prerequisite = await taskRow(
           client,
-          current,
+          actor,
           input.prerequisite_task_id,
-          project.id,
+          prerequisiteProject.id,
         );
-      } catch (error) {
-        if (!(error instanceof DomainError) || error.code !== 'not_found')
-          throw error;
-        // An accessible task in another project of this workspace is a
-        // distinct conflict; inaccessible or foreign targets stay not_found.
-        const crossProject = await client.query(
-          `SELECT 1 FROM public.tasks t
-          WHERE t.workspace_id=$1 AND t.id=$2 AND t.project_id<>$3
-            AND ($4::boolean OR EXISTS (
-              SELECT 1 FROM public.project_access a
-              WHERE a.workspace_id=t.workspace_id AND a.project_id=t.project_id AND a.principal_id=$5
-            ))
-          LIMIT 1`,
-          [
-            current.workspaceId,
-            input.prerequisite_task_id,
+        if (add) {
+          if (prerequisite.trashed_at !== null)
+            throw new DomainError('task_trashed');
+          await checkDependencyCycle(
+            client,
+            actor,
             project.id,
-            owner,
-            current.principalId,
-          ],
-        );
-        if (crossProject.rowCount)
-          throw new DomainError('conflict_cross_project_dependency');
-        throw error;
-      }
-      if (add) {
-        if (prerequisite.trashed_at !== null)
-          throw new DomainError('task_trashed');
-        await checkDependencyCycle(
+            previous.id,
+            prerequisite.id,
+          );
+        }
+        versioned(previous, version);
+        versioned(prerequisite, input.prerequisite_version);
+        await currentProof(client, actor);
+        if (add) {
+          const inserted = await client.query(
+            `INSERT INTO public.task_dependencies
+            (workspace_id, project_id, prerequisite_project_id,
+             dependent_task_id, prerequisite_task_id, created_by_id)
+            VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,
+            [
+              actor.workspaceId,
+              project.id,
+              prerequisiteProject.id,
+              previous.id,
+              prerequisite.id,
+              actor.principalId,
+            ],
+          );
+          if (inserted.rowCount !== 1)
+            throw new DomainError('conflict_dependency_exists');
+          if (unfinished(prerequisite.lifecycle))
+            await checkWaitCycle(client, actor, project.id, previous.id);
+        } else {
+          const removed = await client.query(
+            `DELETE FROM public.task_dependencies
+            WHERE workspace_id=$1 AND project_id=$2 AND prerequisite_project_id=$3
+              AND dependent_task_id=$4 AND prerequisite_task_id=$5`,
+            [
+              actor.workspaceId,
+              project.id,
+              prerequisiteProject.id,
+              previous.id,
+              prerequisite.id,
+            ],
+          );
+          if (removed.rowCount !== 1) throw new DomainError('not_found');
+        }
+        await bumpRelatedTasks(client, actor, project.id, [previous.id]);
+        if (prerequisiteProject.status !== 'archived')
+          await bumpRelatedTasks(client, actor, prerequisiteProject.id, [
+            prerequisite.id,
+          ]);
+        await audit(
           client,
-          current,
-          project.id,
+          actor,
+          add ? 'task_dependency_added' : 'task_dependency_removed',
           previous.id,
-          prerequisite.id,
+          {
+            project_id: project.id,
+            prerequisite_project_id: prerequisiteProject.id,
+            prerequisite_task_id: prerequisite.id,
+            previous_version: previous.version,
+            version: previous.version + 1,
+          },
         );
-      }
-      versioned(previous, version);
-      versioned(prerequisite, input.prerequisite_version);
-      await currentProof(client, current);
-      const values = [
-        current.workspaceId,
-        project.id,
-        previous.id,
-        prerequisite.id,
-      ];
-      if (add) {
-        const inserted = await client.query(
-          `INSERT INTO public.task_dependencies
-          (workspace_id,project_id,dependent_task_id,prerequisite_task_id,created_by_id)
-          VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
-          [...values, current.principalId],
-        );
-        if (inserted.rowCount !== 1)
-          throw new DomainError('conflict_dependency_exists');
-        if (unfinished(prerequisite.lifecycle))
-          await checkWaitCycle(client, current, project.id, previous.id);
-      } else {
-        const removed = await client.query(
-          `DELETE FROM public.task_dependencies WHERE workspace_id=$1 AND project_id=$2
-          AND dependent_task_id=$3 AND prerequisite_task_id=$4`,
-          values,
-        );
-        if (removed.rowCount !== 1) throw new DomainError('not_found');
-      }
-      await bumpRelatedTasks(client, current, project.id, [
-        previous.id,
-        prerequisite.id,
-      ]);
-      await audit(
-        client,
-        current,
-        add ? 'task_dependency_added' : 'task_dependency_removed',
-        previous.id,
-        {
-          project_id: project.id,
-          prerequisite_task_id: prerequisite.id,
-          previous_version: previous.version,
-          version: previous.version + 1,
-          prerequisite_version: prerequisite.version + 1,
-        },
-      );
-      return taskRow(client, current, previous.id, project.id);
-    },
-  );
+        const updated = await taskRow(client, actor, previous.id, project.id);
+        if (
+          !add &&
+          project.status === 'active' &&
+          updated.trashed_at === null &&
+          updated.lifecycle === 'open' &&
+          updated.active_claim === null &&
+          updated.child_count === 0 &&
+          updated.blocking_question_count === 0 &&
+          updated.blocking_prerequisite_count === 0 &&
+          updated.manual_blocker === null
+        )
+          await enqueueWebhookEvent(client, {
+            workspaceId: actor.workspaceId,
+            projectId: project.id,
+            eventType: 'task.ready',
+            data: { task_id: updated.id, number: updated.number },
+          });
+        return updated;
+      },
+    );
+    await currentProof(client, actor);
+    return result;
+  });
 }
 
 export const addTaskDependency = (
@@ -317,7 +426,25 @@ function changeManualBlocker(
           version: previous.version + 1,
         },
       );
-      return taskRow(client, current, previous.id, project.id);
+      const updated = await taskRow(client, current, previous.id, project.id);
+      if (
+        !input &&
+        project.status === 'active' &&
+        updated.trashed_at === null &&
+        updated.lifecycle === 'open' &&
+        updated.active_claim === null &&
+        updated.child_count === 0 &&
+        updated.blocking_question_count === 0 &&
+        updated.blocking_prerequisite_count === 0 &&
+        updated.manual_blocker === null
+      )
+        await enqueueWebhookEvent(client, {
+          workspaceId: current.workspaceId,
+          projectId: project.id,
+          eventType: 'task.ready',
+          data: { task_id: updated.id, number: updated.number },
+        });
+      return updated;
     },
   );
 }

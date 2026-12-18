@@ -20,6 +20,7 @@ import {
   taskQuestionCreateSchema,
   taskResultSchema,
   type AnswerRevision,
+  type HandoffReceipt,
   type InboxPreviewItem,
   type InboxPreviewResponse,
   type Question,
@@ -61,6 +62,7 @@ import {
   writable,
 } from './core.js';
 import { writeQuestionNotification } from './notification-writer.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 import {
   cursor,
   encode,
@@ -237,8 +239,7 @@ async function target(
   const row = found.rows[0];
   if (!row || row.status !== 'active') throw new DomainError('not_found');
   if (row.kind === 'human' && row.role === 'owner') return;
-  if (row.kind !== 'agent' || row.role !== 'member')
-    throw new DomainError('not_found');
+  if (row.role !== 'member') throw new DomainError('not_found');
   const access = await client.query(
     `SELECT principal_id FROM public.project_access WHERE workspace_id=$1 AND project_id=$2
       AND principal_id=$3 AND level='write' FOR SHARE`,
@@ -350,6 +351,17 @@ async function insertQuestion(
     ...(task
       ? { previous_task_version: task.version, task_version: task.version + 1 }
       : {}),
+  });
+  await enqueueWebhookEvent(client, {
+    workspaceId: actor.workspaceId,
+    projectId,
+    eventType: 'question.created',
+    data: {
+      question_id: q.id,
+      task_id: q.task_id,
+      blocking: q.blocking,
+      addressee_id: q.addressee_id,
+    },
   });
   return q;
 }
@@ -604,7 +616,49 @@ async function changeQuestion(
                 }
               : {}),
           });
-          return { question: q, task: await bumpTask(client, current, task) };
+          if (action === 'answer')
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'question.answered',
+              data: {
+                question_id: q.id,
+                task_id: q.task_id,
+                answer_revision: revision,
+              },
+            });
+          if (action === 'reopen')
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'question.reopened',
+              data: { question_id: q.id, task_id: q.task_id },
+            });
+          const updatedTask = await bumpTask(client, current, task);
+          if (
+            action === 'answer' &&
+            q.blocking &&
+            project.status === 'active' &&
+            updatedTask !== null &&
+            updatedTask.trashed_at === null &&
+            updatedTask.lifecycle === 'open' &&
+            updatedTask.active_claim === null &&
+            updatedTask.child_count === 0 &&
+            updatedTask.blocking_question_count === 0 &&
+            updatedTask.blocking_prerequisite_count === 0 &&
+            updatedTask.manual_blocker === null
+          )
+            await enqueueWebhookEvent(client, {
+              workspaceId: current.workspaceId,
+              projectId: project.id,
+              eventType: 'task.ready',
+              data: {
+                task_id: updatedTask.id,
+                number: updatedTask.number,
+                unblocked_by_question_id: q.id,
+              },
+            });
+          return { question: q, task: updatedTask };
         },
         (value) => value.question.id,
       );
@@ -655,6 +709,7 @@ function progress(value: unknown): TaskProgress {
     note: value.note,
     question_id: value.question_id,
     released: value.released,
+    handoff_receipt: value.handoff_receipt ?? null,
     created_at: instant(value.created_at),
   });
 }
@@ -687,10 +742,11 @@ async function insertProgress(
   note: string,
   questionId: string | null,
   released: boolean,
+  handoffReceipt: HandoffReceipt | null = null,
 ): Promise<TaskProgress> {
   const saved = await client.query(
     `INSERT INTO public.task_progress(workspace_id,project_id,task_id,generation,author_id,kind,note,
-      question_id,released,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,clock_timestamp()) RETURNING *`,
+      question_id,released,handoff_receipt,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,clock_timestamp()) RETURNING *`,
     [
       actor.workspaceId,
       task.project_id,
@@ -701,6 +757,7 @@ async function insertProgress(
       note,
       questionId,
       released,
+      handoffReceipt === null ? null : JSON.stringify(handoffReceipt),
     ],
   );
   return progress(saved.rows[0]);
@@ -751,6 +808,17 @@ export async function saveTaskResult(
             input.result,
             null,
             false,
+          );
+          await client.query(
+            `UPDATE public.claims SET last_progress_at=$6 WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4 AND principal_id=$5 AND state='active'`,
+            [
+              current.workspaceId,
+              project.id,
+              previous.id,
+              input.generation,
+              current.principalId,
+              saved.created_at,
+            ],
           );
           const task = await bumpTask(client, current, previous);
           if (!task) throw new DomainError('service_unavailable');
@@ -824,6 +892,20 @@ export async function handoffTask(
             input.note,
             q?.id ?? null,
             input.release,
+            input.receipt ?? null,
+          );
+          // Record progress before an optional release closes the claim so the
+          // timestamp survives on the now-released claim row.
+          await client.query(
+            `UPDATE public.claims SET last_progress_at=$6 WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4 AND principal_id=$5 AND state='active'`,
+            [
+              current.workspaceId,
+              project.id,
+              previous.id,
+              input.generation,
+              current.principalId,
+              saved.created_at,
+            ],
           );
           if (input.release) {
             const closed = await client.query(
@@ -851,6 +933,19 @@ export async function handoffTask(
             progress_id: saved.id,
             question_id: q?.id ?? null,
             released: input.release,
+            has_receipt: input.receipt !== undefined,
+          });
+          await enqueueWebhookEvent(client, {
+            workspaceId: current.workspaceId,
+            projectId: project.id,
+            eventType: 'task.handed_off',
+            data: {
+              task_id: previous.id,
+              generation: input.generation,
+              progress_id: saved.id,
+              question_id: q?.id ?? null,
+              released: input.release,
+            },
           });
           return { task, progress: saved, question: q };
         },
@@ -880,7 +975,7 @@ export async function listQuestionRecipients(
         JOIN public.memberships m ON m.workspace_id=p.workspace_id AND m.principal_id=p.id
         WHERE p.workspace_id=$1 AND p.status='active'
         AND ((p.kind='human' AND m.role='owner') OR
-          (p.kind='agent' AND m.role='member' AND EXISTS (
+          (p.kind IN ('human', 'agent') AND m.role='member' AND EXISTS (
             SELECT 1 FROM public.project_access a
             WHERE a.workspace_id=p.workspace_id AND a.project_id=$2
             AND a.principal_id=p.id AND a.level='write'
@@ -912,7 +1007,7 @@ export async function listInboxPreview(
   const input = pageInput(questionHistoryQuerySchema, supplied);
   return asActor(pool, actor, id, async (client, current, owner) => {
     await authorizedProject(client, current, owner, id, 'read');
-    if (!owner) throw new DomainError('forbidden');
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     const bound = fingerprint(current, id, 'inbox-preview', null);
     const selected = cursor(input.cursor, bound, 'time');
     if (selected && !('at' in selected))

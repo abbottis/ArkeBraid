@@ -103,3 +103,24 @@ lease recovery and fenced completion using separate disposable data and local
 transport doubles. These checks cover application behavior. To validate a
 deployment, exercise the actual image, configuration and restore procedure in
 your target environment with a dedicated mailbox or bot chat.
+
+## Optional runtime variables
+
+These variables are opt-in and unset in the default Compose configuration. Each
+one stays in protected environment configuration; never commit real values.
+
+| Variable                | Used by        | Purpose                                                                                                                                                                                                |
+| ----------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `WEBHOOK_SECRET_KEY`    | App and worker | Enables webhook signing and delivery. Requires at least 32 bytes or 64 hex characters. The worker validates it independently, so a present but invalid value fails startup instead of silently idling. |
+| `GITHUB_READONLY_TOKEN` | App            | Optional read-only GitHub token for pull request and commit link synchronization. Without it, GitHub rate limits apply.                                                                                |
+| `MFA_SECRET_KEY`        | App            | Encrypts TOTP MFA secrets and recovery codes. Requires at least 32 bytes or 64 hex characters.                                                                                                         |
+| `OIDC_ISSUER_URL`       | App            | Optional OIDC issuer base URL. OIDC stays disabled while unset; issuer and client ID must be configured together, and production requires HTTPS.                                                       |
+| `OIDC_CLIENT_ID`        | App            | Confidential OIDC client identifier registered at the issuer. Never logged or exposed to anonymous callers.                                                                                            |
+| `OIDC_CLIENT_SECRET`    | App            | Confidential OIDC client secret for the issuer. Keep it in protected configuration; never log, print or commit it.                                                                                     |
+| `OIDC_REDIRECT_URI`     | App            | Exact redirect URI registered with the issuer. Defaults to the deployment origin when unset.                                                                                                           |
+| `ARKEBRAID_MCP_PROFILE` | MCP adapter    | Optional tool profile: `core`, `planning` or `full` (the default). Selects the tool surface the adapter registers.                                                                                     |
+
+See [authentication](AUTHENTICATION.md) for OIDC and MFA recovery details,
+[webhooks](WEBHOOKS_API.md) for webhook operation, and
+[notifications](operations-runbook.md#setup-and-binding-in-the-protected-runtime)
+for the worker transports.

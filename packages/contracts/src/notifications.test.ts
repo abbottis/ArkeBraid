@@ -4,6 +4,9 @@ import {
   notificationDeliveryListQuerySchema,
   notificationDeliveryListResponseSchema,
   notificationDeliveryRetryResponseSchema,
+  notificationVerificationConfirmSchema,
+  notificationVerificationStartResponseSchema,
+  notificationVerificationStartSchema,
 } from './index.js';
 
 const deliveryId = 'dddddddd-0000-4000-8000-000000000001';
@@ -144,6 +147,101 @@ describe('notification delivery contracts', () => {
         deliveries: [],
         returned: 0,
         limit: 101,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('notification verification contracts', () => {
+  it('accepts a nonblank email destination or Telegram chat id', () => {
+    expect(
+      notificationVerificationStartSchema.parse({
+        destination: 'owner@example.test',
+      }),
+    ).toEqual({ destination: 'owner@example.test' });
+    expect(
+      notificationVerificationStartSchema.parse({
+        destination: '-1001234567890',
+      }),
+    ).toEqual({ destination: '-1001234567890' });
+    expect(
+      notificationVerificationStartSchema.parse({
+        destination: 'a'.repeat(254),
+      }).destination,
+    ).toBe('a'.repeat(254));
+  });
+
+  it.each([
+    '',
+    '   ',
+    '\t\n',
+    'a'.repeat(255),
+    'bad\0destination',
+    7,
+    null,
+    { destination: 'owner@example.test' },
+  ])('rejects a blank or oversized destination %j', (destination) => {
+    expect(
+      notificationVerificationStartSchema.safeParse({ destination }).success,
+    ).toBe(false);
+  });
+
+  it('rejects unexpected verification start fields', () => {
+    expect(
+      notificationVerificationStartSchema.safeParse({
+        destination: 'owner@example.test',
+        channel: 'email',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('trims and bounds the verification code', () => {
+    expect(
+      notificationVerificationConfirmSchema.parse({ code: '  1234  ' }),
+    ).toEqual({ code: '1234' });
+    expect(
+      notificationVerificationConfirmSchema.parse({ code: 'a'.repeat(32) })
+        .code,
+    ).toBe('a'.repeat(32));
+  });
+
+  it.each([
+    '123',
+    'a'.repeat(33),
+    '',
+    '    ',
+    1234,
+    null,
+    { code: '1234', extra: true },
+  ])('rejects a malformed verification code %j', (code) => {
+    expect(
+      notificationVerificationConfirmSchema.safeParse({ code }).success,
+    ).toBe(false);
+  });
+
+  it('returns the channel and expiry of a started verification', () => {
+    const started = {
+      channel: 'telegram',
+      expires_at: '2026-12-16T12:05:00.000Z',
+    };
+    expect(notificationVerificationStartResponseSchema.parse(started)).toEqual(
+      started,
+    );
+    expect(
+      notificationVerificationStartResponseSchema.safeParse({
+        ...started,
+        channel: 'sms',
+      }).success,
+    ).toBe(false);
+    expect(
+      notificationVerificationStartResponseSchema.safeParse({
+        ...started,
+        expires_at: 'not-a-date',
+      }).success,
+    ).toBe(false);
+    expect(
+      notificationVerificationStartResponseSchema.safeParse({
+        channel: 'email',
       }).success,
     ).toBe(false);
   });

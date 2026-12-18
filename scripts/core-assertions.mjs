@@ -656,7 +656,7 @@ try {
     [foreignProject, foreignWorkspace, 'Foreign project'],
   );
   await pool.query(
-    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level) VALUES($1,$2,$3,'write')",
+    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role) VALUES($1,$2,$3,'write','contributor')",
     [foreignWorkspace, foreignProject, foreignAgentId],
   );
   await pool.query(
@@ -1671,7 +1671,10 @@ try {
         await getTask(owner, currentArchived.id),
         currentArchived,
       );
-      assert.deepEqual(await getProject(writer, otherProject.id), otherProject);
+      assert.deepEqual(await getProject(writer, otherProject.id), {
+        ...otherProject,
+        current_role: 'contributor',
+      });
       assert.deepEqual(await getTask(writer, otherItem.id), otherClaim);
       assert.equal(
         list(await request(owner, 'GET', readyPath(projects.archived.id)), true)
@@ -1734,7 +1737,10 @@ try {
         'invalid_transition',
       );
       assert.deepEqual(await projectStatusAudit(target.id), []);
-      assert.deepEqual(await getProject(writer, target.id), target);
+      assert.deepEqual(await getProject(writer, target.id), {
+        ...target,
+        current_role: 'contributor',
+      });
       assert.deepEqual(await getTask(writer, stored.id), stored);
 
       const paused = project(
@@ -1826,7 +1832,10 @@ try {
             target.version + Number(transitionCommits),
           );
           if (transitionCommits)
-            assert.deepEqual(project(changeResponse, 200), committedProject);
+            assert.deepEqual(project(changeResponse, 200), {
+              ...committedProject,
+              current_role: 'owner',
+            });
           else error(changeResponse, 409, 'conflict_existing_claim');
 
           const committedTask = await getTask(writer, item.id);
@@ -2029,7 +2038,7 @@ try {
       );
       const current = await getTask(writer, item.id);
       assert.equal(current.version, preResume.version + 1);
-      assert.deepEqual(current.active_claim, claimed.active_claim);
+      assert.deepEqual(current.active_claim, preResume.active_claim);
       const pauseAgain = project(
         await changeProject(owner, resumed, 'pause'),
         200,
@@ -3769,23 +3778,24 @@ try {
       });
       assert.equal(dependent.blocking_prerequisite_count, 0);
       assert.equal(dependent.manual_blocker, null);
+      const crossDependent = await createTask(writer, project.id);
       const crossProject = await createTask(owner, projects.second.id);
-      for (const method of ['POST', 'DELETE']) {
-        for (const who of [owner, writer])
-          error(
-            await dependencyWrite(who, method, dependent, crossProject),
-            409,
-            'conflict_cross_project_dependency',
-          );
-      }
+      const linkedCrossProject = commandResult(
+        await dependencyWrite(writer, 'POST', crossDependent, crossProject),
+      );
+      assert.equal(linkedCrossProject.blocking_prerequisite_count, 1);
+      const unlinkedCrossProject = commandResult(
+        await dependencyWrite(
+          writer,
+          'DELETE',
+          linkedCrossProject,
+          await getTask(writer, crossProject.id),
+        ),
+      );
+      assert.equal(unlinkedCrossProject.blocking_prerequisite_count, 0);
       const hidden = await createTask(owner, projects.hidden.id);
       error(
-        await dependencyWrite(owner, 'POST', dependent, hidden),
-        409,
-        'conflict_cross_project_dependency',
-      );
-      error(
-        await dependencyWrite(writer, 'POST', dependent, hidden),
+        await dependencyWrite(writer, 'POST', unlinkedCrossProject, hidden),
         404,
         'not_found',
       );
@@ -3797,14 +3807,32 @@ try {
         pullEnabled: false,
       });
       const readOnlyUpstream = await createTask(owner, readOnly.id);
-      error(
-        await dependencyWrite(writer, 'POST', dependent, readOnlyUpstream),
-        409,
-        'conflict_cross_project_dependency',
+      const linkedReadOnlyUpstream = commandResult(
+        await dependencyWrite(
+          writer,
+          'POST',
+          unlinkedCrossProject,
+          readOnlyUpstream,
+        ),
       );
+      assert.equal(linkedReadOnlyUpstream.blocking_prerequisite_count, 1);
+      const unlinkedReadOnlyUpstream = commandResult(
+        await dependencyWrite(
+          writer,
+          'DELETE',
+          linkedReadOnlyUpstream,
+          await getTask(writer, readOnlyUpstream.id),
+        ),
+      );
+      assert.equal(unlinkedReadOnlyUpstream.blocking_prerequisite_count, 0);
       for (const who of [owner, writer])
         error(
-          await dependencyWrite(who, 'POST', dependent, foreignTask),
+          await dependencyWrite(
+            who,
+            'POST',
+            unlinkedReadOnlyUpstream,
+            foreignTask,
+          ),
           404,
           'not_found',
         );
@@ -3933,6 +3961,7 @@ try {
         {
           prerequisite_task_id: first.id,
           dependent_task_id: dependent.id,
+          cross_project: false,
           task: {
             id: dependent.id,
             title: linkedBoth.title,

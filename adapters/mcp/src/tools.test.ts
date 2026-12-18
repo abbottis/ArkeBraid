@@ -16,6 +16,7 @@ const questionId = '10000000-0000-4000-8000-000000000004';
 const ideaId = '10000000-0000-4000-8000-00000000000a';
 const prerequisiteId = '10000000-0000-4000-8000-00000000000b';
 const labelId = '10000000-0000-4000-8000-00000000000d';
+const linkId = '10000000-0000-4000-8000-00000000000e';
 const ownerId = '10000000-0000-4000-8000-000000000005';
 const workspaceId = '10000000-0000-4000-8000-000000000006';
 const generation = '10000000-0000-4000-8000-000000000007';
@@ -31,6 +32,11 @@ const project = {
   description: '',
   objective: 'Verify adapter routing',
   working_rules: 'No external writes',
+  readiness_policy: {
+    mode: 'advisory',
+    require_description: true,
+    require_acceptance_criteria: false,
+  },
   status: 'active',
   version: 1,
   created_at: instant,
@@ -67,9 +73,13 @@ const task = {
     principal_id: actorId,
     principal,
     acquired_at: instant,
+    last_progress_at: null,
+    acknowledged_handoff_id: null,
   },
   completion: null,
   blocking_question_count: 0,
+  external_link_count: 0,
+  readiness: { ready_for_handoff: true, policy_mode: 'advisory', missing: [] },
 } as const;
 const question = {
   id: questionId,
@@ -142,6 +152,24 @@ const label = {
   version: 1,
   created_at: instant,
   updated_at: instant,
+} as const;
+const link = {
+  id: linkId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  task_id: taskId,
+  progress_id: null,
+  provider: 'github',
+  kind: 'pull_request',
+  repo_owner: 'acme',
+  repo_name: 'api',
+  external_ref: '123',
+  url: 'https://github.com/acme/api/pull/123',
+  title: 'Fixture link',
+  cached_state: 'open',
+  cached_synced_at: instant,
+  created_by_id: actorId,
+  created_at: instant,
 } as const;
 const comment = {
   id: '10000000-0000-4000-8000-00000000000c',
@@ -372,6 +400,8 @@ const defaultRoute: Handler = (path, options) => {
     return viewPreferences;
   if (endpoint === `/projects/${projectId}/activity`)
     return { activity: [], returned: 0, next_cursor: null };
+  if (endpoint === `/tasks/${taskId}/activity`)
+    return { activity: [], returned: 0, next_cursor: null };
   if (endpoint === `/projects/${projectId}/ideas`)
     return options?.method === 'POST'
       ? idea
@@ -385,6 +415,9 @@ const defaultRoute: Handler = (path, options) => {
       : { labels: [label], returned: 1 };
   if (endpoint === `/projects/${projectId}/labels/${labelId}`) return label;
   if (endpoint === `/tasks/${taskId}/labels`) return task;
+  if (endpoint === `/tasks/${taskId}/links`)
+    return options?.method === 'POST' ? link : { links: [link], returned: 1 };
+  if (endpoint === `/tasks/${taskId}/links/${linkId}`) return link;
   if (endpoint === `/tasks/${taskId}/dependencies`)
     return !options || options.method === 'GET'
       ? { items: [], returned: 0, next_cursor: null }
@@ -475,7 +508,7 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(57);
+    expect(tools).toHaveLength(59);
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);
@@ -1416,5 +1449,118 @@ describe('P2.5 MCP tool mapping', () => {
       isError: true,
       structuredContent: { error: { code: 'unauthenticated', status: 401 } },
     });
+  });
+
+  it('routes task link listing and add/remove commands', async () => {
+    const { client, seen } = await testPair();
+    const results = [
+      await client.callTool({
+        name: 'list_task_links',
+        arguments: { task_id: taskId },
+      }),
+      await client.callTool({
+        name: 'manage_task_link',
+        arguments: {
+          task_id: taskId,
+          action: 'add',
+          ref: 'https://github.com/acme/api/pull/123',
+          progress_id: null,
+          title: 'Fixture link',
+          expected_version: version,
+          idempotency_key: key,
+        },
+      }),
+      await client.callTool({
+        name: 'manage_task_link',
+        arguments: {
+          task_id: taskId,
+          action: 'remove',
+          link_id: linkId,
+          expected_version: version,
+          idempotency_key: key,
+        },
+      }),
+    ];
+    expect(results.every((result) => result.isError !== true)).toBe(true);
+    expect(results[0]?.structuredContent).toMatchObject({
+      data: { links: [{ id: linkId }], returned: 1 },
+    });
+    expect(seen.mock.calls).toEqual([
+      [`/tasks/${taskId}/links`, undefined],
+      [
+        `/tasks/${taskId}/links`,
+        {
+          method: 'POST',
+          body: {
+            ref: 'https://github.com/acme/api/pull/123',
+            progress_id: null,
+            title: 'Fixture link',
+          },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+      [
+        `/tasks/${taskId}/links/${linkId}`,
+        { method: 'DELETE', version, idempotencyKey: key },
+      ],
+    ]);
+  });
+
+  it('acknowledges a handoff on claim, forwards structured receipts and scopes activity to a task', async () => {
+    const { client, seen } = await testPair();
+    const claim = await client.callTool({
+      name: 'start_task',
+      arguments: {
+        task_id: taskId,
+        expected_version: version,
+        idempotency_key: key,
+        acknowledged_handoff_id: generation,
+      },
+    });
+    expect(claim.isError).not.toBe(true);
+    const receipt = {
+      summary: 'Structured handoff',
+      open_items: ['Confirm the release'],
+      blockers: [],
+      suggested_next_actor_id: ownerId,
+    };
+    const handedOff = await client.callTool({
+      name: 'handoff',
+      arguments: {
+        task_id: taskId,
+        expected_version: version,
+        generation,
+        idempotency_key: key,
+        receipt,
+      },
+    });
+    expect(handedOff.isError).not.toBe(true);
+    const activity = await client.callTool({
+      name: 'list_activity',
+      arguments: { task_id: taskId, limit: 3 },
+    });
+    expect(activity.isError).not.toBe(true);
+    expect(seen.mock.calls).toEqual([
+      [
+        `/tasks/${taskId}/claim`,
+        {
+          method: 'POST',
+          body: { acknowledged_handoff_id: generation },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+      [
+        `/tasks/${taskId}/handoff`,
+        {
+          method: 'POST',
+          body: { generation, note: '', release: true, receipt },
+          version,
+          idempotencyKey: key,
+        },
+      ],
+      [`/tasks/${taskId}/activity?limit=3`, undefined],
+    ]);
   });
 });

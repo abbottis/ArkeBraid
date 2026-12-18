@@ -22,6 +22,7 @@ const commentId = '00000000-0000-4000-8000-00000000000a';
 const blockerId = '00000000-0000-4000-8000-00000000000b';
 const completionId = '00000000-0000-4000-8000-00000000000c';
 const participantId = '00000000-0000-4000-8000-00000000000d';
+const linkId = '00000000-0000-4000-8000-00000000000f';
 const generation = '00000000-0000-4000-8000-00000000000e';
 const unknownId = '00000000-0000-4000-8000-0000000000aa';
 
@@ -203,6 +204,7 @@ function makeBundle(): ProjectExport {
         question_id: null,
         released: false,
         created_at: instant,
+        handoff_receipt: null,
       },
     ],
     comments: [
@@ -215,7 +217,24 @@ function makeBundle(): ProjectExport {
         created_at: instant,
       },
     ],
-    external_links: [{ url: 'https://example.com' }],
+    external_links: [
+      {
+        id: linkId,
+        task_id: parentTaskId,
+        progress_id: null,
+        provider: 'github',
+        kind: 'pull_request',
+        repo_owner: 'acme',
+        repo_name: 'widgets',
+        external_ref: '42',
+        url: 'https://github.com/acme/widgets/pull/42',
+        title: 'Add the feature',
+        cached_state: 'open',
+        cached_synced_at: instant,
+        created_by_id: participantId,
+        created_at: instant,
+      },
+    ],
   };
 }
 

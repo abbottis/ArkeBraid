@@ -830,14 +830,24 @@ try {
         [INITIAL_OWNER_ID],
       );
       try {
-        expectError(
+        const demoted = expectIdentity(
           await appB.inject({
             method: 'GET',
             url: '/api/v1/me',
             headers: { cookie: ownerBrowser.cookie },
           }),
-          401,
-          'unauthenticated',
+          INITIAL_OWNER_ID,
+          'human',
+        );
+        assert.equal(demoted.workspace_role, 'member');
+        expectError(
+          await appB.inject({
+            method: 'GET',
+            url: '/api/v1/agents',
+            headers: { cookie: ownerBrowser.cookie },
+          }),
+          403,
+          'forbidden',
         );
         await pool.query(
           "UPDATE memberships SET role = 'owner' WHERE principal_id = $1",

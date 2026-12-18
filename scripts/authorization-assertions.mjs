@@ -59,6 +59,7 @@ const publicFields = [
   'description',
   'objective',
   'working_rules',
+  'readiness_policy',
   'repo_url',
   'repo_default_branch',
   'repo_monorepo_dir',
@@ -116,10 +117,16 @@ function error(response, expected, code) {
 function project(response) {
   status(response, 200);
   const value = response.json();
-  assert.deepEqual(Object.keys(value).sort(), publicFields);
+  assertProjectKeys(value);
   assert.equal(response.headers.etag, `"${value.version}"`);
   assert.equal(response.headers['cache-control'], 'no-store');
   return value;
+}
+function assertProjectKeys(value) {
+  const actual = Object.keys(value)
+    .filter((key) => key !== 'current_role')
+    .sort();
+  assert.deepEqual(actual, publicFields);
 }
 function cookie(response) {
   const values = response.headers['set-cookie'];
@@ -446,7 +453,7 @@ try {
     [foreign.project, foreign.workspace, 'Confidential foreign project'],
   );
   await pool.query(
-    "INSERT INTO project_access (workspace_id, project_id, principal_id, level) VALUES ($1, $2, $3, 'write')",
+    "INSERT INTO project_access (workspace_id, project_id, principal_id, level, role) VALUES ($1, $2, $3, 'write', 'contributor')",
     [foreign.workspace, foreign.project, foreign.principal],
   );
   const foreignCredential = (
@@ -494,7 +501,7 @@ try {
         Object.values(ids).sort(),
       );
       for (const value of body.projects) {
-        assert.deepEqual(Object.keys(value).sort(), publicFields);
+        assertProjectKeys(value);
         assert.equal(value.repo_url, 'https://example.test/private-repository');
         assert.equal(value.repo_default_branch, null);
         assert.equal(value.repo_monorepo_dir, null);
@@ -1053,8 +1060,26 @@ try {
         );
         await rejectedCredential(writer);
         await rejectActor(writer.actor);
-        await rejectedCredential(owner);
-        await rejectActor(owner.actor);
+        const list = await request(owner, 'GET', '/api/v1/projects');
+        status(list, 200);
+        assert.deepEqual(list.json(), {
+          projects: [],
+          returned: 0,
+          next_cursor: null,
+        });
+        error(await get(owner, ids.shared), 404, 'not_found');
+        error(await request(owner, 'GET', '/api/v1/agents'), 403, 'forbidden');
+        await denied(
+          () => domain.getProject(pool, owner.actor, ids.shared),
+          'not_found',
+        );
+        await denied(
+          () =>
+            domain.updateProject(pool, owner.actor, ids.shared, 1, {
+              name: 'Demoted member',
+            }),
+          'not_found',
+        );
       } finally {
         await pool.query(
           "UPDATE memberships SET role = 'member' WHERE principal_id = $1",

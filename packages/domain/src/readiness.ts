@@ -1,10 +1,69 @@
 import type { PoolClient } from 'pg';
-import type { ReadyTask, Task } from '@arkebraid/contracts';
-import { DomainError, type Actor } from './context.js';
+import type {
+  ProjectReadinessPolicy,
+  ReadyTask,
+  Task,
+  TaskReadiness,
+  TaskReadinessMissing,
+} from '@arkebraid/contracts';
+import { DomainError, MAX_VERSION, type Actor } from './context.js';
 
 /** A cancelled or trashed prerequisite remains a relationship but cannot satisfy it. */
 export const satisfiedPrerequisite =
   "p.lifecycle='done' AND p.trashed_at IS NULL";
+
+/**
+ * Project readiness policy is advisory metadata except when strict mode blocks
+ * a handoff. This pure projection reports every unmet requirement so callers
+ * can render it and strict claims can reject an unready task.
+ */
+export function evaluateTaskReadiness(
+  task: {
+    description: string;
+    acceptance_criteria: string;
+    blocking_question_count: number;
+    blocking_prerequisite_count: number;
+    manual_blocker: unknown;
+    child_count: number;
+    trashed_at: string | null;
+    lifecycle: string;
+  },
+  project: {
+    status: 'active' | 'paused' | 'archived';
+    readiness_policy: ProjectReadinessPolicy;
+  },
+): TaskReadiness {
+  const missing: TaskReadinessMissing[] = [];
+  if (
+    project.status !== 'active' ||
+    task.trashed_at !== null ||
+    (task.lifecycle !== 'open' && task.lifecycle !== 'in_progress')
+  ) {
+    missing.push('project_inactive');
+  }
+  if (task.child_count > 0) missing.push('not_leaf');
+  if (task.blocking_question_count > 0) missing.push('blocking_question');
+  if (task.blocking_prerequisite_count > 0)
+    missing.push('blocking_prerequisite');
+  if (task.manual_blocker !== null) missing.push('manual_blocker');
+  if (
+    project.readiness_policy.require_description &&
+    !/\S/u.test(task.description)
+  ) {
+    missing.push('description');
+  }
+  if (
+    project.readiness_policy.require_acceptance_criteria &&
+    !/\S/u.test(task.acceptance_criteria)
+  ) {
+    missing.push('acceptance_criteria');
+  }
+  return {
+    ready_for_handoff: missing.length === 0,
+    policy_mode: project.readiness_policy.mode,
+    missing,
+  };
+}
 
 /** Describe the path used by an already eligible candidate or claim. */
 export function selectionReason(
@@ -22,19 +81,19 @@ export function selectionReason(
 export async function checkDependencyCycle(
   client: PoolClient,
   actor: Actor,
-  projectId: string,
+  _projectId: string,
   dependentId: string,
   prerequisiteId: string,
 ): Promise<void> {
   const result = await client.query(
     `WITH RECURSIVE reached(id) AS (
-      SELECT $4::uuid
+      SELECT $3::uuid
       UNION
       SELECT d.prerequisite_task_id FROM public.task_dependencies d
       JOIN reached r ON r.id=d.dependent_task_id
-      WHERE d.workspace_id=$1 AND d.project_id=$2
-    ) SELECT 1 FROM reached WHERE id=$3 LIMIT 1`,
-    [actor.workspaceId, projectId, dependentId, prerequisiteId],
+      WHERE d.workspace_id=$1
+    ) SELECT 1 FROM reached WHERE id=$2::uuid LIMIT 1`,
+    [actor.workspaceId, dependentId, prerequisiteId],
   );
   if (result.rowCount) throw new DomainError('conflict_dependency_cycle');
 }
@@ -44,12 +103,12 @@ export async function checkDependencyCycle(
 export async function checkWaitCycle(
   client: PoolClient,
   actor: Actor,
-  projectId: string,
+  _projectId: string,
   taskId: string,
 ): Promise<void> {
   const result = await client.query(
     `WITH RECURSIVE unfinished_tasks AS NOT MATERIALIZED (
-      SELECT id,parent_id FROM public.tasks WHERE workspace_id=$1 AND project_id=$2
+      SELECT id,parent_id FROM public.tasks WHERE workspace_id=$1
         AND trashed_at IS NULL AND lifecycle IN ('open','in_progress')
     ), edges(source,target) AS NOT MATERIALIZED (
       SELECT parent.id,child.id FROM unfinished_tasks child
@@ -58,15 +117,43 @@ export async function checkWaitCycle(
       SELECT d.dependent_task_id,d.prerequisite_task_id FROM public.task_dependencies d
       JOIN unfinished_tasks dependent ON dependent.id=d.dependent_task_id
       JOIN unfinished_tasks prerequisite ON prerequisite.id=d.prerequisite_task_id
-      WHERE d.workspace_id=$1 AND d.project_id=$2
+      WHERE d.workspace_id=$1
     ), reached(id) AS (
-      SELECT target FROM edges WHERE source=$3
+      SELECT target FROM edges WHERE source=$2
       UNION
       SELECT e.target FROM edges e JOIN reached r ON r.id=e.source
-    ) SELECT 1 FROM reached WHERE id=$3 LIMIT 1`,
-    [actor.workspaceId, projectId, taskId],
+    ) SELECT 1 FROM reached WHERE id=$2 LIMIT 1`,
+    [actor.workspaceId, taskId],
   );
   if (result.rowCount) throw new DomainError('conflict_dependency_cycle');
+}
+
+export async function dependentTaskTargets(
+  client: PoolClient,
+  actor: Actor,
+  prerequisiteProjectId: string,
+  prerequisiteId: string,
+): Promise<
+  {
+    project_id: string;
+    task_id: string;
+    project_status: 'active' | 'paused' | 'archived';
+  }[]
+> {
+  const result = await client.query<{
+    project_id: string;
+    task_id: string;
+    project_status: 'active' | 'paused' | 'archived';
+  }>(
+    `SELECT d.project_id, d.dependent_task_id AS task_id, p.status AS project_status
+     FROM public.task_dependencies d
+     JOIN public.projects p ON p.workspace_id=d.workspace_id AND p.id=d.project_id
+     WHERE d.workspace_id=$1 AND d.prerequisite_project_id=$2
+       AND d.prerequisite_task_id=$3
+     ORDER BY d.project_id ASC, d.dependent_task_id ASC`,
+    [actor.workspaceId, prerequisiteProjectId, prerequisiteId],
+  );
+  return result.rows;
 }
 
 export async function dependentTaskIds(
@@ -77,8 +164,51 @@ export async function dependentTaskIds(
 ): Promise<string[]> {
   const result = await client.query<{ dependent_task_id: string }>(
     `SELECT dependent_task_id FROM public.task_dependencies
-    WHERE workspace_id=$1 AND project_id=$2 AND prerequisite_task_id=$3`,
+    WHERE workspace_id=$1 AND project_id=$2 AND prerequisite_project_id=$2
+      AND prerequisite_task_id=$3`,
     [actor.workspaceId, projectId, prerequisiteId],
   );
   return result.rows.map((row) => row.dependent_task_id);
+}
+
+/**
+ * Invalidate every live dependent after its prerequisite state changes. The
+ * task rows are row-locked by the bump itself, so no additional project lock is
+ * needed; archived projects stay immutable and are never touched.
+ */
+export async function bumpDependentTasks(
+  client: PoolClient,
+  actor: Actor,
+  prerequisiteProjectId: string,
+  prerequisiteId: string,
+): Promise<
+  {
+    project_id: string;
+    task_id: string;
+    project_status: 'active' | 'paused' | 'archived';
+  }[]
+> {
+  const targets = await dependentTaskTargets(
+    client,
+    actor,
+    prerequisiteProjectId,
+    prerequisiteId,
+  );
+  const live = targets.filter((target) => target.project_status !== 'archived');
+  const byProject = new Map<string, string[]>();
+  for (const target of live) {
+    const ids = byProject.get(target.project_id);
+    if (ids === undefined) byProject.set(target.project_id, [target.task_id]);
+    else ids.push(target.task_id);
+  }
+  const projectIds = [...byProject.keys()].sort();
+  for (const projectId of projectIds) {
+    const ids = byProject.get(projectId)!;
+    await client.query(
+      `UPDATE public.tasks SET version=version+1,updated_at=clock_timestamp()
+      WHERE workspace_id=$1 AND project_id=$2 AND id=ANY($3::uuid[]) AND version<$4`,
+      [actor.workspaceId, projectId, ids, MAX_VERSION],
+    );
+  }
+  return live;
 }

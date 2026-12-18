@@ -271,6 +271,27 @@ source idea's labels to the new task.
 Personal Saved Views store `label_ids` and `triage_bucket` as pure filter
 selections; they never mutate project records.
 
+## Lightweight GitHub links
+
+`GET /api/v1/tasks/{task_id}/links` requires `task:read` and returns
+`{ links, returned }`. Each link carries `kind` (`pull_request` or `commit`),
+`repo_owner`, `repo_name`, `external_ref`, `url`, `title`, `cached_state`
+(`open`, `draft`, `merged`, `closed` or `null`) and `cached_synced_at`.
+`POST /api/v1/tasks/{task_id}/links` requires `task:write`, a strong `If-Match`
+and an `Idempotency-Key`; it accepts `{ ref, progress_id?, title? }` and resolves
+a GitHub pull request URL, `owner/repo#number`, bare `#number` or commit SHA
+against the project's `repo_url`. It returns `201` with `Location`, rejects an
+unknown reference with `400 validation_failed` and a duplicate with
+`409 conflict_link_exists`. `DELETE /api/v1/tasks/{task_id}/links/{link_id}`
+requires `task:write`, `If-Match`, an `Idempotency-Key` and an empty body. `POST
+/api/v1/tasks/{task_id}/links/{link_id}/sync` requires `task:write` and an empty
+body; it refreshes `cached_state` and `cached_synced_at` (and fills an empty
+`title`) from the GitHub REST API. Add and remove bump `task.version`; sync
+changes only the link's cached metadata. All links are informational: they do
+not affect lifecycle, claims or readiness. Status refreshes use an optional
+read-only `GITHUB_READONLY_TOKEN`; without one, GitHub rate limits apply, and a
+GitHub failure returns `503 service_unavailable` without changing stored links.
+
 ## Transactions and the browser
 
 Task creation and mutations of existing task/project records reuse the canonical

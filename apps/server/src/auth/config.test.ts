@@ -103,4 +103,43 @@ describe('auth configuration', () => {
       origin: 'https://arkebraid.test',
     });
   });
+
+  describe('webhook signing key', () => {
+    it('leaves webhook signing disabled when WEBHOOK_SECRET_KEY is unset or blank', () => {
+      expect(loadAuthConfig(valid).webhookSecretKey).toBeNull();
+      expect(
+        loadAuthConfig({ ...valid, WEBHOOK_SECRET_KEY: '   ' })
+          .webhookSecretKey,
+      ).toBeNull();
+    });
+
+    it('accepts a raw 64-character hex key as exactly 32 bytes', () => {
+      const hex = 'ab'.repeat(32);
+      const parsed = loadAuthConfig({
+        ...valid,
+        WEBHOOK_SECRET_KEY: hex,
+      }).webhookSecretKey;
+      expect(parsed).toBeInstanceOf(Buffer);
+      expect(parsed).toHaveLength(32);
+      expect(parsed?.toString('hex')).toBe(hex);
+    });
+
+    it('stretches a sufficiently long passphrase into 32 bytes', () => {
+      const parsed = loadAuthConfig({
+        ...valid,
+        WEBHOOK_SECRET_KEY: 'p'.repeat(32),
+      }).webhookSecretKey;
+      expect(parsed).toBeInstanceOf(Buffer);
+      expect(parsed).toHaveLength(32);
+    });
+
+    it('rejects a too-short WEBHOOK_SECRET_KEY with ConfigError', () => {
+      expect(() =>
+        loadAuthConfig({ ...valid, WEBHOOK_SECRET_KEY: 'short' }),
+      ).toThrow(ConfigError);
+      expect(() =>
+        loadAuthConfig({ ...valid, WEBHOOK_SECRET_KEY: 'short' }),
+      ).toThrow(/WEBHOOK_SECRET_KEY/);
+    });
+  });
 });

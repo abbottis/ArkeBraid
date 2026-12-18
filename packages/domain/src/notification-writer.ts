@@ -39,9 +39,13 @@ async function writeNotification(
     `SELECT COALESCE(f.locale,'en') AS locale FROM public.principals p
       JOIN public.memberships m ON m.workspace_id=p.workspace_id AND m.principal_id=p.id
       LEFT JOIN public.preferences f ON f.workspace_id=p.workspace_id AND f.principal_id=p.id
-    WHERE p.workspace_id=$1 AND p.id=$2 AND p.kind='human' AND p.status='active' AND m.role='owner'
+    WHERE p.workspace_id=$1 AND p.id=$2 AND p.kind='human' AND p.status='active'
+      AND m.role IN ('owner','member')
+      AND (m.role='owner' OR EXISTS (SELECT 1 FROM public.project_access pa
+          WHERE pa.workspace_id=p.workspace_id AND pa.project_id=$3
+            AND pa.principal_id=p.id))
     FOR SHARE OF p,m`,
-    [actor.workspaceId, recipient],
+    [actor.workspaceId, recipient, source.projectId],
   );
   const person = found.rows[0];
   if (!person) return;

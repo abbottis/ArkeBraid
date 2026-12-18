@@ -6,11 +6,19 @@ const mocks = vi.hoisted(() => ({
   provisionOwnerCredentials: vi.fn(),
   createAgentCredentials: vi.fn(),
   issueAgentCredentials: vi.fn(),
+  INITIAL_OWNER_ID: '00000000-0000-4000-8000-000000000002',
+  INITIAL_WORKSPACE_ID: '00000000-0000-4000-8000-000000000001',
+  lockAuthAdmin: vi.fn().mockResolvedValue(undefined),
+  writeAuthAudit: vi.fn().mockResolvedValue(undefined),
 }));
 
 vi.mock('@arkebraid/db', () => ({
   createDatabase: mocks.createDatabase,
   revokeAgentToken: mocks.revokeAgentToken,
+  INITIAL_OWNER_ID: mocks.INITIAL_OWNER_ID,
+  INITIAL_WORKSPACE_ID: mocks.INITIAL_WORKSPACE_ID,
+  lockAuthAdmin: mocks.lockAuthAdmin,
+  writeAuthAudit: mocks.writeAuthAudit,
 }));
 
 vi.mock('./credentials.js', () => ({
@@ -76,10 +84,58 @@ function createIo() {
 }
 
 function fakeDatabase() {
+  const client = {
+    query: vi.fn(),
+    release: vi.fn(),
+  };
   return {
-    pool: {},
+    pool: {
+      connect: vi.fn().mockResolvedValue(client),
+    },
+    client,
     close: vi.fn().mockResolvedValue(undefined),
   };
+}
+
+function primeClientQuery(
+  database: ReturnType<typeof fakeDatabase>,
+  options: {
+    principalRows?: ReadonlyArray<Record<string, unknown>>;
+    updateRowCount?: number;
+    deleteRowCount?: number;
+  } = {},
+) {
+  const principalRows = options.principalRows ?? [{ id: 'principal-1' }];
+  database.client.query.mockImplementation((sql: string) => {
+    if (sql.includes('FROM public.principals')) {
+      return Promise.resolve({
+        rows: principalRows,
+        rowCount: principalRows.length,
+      });
+    }
+    if (sql.includes('UPDATE public.sessions')) {
+      return Promise.resolve({
+        rows: [],
+        rowCount: options.updateRowCount ?? 2,
+      });
+    }
+    if (sql.includes('DELETE FROM public.mfa_totp_factors')) {
+      return Promise.resolve({ rows: [], rowCount: 1 });
+    }
+    if (sql.includes('DELETE FROM public.mfa_recovery_codes')) {
+      return Promise.resolve({ rows: [], rowCount: 1 });
+    }
+    if (sql.includes('DELETE FROM public.oidc_identities')) {
+      return Promise.resolve({
+        rows: [],
+        rowCount: options.deleteRowCount ?? 3,
+      });
+    }
+    if (sql.includes('INSERT INTO public.oidc_identities')) {
+      return Promise.resolve({ rows: [], rowCount: 1 });
+    }
+    return Promise.resolve({ rows: [], rowCount: 0 });
+  });
 }
 
 const databaseUrl = 'postgresql://127.0.0.1:5432/arkebraid_test';
@@ -299,5 +355,241 @@ describe('admin CLI commands', () => {
     expect(payload).toEqual({ ok: false, error: 'operation_failed' });
     expect(stderr.join('')).not.toContain(databaseUrl);
     expect(stderr.join('')).not.toContain('owner');
+  });
+});
+
+describe('admin CLI auth recovery commands', () => {
+  const principalId = '00000000-0000-4000-8000-00000000000a';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('resets MFA factors, revokes sessions and audits the action', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    primeClientQuery(database, { updateRowCount: 2 });
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'reset-mfa'],
+      { DATABASE_URL: databaseUrl, PRINCIPAL_ID: principalId },
+      '',
+      io,
+    );
+
+    expect(code).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(JSON.parse(stdout.join(''))).toEqual({
+      ok: true,
+      revokedSessions: 2,
+    });
+    expect(database.client.query).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM public.mfa_totp_factors'),
+      [mocks.INITIAL_WORKSPACE_ID, principalId],
+    );
+    expect(database.client.query).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM public.mfa_recovery_codes'),
+      [mocks.INITIAL_WORKSPACE_ID, principalId],
+    );
+    expect(database.client.query).toHaveBeenCalledWith('COMMIT');
+    expect(mocks.writeAuthAudit).toHaveBeenCalledWith(database.client, {
+      workspaceId: mocks.INITIAL_WORKSPACE_ID,
+      actorId: mocks.INITIAL_OWNER_ID,
+      event: 'mfa_reset_by_admin',
+      subjectId: principalId,
+    });
+  });
+
+  it('fails reset-mfa when the human principal is unavailable', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    primeClientQuery(database, { principalRows: [] });
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'reset-mfa'],
+      { DATABASE_URL: databaseUrl, PRINCIPAL_ID: principalId },
+      '',
+      io,
+    );
+
+    expect(code).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      ok: false,
+      error: 'operation_failed',
+    });
+    expect(database.client.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(mocks.writeAuthAudit).not.toHaveBeenCalled();
+  });
+
+  it('unlinks an OIDC identity and audits the action', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    primeClientQuery(database, { deleteRowCount: 1 });
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'unlink-oidc'],
+      { DATABASE_URL: databaseUrl, PRINCIPAL_ID: principalId },
+      '',
+      io,
+    );
+
+    expect(code).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(JSON.parse(stdout.join(''))).toEqual({ ok: true, unlinked: 1 });
+    expect(database.client.query).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM public.oidc_identities'),
+      [mocks.INITIAL_WORKSPACE_ID, principalId],
+    );
+    expect(mocks.writeAuthAudit).toHaveBeenCalledWith(database.client, {
+      workspaceId: mocks.INITIAL_WORKSPACE_ID,
+      actorId: mocks.INITIAL_OWNER_ID,
+      event: 'oidc_unlinked_by_admin',
+      subjectId: principalId,
+    });
+  });
+
+  it('links an OIDC identity for an active human principal and audits it', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    primeClientQuery(database);
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'link-oidc'],
+      {
+        DATABASE_URL: databaseUrl,
+        PRINCIPAL_ID: principalId,
+        OIDC_ISSUER: 'https://issuer.example',
+        OIDC_SUBJECT: 'subject-1',
+      },
+      '',
+      io,
+    );
+
+    expect(code).toBe(0);
+    expect(stderr).toEqual([]);
+    expect(JSON.parse(stdout.join(''))).toEqual({ ok: true, linked: true });
+    expect(database.client.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO public.oidc_identities'),
+      [
+        mocks.INITIAL_WORKSPACE_ID,
+        principalId,
+        'https://issuer.example',
+        'subject-1',
+      ],
+    );
+    expect(mocks.writeAuthAudit).toHaveBeenCalledWith(database.client, {
+      workspaceId: mocks.INITIAL_WORKSPACE_ID,
+      actorId: mocks.INITIAL_OWNER_ID,
+      event: 'oidc_linked_by_admin',
+      subjectId: principalId,
+    });
+  });
+
+  it('rejects a non-https OIDC issuer without opening a transaction', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'link-oidc'],
+      {
+        DATABASE_URL: databaseUrl,
+        PRINCIPAL_ID: principalId,
+        OIDC_ISSUER: 'http://issuer.example',
+        OIDC_SUBJECT: 'subject-1',
+      },
+      '',
+      io,
+    );
+
+    expect(code).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      ok: false,
+      error: 'invalid_arguments',
+    });
+    expect(database.pool.connect).not.toHaveBeenCalled();
+    expect(mocks.writeAuthAudit).not.toHaveBeenCalled();
+  });
+
+  it('rejects a blank OIDC subject', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'link-oidc'],
+      {
+        DATABASE_URL: databaseUrl,
+        PRINCIPAL_ID: principalId,
+        OIDC_ISSUER: 'https://issuer.example',
+        OIDC_SUBJECT: '   ',
+      },
+      '',
+      io,
+    );
+
+    expect(code).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      ok: false,
+      error: 'invalid_arguments',
+    });
+    expect(database.pool.connect).not.toHaveBeenCalled();
+  });
+
+  it('rejects an invalid PRINCIPAL_ID for unlink-oidc', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'unlink-oidc'],
+      { DATABASE_URL: databaseUrl, PRINCIPAL_ID: 'not-a-uuid' },
+      '',
+      io,
+    );
+
+    expect(code).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      ok: false,
+      error: 'invalid_arguments',
+    });
+    expect(stderr.join('')).not.toContain('not-a-uuid');
+    expect(database.pool.connect).not.toHaveBeenCalled();
+  });
+
+  it('fails link-oidc when the human principal is not active', async () => {
+    const database = fakeDatabase();
+    mocks.createDatabase.mockReturnValue(database);
+    primeClientQuery(database, { principalRows: [] });
+    const { stdout, stderr, io } = createIo();
+
+    const code = await runAdminCli(
+      ['node', 'cli', 'link-oidc'],
+      {
+        DATABASE_URL: databaseUrl,
+        PRINCIPAL_ID: principalId,
+        OIDC_ISSUER: 'https://issuer.example',
+        OIDC_SUBJECT: 'subject-1',
+      },
+      '',
+      io,
+    );
+
+    expect(code).toBe(1);
+    expect(stdout).toEqual([]);
+    expect(JSON.parse(stderr.join(''))).toEqual({
+      ok: false,
+      error: 'operation_failed',
+    });
+    expect(database.client.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(mocks.writeAuthAudit).not.toHaveBeenCalled();
   });
 });

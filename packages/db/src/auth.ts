@@ -8,6 +8,7 @@ export interface AuthIdentity {
   readonly kind: 'human' | 'agent';
   readonly displayName: string;
   readonly credentialVersion: number;
+  readonly workspaceRole: 'owner' | 'member';
   readonly tokenId?: string;
 }
 
@@ -134,6 +135,7 @@ interface OwnerAccountRow {
   display_name: string;
   secret_hash: string;
   version: string;
+  workspace_role: string;
 }
 
 interface IdentityRow {
@@ -141,6 +143,10 @@ interface IdentityRow {
   principal_id: string;
   display_name: string;
   version: string;
+}
+
+interface HumanIdentityRow extends IdentityRow {
+  workspace_role: string;
 }
 
 interface AgentIdentityRow extends IdentityRow {
@@ -344,6 +350,54 @@ export async function getOwnerAccount(
     displayName: row.display_name,
     credentialVersion: Number(row.version),
     passwordHash: row.secret_hash,
+    workspaceRole: 'owner',
+  };
+}
+
+export async function getHumanAccount(
+  pool: Pool,
+  login: string,
+): Promise<OwnerAccount | null> {
+  const normalized = normalizeLogin(login);
+  if (normalized.length === 0) {
+    return null;
+  }
+
+  const result = await pool.query<OwnerAccountRow>(
+    `SELECT a.id AS credential_id,
+            a.workspace_id,
+            a.principal_id,
+            p.display_name,
+            a.secret_hash,
+            a.version,
+            m.role AS workspace_role
+       FROM public.auth_accounts AS a
+       JOIN public.principals AS p
+         ON p.workspace_id = a.workspace_id AND p.id = a.principal_id
+       JOIN public.memberships AS m
+         ON m.workspace_id = a.workspace_id AND m.principal_id = a.principal_id
+      WHERE a.kind = 'password'
+        AND a.revoked_at IS NULL
+        AND lower(a.login) = $1
+        AND p.kind = 'human'
+        AND p.status = 'active'
+        AND m.role IN ('owner', 'member')
+      LIMIT 1`,
+    [normalized],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  return {
+    credentialId: row.credential_id,
+    workspaceId: row.workspace_id,
+    principalId: row.principal_id,
+    kind: 'human',
+    displayName: row.display_name,
+    credentialVersion: Number(row.version),
+    passwordHash: row.secret_hash,
+    workspaceRole: row.workspace_role === 'owner' ? 'owner' : 'member',
   };
 }
 
@@ -361,11 +415,12 @@ export async function getOwnerIdentity(
     throw new AuthError('credentialVersion must be a positive integer');
   }
 
-  const result = await pool.query<IdentityRow>(
+  const result = await pool.query<HumanIdentityRow>(
     `SELECT a.workspace_id,
             a.principal_id,
             p.display_name,
-            a.version
+            a.version,
+            m.role AS workspace_role
        FROM public.auth_accounts AS a
        JOIN public.principals AS p
          ON p.workspace_id = a.workspace_id AND p.id = a.principal_id
@@ -392,6 +447,57 @@ export async function getOwnerIdentity(
     kind: 'human',
     displayName: row.display_name,
     credentialVersion: Number(row.version),
+    workspaceRole: 'owner',
+  };
+}
+
+export async function getHumanIdentity(
+  pool: QueryExecutor,
+  input: GetOwnerIdentityInput,
+  options: { lock?: boolean } = {},
+): Promise<AuthIdentity | null> {
+  const principalId = requireUuid(input.principalId, 'principalId');
+  const workspaceId = requireUuid(input.workspaceId, 'workspaceId');
+  if (
+    !Number.isInteger(input.credentialVersion) ||
+    input.credentialVersion <= 0
+  ) {
+    throw new AuthError('credentialVersion must be a positive integer');
+  }
+
+  const result = await pool.query<HumanIdentityRow>(
+    `SELECT a.workspace_id,
+            a.principal_id,
+            p.display_name,
+            a.version,
+            m.role AS workspace_role
+       FROM public.auth_accounts AS a
+       JOIN public.principals AS p
+         ON p.workspace_id = a.workspace_id AND p.id = a.principal_id
+       JOIN public.memberships AS m
+         ON m.workspace_id = a.workspace_id AND m.principal_id = a.principal_id
+      WHERE a.kind = 'password'
+        AND a.revoked_at IS NULL
+        AND a.principal_id = $1
+        AND a.workspace_id = $2
+        AND a.version = $3
+        AND p.kind = 'human'
+        AND p.status = 'active'
+        AND m.role IN ('owner', 'member')
+      LIMIT 1${options.lock ? ' FOR SHARE OF a, p, m' : ''}`,
+    [principalId, workspaceId, input.credentialVersion],
+  );
+  const row = result.rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  return {
+    workspaceId: row.workspace_id,
+    principalId: row.principal_id,
+    kind: 'human',
+    displayName: row.display_name,
+    credentialVersion: Number(row.version),
+    workspaceRole: row.workspace_role === 'owner' ? 'owner' : 'member',
   };
 }
 
@@ -433,6 +539,7 @@ export async function getAgentIdentity(
     kind: 'agent',
     displayName: row.display_name,
     credentialVersion: Number(row.version),
+    workspaceRole: 'member',
   };
 }
 

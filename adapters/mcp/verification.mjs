@@ -536,7 +536,10 @@ try {
   );
   assert.equal(metadata.status, 200);
   const editedProject = await metadata.json();
-  assert.deepEqual(await readProject(), editedProject);
+  assert.deepEqual(await readProject(), {
+    ...editedProject,
+    current_role: 'contributor',
+  });
   const pause = await ownerMutation(
     owner,
     'POST',
@@ -547,7 +550,10 @@ try {
   assert.equal(pause.status, 200);
   const pausedProject = await pause.json();
   assert.equal(pausedProject.status, 'paused');
-  assert.deepEqual(await readProject(), pausedProject);
+  assert.deepEqual(await readProject(), {
+    ...pausedProject,
+    current_role: 'contributor',
+  });
   assert.deepEqual(
     (await call(client, 'list_ready_tasks', { project_id: project })).data
       .tasks,

@@ -49,6 +49,7 @@ export function KanbanSection({
   revision,
   onOpen,
   draftStore,
+  timezone,
 }: {
   api: ApiClient;
   projectId: string;
@@ -65,6 +66,7 @@ export function KanbanSection({
   revision: string;
   onOpen: (id: string) => void;
   draftStore: DraftStore;
+  timezone?: string;
 }) {
   const { t } = useTranslation(['taskMovement', 'tasks', 'errors']);
   const pending = useProjectDrafts(draftStore)[projectId]?.boardIntent ?? null;
@@ -399,6 +401,7 @@ export function KanbanSection({
             </details>
           );
         }}
+        {...(timezone ? { timezone } : {})}
       />
       {page.next_cursor && (
         <div className="load-more">

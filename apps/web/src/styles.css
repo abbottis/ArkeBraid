@@ -2299,3 +2299,66 @@ svg {
 .project-label-row .text-button {
   margin-inline-start: auto;
 }
+.task-readiness {
+  display: grid;
+  gap: 8px;
+  margin-block-start: 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: var(--surface);
+}
+.task-readiness h3 {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.readiness-ok,
+.readiness-warn {
+  font-size: 0.875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.readiness-ok {
+  color: var(--accent);
+}
+.readiness-warn {
+  color: var(--error-text);
+}
+.readiness-missing-list {
+  display: block;
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+.readiness-missing-list li + li {
+  margin-block-start: 4px;
+}
+.readiness-missing-list li::marker {
+  color: var(--border);
+}
+.claim-timestamps {
+  margin-block: 4px 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+.task-claim-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.task-claim-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}

@@ -160,7 +160,7 @@ export async function createProjectLabel(
       current,
       owner,
       projectId,
-      'write',
+      'maintain',
     );
     return idempotent(
       client,
@@ -223,7 +223,7 @@ export async function updateProjectLabel(
       current,
       owner,
       projectId,
-      'write',
+      'maintain',
     );
     writable(project);
     const found = await client.query<ProjectLabelRow>(
@@ -294,7 +294,7 @@ export async function deleteProjectLabel(
       current,
       owner,
       projectId,
-      'write',
+      'maintain',
     );
     return idempotent(
       client,

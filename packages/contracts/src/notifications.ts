@@ -1,9 +1,17 @@
 import { z } from 'zod';
-import { authoredNameSchema, taskIdSchema } from './core.js';
+import {
+  authoredNameSchema,
+  authoredTextSchema,
+  taskIdSchema,
+} from './core.js';
 import { questionHistoryQuerySchema, questionIdSchema } from './questions.js';
 
 const maxVersion = 2_147_483_647;
 const count = z.number().int().min(0).max(maxVersion);
+const nonblank = (limit: number) =>
+  authoredTextSchema(limit)
+    .min(1)
+    .refine((value) => /\S/u.test(value));
 
 /**
  * Payload captured when a delivery is created. Templates render this exact
@@ -24,6 +32,16 @@ export type NotificationDeliveryPayload = z.infer<
 
 export const notificationIdSchema = z.uuid();
 export const notificationChannelSchema = z.enum(['email', 'telegram']);
+export const notificationVerificationStartSchema = z.strictObject({
+  destination: nonblank(254),
+});
+export const notificationVerificationConfirmSchema = z.strictObject({
+  code: z.string().trim().min(4).max(32),
+});
+export const notificationVerificationStartResponseSchema = z.strictObject({
+  channel: notificationChannelSchema,
+  expires_at: z.iso.datetime(),
+});
 export const notificationPreferenceSchema = z.strictObject({
   enabled: z.boolean(),
   verified: z.boolean(),
@@ -120,6 +138,15 @@ export const notificationDeliveryRetryResponseSchema = z.strictObject({
 });
 
 export type NotificationChannel = z.infer<typeof notificationChannelSchema>;
+export type NotificationVerificationStart = z.infer<
+  typeof notificationVerificationStartSchema
+>;
+export type NotificationVerificationConfirm = z.infer<
+  typeof notificationVerificationConfirmSchema
+>;
+export type NotificationVerificationStartResponse = z.infer<
+  typeof notificationVerificationStartResponseSchema
+>;
 export type NotificationPreference = z.infer<
   typeof notificationPreferenceSchema
 >;

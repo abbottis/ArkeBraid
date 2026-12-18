@@ -100,3 +100,32 @@
     justify-self: start;
   }
 }
+.webhook-events-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px 16px;
+}
+.webhook-secret-value {
+  display: block;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--subtle);
+  font-family: var(--mono, monospace);
+  overflow-wrap: anywhere;
+}
+.webhook-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.webhook-list {
+  display: grid;
+  gap: 15px;
+  padding: 0;
+  list-style: none;
+}
+.webhook-item {
+  padding-top: 15px;
+  border-top: 1px solid var(--border);
+}

@@ -488,7 +488,11 @@ const PARAMS = {
   view_id: null,
   label_id: null,
   agent_id: null,
+  invitation_id: null,
+  principal_id: null,
   token_id: null,
+  webhook_id: null,
+  link_id: null,
   channel: 'email',
 };
 
@@ -785,7 +789,11 @@ async function main() {
     PARAMS.view_id = viewProbe.id;
     PARAMS.label_id = labelProbe.id;
     PARAMS.agent_id = matrixAgent.principalId;
+    PARAMS.invitation_id = uuid();
+    PARAMS.principal_id = uuid();
     PARAMS.token_id = matrixAgent.tokenId;
+    PARAMS.webhook_id = uuid();
+    PARAMS.link_id = uuid();
 
     server = await startServer(databaseUrl);
     const base = server.baseUrl;
@@ -908,6 +916,7 @@ async function main() {
     // -----------------------------------------------------------------------
     // Phase 2: foreign / no-access denial on scoped operations
     // -----------------------------------------------------------------------
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
     phase('foreign and no-access denial');
     PARAMS.project_id = projectA.id;
     PARAMS.task_id = taskA.id;
@@ -917,6 +926,7 @@ async function main() {
     PARAMS.delivery_id = deliveryA.id;
     PARAMS.view_id = viewA.id;
     PARAMS.label_id = labelA.id;
+    PARAMS.link_id = uuid();
 
     const isDomainResourceScope = (operation) =>
       /^(project|task|idea|question):/.test(operation.policy) &&

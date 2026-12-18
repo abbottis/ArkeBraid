@@ -57,6 +57,7 @@ const ownerIdentity: AuthIdentity = {
   kind: 'human',
   displayName: 'Fixture owner',
   credentialVersion: 1,
+  workspaceRole: 'owner',
 };
 const ownerActor = {
   workspaceId,
@@ -75,6 +76,7 @@ const agentIdentity: AuthIdentity = {
   kind: 'agent',
   displayName: 'Fixture agent',
   credentialVersion: 1,
+  workspaceRole: 'owner',
   tokenId,
 };
 const agentActor = {

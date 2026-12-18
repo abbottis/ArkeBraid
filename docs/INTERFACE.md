@@ -96,10 +96,21 @@ Page size defaults to 25 and allows 1–100. Continue with the same query and th
 returned `cursor`. Each page rechecks current authority and applies project
 read scope before matching and pagination. Responses use `Cache-Control: no-store`.
 
-**Manage** edits project metadata and optional repository references. Lifecycle
+**Manage** edits project metadata and optional repository references. It also
+sets the **Handoff readiness policy**: `advisory` (the default) warns only, while
+`strict` requires a description and, optionally, acceptance criteria before a
+claim can be acquired. The policy records whether a description and acceptance
+criteria are required, independently of the enforcement mode. Lifecycle
 controls pause, resume, archive or restore a project using its displayed version.
 Archiving requires explicit confirmation. The API retains authority over active
-claims and the permitted lifecycle actions. See the [core API](CORE_API.md).
+claims and the permitted lifecycle actions. See the [core API](CORE_API.md) and
+[readiness policy](READINESS_API.md#derived-readiness).
+
+Project settings also export the project as a JSON bundle and import a bundle
+into a new project or an existing one; the browser limits import to workspace
+owners. **Project members** lists the humans with access to the project and
+their `viewer`, `contributor` or `maintainer` roles, and lets an authorized
+owner or maintainer grant or revoke access for available workspace humans.
 
 **Ideas** supports quick creation, editing, explicit conversion, recoverable
 trash and restoration. A converted idea links to the task created by the
@@ -124,6 +135,23 @@ Task detail provides title-first subtask entry, links to parent and child tasks,
 prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.
 Existing task version and execution protections apply to each edit.
+
+Saved handoffs render a structured receipt with a summary, open items and
+blockers. Prerequisites and dependents label cross-project edges; a related
+task outside the viewer's readable projects is shown redacted instead of
+exposing its title or number. The detail also expands a scoped task activity
+audit trail.
+
+Task detail also shows a **Handoff readiness** checklist derived from the task
+and the project policy. It reports `ready_for_handoff`, the policy mode and every
+missing requirement: description, acceptance criteria, open blocking questions,
+blocking prerequisites, a manual blocker, unfinished subtasks or an inactive
+project. The checklist is advisory unless the project opts into strict mode.
+
+Task detail also lists lightweight GitHub pull request and commit links. Write
+participants can add a link from a pull request URL, `owner/repo#number`, bare
+`#number` or commit SHA, remove a link, and refresh cached pull request state.
+Links are informational metadata and do not affect task execution or readiness.
 
 ## Kanban and task movement
 
@@ -188,6 +216,9 @@ separate owner action with a required reason. The submitted expected execution
 is derived from the displayed task; technical generation IDs are not user controls.
 Paused projects offer release while preventing Start/Done; archived projects are
 read-only. Assignment/pull controls reflect current protected/terminal fields.
+Active claims on board cards, task lists and the task detail show both
+`acquired_at` (start time) and `last_progress_at` (last saved progress, or
+"No saved progress yet" when no progress has been saved).
 
 For a crashed agent or a change of assignee, follow the
 [claim recovery and transfer steps](STARTUP_RECOVERY.md#6-recovery-after-losing-a-process-or-claim).
@@ -296,6 +327,31 @@ secret store. Revoking a token and granting/revoking a project are explicit,
 confirmed actions. New agents start with no project access; pull requires a
 write grant. All four languages, keyboard focus and screen-reader status text
 follow the existing Settings patterns.
+
+## Account security, workspace users and outgoing webhooks
+
+Under **Settings → Account security**, every human can enrol TOTP MFA using a
+manual setup key or `otpauth://` URI, confirm it with the first code, and store
+the eight single-use recovery codes that are disclosed exactly once. MFA can be
+disabled again with a current code, and an explicitly linked OIDC identity can be
+unlinked. Secrets and recovery codes stay in component memory only and are never
+written to browser storage.
+
+Under **Settings → Workspace users**, the owner-only panel lists human members
+and pending invitations and creates invitations with an optional initial project
+and role. Issuing an invitation reveals a one-time `#accept-invite/<token>` link
+that the browser keeps only in memory, and disabling a member is an explicit,
+confirmed action that atomically revokes the principal's credentials and
+sessions. Named agents and human `member` sessions receive `403`.
+
+Under **Settings → Outgoing webhooks**, the owner-only panel creates and
+administers workspace- or project-scoped HTTPS endpoints with selected event
+types. Each endpoint's signing secret is disclosed exactly once at creation or
+rotation, and the delivery ledger lists state, attempts, HTTP status, last error
+and retry for failed or dead-lettered deliveries. Without `WEBHOOK_SECRET_KEY`
+the section reports that signing is unconfigured and mutations fail closed. See
+[WEBHOOKS_API.md](WEBHOOKS_API.md) and
+[RUNTIME.md](RUNTIME.md#optional-runtime-variables).
 
 ## Project view preferences
 

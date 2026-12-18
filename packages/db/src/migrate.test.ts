@@ -217,6 +217,14 @@ describe('loadMigrationManifest', () => {
       '0014_notification_delivery_payload',
       '0015_project_saved_views',
       '0016_project_labels',
+      '0017_outgoing_webhooks',
+      '0018_task_external_links',
+      '0019_claim_activity_and_readiness',
+      '0020_handoff_receipts_and_task_activity',
+      '0021_human_subusers_roles',
+      '0022_user_invitations_and_subuser_notifications',
+      '0023_stronger_signin',
+      '0024_cross_project_dependencies',
     ]);
   });
 

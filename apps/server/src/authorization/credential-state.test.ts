@@ -79,10 +79,18 @@ describe('credential state across the released route inventory', () => {
     await app?.close();
   });
 
-  it('exposes exactly the two documented public entry points', () => {
+  it('exposes exactly the seven documented public entry points', () => {
     expect(
       publicEntries.map((entry) => `${entry.method} ${entry.path}`).sort(),
-    ).toEqual(['GET /api/v1/auth/csrf', 'POST /api/v1/auth/login']);
+    ).toEqual([
+      'GET /api/v1/auth/csrf',
+      'GET /api/v1/auth/oidc/config',
+      'POST /api/v1/auth/accept-invite',
+      'POST /api/v1/auth/login',
+      'POST /api/v1/auth/mfa/verify',
+      'POST /api/v1/auth/oidc/callback',
+      'POST /api/v1/auth/oidc/start',
+    ]);
     expect(protectedEntries).toHaveLength(
       Object.keys(JSON_API_ROUTE_POLICIES).length - publicEntries.length,
     );
@@ -110,6 +118,7 @@ describe('credential state across the released route inventory', () => {
           kind: 'agent',
           displayName: 'Fixture agent',
           credentialVersion: 1,
+          workspaceRole: 'owner',
           tokenId: '22222222-2222-4222-8222-222222222224',
         };
         request.authMethod = 'bearer';

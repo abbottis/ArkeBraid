@@ -9,6 +9,7 @@ import {
   createComment,
   listComments,
   listProjectActivity,
+  listTaskActivity,
 } from '@arkebraid/domain';
 import { AuthHttpError } from '../auth/errors.js';
 import {
@@ -40,6 +41,26 @@ export const collaborationRoutes: FastifyPluginAsync<{
         pool,
         authenticatedActor(request),
         selectedId(request.authorizedProject),
+        query.data,
+      );
+    },
+  );
+
+  app.get(
+    '/tasks/:task_id/activity',
+    { config: { accessPolicy: 'task:read' } },
+    async (request) => {
+      const query = activityListQuerySchema.safeParse(request.query);
+      if (!query.success)
+        throw new AuthHttpError(
+          400,
+          'validation_failed',
+          'Invalid activity query.',
+        );
+      return listTaskActivity(
+        pool,
+        authenticatedActor(request),
+        selectedId(request.authorizedTask),
         query.data,
       );
     },

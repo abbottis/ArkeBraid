@@ -83,6 +83,7 @@ const identity: AuthIdentity = {
   kind: 'agent',
   displayName: 'Fixture agent',
   credentialVersion: 1,
+  workspaceRole: 'owner',
   tokenId: '00000000-0000-4000-8000-000000000006',
 };
 const project = {
@@ -95,6 +96,11 @@ const project = {
   repo_url: null,
   repo_default_branch: null,
   repo_monorepo_dir: null,
+  readiness_policy: {
+    mode: 'advisory' as const,
+    require_description: true,
+    require_acceptance_criteria: false,
+  },
   status: 'active' as const,
   version: 2,
   created_at: instant,
@@ -150,6 +156,7 @@ const progress = {
   note: 'Saved progress',
   question_id: null,
   released: false,
+  handoff_receipt: null,
   created_at: instant,
 };
 const nextTask = { ...task, version: 8, blocking_question_count: 1 };

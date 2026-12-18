@@ -418,7 +418,7 @@ try {
     [foreignProject, foreignWorkspace, 'Foreign execution project'],
   );
   await pool.query(
-    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,pull_enabled) VALUES($1,$2,$3,'write',true)",
+    "INSERT INTO public.project_access(workspace_id,project_id,principal_id,level,role,pull_enabled) VALUES($1,$2,$3,'write','contributor',true)",
     [foreignWorkspace, foreignProject, foreignAgent],
   );
   await pool.query(
@@ -2653,7 +2653,7 @@ try {
   );
 
   await check(
-    'authenticated OpenAPI inventories exactly 92 implemented operations and all execution contracts',
+    'authenticated OpenAPI inventories exactly 125 implemented operations and all execution contracts',
     async () => {
       error(
         await request(null, 'GET', '/openapi.json'),
@@ -2686,7 +2686,7 @@ try {
             total + Object.keys(path).filter((name) => verbs.has(name)).length,
           0,
         ),
-        92,
+        125,
       );
       const resolve = (value, section = 'schemas') =>
         value?.$ref

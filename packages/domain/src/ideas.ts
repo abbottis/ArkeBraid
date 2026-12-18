@@ -44,6 +44,7 @@ import {
   type WriteResult,
 } from './core.js';
 import { replaceIdeaLabelsIn, validateProjectLabelIds } from './labels.js';
+import { enqueueWebhookEvent } from './webhook-writer.js';
 
 const IDEA_COLUMNS =
   "i.*,t.id AS converted_task_id,COALESCE(il.labels,'[]'::jsonb) AS labels";
@@ -511,6 +512,16 @@ export async function convertIdea(
             }),
             previous.id,
           );
+          await enqueueWebhookEvent(client, {
+            workspaceId: current.workspaceId,
+            projectId: project.id,
+            eventType: 'idea.converted',
+            data: {
+              idea_id: previous.id,
+              task_id: task.id,
+              task_number: task.number,
+            },
+          });
           const converted = await client.query(
             `UPDATE public.ideas SET converted_at=clock_timestamp(),converted_by_id=$5,
           version=version+1,updated_at=clock_timestamp()

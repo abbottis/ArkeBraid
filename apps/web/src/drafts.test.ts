@@ -53,7 +53,13 @@ function task(overrides: Partial<Task> = {}): Task {
     completion: null,
     blocking_question_count: 0,
     blocking_prerequisite_count: 0,
+    external_link_count: 0,
     manual_blocker: null,
+    readiness: {
+      ready_for_handoff: true,
+      policy_mode: 'advisory',
+      missing: [],
+    },
     labels: [],
     ...overrides,
   };
@@ -165,6 +171,8 @@ describe('task payloads', () => {
         principal_id: actorId,
         principal: { id: actorId, kind: 'human', display_name: 'Me' },
         acquired_at: '2026-01-01T00:00:00.000Z',
+        last_progress_at: null,
+        acknowledged_handoff_id: null,
       },
     });
     const draft = {
