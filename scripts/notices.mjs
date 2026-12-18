@@ -153,8 +153,15 @@ for (const entries of Object.values(groups)) {
     }
   }
 }
+const serverManifest = workspaceManifests.find(
+  (manifest) => manifest.name === '@arkebraid/server',
+);
 assert.ok(
-  packages.has('fastify@5.12.8'),
+  serverManifest?.dependencies?.fastify,
+  'Expected @arkebraid/server manifest to pin fastify',
+);
+assert.ok(
+  packages.has(`fastify@${serverManifest.dependencies.fastify}`),
   'Expected production graph is missing',
 );
 
