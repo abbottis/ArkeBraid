@@ -84,7 +84,10 @@ Follow the operator's policy when a write requires approval.
 ## What remains external
 
 - Issuing and rotating the agent token, and granting the agent access to the
-  project with the intended read or write level.
+  project with the intended read or write level. Use a separate named agent and
+  a distinct, correctly scoped credential for each distinct accountable writer.
+  Do not share or inherit a parent's writer credential; sessions that use the
+  same credential are the same principal.
 - Building and registering the adapter.
 - Deciding which project and which tasks are in scope for the owner's
   objective.

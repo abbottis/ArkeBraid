@@ -27,6 +27,19 @@ Setup is external: the operator enables this directory through the runtime's
 standard Agent Skills mechanism and configures the MCP adapter separately.
 See [setup](references/setup.md) before the first run.
 
+## Claim holder and credentials
+
+A claim generation is a holder-bound fence over writes to a task, not a process
+identity and not a separate credential. Sessions that use the same credential
+are the same principal and can act on its current generation with that
+principal's applicable rights. For distinct accountable writers, configure
+separately named agents with distinct, correctly scoped credentials; do not
+share or inherit a parent's writer credential. Workers without write access
+return findings to the parent through their harness and do not claim, report
+progress or complete on the parent's behalf. Prompts and MCP profile visibility
+do not enforce server authorization; the ArkeBraid API enforces permissions for
+the authenticated principal.
+
 ## Read-only connection check
 
 Worker setups set `ARKEBRAID_MCP_PROFILE=core` (19 execution, clarification and

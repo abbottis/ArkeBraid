@@ -56,6 +56,26 @@ Repository-wide guidance for contributors and AI coding agents working on ArkeBr
   auto-start agents, never expose credential/access/notification administration
   to agent Bearer tokens, and never silently redirect notification bindings.
 
+## Product boundary and non-regression
+
+- ArkeBraid is a self-hosted, harness-independent system of record for human
+  and AI work. It records references and observations about external systems
+  and validates its own domain state. It never starts, supervises or stops
+  agents, and it does not guarantee external deploy prevention.
+- Preserve existing features, public API fields, enum values, machine error
+  codes, defaults and documented compatibility caveats. Keep current behaviour
+  and proposals clearly separated in documentation.
+- A claim generation is a holder-bound fence over writes to a task, not a
+  process identity or a separate credential. Sessions that share a credential
+  are the same principal. Do not add process identity, worker isolation,
+  lifecycle hooks or automatic handoff claims without verified evidence and an
+  approved ADR.
+- `docs/ROADMAP.md` is the sole product roadmap. Other documents link to it
+  instead of maintaining a competing candidate list.
+- New product documents live in `docs/`: `PRODUCT_VISION.md`,
+  `PRODUCT_CONTRACT.md`, `ARCHITECTURE.md` and the ADR index
+  `docs/adr/README.md`.
+
 ## Contracts and invariants
 
 Read the affected contract before changing behavior and keep these CI-enforced
@@ -136,6 +156,8 @@ affected surface, and preserve the commands and results in the pull request:
 Maintain all documentation in English and keep it aligned with behavior
 changes. Key references in `docs/`:
 
+- **Product:** `PRODUCT_VISION.md`, `PRODUCT_CONTRACT.md`, `ARCHITECTURE.md`,
+  `adr/README.md`
 - **API and domain:** `CORE_API.md`, `EXECUTION_API.md`, `READINESS_API.md`,
   `QUESTIONS_API.md`, `IDEAS_API.md`, `COLLABORATION_API.md`,
   `NOTIFICATIONS_API.md`

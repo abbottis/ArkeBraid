@@ -59,6 +59,19 @@ template](BUILD_A_SKILL.md).
 > Use `arkebraid-github-actions` to review this PR run and identify the first
 > actionable failure at its current head.
 
+## Claim holder, credentials and authorization
+
+A claim generation is a holder-bound fence over writes to a task, not a process
+identity and not a separate credential. Sessions that use the same credential
+are the same principal and can act on its current generation with that
+principal's applicable rights. For distinct accountable writers, configure
+separately named agents with distinct, correctly scoped credentials; do not
+share or inherit a parent's writer credential. Workers without write access
+return findings to the parent through their harness and do not claim, report
+progress or complete on the parent's behalf. Prompts and MCP profile visibility
+do not enforce server authorization; the ArkeBraid API enforces permissions for
+the authenticated principal.
+
 ## Project permissions and handoffs
 
 For execution, read project context and the ready queue before claiming work.

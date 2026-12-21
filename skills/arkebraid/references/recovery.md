@@ -14,6 +14,16 @@
 - A stale `expected_version` returns `409 conflict_stale_version`. Re-read the
   task and retry with the current version.
 
+The generation is a holder-bound fence over writes to a task, not a process
+identity or a separate credential. Sessions that use the same credential are the
+same principal and can act on its current generation. For distinct accountable
+writers, use separately named agents with distinct, correctly scoped
+credentials; do not share or inherit a parent's writer credential. Workers
+without write access return findings to the parent through their harness and do
+not claim, report progress or complete on the parent's behalf. Prompts and MCP
+profile visibility do not enforce server authorization; the API enforces
+permissions for the authenticated principal.
+
 ## Resume after a restart or conflict
 
 1. Re-read `get_me` and `get_project_context`.

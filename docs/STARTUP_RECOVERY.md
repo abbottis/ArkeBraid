@@ -26,8 +26,18 @@ clients and their verification status.
 - Every write goes through the versioned HTTP API: expected task versions,
   idempotency keys, claim generations and access checks. There is no agent write
   outside the API.
-- A claim generation belongs to a **claim holder**, not to a credential or a
-  process. Losing the process or the claim requires a fresh claim.
+- A claim generation is a **holder-bound fence** over writes to a task, not a
+  process identity and not a separate credential. Sessions that share a
+  credential are the same principal and can act on its current generation with
+  that principal's applicable rights. Losing the process or the claim requires
+  a fresh claim.
+- For distinct accountable writers, configure separately named agents with
+  distinct, correctly scoped credentials. Do not share or inherit a parent's
+  writer credential; alternatively make the parent the sole ArkeBraid writer.
+  Workers without write access return findings to the parent through their
+  harness and do not claim, report progress or complete on the parent's behalf.
+- Prompts and MCP profile visibility do not enforce server authorization; the
+  API enforces permissions for the authenticated principal.
 - The agent must verify identity, project status and access on every start. A
   wrong principal, project or role is refused by the API, not worked around.
 
@@ -49,7 +59,10 @@ access. A live human owner can also create agents, issue/revoke token metadata
 and manage explicit project grants from the browser under the same Origin/CSRF
 enforcement; the raw token value is disclosed once and never retrievable.
 Anonymous and agent HTTP callers have no registration, credential or access
-administration, and audit deletion remains closed.
+administration, and audit deletion remains closed. Use a separate named agent
+and a distinct, correctly scoped credential for each distinct accountable
+writer. Do not share or inherit a parent's writer credential; sessions that
+use the same credential are the same principal.
 
 1. Bootstrap the workspace and owner metadata once:
 
