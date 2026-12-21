@@ -14,12 +14,26 @@
 - A stale `expected_version` returns `409 conflict_stale_version`. Re-read the
   task and retry with the current version.
 
+The generation is a holder-bound fence over claim-scoped writes to a task, not a
+process identity, not proof of process liveness or a separate credential.
+Sessions that use the same credential are the same principal and can act on its
+current generation. Two operating patterns are permitted: a parent that is the
+sole ArkeBraid writer, whose workers have no writer access and return findings
+through their harness; or independently accountable named agents, each with a
+distinct, correctly scoped credential. Do not share or inherit a parent's writer
+credential. Workers without write access do not claim, report progress or
+complete on the parent's behalf. Prompts and MCP profile visibility do not
+enforce server authorization; the API enforces permissions for the
+authenticated principal.
+
 ## Resume after a restart or conflict
 
 1. Re-read `get_me` and `get_project_context`.
 2. Re-read `get_task {task_id}`. If `active_claim` is `null`, claim again with
    `start_task` and use the new generation. If `active_claim` belongs to the
-   caller, reuse its generation.
+   caller (the same authenticated principal), confirm the previous writer has
+   stopped, then reuse its generation. A released, stale, foreign or
+   inaccessible claim must not be reused.
 3. Re-read `get_question {question_id}` when a blocking question exists. Task-linked
    question writes bump the task version, so a fresh task read is required
    before the next write.
@@ -29,7 +43,8 @@ After a structured handoff, pass the handoff progress ID as
 `acknowledged_handoff_id` to `start_task` when resuming, and check the receipt's
 `open_items` and `blockers` before continuing. The receipt is advisory metadata.
 
-Never reuse a generation after a restart without confirming the claim state.
+Never reuse a generation after a restart without confirming the claim state and
+that the previous writer has stopped.
 Never reuse an idempotency key for a different operation or payload.
 
 ## Handoff note

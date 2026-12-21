@@ -84,7 +84,12 @@ Follow the operator's policy when a write requires approval.
 ## What remains external
 
 - Issuing and rotating the agent token, and granting the agent access to the
-  project with the intended read or write level.
+  project with the intended read or write level. Two operating patterns are
+  permitted: a parent that is the sole ArkeBraid writer, whose workers have no
+  writer access and return findings through their harness; or independently
+  accountable named agents, each with a distinct, correctly scoped credential.
+  Do not share or inherit a parent's writer credential; sessions that use the
+  same credential are the same principal.
 - Building and registering the adapter.
 - Deciding which project and which tasks are in scope for the owner's
   objective.

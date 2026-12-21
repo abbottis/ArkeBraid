@@ -14,6 +14,22 @@ The existing [setup guide](../skills/arkebraid/references/setup.md) describes th
 build, token inputs and Pi and Codex setup. These projects support installing the
 skill directory without changing its instruction files.
 
+## Credentials, principals and authorization
+
+A claim generation is a holder-bound fence over claim-scoped writes to a task,
+not a process identity, not proof of process liveness and not a separate
+credential. Sessions that use the same credential are the same principal and can
+act on its current generation with that principal's applicable rights. Prompts
+and MCP profile visibility do not enforce server authorization; the API enforces
+permissions for the authenticated principal.
+
+Two operating patterns are permitted: a parent that is the sole ArkeBraid
+writer, whose workers have no writer access and return findings through their
+harness; or independently accountable named agents, each with a distinct,
+correctly scoped credential. Do not share or inherit a parent's writer
+credential. Workers without write access do not claim, report progress or
+complete on the parent's behalf.
+
 ## Client setup and evidence
 
 | Client       | Skill discovery root                                                      | Local MCP registration                                                                                                                                              | Evidence                                                                                                                                                                                                                                                                                                                    |
