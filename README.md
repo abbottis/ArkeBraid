@@ -3,12 +3,14 @@
   <img src="docs/media/logo-light.svg" alt="ArkeBraid" width="300">
 </picture>
 
-**Self-hosted project planning for people and AI agents.** Organize work, resolve open questions and hand off tasks in one shared workspace.
+**Self-hosted project planning and task management for people and AI agents.** Keep the authoritative work state in one place, resolve open questions and hand off tasks with scoped MCP access for agents.
+
+ArkeBraid is a self-hosted system of record for human and AI work. It records structured links to Git pull requests and commits — optionally caching pull-request state and commit titles — and manual references that people or agents include in task and handoff text, then validates its own work state. Structured generic artifact support is not shipped. Git and CI remain sources of truth; recording CI observations would require separately shipped support. It never starts, supervises or stops agents, and it does not guarantee that an external deployment is prevented.
 
 [![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)
 
-[Quickstart](docs/QUICKSTART.md) · [Run locally](#run-locally) · [Connect an agent](#connect-an-agent) · [Documentation](#documentation) · [Contribute](CONTRIBUTING.md)
+[Quickstart](docs/QUICKSTART.md) · [Run locally](#run-locally) · [Connect an agent](#connect-an-agent) · [Product](docs/PRODUCT_VISION.md) · [Documentation](#documentation) · [Contribute](CONTRIBUTING.md)
 
 ![ArkeBraid's Kanban view with example project tasks in columns in dark mode](docs/media/kanban-dark.webp)
 
@@ -25,8 +27,8 @@
 
 - Plan projects with lists or kanban boards, tasks and subtasks, dependencies, saved views and an idea inbox.
 - Keep decisions with the work through addressed questions, answers and task handoffs.
-- Give agents scoped project access through MCP. Claims track who is working on a task, and handoffs record progress and unfinished work. Choose `core`, `planning` or `full` tool profiles to match the work.
-- Organize work with project labels and triage filters, export and import projects as versioned JSON, deliver signed outgoing webhooks, and link GitHub pull requests and commits to tasks.
+- Give agents scoped project access through MCP. Claims use a holder-bound generation fence over claim-scoped writes; the holder is the authenticated principal, not a process. Handoffs record progress and unfinished work. Sessions that share a credential are the same principal. Choose `core`, `planning` or `full` tool profiles to match the work.
+- Organize work with project labels and triage filters, export and import projects as versioned JSON, deliver signed outgoing webhooks, and link GitHub pull requests and commits to tasks, optionally caching pull-request state and commit titles.
 - Verify readiness with claim progress timestamps and a handoff checklist, acknowledge handoffs with structured receipts, and connect prerequisites across projects in the same workspace.
 - Invite project-scoped human subusers (`viewer`, `contributor`, `maintainer`) who own their notifications, protect sign-in with TOTP MFA or opt-in OIDC, and use the responsive interface with keyboard navigation, light and dark themes, and English, German, Spanish or French. Email and Telegram delivery are optional.
 
@@ -72,11 +74,12 @@ repository checks and GitHub Actions diagnosis.
 
 ## Documentation
 
-| Area                      | Start here                                                                                                            |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Use the browser workspace | [Interface](docs/INTERFACE.md)                                                                                        |
-| Write integrations        | [Project and task API](docs/CORE_API.md) · [Authorization](docs/AUTHORIZATION.md)                                     |
-| Operate an instance       | [Runtime](docs/RUNTIME.md) · [Database and migrations](docs/DATABASE.md) · [Notifications](docs/NOTIFICATIONS_API.md) |
-| Work on the project       | [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)                      |
+| Area                      | Start here                                                                                                                                                              |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use the browser workspace | [Interface](docs/INTERFACE.md)                                                                                                                                          |
+| Understand the product    | [Product vision](docs/PRODUCT_VISION.md) · [Product contract](docs/PRODUCT_CONTRACT.md) · [Architecture](docs/ARCHITECTURE.md) · [Decision records](docs/adr/README.md) |
+| Write integrations        | [Project and task API](docs/CORE_API.md) · [Authorization](docs/AUTHORIZATION.md)                                                                                       |
+| Operate an instance       | [Runtime](docs/RUNTIME.md) · [Database and migrations](docs/DATABASE.md) · [Notifications](docs/NOTIFICATIONS_API.md)                                                   |
+| Work on the project       | [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)                                                                        |
 
 ArkeBraid is licensed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.

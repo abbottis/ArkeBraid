@@ -6,6 +6,19 @@ transactions. A claim reserves a saved execution generation for a participant.
 Assignment records responsibility. A claim does not control an agent process or
 isolate a Git worktree.
 
+A claim generation is a holder-bound fence over claim-scoped writes to a task —
+progress, handoff, release and claimed completion. It is not a process identity,
+not proof of process liveness and not a separate credential. Sessions that use
+the same credential are the same principal and can act on its current generation
+with that principal's applicable rights. Two operating patterns are permitted:
+a parent that is the sole ArkeBraid writer, whose workers have no writer access
+and return findings through their harness; or independently accountable named
+agents, each with a distinct, correctly scoped credential. Do not share or
+inherit a parent's writer credential. Workers without write access do not claim,
+report progress or complete on the parent's behalf. Prompts and MCP profile
+visibility do not enforce server authorization; the API enforces permissions
+for the authenticated principal.
+
 [Questions and progress](QUESTIONS_API.md) allow claimed work to save progress
 or hand off after a blocker appears. Open blocking questions exclude ready
 work and prevent start or completion. [Prerequisites and manual
@@ -109,8 +122,9 @@ Every Task response now includes:
   for a currently done task. The generation is null for grouping completion.
   Reopening preserves prior completion rows while clearing the current projection.
 
-Generation values are bound to the authenticated holder and are not access
-credentials. Knowing a foreign generation does not authorise release or
+Generation values are bound to the authenticated holder — the principal, not a
+process — and are not access credentials. A generation does not prove that a
+process is alive. Knowing a foreign generation does not authorise release or
 completion. Browser controls show participant names and ordinary actions rather
 than technical generation IDs. Older cached task responses without these fields still parse with both defaulting
 to null.
@@ -127,7 +141,7 @@ See the [pull and readiness matrix](READINESS_API.md#derived-readiness).
 
 ## Concurrency, retries and audit
 
-All commands use the same canonical project advisory lock and credential →
+Execution commands use the same canonical project advisory lock and credential →
 principal → membership → session fences as the core. The decisive state,
 version and generation checks occur after locking, with final wall-clock proof
 validation before commit. One active claim per task is additionally enforced by

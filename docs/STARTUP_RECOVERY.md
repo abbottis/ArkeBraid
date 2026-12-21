@@ -23,11 +23,26 @@ clients and their verification status.
 - Context reads **never** acknowledge a notification, mark inbox read, resolve or
   withdraw a question, claim work, save a result or complete a task. There is no
   event feed or acknowledgement protocol.
-- Every write goes through the versioned HTTP API: expected task versions,
-  idempotency keys, claim generations and access checks. There is no agent write
-  outside the API.
-- A claim generation belongs to a **claim holder**, not to a credential or a
-  process. Losing the process or the claim requires a fresh claim.
+- Writes go through the versioned HTTP API: expected task versions and
+  idempotency keys for retry-sensitive commands, claim generations for
+  claim-scoped commands, and access checks. There is no agent write outside the
+  API.
+- A claim generation is a **holder-bound fence** over claim-scoped writes to a
+  task, not a process identity, not proof that a process is alive and not a
+  separate credential. Sessions that share a credential are the same principal
+  and can act on its current generation with that principal's applicable rights.
+  Losing the process does not by itself require a fresh claim: a replacement
+  process using the same authenticated principal may resume the current claim
+  after a fresh state read and confirmation that the previous writer has
+  stopped. A released or invalidated claim requires a fresh eligible acquisition;
+  a stale, foreign or inaccessible claim must not be used.
+- For distinct accountable writers, configure separately named agents with
+  distinct, correctly scoped credentials. Do not share or inherit a parent's
+  writer credential; alternatively make the parent the sole ArkeBraid writer.
+  Workers without write access return findings to the parent through their
+  harness and do not claim, report progress or complete on the parent's behalf.
+- Prompts and MCP profile visibility do not enforce server authorization; the
+  API enforces permissions for the authenticated principal.
 - The agent must verify identity, project status and access on every start. A
   wrong principal, project or role is refused by the API, not worked around.
 
@@ -49,7 +64,12 @@ access. A live human owner can also create agents, issue/revoke token metadata
 and manage explicit project grants from the browser under the same Origin/CSRF
 enforcement; the raw token value is disclosed once and never retrievable.
 Anonymous and agent HTTP callers have no registration, credential or access
-administration, and audit deletion remains closed.
+administration, and audit deletion remains closed. Two operating patterns are
+permitted: a parent that is the sole ArkeBraid writer, whose workers have no
+writer access and return findings through their harness; or independently
+accountable named agents, each with a distinct, correctly scoped credential.
+Do not share or inherit a parent's writer credential; sessions that use the
+same credential are the same principal.
 
 1. Bootstrap the workspace and owner metadata once:
 
@@ -202,9 +222,10 @@ blocking: true}}`. This atomically records the progress, creates the blocking
   payload and is valid for 24 hours. Retry the same operation with the same key,
   version and payload to replay the original response; the same key with a
   different intent returns `idempotency_conflict`.
-- Every write requires the current task version (`If-Match`) and the current
-  generation. `release_task` and `complete_task` additionally require the
-  current generation.
+- Retry-sensitive commands require the current task version (`If-Match`) and an
+  idempotency key. Claim-scoped commands — `save_result`, `handoff`,
+  `release_task` and claimed `complete_task` — additionally require the current
+  generation.
 
 ## 6. Recovery after losing a process or claim
 
@@ -215,11 +236,12 @@ the task.
 
 **Continue with the same agent.** Start a new Pi process and repeat §4. Use
 `get_task {task_id}` to read the current version, claim and blockers. If the
-claim still belongs to this agent, confirm the previous process has stopped
-before resuming with that generation. If the claim was released and the task
-is still assigned to this agent, use `start_task` when eligible to get a new
-generation. Review `recent_handoffs` and `requested_questions` in the project
-context. Use `get_question` for the latest durable answer or
+claim still belongs to this agent (the same authenticated principal), confirm
+the previous writer has stopped before resuming with that generation. If the
+claim was released and the task is still assigned to this agent, use
+`start_task` when eligible to get a new generation. Review `recent_handoffs`
+and `requested_questions` in the project context. Use `get_question` for the
+latest durable answer or
 `list_question_answers` for its revisions, then reread the task version before
 writing.
 
