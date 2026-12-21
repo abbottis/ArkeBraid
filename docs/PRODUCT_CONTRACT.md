@@ -53,16 +53,18 @@ The following concepts are distinct and must not be conflated:
 ### Claim generation
 
 A claim generation is a **holder-bound fence**. It reserves the right to perform
-claim-scoped writes to a task — progress (`POST /results`), `handoff`, `release`
-and claimed completion — to the authenticated principal that currently holds the
-claim. The holder is the principal, not a process; the generation value is a
-fence value, not a process identity, not proof that a process is alive and not a
-separate credential.
+claim-scoped writes to a task — saving progress, `handoff`, `release` and claimed
+completion — to the authenticated principal that currently holds the claim. The
+holder is the principal, not a process; the generation value is a fence value,
+not a process identity, not proof that a process is alive and not a separate
+credential. The canonical command contracts are
+[EXECUTION_API.md](EXECUTION_API.md) and [QUESTIONS_API.md](QUESTIONS_API.md).
 
 Every claim-scoped write re-checks the authenticated holder, the principal's
 current project permissions, the task version and the current generation. Other
-writes use their own task-version and idempotency checks and do not require a
-claim generation. Knowing a foreign generation does not authorise a write. A
+commands follow their applicable version, idempotency and authorization
+contracts; they do not all take a task version, and they do not require a claim
+generation. Knowing a foreign generation does not authorise a write. A
 generation value is not an access credential.
 
 ### Sessions that share a credential
@@ -124,9 +126,9 @@ model.
 - Documentation must distinguish current behaviour from proposals. A proposal is
   never described as shipped.
 - No runtime, API, schema, authentication, authorization or default change is
-  made by documentation work. Such changes require an approved
-  [ADR](adr/README.md) and owner approval for release order and default
-  policies.
+  made by documentation work. Case-specific material design decisions and
+  owner-approved release-order or default-policy gates follow the conventions in
+  the [ADR index](adr/README.md).
 - `docs/ROADMAP.md` is the sole product roadmap. Other documents link to it
   instead of maintaining a competing candidate list.
 

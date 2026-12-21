@@ -5,7 +5,7 @@
 
 **Self-hosted project planning and task management for people and AI agents.** Keep the authoritative work state in one place, resolve open questions and hand off tasks with scoped MCP access for agents.
 
-ArkeBraid is a self-hosted system of record for human and AI work. It records references to Git pull requests and commits — optionally caching pull-request state and commit titles — and to documents, then validates its own work state. Git and CI remain sources of truth; recording CI observations would require separately shipped support. It never starts, supervises or stops agents, and it does not guarantee that an external deployment is prevented.
+ArkeBraid is a self-hosted system of record for human and AI work. It records structured links to Git pull requests and commits — optionally caching pull-request state and commit titles — and manual references that people or agents include in task and handoff text, then validates its own work state. Structured generic artifact support is not shipped. Git and CI remain sources of truth; recording CI observations would require separately shipped support. It never starts, supervises or stops agents, and it does not guarantee that an external deployment is prevented.
 
 [![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)

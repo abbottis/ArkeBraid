@@ -42,9 +42,10 @@ ArkeBraid is the authoritative record for its own domain:
   handoffs and completion, with an append-only per-task audit trail.
 - **Readiness** — derived readiness that reports missing prerequisites, open
   blockers, questions and required description or acceptance criteria.
-- **Boundaries to external systems** — references to Git pull requests and
-  commits, optional GitHub pull-request state and commit title caching, signed
-  outgoing webhooks and versioned export/import.
+- **Boundaries to external systems** — structured links to Git pull requests
+  and commits, optional GitHub pull-request state and commit title caching,
+  manual references that people or agents include in task and handoff text,
+  signed outgoing webhooks and versioned export/import.
 - **Access** — a single instance owner, project-scoped human subusers
   (`viewer`, `contributor`, `maintainer`) and explicitly scoped named agents.
 
@@ -100,7 +101,7 @@ subject to owner approval before implementation.
 | ------------------ | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
 | Git                | Code, branches, history                       | Task and handoff links to pull requests and commits, with optional cached state or commit title |
 | CI                 | Build and test results                        | Not recorded today; would require separately shipped support                                    |
-| Document systems   | Documents and their contents                  | References; no document becomes the work record                                                 |
+| Document systems   | Documents and their contents                  | Manual references in task and handoff text; no document becomes the work record                 |
 | External harnesses | Agent processes, sessions and their lifecycle | Assignment, claims, progress, handoffs and completion for the work record                       |
 
 The [ADR index](adr/README.md) records the architectural decision behind this

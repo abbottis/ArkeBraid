@@ -47,6 +47,5 @@ it? Name any follow-up work explicitly as a proposal if it is not implemented.
 - ADRs describe decisions, not project status. Current shipped behaviour belongs
   in the [product contract](../PRODUCT_CONTRACT.md) and the API documents; work
   sequencing belongs in the [roadmap](../ROADMAP.md).
-- A routine change or a factual documentation correction does not require an
-  ADR. A case-specific design decision, or a change that needs an owner-approved
-  release or default-policy gate, does.
+- ADRs are for case-specific material design decisions. A routine change or a
+  factual documentation correction does not require one.

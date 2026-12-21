@@ -30,12 +30,10 @@ Grouping tasks use a separate claim-free completion path.
 
 All routes are `POST /api/v1/tasks/{task_id}/…`. They require project write
 access, a current strong quoted `If-Match` and an `Idempotency-Key` with the
-[existing 24-hour contract](CORE_API.md#retry-sensitive-commands). Claim-scoped
-commands — progress, handoff, `release` and claimed `complete` — additionally
-require the current `generation`. Responses are `200 Task` with `ETag` and
-`Idempotency-Replayed: true|false`. Cookie mutations also require the existing
-CSRF/origin checks. Actors and project containment come from current
-authentication and the stored task, never body fields.
+[existing 24-hour contract](CORE_API.md#retry-sensitive-commands). Responses are
+`200 Task` with `ETag` and `Idempotency-Replayed: true|false`. Cookie mutations
+also require the existing CSRF/origin checks. Actors and project containment
+come from current authentication and the stored task, never body fields.
 
 | Suffix     | Strict JSON body                                                             | Effect                                                                                                            |
 | ---------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |

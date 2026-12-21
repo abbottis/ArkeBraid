@@ -71,6 +71,8 @@ authoritative.
 ## External boundaries
 
 External harnesses, Git, CI and document systems interact with ArkeBraid only
-through references, cached link details and the versioned API. ArkeBraid records
-what it is told and what it can read; it does not manage those systems. The
-[ADR index](adr/README.md) records the boundary decision.
+through manual references that people or agents include in task and handoff
+text, the structured GitHub pull-request and commit link integration, cached
+link details and the versioned API. ArkeBraid records what it is told and what it
+can read; it does not manage those systems. The [ADR index](adr/README.md)
+records the boundary decision.
