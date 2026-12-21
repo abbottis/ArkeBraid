@@ -6,13 +6,15 @@ transactions. A claim reserves a saved execution generation for a participant.
 Assignment records responsibility. A claim does not control an agent process or
 isolate a Git worktree.
 
-A claim generation is a holder-bound fence over writes to a task. It is not a
-process identity and not a separate credential. Sessions that use the same
-credential are the same principal and can act on its current generation with
-that principal's applicable rights. For distinct accountable writers,
-configure separately named agents with distinct, correctly scoped credentials;
-do not share or inherit a parent's writer credential. Workers without write
-access return findings to the parent through their harness and do not claim,
+A claim generation is a holder-bound fence over claim-scoped writes to a task —
+progress, handoff, release and claimed completion. It is not a process identity,
+not proof of process liveness and not a separate credential. Sessions that use
+the same credential are the same principal and can act on its current generation
+with that principal's applicable rights. Two operating patterns are permitted:
+a parent that is the sole ArkeBraid writer, whose workers have no writer access
+and return findings through their harness; or independently accountable named
+agents, each with a distinct, correctly scoped credential. Do not share or
+inherit a parent's writer credential. Workers without write access do not claim,
 report progress or complete on the parent's behalf. Prompts and MCP profile
 visibility do not enforce server authorization; the API enforces permissions
 for the authenticated principal.
@@ -28,10 +30,12 @@ Grouping tasks use a separate claim-free completion path.
 
 All routes are `POST /api/v1/tasks/{task_id}/…`. They require project write
 access, a current strong quoted `If-Match` and an `Idempotency-Key` with the
-[existing 24-hour contract](CORE_API.md#retry-sensitive-commands). Responses are
-`200 Task` with `ETag` and `Idempotency-Replayed: true|false`. Cookie mutations
-also require the existing CSRF/origin checks. Actors and project containment
-come from current authentication and the stored task, never body fields.
+[existing 24-hour contract](CORE_API.md#retry-sensitive-commands). Claim-scoped
+commands — progress, handoff, `release` and claimed `complete` — additionally
+require the current `generation`. Responses are `200 Task` with `ETag` and
+`Idempotency-Replayed: true|false`. Cookie mutations also require the existing
+CSRF/origin checks. Actors and project containment come from current
+authentication and the stored task, never body fields.
 
 | Suffix     | Strict JSON body                                                             | Effect                                                                                                            |
 | ---------- | ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
@@ -120,8 +124,9 @@ Every Task response now includes:
   for a currently done task. The generation is null for grouping completion.
   Reopening preserves prior completion rows while clearing the current projection.
 
-Generation values are bound to the authenticated holder and are not access
-credentials. Knowing a foreign generation does not authorise release or
+Generation values are bound to the authenticated holder — the principal, not a
+process — and are not access credentials. A generation does not prove that a
+process is alive. Knowing a foreign generation does not authorise release or
 completion. Browser controls show participant names and ordinary actions rather
 than technical generation IDs. Older cached task responses without these fields still parse with both defaulting
 to null.
@@ -138,7 +143,7 @@ See the [pull and readiness matrix](READINESS_API.md#derived-readiness).
 
 ## Concurrency, retries and audit
 
-All commands use the same canonical project advisory lock and credential →
+Execution commands use the same canonical project advisory lock and credential →
 principal → membership → session fences as the core. The decisive state,
 version and generation checks occur after locking, with final wall-clock proof
 validation before commit. One active claim per task is additionally enforced by

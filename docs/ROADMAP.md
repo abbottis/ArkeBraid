@@ -18,7 +18,7 @@ notification ownership.
 | Task labels and triage                           | Labels on tasks and ideas with filtering across list, Kanban and saved views.                                                                                                                                                                     |
 | Workspace export and import                      | Versioned JSON export with explicit project scope and conservative `create_new` / `merge_append_only` round-trip import.                                                                                                                          |
 | Outgoing webhooks                                | Signed project and workspace event delivery with SSRF/DNS-rebinding protection, decoupled worker retries and observable delivery state.                                                                                                           |
-| GitHub links                                     | Task and handoff links to pull requests and commits using project repository metadata, with optional status sync.                                                                                                                                 |
+| GitHub links                                     | Task and handoff links to pull requests and commits using project repository metadata, with optional pull-request state and commit title sync.                                                                                                    |
 | Active claim visibility and handoff readiness    | Claim start and last saved progress timestamps on board cards and task detail, plus a verifiable handoff readiness summary.                                                                                                                       |
 | Structured handoff receipts and task audit trail | Append-only per-task activity history and structured handoff acknowledgements.                                                                                                                                                                    |
 | Streamlined MCP tool profiles                    | `core`, `planning` and `full` tool profiles, with `core` as the documented worker default and `full` as the `0.x` fallback.                                                                                                                       |
@@ -81,7 +81,9 @@ nothing here is enabled or released by default without that approval.
   default-off, additive records of delegated runs and an optional completion
   gate. The immediate safe mode is parent-mediated attribution: the parent alone
   claims, writes and completes, and workers report findings through their
-  harness with no ArkeBraid write authority. For distinct accountable writers,
+  harness with no ArkeBraid write authority. Parent-mediated attribution is the
+  minimal proposed model; separately authenticated worker reporting is a
+  separate, contingent design decision. For distinct accountable writers,
   configure separately named agents with distinct, correctly scoped credentials;
   do not share or inherit a parent's writer credential. A run identifier never
   authorises a write, and no external agent is automatically completed or
@@ -99,12 +101,14 @@ nothing here is enabled or released by default without that approval.
 - **Conditional opt-in execution leases with heartbeats.** Evaluate this only
   when unattended agents leave enough stale claims to make manual recovery a
   recurring problem. Manual recovery and reassignment remain available. If
-  implemented, allow renewal only by the authenticated claimant for its current
-  generation, use server time, and tolerate short connectivity outages. Expiry
-  should fence late writes while preserving assignment and saved progress. A
-  lease cannot stop an external process, so test lost connectivity, late
-  renewal and concurrent takeover before enabling expiry-based recovery.
-  This remains a proposal; claims have no automatic expiry today.
+  implemented, stage it: first make the last renewal time and claim expiry
+  visible to the owner, then evaluate automatic expiry. Allow renewal only by
+  the authenticated claimant for its current generation, use server time, and
+  tolerate short connectivity outages. Expiry would fence late writes while
+  preserving assignment and saved progress. Claim expiry would fence writes, not
+  control an external process, so test lost connectivity, late renewal and
+  concurrent takeover before enabling expiry-based recovery. This remains a
+  proposal; claims have no automatic expiry today.
 
 ### Interoperability
 

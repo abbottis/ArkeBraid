@@ -19,10 +19,12 @@ External systems are authoritative for their own state:
 - Document systems own their documents.
 - External harnesses own their agent processes, sessions and lifecycle.
 
-ArkeBraid stores **references and observations** about those systems and
-validates **its own domain state**. It does not validate or control external
-state, and it does not become a second source of truth for code, builds or
-documents.
+ArkeBraid stores **references and cached link details** about those systems and
+validates **its own domain state**. The optional GitHub link sync caches a pull
+request's state or a commit title; it does not record CI build or test results,
+which would require separately shipped support. ArkeBraid does not validate or
+control external state, and it does not become a second source of truth for
+code, builds or documents.
 
 ## What the product never does
 
@@ -43,21 +45,25 @@ The following concepts are distinct and must not be conflated:
 - **Named principals** — the owner, human subusers and named agents that the
   server authenticates.
 - **Task ownership** — the assignee responsible for a task.
-- **Current generation** — the holder-bound execution fence for an active claim.
+- **Current generation** — the holder-bound execution fence value for an active
+  claim. The holder is the authenticated principal, not a process.
 - **Tool visibility** — which MCP tools a profile exposes. This is a client
   convenience and does not enforce server authorization.
 
 ### Claim generation
 
-A claim generation is a **holder-bound fence**. It reserves the right to write
-a task's progress, handoff or completion to the authenticated principal that
-currently holds the claim. It is not a process identity, not a separate
-credential and not proof of which process or session is running.
+A claim generation is a **holder-bound fence**. It reserves the right to perform
+claim-scoped writes to a task — progress (`POST /results`), `handoff`, `release`
+and claimed completion — to the authenticated principal that currently holds the
+claim. The holder is the principal, not a process; the generation value is a
+fence value, not a process identity, not proof that a process is alive and not a
+separate credential.
 
-Every write re-checks the authenticated holder, the principal's current project
-permissions, the task version and the current generation. Knowing a foreign
-generation does not authorise a write. A generation value is not an access
-credential.
+Every claim-scoped write re-checks the authenticated holder, the principal's
+current project permissions, the task version and the current generation. Other
+writes use their own task-version and idempotency checks and do not require a
+claim generation. Knowing a foreign generation does not authorise a write. A
+generation value is not an access credential.
 
 ### Sessions that share a credential
 

@@ -59,17 +59,20 @@ Repository-wide guidance for contributors and AI coding agents working on ArkeBr
 ## Product boundary and non-regression
 
 - ArkeBraid is a self-hosted, harness-independent system of record for human
-  and AI work. It records references and observations about external systems
-  and validates its own domain state. It never starts, supervises or stops
-  agents, and it does not guarantee external deploy prevention.
+  and AI work. It records references and cached link details about external
+  systems and validates its own domain state. It never starts, supervises or
+  stops agents, and it does not guarantee external deploy prevention.
+- The optional GitHub link sync caches pull-request state or a commit title; it
+  does not record CI build or test results. Git and CI remain sources of truth,
+  and recording CI observations would require separately shipped support.
 - Preserve existing features, public API fields, enum values, machine error
   codes, defaults and documented compatibility caveats. Keep current behaviour
   and proposals clearly separated in documentation.
-- A claim generation is a holder-bound fence over writes to a task, not a
-  process identity or a separate credential. Sessions that share a credential
-  are the same principal. Do not add process identity, worker isolation,
-  lifecycle hooks or automatic handoff claims without verified evidence and an
-  approved ADR.
+- A claim generation is a holder-bound fence over claim-scoped writes to a task,
+  not a process identity, not proof of process liveness and not a separate
+  credential. Sessions that share a credential are the same principal. Do not
+  add process identity, worker isolation, lifecycle hooks or automatic handoff
+  claims without verified evidence and an approved ADR.
 - `docs/ROADMAP.md` is the sole product roadmap. Other documents link to it
   instead of maintaining a competing candidate list.
 - New product documents live in `docs/`: `PRODUCT_VISION.md`,
@@ -100,7 +103,8 @@ couplings aligned:
   `docs/READINESS_API.md`, `docs/QUESTIONS_API.md`):** Preserve strong quoted
   `If-Match` / `ETag` optimistic versioning, 24-hour principal/operation/key-scoped
   `Idempotency-Key` replay semantics (rechecking current access before replay),
-  and holder-bound execution claim generations. Keep API fields, enum values, and
+  and holder-bound execution claim generations for claim-scoped commands. Keep
+  API fields, enum values, and
   machine error codes in English; validate strict Zod schemas with Unicode
   code-point limits aligned to PostgreSQL and reject NUL and unpaired UTF-16
   surrogates.

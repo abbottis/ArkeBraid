@@ -1,6 +1,6 @@
 # 0001 — Work record boundary
 
-- Status: Accepted
+- Status: Proposed — pending owner wording, release and default-policy decision
 - Date: 2026-12-21
 
 ## Context
@@ -24,10 +24,11 @@ organisational work state**. It owns its own domain:
   claims, progress, handoffs, completion, readiness and audit history.
 
 It treats Git, CI, document systems and external harnesses as **external
-authorities** and stores only references and observations about them:
+authorities** and stores only references and cached link details about them:
 
 - a link to a pull request or commit is a reference, not the code;
-- a CI status is an observation, not the build result;
+- a pull request's cached state or a commit title is a cached link detail, not
+  the build result; CI build and test results are not recorded today;
 - a document reference is a pointer, not the document;
 - an agent run is external; ArkeBraid records assignment, claims, progress and
   completion, never the process itself.
@@ -37,8 +38,10 @@ audit integrity. It does not validate or control external state.
 
 Execution authority follows the same boundary:
 
-- A claim generation is a **holder-bound fence** over writes to a task. It is not
-  a process identity and not a separate credential.
+- A claim generation is a **holder-bound fence** over claim-scoped writes to a
+  task. The holder is the authenticated principal; the generation value is not
+  a process identity, not proof of process liveness and not a separate
+  credential.
 - Sessions that share a credential are the **same principal**; the generation
   does not distinguish them.
 - Workers without write access return findings to the parent through their
@@ -64,15 +67,17 @@ Execution authority follows the same boundary:
 
 ## Consequences
 
-- Integrations are additive and reference-only. New external observations can be
-  recorded without changing the core work record.
+- Integrations are additive and reference-only. Recording CI build or test
+  observations would require separately shipped support and is not part of the
+  current product.
 - External harnesses, Git and CI remain independently operable. ArkeBraid can be
   down without stopping them.
 - A claim never proves which process is running; write authority is always the
   authenticated principal holding the current generation.
-- Proposals that would add execution control, automatic handoff or deploy
-  prevention — such as conditional leases, delegated run records and termination
-  reporting — must remain proposals until approved and implemented, and must not
-  be described as shipped.
+- The roadmap proposals — conditional leases, delegated run records and
+  termination reporting — must remain proposals until approved and implemented.
+  Claim expiry would fence late writes, not control an external process.
+  Termination reporting is observe-only by default and would not close a claim,
+  reset progress or complete work. None of these is shipped.
 - Documentation must state current behaviour and label proposals as proposals;
   `docs/ROADMAP.md` is the sole roadmap.

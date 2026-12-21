@@ -26,26 +26,28 @@ concise map of the current system and of the proposals that would extend it. The
 - The browser and the MCP adapter are clients of the same `/api/v1` API. Neither
   has a private write path.
 - Every route declares an explicit access policy; a missing policy fails startup.
-- Writes run in transactions under the canonical project lock, re-check current
-  credentials, principal, membership, session and project permissions, and use
-  `If-Match` / `ETag` versioning and 24-hour idempotency keys.
-- Claims reserve a holder-bound generation for a task. The generation is a fence
-  over writes to that task; it is not a process identity or a credential. See
-  [EXECUTION_API.md](EXECUTION_API.md).
+- Writes run in transactions and re-check current credentials, principal,
+  membership, session and project permissions. State-changing task commands take
+  the canonical project advisory lock; the optional GitHub link sync performs
+  its HTTP call outside the lock. Retry-sensitive commands use `If-Match` /
+  `ETag` task versioning and 24-hour idempotency keys.
+- Claims reserve a holder-bound generation for a task. The holder is the
+  authenticated principal; the generation value is a fence over claim-scoped
+  writes to that task, not a process identity, not proof of process liveness and
+  not a credential. See [EXECUTION_API.md](EXECUTION_API.md).
 - Notifications go through an outbox worker. ArkeBraid never starts an agent or a
   harness process.
 
 ## Current product and proposals
 
-| Capability       | Current state                                                                                       | Proposal                                                       |
-| ---------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| Execution state  | Assignment, claims and generations, progress, handoffs, completion, audit                           | Delegated run records and an optional completion gate          |
-| Readiness        | Advisory by default; strict opt-in policy                                                           | Reminders and escalation                                       |
-| Agent access     | Named agents, project grants, `core` / `planning` / `full` MCP profiles                             | External termination reporting                                 |
-| Claim timing     | Claim start and last saved progress timestamps                                                      | Relative claim and saved-progress timing                       |
-| Work planning    | Lists, Kanban, subtasks, dependencies, labels, saved views, idea inbox                              | Recurring work, calendar, timeline, milestones, estimates      |
-| External links   | Git pull request and commit links, optional GitHub status, signed webhooks, versioned export/import | Optional status and termination observations                   |
-| Execution leases | Not present; claims have no automatic expiry                                                        | Conditional opt-in leases with heartbeats, subject to evidence |
+| Capability       | Current state                                                      | Proposal                                              |
+| ---------------- | ------------------------------------------------------------------ | ----------------------------------------------------- |
+| Execution state  | Assignment, claims and generations, progress, handoffs, completion | Delegated run records and an optional completion gate |
+| External links   | Git pull request and commit links, optional cached state or title  | External termination reporting (observe-only)         |
+| Execution leases | Not present; claims have no automatic expiry                       | Conditional opt-in leases, subject to evidence        |
+
+The [roadmap](ROADMAP.md) owns the full candidate list and sequencing; the rows
+above are illustrative, not a competing roadmap.
 
 ## Where the current product differs from proposals
 
@@ -53,13 +55,14 @@ The proposals add records, observations and optional policy. They do not change
 the claim fence, the advisory-by-default readiness model or the boundary that
 ArkeBraid never starts, supervises or stops agents. In particular:
 
-- A lease would fence late writes after an opt-in expiry, but it would not stop
-  an external process or undo an external side effect.
-- Delegated run records would attribute worker outcomes to the authenticated
-  parent or to a separately authorised principal; a run identifier alone would
-  never authorise a write.
-- Termination reporting would record an observation by default and would not
-  close a claim, reset progress, complete a task or unblock a dependency.
+- Claim expiry would fence late writes after an opt-in expiry; it would not
+  control an external process or undo an external side effect.
+- The minimal proposed model for delegated work is parent-mediated attribution:
+  the parent alone claims, writes and completes. Separately authenticated
+  worker reporting is a separate, contingent design decision, not assumed. A run
+  identifier alone would never authorise a write.
+- Termination reporting is observe-only by default and would not close a claim,
+  reset progress, complete a task or unblock a dependency.
 
 Until a proposal is approved and implemented, the current behaviour in the
 [product contract](PRODUCT_CONTRACT.md) and the API documents remains
@@ -68,6 +71,6 @@ authoritative.
 ## External boundaries
 
 External harnesses, Git, CI and document systems interact with ArkeBraid only
-through references, observations and the versioned API. ArkeBraid records what
-it is told and what it can read; it does not manage those systems. The
+through references, cached link details and the versioned API. ArkeBraid records
+what it is told and what it can read; it does not manage those systems. The
 [ADR index](adr/README.md) records the boundary decision.

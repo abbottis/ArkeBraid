@@ -43,16 +43,19 @@ ArkeBraid is the authoritative record for its own domain:
 - **Readiness** — derived readiness that reports missing prerequisites, open
   blockers, questions and required description or acceptance criteria.
 - **Boundaries to external systems** — references to Git pull requests and
-  commits, optional GitHub status observations, signed outgoing webhooks and
-  versioned export/import.
+  commits, optional GitHub pull-request state and commit title caching, signed
+  outgoing webhooks and versioned export/import.
 - **Access** — a single instance owner, project-scoped human subusers
   (`viewer`, `contributor`, `maintainer`) and explicitly scoped named agents.
 
-ArkeBraid records **references and observations** about external systems. It
-stores a link to a pull request, a CI status, a webhook delivery or an imported
-record; it does not become the source of truth for code, build results or
-documents. It validates its own domain state — invariants, versions, permissions
-and audit integrity — not the state of the systems it points at.
+ArkeBraid records **references and cached link details** about external systems.
+It stores a link to a pull request or commit, optionally caches the pull
+request's state or a commit title, and records a webhook delivery or an imported
+record. Git and CI remain sources of truth for code and build results; recording
+CI observations would require separately shipped support. It does not become the
+source of truth for code, build results or documents. It validates its own domain
+state — invariants, versions, permissions and audit integrity — not the state of
+the systems it points at.
 
 ## What ArkeBraid does not do
 
@@ -61,8 +64,9 @@ and audit integrity — not the state of the systems it points at.
 - It does not guarantee external deploy prevention. A claim does not control a
   process, a shell, a Git worktree or a deployment.
 - It does not replace Git, CI, document systems or external harnesses. It links
-  to them and records observations; they remain authoritative for their own
-  state.
+  to them and records references or cached link details; they remain
+  authoritative for their own state. It does not record CI build or test results
+  today.
 - It does not force a single workflow. The default is direct: a participant
   claims work, records progress and completes it. Grouping tasks use a separate
   claim-free completion path, and readiness is advisory by default with an
@@ -86,21 +90,18 @@ and audit integrity — not the state of the systems it points at.
 
 ## Optional and proposed capabilities
 
-Some capabilities are proposals, not shipped behaviour: relative claim and
-saved-progress timing, conditional opt-in execution leases with heartbeats,
-delegated run records with an optional completion gate, external termination
-reporting, reminders, recurring work, calendar, timeline, milestones and
-estimates. They are organised in the [roadmap](ROADMAP.md) and are subject to
-owner approval before implementation.
+Some capabilities are proposals, not shipped behaviour. The
+[roadmap](ROADMAP.md) owns the candidate list and sequencing; every proposal is
+subject to owner approval before implementation.
 
 ## Boundaries in one table
 
-| System             | Owns                                          | ArkeBraid records                                                         |
-| ------------------ | --------------------------------------------- | ------------------------------------------------------------------------- |
-| Git                | Code, branches, history                       | Task and handoff links to pull requests and commits                       |
-| CI                 | Build and test results                        | Optional status observations and references                               |
-| Document systems   | Documents and their contents                  | References and observations; no document becomes the work record          |
-| External harnesses | Agent processes, sessions and their lifecycle | Assignment, claims, progress, handoffs and completion for the work record |
+| System             | Owns                                          | ArkeBraid records                                                                               |
+| ------------------ | --------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Git                | Code, branches, history                       | Task and handoff links to pull requests and commits, with optional cached state or commit title |
+| CI                 | Build and test results                        | Not recorded today; would require separately shipped support                                    |
+| Document systems   | Documents and their contents                  | References; no document becomes the work record                                                 |
+| External harnesses | Agent processes, sessions and their lifecycle | Assignment, claims, progress, handoffs and completion for the work record                       |
 
 The [ADR index](adr/README.md) records the architectural decision behind this
 boundary.
