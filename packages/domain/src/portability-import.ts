@@ -118,18 +118,6 @@ function emptyImportV2Counts(): ProjectImportV2Counts {
   };
 }
 
-function decisionCounts(
-  bundle: ProjectExportBundle,
-): Partial<ProjectImportV2Counts> {
-  if (bundle.schema_version !== 2) return {};
-  return {
-    decisions: bundle.decisions.length,
-    decision_revisions: bundle.decision_revisions.length,
-    decision_revision_links: bundle.decision_revision_links.length,
-    decision_events: bundle.decision_events.length,
-  };
-}
-
 function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
   return {
     labels: counts.labels,
@@ -209,7 +197,6 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
     task_progress: bundle.task_progress.length,
     comments: bundle.comments.length,
     external_links: bundle.external_links.length,
-    ...decisionCounts(bundle),
   };
 }
 
@@ -724,15 +711,7 @@ async function createImport(
     );
   }
 
-  if (write) {
-    await currentProof(client, current);
-    await audit(client, current, 'project_imported', newProjectId, {
-      strategy: 'create_new',
-      created,
-      skipped,
-      warning_count: warnings.size,
-    });
-  }
+  if (write) await currentProof(client, current);
 
   const decisionWrite = await writeImportedDecisions(
     client,
@@ -752,6 +731,29 @@ async function createImport(
   created.decision_revision_links += decisionWrite.appendedLinks;
   appended.decision_revisions += decisionWrite.appendedRevisions;
   appended.decision_events += decisionWrite.appendedEvents;
+
+  if (write) {
+    await audit(
+      client,
+      current,
+      'project_imported',
+      newProjectId,
+      isV2
+        ? {
+            strategy: 'create_new',
+            created,
+            skipped,
+            appended_history: appended,
+            warning_count: warnings.size,
+          }
+        : {
+            strategy: 'create_new',
+            created: v1Counts(created),
+            skipped: v1Counts(skipped),
+            warning_count: warnings.size,
+          },
+    );
+  }
 
   const report = {
     strategy: 'create_new' as const,
@@ -1491,13 +1493,27 @@ async function mergeImport(
       [newNext, workspaceId, projectId],
     );
     await currentProof(client, current);
-    await audit(client, current, 'project_imported', projectId, {
-      strategy: 'merge_append_only',
-      created,
-      skipped,
-      appended_history: appended,
-      warning_count: warnings.size,
-    });
+    await audit(
+      client,
+      current,
+      'project_imported',
+      projectId,
+      isV2
+        ? {
+            strategy: 'merge_append_only',
+            created,
+            skipped,
+            appended_history: appended,
+            warning_count: warnings.size,
+          }
+        : {
+            strategy: 'merge_append_only',
+            created: v1Counts(created),
+            skipped: v1Counts(skipped),
+            appended_history: v1Appended(appended),
+            warning_count: warnings.size,
+          },
+    );
   }
 
   const report = {

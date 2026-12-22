@@ -4350,8 +4350,10 @@ try {
             title: `Scoped task-link fixture decision ${index + 1}`,
             body: 'Fixture decision for the task-linked projection.',
             // The list is newest first, so the linked record is seeded first
-            // and therefore belongs on the first page.
-            ...(index === 0 ? { links: [responsiveAnchor.id] } : {}),
+            // and is therefore the oldest record; it belongs after Load More.
+            ...(index === 0
+              ? { links: [{ task_id: responsiveAnchor.id }] }
+              : {}),
           },
         );
         decisions.push(response.decision);
@@ -4400,9 +4402,7 @@ try {
       await noOverflow();
       // Isolate the case: restore the narrow Kanban board the downstream touch
       // case depends on.
-      await page.goto(`${fixture.origin}/#projects/${responsiveProject.id}`);
-      await page.getByTestId('task-surface').selectOption('board');
-      await expect(page.getByTestId('kanban-board')).toBeVisible();
+      await openKanban(responsiveProject.id, page);
     },
     { responsive: true },
   );
