@@ -104,7 +104,22 @@ describe('task claim timing', () => {
     expect(hour).toContain('Claim started 1 hour ago');
 
     const day = await render('en', {}, base + 86_400_000);
-    expect(day).toContain('Claim started yesterday');
+    expect(day).toContain('Claim started 1 day ago');
+  });
+
+  it('uses numeric elapsed wording for a full day plus minutes on both ages', async () => {
+    // 2024-01-01T23:59:00Z to 2024-01-03T00:01:00Z is 24h02m: a day bucket, but
+    // not the calendar-relative "yesterday".
+    const now = Date.parse('2024-01-03T00:01:00.000Z');
+    const started = '2024-01-01T23:59:00.000Z';
+    const markup = await render(
+      'en',
+      { acquiredAt: started, lastProgressAt: started },
+      now,
+    );
+    expect(markup).toContain('Claim started 1 day ago');
+    expect(markup).toContain('Last progress 1 day ago');
+    expect(markup).not.toContain('yesterday');
   });
 
   it('shows the instant-specific UTC offset inside the disclosure across a DST change', async () => {

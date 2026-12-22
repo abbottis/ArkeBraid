@@ -113,5 +113,11 @@ export function formatClaimElapsed(
   if (elapsed < DAY_MS) {
     return formatter.format(-Math.floor(elapsed / HOUR_MS), 'hour');
   }
-  return formatter.format(-Math.floor(elapsed / DAY_MS), 'day');
+  // Days stay numeric. `numeric: 'auto'` would render a calendar-relative word
+  // such as "yesterday" for a one-day elapsed value, which does not describe
+  // the elapsed duration and can point at the wrong calendar date.
+  return new Intl.RelativeTimeFormat(locale, { numeric: 'always' }).format(
+    -Math.floor(elapsed / DAY_MS),
+    'day',
+  );
 }
