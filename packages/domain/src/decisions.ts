@@ -131,7 +131,8 @@ const DECISION_FROM = `public.decisions AS d
     ON p.workspace_id=d.workspace_id AND p.id=d.created_by_id`;
 
 const REVISION_COLUMNS = `r.id,r.decision_id,r.revision,r.title,r.body,r.origin_kind,
-  r.origin_question_id,r.origin_answer_revision,r.author_id,r.created_at,
+  r.origin_question_id,r.origin_answer_revision,r.author_id,
+  to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
   p.kind AS author_kind,p.display_name AS author_display_name,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',l.task_id) ORDER BY l.task_id)
      FILTER (WHERE l.task_id IS NOT NULL),'[]'::jsonb)
@@ -164,6 +165,14 @@ function actorOf(
     display_name: string;
   };
 }
+
+/**
+ * pg returns timestamptz columns as JS Date values, while the decision wire
+ * schemas require ISO-8601 strings. Normalize raw driver output the same way
+ * the question history projection does.
+ */
+const instant = (value: unknown) =>
+  new Date(value as string | Date).toISOString();
 
 function originOf(row: {
   origin_kind: DecisionOriginKind;
@@ -198,8 +207,8 @@ function decisionDetailFromRow(row: DecisionRow): Decision {
     version: row.version,
     created_by_id: row.created_by_id,
     created_by: createdBy,
-    created_at: row.created_at,
-    updated_at: row.updated_at,
+    created_at: instant(row.created_at),
+    updated_at: instant(row.updated_at),
     links: row.links,
   });
 }
