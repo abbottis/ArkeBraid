@@ -1472,7 +1472,16 @@ async function mergeImport(
   appended.decision_revisions += decisionWrite.appendedRevisions;
   appended.decision_events += decisionWrite.appendedEvents;
 
-  if (write) {
+  /**
+   * A V2 operation with no actual effect must not touch the project or append
+   * a `project_imported` audit event. Skipped duplicates are not effects; only
+   * rows that were created or appended are. V1 keeps its historical update and
+   * audit behaviour.
+   */
+  const hasEffects =
+    Object.values(created).some((value) => value > 0) ||
+    Object.values(appended).some((value) => value > 0);
+  if (write && (!isV2 || hasEffects)) {
     let maxUsed = 0;
     for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
     const newNext = Math.max(currentNext, maxUsed + 1);

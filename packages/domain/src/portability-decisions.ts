@@ -776,30 +776,66 @@ export async function writeImportedDecisions(
    * A source `restored` row is provenance, never a local history row: it is
    * never copied (its workspace-wide id would collide with the source project
    * and it would reappear as a duplicate at the next export). Its actor and
-   * instant are carried into this target's own single local attestation.
+   * instant, plus every preceding restoration attestation, are carried into
+   * this target's own single local attestation, so a two-hop roundtrip keeps
+   * both the original binding transition and the earlier restorations as
+   * distinguishable source provenance.
    */
-  const sourceProvenance = new Map<
-    string,
-    { sourceActor: string; sourceInstant: string }
-  >();
+  type SourceProvenance = {
+    sourceActor: string;
+    sourceInstant: string;
+    sourceRestorations: Array<{ actor_id: string; created_at: string }>;
+  };
+  const sourceProvenance = new Map<string, SourceProvenance>();
+  const readSourceRestorations = (
+    metadata: Record<string, unknown>,
+  ): Array<{ actor_id: string; created_at: string }> => {
+    const value = metadata.source_restorations;
+    if (!Array.isArray(value)) return [];
+    const read: Array<{ actor_id: string; created_at: string }> = [];
+    for (const entry of value) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      if (
+        typeof record.actor_id === 'string' &&
+        typeof record.created_at === 'string'
+      ) {
+        read.push({
+          actor_id: record.actor_id,
+          created_at: record.created_at,
+        });
+      }
+    }
+    return read;
+  };
   for (const event of bundle.decision_events) {
     const decisionId = decisionIdOf(event.decision_id);
     const revisionKey = `${decisionId}:${event.revision}`;
     if (event.event === 'restored') {
-      if (existing?.localAttestations.has(revisionKey) === true) continue;
       const metadata = event.metadata as Record<string, unknown>;
-      const sourceActor =
-        typeof metadata.source_actor_id === 'string'
-          ? metadata.source_actor_id
-          : event.actor_id;
-      const sourceInstant =
-        typeof metadata.source_created_at === 'string'
-          ? metadata.source_created_at
-          : event.created_at;
-      sourceProvenance.set(revisionKey, {
-        sourceActor,
-        sourceInstant,
+      const provenance: SourceProvenance = sourceProvenance.get(revisionKey) ?? {
+        sourceActor: '',
+        sourceInstant: '',
+        sourceRestorations: [],
+      };
+      provenance.sourceRestorations.push({
+        actor_id: event.actor_id,
+        created_at: event.created_at,
       });
+      provenance.sourceRestorations.push(
+        ...readSourceRestorations(metadata),
+      );
+      if (provenance.sourceActor === '') {
+        provenance.sourceActor =
+          typeof metadata.source_actor_id === 'string'
+            ? metadata.source_actor_id
+            : event.actor_id;
+        provenance.sourceInstant =
+          typeof metadata.source_created_at === 'string'
+            ? metadata.source_created_at
+            : event.created_at;
+      }
+      sourceProvenance.set(revisionKey, provenance);
       continue;
     }
     const key = `${decisionId}:${event.revision}:${event.event}`;
@@ -857,10 +893,21 @@ export async function writeImportedDecisions(
     state: string;
     sourceActor: string;
     sourceInstant: string;
+    sourceRestorations: Array<{ actor_id: string; created_at: string }>;
   }> = [];
+  /**
+   * Only a decision this import actually restored is actionable. A decision
+   * that already exists in the target — a native record or one restored by an
+   * earlier import — is matched and left untouched, so an unchanged self-merge
+   * writes no synthetic restore and reports zero appended history.
+   */
+  const restoredIds = new Set(
+    fresh.map((decision) => decisionIdOf(decision.id)),
+  );
   for (const decision of ordered) {
     if (decision.state === 'proposed') continue;
     const id = decisionIdOf(decision.id);
+    if (restoredIds.has(id) !== true) continue;
     const key = `${id}:${decision.revision}`;
     if (existing?.localAttestations.has(key) === true) continue;
     const provenance = sourceProvenance.get(key);
@@ -875,13 +922,14 @@ export async function writeImportedDecisions(
       revision: decision.revision,
       state: decision.state,
       sourceActor:
-        provenance?.sourceActor ??
-        transition?.actor_id ??
+        provenance?.sourceActor ||
+        transition?.actor_id ||
         decision.created_by_id,
       sourceInstant:
-        provenance?.sourceInstant ??
-        transition?.created_at ??
+        provenance?.sourceInstant ||
+        transition?.created_at ||
         decision.created_at,
+      sourceRestorations: provenance?.sourceRestorations ?? [],
     });
   }
   appendedEvents += attestations.length;
@@ -903,6 +951,7 @@ export async function writeImportedDecisions(
           JSON.stringify({
             source_actor_id: attestation.sourceActor,
             source_created_at: attestation.sourceInstant,
+            source_restorations: attestation.sourceRestorations,
             local_attestation: true,
           }),
           now,

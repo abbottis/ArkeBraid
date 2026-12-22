@@ -52,6 +52,7 @@ async function request(actor, method, path, options = {}) {
   const headers = new Headers();
   if (actor?.cookie) headers.set('Cookie', actor.cookie);
   if (actor?.csrf) headers.set('x-csrf-token', actor.csrf);
+  if (actor?.token) headers.set('Authorization', `Bearer ${actor.token}`);
   if (options.body !== undefined)
     headers.set('Content-Type', 'application/json');
   if (options.version !== undefined)
@@ -62,7 +63,7 @@ async function request(actor, method, path, options = {}) {
     method !== 'HEAD' &&
     !Object.keys(options).some((name) => name.toLowerCase() === 'origin')
   )
-    headers.Origin = process.env.APP_ORIGIN;
+    headers.set('Origin', process.env.APP_ORIGIN);
   const response = await fetch(new URL(`/api/v1${path}`, origin), {
     method,
     headers,
@@ -142,6 +143,7 @@ async function ownerLogin() {
  */
 async function inviteHuman(label, options = {}) {
   const invitePassword = randomBytes(32).toString('base64url');
+  secrets.add(invitePassword);
   const issued = await request(owner, 'POST', '/users/invitations', {
     body: {
       login: `${label}.${randomBytes(6).toString('hex')}`,
@@ -153,7 +155,19 @@ async function inviteHuman(label, options = {}) {
   assert.ok(
     contracts.userInvitationIssueResponseSchema.safeParse(issued.value).success,
   );
-  const accepted = await request(null, 'POST', '/auth/accept-invite', {
+  const inviteLogin = issued.value.invitation.login;
+  /**
+   * The public acceptance route is CSRF-protected, so establish the ordinary
+   * cookie + token context first.
+   */
+  const acceptCsrf = await request(null, 'GET', '/auth/csrf');
+  status(acceptCsrf, 200);
+  const acceptActor = {
+    cookie: sessionCookie(acceptCsrf, 'CSRF bootstrap must issue a cookie'),
+    csrf: acceptCsrf.value.csrf_token,
+  };
+  secrets.add(acceptActor.cookie);
+  const accepted = await request(acceptActor, 'POST', '/auth/accept-invite', {
     body: {
       token: issued.value.invite_token,
       password: invitePassword,
@@ -161,16 +175,30 @@ async function inviteHuman(label, options = {}) {
     },
   });
   status(accepted, 201);
-  const cookie = sessionCookie(
-    accepted,
-    'Invite acceptance must issue a session cookie',
+  assert.ok(
+    contracts.acceptInviteResponseSchema.safeParse(accepted.value).success,
   );
-  secrets.add(cookie);
-  const csrf = await request({ cookie }, 'GET', '/auth/csrf');
-  status(csrf, 200);
-  const actor = { cookie, csrf: csrf.value.csrf_token };
+  const principalId = accepted.value.principal.id;
+  /**
+   * Acceptance returns identity, not a login. Sign this distinct invitee in
+   * through the same ordinary CSRF + login flow and use that session.
+   */
+  const loginCsrf = await request(null, 'GET', '/auth/csrf');
+  status(loginCsrf, 200);
+  const loginActor = {
+    cookie: sessionCookie(
+      loginCsrf,
+      'Login CSRF bootstrap must issue a cookie',
+    ),
+    csrf: loginCsrf.value.csrf_token,
+  };
+  secrets.add(loginActor.cookie);
+  const signedIn = await request(loginActor, 'POST', '/auth/login', {
+    body: { login: inviteLogin, password: invitePassword },
+  });
+  status(signedIn, 200);
+  const actor = browser(signedIn);
   if (options.projectId !== undefined) {
-    const principalId = accepted.value.principal.id;
     const grant = await request(
       owner,
       'PUT',
@@ -183,35 +211,7 @@ async function inviteHuman(label, options = {}) {
     status(grant, 200);
     assert.equal(grant.value.role, options.projectRole);
   }
-  return { actor, principalId: accepted.value.principal.id };
-}
-
-/**
- * Read the genuine session row created by the ordinary login so the domain
- * authority check uses a real proof instead of a fabricated one.
- */
-async function sessionProof(cookie, label) {
-  const sessionHash = cookie.split('arkebraid-session=', 2)[1] ?? '';
-  const result = await pool.query(
-    `SELECT workspace_id, principal_id, credential_version,
-            data #>> '{__fastifySessionMetadata,generation}' AS generation
-       FROM public.sessions
-      WHERE session_hash = $1 AND revoked_at IS NULL`,
-    [sessionHash],
-  );
-  assert.ok(result.rows.length === 1, `${label} must own a real session row`);
-  const row = result.rows[0];
-  assert.ok(row.generation, `${label} session must carry its generation`);
-  return {
-    principalId: row.principal_id,
-    workspaceId: row.workspace_id,
-    proof: {
-      kind: 'session',
-      credentialVersion: row.credential_version,
-      sessionHash,
-      generation: row.generation,
-    },
-  };
+  return { actor, principalId };
 }
 
 function decision(response, expected = 200) {
@@ -270,12 +270,21 @@ const createTask = async (projectId, extra = {}) => {
   return response.value;
 };
 const createQuestion = async (projectId, body = {}) => {
+  const input = {
+    addressee_id: ownerId,
+    text: 'Should we ship staged ordering?',
+    ...body,
+  };
+  assert.ok(
+    contracts.projectQuestionCreateSchema.safeParse(input).success,
+    'The question fixture must match the exact create contract.',
+  );
   const response = await request(
     owner,
     'POST',
     `/projects/${projectId}/questions`,
     {
-      body: { text: 'Should we ship staged ordering?', ...body },
+      body: input,
       idem: key(),
     },
   );
@@ -284,18 +293,29 @@ const createQuestion = async (projectId, body = {}) => {
   return response.value;
 };
 const answerQuestion = async (question, body) => {
+  const input = {
+    answer: 'Ship staged ordering after the contract lands.',
+    ...body,
+  };
+  assert.ok(
+    contracts.questionAnswerSchema.safeParse(input).success,
+    'The answer fixture must match the exact answer contract.',
+  );
   const response = await request(
     owner,
     'POST',
     `/questions/${question.id}/answers`,
     {
-      body,
+      body: input,
+      version: question.version,
       idem: key(),
     },
   );
   status(response, 200);
-  assert.ok(contracts.questionSchema.safeParse(response.value).success);
-  return response.value;
+  assert.ok(
+    contracts.questionWriteResponseSchema.safeParse(response.value).success,
+  );
+  return response.value.question;
 };
 const writeDecision = (who, projectId, body, idem = key()) =>
   request(who, 'POST', decisionsPath(projectId), { body, idem });
@@ -333,8 +353,7 @@ const project = await makeProject('Decision assertions');
 const task = await createTask(project.id, { description: 'Scoped work' });
 const question = await createQuestion(project.id);
 const answered = await answerQuestion(question, {
-  result: 'yes',
-  body: 'Ship staged ordering after the contract lands.',
+  answer: 'Ship staged ordering after the contract lands.',
 });
 agent = await agentFixture('decision-agent');
 await domain.setProjectAccess(pool, {
@@ -688,6 +707,44 @@ await check(
 await check(
   'V1 export stays frozen while V2 carries the decision history',
   async () => {
+    // A dedicated accepted decision gives the transfer a known binding
+    // transition to compare source provenance against.
+    const transferSource = decision(
+      await writeDecision(owner, project.id, {
+        title: 'Transfer source WP04',
+        body: 'Binding body.',
+      }),
+      201,
+    );
+    const transferAccepted = decision(
+      await bindDecision(owner, project.id, transferSource, 'accept', {
+        reason: 'transfer',
+      }),
+      200,
+    );
+    const sourceHistory = await request(
+      owner,
+      'GET',
+      `${decisionPath(project.id, transferAccepted.id)}/history`,
+    );
+    status(sourceHistory, 200);
+    const binding = sourceHistory.value.history.find(
+      (item) => item.event === 'accepted',
+    );
+    assert.ok(binding, 'the source project must record the binding transition');
+    const searchDecision = async (projectId, query) => {
+      const response = await request(
+        owner,
+        'GET',
+        `/projects/${projectId}/decision-search?q=${encodeURIComponent(query)}`,
+      );
+      status(response, 200);
+      assert.ok(
+        contracts.decisionSearchResponseSchema.safeParse(response.value)
+          .success,
+      );
+      return response.value.items;
+    };
     const v1 = await request(owner, 'GET', `/projects/${project.id}/export`);
     status(v1, 200);
     assert.equal(v1.value.schema_version, 1);
@@ -732,99 +789,288 @@ await check(
       contracts.decisionActivityListResponseSchema.safeParse(events.value)
         .success,
     );
-    assert.ok(events.value.activity.some((item) => item.event === 'restored'));
-    // A second restore with a fresh key skips the identical history and writes
-    // no additional local attestation.
-    const again = await request(owner, 'POST', '/projects/import', {
-      body: { bundle: v2.value, restore_decisions: true },
-      idem: key(),
-    });
-    status(again, 200);
-    assert.equal(again.value.created.decisions, 0);
-    assert.equal(again.value.appended_history.decision_events, 0);
-    const secondEvents = await request(
+    const restoredEvents = events.value.activity.filter(
+      (item) => item.event === 'restored',
+    );
+    assert.ok(restoredEvents.length > 0);
+
+    /**
+     * A self-export of the NATIVE target must be a true no-op: no decision,
+     * audit or history row changes and no `project_imported` audit event.
+     */
+    const activityBefore = await request(
       owner,
       'GET',
-      `/projects/${again.value.project_id}/decision-activity`,
+      `/projects/${project.id}/activity?limit=100`,
     );
-    status(secondEvents, 200);
+    status(activityBefore, 200);
     assert.ok(
-      secondEvents.value.activity.filter((item) => item.event === 'restored')
-        .length <
-        events.value.activity.length + 1,
+      contracts.activityListResponseSchema.safeParse(activityBefore.value)
+        .success,
     );
+    const historyBefore = await request(
+      owner,
+      'GET',
+      `${decisionPath(project.id, transferAccepted.id)}/history`,
+    );
+    status(historyBefore, 200);
+    assert.ok(
+      contracts.decisionHistoryResponseSchema.safeParse(historyBefore.value)
+        .success,
+    );
+    const selfMerge = await request(
+      owner,
+      'POST',
+      `/projects/${project.id}/import`,
+      {
+        body: {
+          bundle: v2.value,
+          strategy: 'merge_append_only',
+          restore_decisions: true,
+        },
+        idem: key(),
+      },
+    );
+    status(selfMerge, 200);
+    assert.ok(
+      contracts.projectImportV2ResponseSchema.safeParse(selfMerge.value)
+        .success,
+    );
+    assert.equal(selfMerge.value.created.decisions, 0);
+    assert.equal(selfMerge.value.created.decision_revision_links, 0);
+    assert.equal(selfMerge.value.appended_history.decision_revisions, 0);
+    assert.equal(selfMerge.value.appended_history.decision_events, 0);
+    assert.equal(selfMerge.value.skipped.decisions, v2.value.decisions.length);
+    const activityAfter = await request(
+      owner,
+      'GET',
+      `/projects/${project.id}/activity?limit=100`,
+    );
+    status(activityAfter, 200);
+    assert.equal(
+      activityAfter.value.activity.length,
+      activityBefore.value.activity.length,
+    );
+    assert.equal(
+      activityAfter.value.activity.filter(
+        (item) => item.event === 'project_imported',
+      ).length,
+      activityBefore.value.activity.filter(
+        (item) => item.event === 'project_imported',
+      ).length,
+    );
+    const historyAfter = await request(
+      owner,
+      'GET',
+      `${decisionPath(project.id, transferAccepted.id)}/history`,
+    );
+    status(historyAfter, 200);
+    assert.deepEqual(historyAfter.value.history, historyBefore.value.history);
+    const nativeList = await listDecisions(owner, project.id, { limit: 100 });
+    assert.equal(nativeList.decisions.length, v2.value.decisions.length);
+
+    // A dry run reports the same decision counters without writing.
+    const dryRun = await request(owner, 'POST', '/projects/import', {
+      body: { bundle: v2.value, restore_decisions: true, dry_run: true },
+      idem: key(),
+    });
+    status(dryRun, 200);
+    assert.ok(dryRun.value.created.decisions > 0);
+    assert.ok(dryRun.value.appended_history.decision_events > 0);
+
+    /**
+     * Re-export 1: merge the restored history into a fresh target. The new
+     * attestation keeps the original binding actor/time as source provenance
+     * and records the preceding restoration as a distinguishable entry.
+     */
+    const hop1Export = await request(
+      owner,
+      'GET',
+      `/projects/${imported.value.project_id}/export?format=v2`,
+    );
+    status(hop1Export, 200);
+    assert.equal(hop1Export.value.schema_version, 2);
+    const mergeTarget = await makeProject('WP04 merge target');
+    const hop2 = await request(
+      owner,
+      'POST',
+      `/projects/${mergeTarget.id}/import`,
+      {
+        body: {
+          bundle: hop1Export.value,
+          strategy: 'merge_append_only',
+          restore_decisions: true,
+        },
+        idem: key(),
+      },
+    );
+    status(hop2, 200);
+    assert.ok(
+      contracts.projectImportV2ResponseSchema.safeParse(hop2.value).success,
+    );
+    assert.ok(hop2.value.created.decisions > 0);
+    assert.ok(hop2.value.appended_history.decision_events > 0);
+    const [hop2Decision] = await searchDecision(
+      mergeTarget.id,
+      'Transfer source WP04',
+    );
+    assert.ok(hop2Decision, 'hop2 must contain the transferred decision');
+    const hop2History = await request(
+      owner,
+      'GET',
+      `${decisionPath(mergeTarget.id, hop2Decision.id)}/history`,
+    );
+    status(hop2History, 200);
+    assert.ok(
+      contracts.decisionHistoryResponseSchema.safeParse(hop2History.value)
+        .success,
+    );
+    const hop2Attestations = hop2History.value.history.filter(
+      (item) => item.event === 'restored',
+    );
+    assert.equal(hop2Attestations.length, 1);
+    assert.equal(hop2Attestations[0].metadata.local_attestation, true);
+    assert.equal(
+      hop2Attestations[0].metadata.source_actor_id,
+      binding.actor_id,
+    );
+    assert.equal(
+      hop2Attestations[0].metadata.source_created_at,
+      binding.created_at,
+    );
+    const hop2Prior = hop2Attestations[0].metadata.source_restorations;
+    assert.ok(Array.isArray(hop2Prior));
+    assert.equal(hop2Prior.length, 1);
+
+    /**
+     * Third hop accumulates the preceding attestation without ever copying it
+     * as a second locally authoritative restored event.
+     */
+    const hop2Export = await request(
+      owner,
+      'GET',
+      `/projects/${mergeTarget.id}/export?format=v2`,
+    );
+    status(hop2Export, 200);
+    const mergeTargetTwo = await makeProject('WP04 merge target two');
+    const hop3 = await request(
+      owner,
+      'POST',
+      `/projects/${mergeTargetTwo.id}/import`,
+      {
+        body: {
+          bundle: hop2Export.value,
+          strategy: 'merge_append_only',
+          restore_decisions: true,
+        },
+        idem: key(),
+      },
+    );
+    status(hop3, 200);
+    assert.ok(
+      contracts.projectImportV2ResponseSchema.safeParse(hop3.value).success,
+    );
+    const [hop3Decision] = await searchDecision(
+      mergeTargetTwo.id,
+      'Transfer source WP04',
+    );
+    assert.ok(hop3Decision, 'hop3 must contain the transferred decision');
+    const hop3History = await request(
+      owner,
+      'GET',
+      `${decisionPath(mergeTargetTwo.id, hop3Decision.id)}/history`,
+    );
+    status(hop3History, 200);
+    const hop3Attestations = hop3History.value.history.filter(
+      (item) => item.event === 'restored',
+    );
+    assert.equal(hop3Attestations.length, 1);
+    assert.equal(
+      hop3Attestations[0].metadata.source_actor_id,
+      binding.actor_id,
+    );
+    const hop3Prior = hop3Attestations[0].metadata.source_restorations;
+    assert.ok(Array.isArray(hop3Prior));
+    assert.equal(hop3Prior.length, 2);
   },
 );
 
-await check('domain authority matrix matches the HTTP surface', async () => {
-  const proposal = decision(
-    await writeDecision(owner, project.id, {
-      title: 'Domain proposal',
+await check(
+  'auth session matrix over HTTP: contributor proposal, denial, revocation and replay',
+  async () => {
+    // A project writer may propose ...
+    const proposal = decision(
+      await writeDecision(contributor, project.id, {
+        title: 'Contributor proposal',
+        body: 'Body',
+      }),
+      201,
+    );
+    assert.equal(proposal.created_by_id, contributorFixture.principalId);
+    // ... but a contributor is not a binding authority.
+    const denied = await bindDecision(
+      contributor,
+      project.id,
+      proposal,
+      'accept',
+      { reason: 'contributor self-bind' },
+    );
+    error(denied, 403, 'forbidden');
+    const accepted = decision(
+      await bindDecision(maintainer, project.id, proposal, 'accept', {
+        reason: 'maintainer',
+      }),
+      200,
+    );
+    assert.equal(accepted.state, 'accepted');
+
+    // A real revocation removes the grant and closes writes immediately.
+    const revoked = await request(
+      owner,
+      'DELETE',
+      `/projects/${project.id}/members/${contributorFixture.principalId}`,
+      { idem: key() },
+    );
+    status(revoked, 200);
+    assert.equal(revoked.value.revoked, true);
+    const afterRevocation = await writeDecision(contributor, project.id, {
+      title: 'After revocation',
       body: 'Body',
-    }),
-    201,
-  );
-  await assert.rejects(
-    domain.acceptDecision(
-      pool,
-      agent.actor,
-      project.id,
-      proposal.id,
-      proposal.version,
-      { reason: 'agent' },
-      key(),
-    ),
-    (failure) => failure.code === 'forbidden',
-  );
-  const contributorProof = await sessionProof(
-    contributor.cookie,
-    'Contributor',
-  );
-  await assert.rejects(
-    domain.acceptDecision(
-      pool,
-      contributorProof,
-      project.id,
-      proposal.id,
-      proposal.version,
-      { reason: 'contributor' },
-      key(),
-    ),
-    (failure) => failure.code === 'forbidden',
-  );
-  const outsiderProof = await sessionProof(outsider.cookie, 'Outsider');
-  await assert.rejects(
-    domain.acceptDecision(
-      pool,
-      outsiderProof,
-      project.id,
-      proposal.id,
-      proposal.version,
-      { reason: 'outsider' },
-      key(),
-    ),
-    (failure) => failure.code === 'forbidden',
-  );
-  const created = await domain.createDecision(
-    pool,
-    contributorProof,
-    project.id,
-    { title: 'Contributor proposal', body: 'Body' },
-    key(),
-  );
-  assert.equal(created.value.created_by_id, contributorFixture.principalId);
-  const ownerProof = await sessionProof(owner.cookie, 'Owner');
-  const accepted = await domain.acceptDecision(
-    pool,
-    ownerProof,
-    project.id,
-    proposal.id,
-    proposal.version,
-    { reason: 'owner' },
-    key(),
-  );
-  assert.equal(accepted.value.state, 'accepted');
-});
+    });
+    error(afterRevocation, 403, 'forbidden');
+
+    // Re-granting restores the write, and a repeated key replays the same
+    // record instead of creating a second one.
+    const regrant = await request(
+      owner,
+      'PUT',
+      `/projects/${project.id}/members/${contributorFixture.principalId}`,
+      { body: { role: 'contributor' }, idem: key() },
+    );
+    status(regrant, 200);
+    assert.equal(regrant.value.role, 'contributor');
+    const knownKey = key();
+    const first = decision(
+      await writeDecision(
+        contributor,
+        project.id,
+        { title: 'Replayed proposal', body: 'Body' },
+        knownKey,
+      ),
+      201,
+    );
+    const replay = decision(
+      await writeDecision(
+        contributor,
+        project.id,
+        { title: 'Replayed proposal', body: 'Body' },
+        knownKey,
+      ),
+      201,
+    );
+    assert.equal(replay.id, first.id);
+  },
+);
 
 await check(
   'archived projects keep decision reads and close writes',
