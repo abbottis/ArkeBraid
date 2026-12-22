@@ -1155,16 +1155,17 @@ try {
         ],
       );
 
-      // A post-selection text edit bumps the version: the stale version is
-      // rejected, and the fresh version still passes the strict gate.
-      const edited = task(
+      // A post-selection edit that empties the required description bumps the
+      // version: the stale version is rejected as stale, and the fresh version
+      // is rejected by the strict gate with no new claim.
+      const emptied = task(
         await request(owner, 'PATCH', taskPath(complete.id), {
-          body: { description: 'Planning changes keep the same execution' },
+          body: { description: ' ' },
           version: complete.version,
           idem: key(),
         }),
       );
-      assert.ok(edited.version > complete.version);
+      assert.ok(emptied.version > complete.version);
       error(
         await request(writer, 'POST', `${taskPath(complete.id)}/claim`, {
           version: complete.version,
@@ -1174,31 +1175,64 @@ try {
         409,
         'conflict_stale_version',
       );
-      const claimedComplete = await claim(writer, edited, { idem: key() });
-      assert.equal(
-        claimedComplete.active_claim.principal_id,
-        writer.principalId,
-      );
-      await release(writer, claimedComplete, { idem: key() });
-
-      // A post-selection policy change leaves the task version unchanged: the
-      // same version is now rejected by the strict gate and records no claim.
-      await patchPolicy({
-        mode: 'strict',
-        require_description: true,
-        require_acceptance_criteria: true,
-      });
-      const afterPolicy = await getTask(edited, writer);
       error(
-        await request(writer, 'POST', `${taskPath(edited.id)}/claim`, {
-          version: afterPolicy.version,
+        await request(writer, 'POST', `${taskPath(emptied.id)}/claim`, {
+          version: emptied.version,
           idem: key(),
           body: {},
         }),
         409,
         'not_ready_for_handoff',
       );
-      assert.equal((await getTask(edited, writer)).active_claim, null);
+      assert.equal((await getTask(emptied, writer)).active_claim, null);
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [released.id, assigned.id],
+      );
+
+      // Restoring suitable text returns the task to the same position.
+      const edited = task(
+        await request(owner, 'PATCH', taskPath(emptied.id), {
+          body: { description: 'Planning changes keep the same execution' },
+          version: emptied.version,
+          idem: key(),
+        }),
+      );
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [released.id, edited.id, assigned.id],
+      );
+
+      // A post-selection policy-only change: read the version from the
+      // selection before the policy patch, verify it is unchanged, then claim
+      // with that earlier version. The released own task has genuinely blank
+      // optional criteria.
+      const selected = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      const selectedReleased = selected.tasks.find(
+        (row) => row.id === released.id,
+      );
+      assert.ok(selectedReleased);
+      assert.equal(selectedReleased.selection_reason, 'assigned_resume');
+      const selectedVersion = selectedReleased.version;
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      const afterPolicy = await getTask(released, writer);
+      assert.equal(afterPolicy.version, selectedVersion);
+      error(
+        await request(writer, 'POST', `${taskPath(released.id)}/claim`, {
+          version: selectedVersion,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'not_ready_for_handoff',
+      );
+      assert.equal((await getTask(released, writer)).active_claim, null);
       assert.deepEqual(
         (await eligible()).tasks.map((row) => row.id),
         [assigned.id],
@@ -1264,7 +1298,7 @@ try {
         [
           [blankDescription.id, 'agent_pull'],
           [released.id, 'assigned_resume'],
-          [edited.id, 'assigned_resume'],
+          [edited.id, 'agent_pull'],
           [assigned.id, 'assigned_resume'],
         ],
       );

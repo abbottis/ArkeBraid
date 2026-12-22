@@ -15,10 +15,10 @@ export const satisfiedPrerequisite =
 /**
  * The exact ECMAScript `\s` set: Unicode WhiteSpace plus LineTerminator.
  * Readiness must treat exactly these code points as whitespace. PostgreSQL's
- * `\s` is locale-dependent (it counts NBSP, BOM and U+202F as whitespace),
- * so neither surface may use a locale-dependent class. The SQL ready selector
- * binds {@link ECMASCRIPT_WHITESPACE_PATTERN}, and the JavaScript check below
- * is derived from the same list, so both agree on every code point.
+ * `\s` is locale-dependent, so neither surface may use a locale-dependent
+ * class. The SQL ready selector binds {@link ECMASCRIPT_WHITESPACE_PATTERN},
+ * and the JavaScript check below is derived from the same list, so both agree
+ * on every code point.
  */
 export const ECMASCRIPT_WHITESPACE =
   '\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680' +
@@ -34,8 +34,10 @@ function literalAlternative(value: string): string {
 
 /** Bound PostgreSQL pattern that matches only when a subject consists
  * entirely of {@link ECMASCRIPT_WHITESPACE}. It is an anchored alternation of
- * the literal code points, so `!~` means "contains non-whitespace" and
- * `COLLATE "C"` keeps multi-byte literals whole instead of matching bytes. */
+ * the literal code points, so `!~` means "contains non-whitespace". Every
+ * alternative is a whole literal sequence, so the match stays correct even
+ * when the server encoding is SQL_ASCII; a deterministic `C` collation is used
+ * for the regex evaluation. */
 export const ECMASCRIPT_WHITESPACE_PATTERN = `^(?:${Array.from(
   ECMASCRIPT_WHITESPACE,
 )

@@ -1041,8 +1041,8 @@ async function main() {
       description: ' ',
       acceptanceCriteria: 'done',
       lifecycle: 'open',
-      assigneeId: null,
-      pullEnabled: true,
+      assigneeId: strictWriter.principalId,
+      pullEnabled: false,
       position: 0,
       createdById: ownerId,
     });
@@ -1091,6 +1091,13 @@ async function main() {
           (item) => item.id === strictAssigned.id,
         ),
       );
+      // The caller's own incomplete strict task stays in assigned_work while
+      // it is excluded from the ready queue.
+      assert.ok(
+        strictContext.assigned_work.items.some(
+          (item) => item.id === strictBlank.id,
+        ),
+      );
       assert.ok(
         !strictContext.ready_work.items.some(
           (item) => item.id === strictBlank.id,
@@ -1107,6 +1114,47 @@ async function main() {
         strictApi.body.ready_work.items.map((item) => item.id),
         [strictReady.id, strictAssigned.id],
       );
+    });
+
+    const firstStrictContext = await fetchJson(
+      `${baseUrl}/api/v1/projects/${projectStrict.id}/context?limit=1`,
+      { headers: authHeaders(strictWriter.token) },
+    );
+    check(
+      'strict readiness continuation is exposed by the startup context',
+      () => {
+        assert.equal(firstStrictContext.status, 200);
+        assert.deepEqual(
+          firstStrictContext.body.ready_work.items.map((item) => item.id),
+          [strictReady.id],
+        );
+        const continuation = firstStrictContext.body.ready_work.continuation;
+        assert.ok(continuation);
+        assert.equal(continuation.path, '/api/v1/tasks/ready');
+        assert.equal(continuation.query.project_id, projectStrict.id);
+        assert.equal(continuation.query.limit, '1');
+        assert.ok(continuation.query.cursor);
+      },
+    );
+    const continuationQuery = new URLSearchParams(
+      Object.fromEntries(
+        Object.entries(
+          firstStrictContext.body.ready_work.continuation.query,
+        ).map(([name, value]) => [name, String(value)]),
+      ),
+    );
+    const continuedReady = await fetchJson(
+      `${baseUrl}${firstStrictContext.body.ready_work.continuation.path}?${continuationQuery.toString()}`,
+      { headers: authHeaders(strictWriter.token) },
+    );
+    check('strict readiness continuation returns the second ready row', () => {
+      assert.equal(continuedReady.status, 200);
+      assert.equal(continuedReady.body.scope, 'eligible_flat_leaf');
+      assert.deepEqual(
+        continuedReady.body.tasks.map((item) => item.id),
+        [strictAssigned.id],
+      );
+      assert.equal(continuedReady.body.next_cursor, null);
     });
     const strictSnapshotBefore = await snapshotState(database.pool);
     const strictRepeat = await fetchJson(
