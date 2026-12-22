@@ -192,7 +192,9 @@ start:
   `get_question`, `list_task_progress`, `list_assigned_tasks` (with `cursor`) and
   `list_questions` (with `requester_id: "me"` or `addressee_id: "me"`).
 - `assigned_work` is the caller's own assigned/resumable work;
-  `ready_work.status` is `available` or `forbidden`; `addressed_questions` are
+  `ready_work.status` is `available` or `forbidden`, and `ready_work` uses the
+  same eligibility as `list_ready_tasks`, including the strict project
+  description and acceptance criteria rule; `addressed_questions` are
   questions addressed to this agent; `requested_questions` are questions this
   agent asked; `recent_handoffs` are recent progress/handoffs;
   `prerequisites_blockers` covers open questions, unsatisfied prerequisites and

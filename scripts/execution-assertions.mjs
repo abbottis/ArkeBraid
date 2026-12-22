@@ -35,6 +35,8 @@ if (
 const db = await import('../packages/db/dist/index.js');
 const domain = await import('../packages/domain/dist/index.js');
 const contracts = await import('../packages/contracts/dist/index.js');
+const { ECMASCRIPT_WHITESPACE, hasNonWhitespace } =
+  await import('../packages/domain/dist/readiness.js');
 const credentials = await import('../apps/server/dist/auth/credentials.js');
 const database = db.createDatabase(process.env.DATABASE_URL);
 const { pool } = database;
@@ -958,6 +960,259 @@ try {
         ),
       );
       assert.ok(!human.tasks.some((row) => row.id === resumable.id));
+    },
+  );
+
+  await check(
+    'readiness rule parity is exact across SQL and JavaScript',
+    async () => {
+      assert.equal(
+        [...ECMASCRIPT_WHITESPACE]
+          .map((character) => character.codePointAt(0))
+          .join(','),
+        [
+          0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001,
+          0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+          0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+        ].join(','),
+      );
+      const whitespaceOnly = [
+        '',
+        ' ',
+        '\t',
+        '\n',
+        '\r',
+        '\u000b',
+        '\u000c',
+        '\u00a0',
+        '\u1680',
+        '\u2000',
+        '\u2003',
+        '\u200a',
+        '\u2028',
+        '\u2029',
+        '\u202f',
+        '\u205f',
+        '\u3000',
+        '\ufeff',
+      ];
+      const substantive = [
+        '\u0085',
+        '\u200b',
+        'a',
+        '\u{1f600}',
+        '\u0085\u200b',
+      ];
+      for (const value of [...whitespaceOnly, ...substantive]) {
+        assert.equal(
+          hasNonWhitespace(value),
+          /\S/u.test(value),
+          `JavaScript whitespace parity for ${JSON.stringify(value)}`,
+        );
+        const row = (
+          await pool.query(`SELECT translate($1,$2,'') <> '' AS present`, [
+            value,
+            ECMASCRIPT_WHITESPACE,
+          ])
+        ).rows[0];
+        assert.equal(
+          row.present,
+          /\S/u.test(value),
+          `SQL translate parity for ${JSON.stringify(value)}`,
+        );
+      }
+    },
+  );
+
+  await check(
+    'strict readiness filters before pagination and leaves claim authority unchanged',
+    async () => {
+      const project = await makeProject('strict readiness');
+      let current = project;
+      const patchPolicy = async (policy) => {
+        const response = await request(
+          owner,
+          'PATCH',
+          `/projects/${project.id}`,
+          {
+            body: { readiness_policy: policy },
+            version: current.version,
+            idem: key(),
+          },
+        );
+        status(response, 200);
+        current = contracts.projectSchema.parse(response.value);
+        return current;
+      };
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: false,
+      });
+
+      const blankDescription = await createTask(project.id, {
+        description: ' ',
+        acceptance_criteria: 'done',
+        priority: 'urgent',
+        position: 0,
+      });
+      const blankCriteria = await createTask(project.id, {
+        description: 'ok',
+        acceptance_criteria: ' ',
+        priority: 'high',
+        position: 0,
+      });
+      const complete = await createTask(project.id, {
+        description: '\u0085',
+        acceptance_criteria: '\u200b',
+        priority: 'normal',
+        position: 0,
+      });
+      const assigned = await createTask(project.id, {
+        description: 'ok',
+        acceptance_criteria: 'done',
+        assignee_id: writer.principalId,
+        priority: 'normal',
+        position: 1,
+      });
+      const completeVersion = complete.version;
+
+      const eligible = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        eligible.tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [complete.id, 'agent_pull'],
+          [assigned.id, 'assigned_open'],
+        ],
+      );
+
+      const firstPage = ready(
+        await request(writer, 'GET', readyPath(project.id, { limit: '1' })),
+      );
+      assert.deepEqual(
+        firstPage.tasks.map((row) => row.id),
+        [complete.id],
+      );
+      assert.ok(firstPage.next_cursor);
+      const secondPage = ready(
+        await request(
+          writer,
+          'GET',
+          readyPath(project.id, { limit: '1', cursor: firstPage.next_cursor }),
+        ),
+      );
+      assert.deepEqual(
+        secondPage.tasks.map((row) => row.id),
+        [assigned.id],
+      );
+
+      error(
+        await claim(writer, blankDescription, { idem: key() }),
+        409,
+        'not_ready_for_handoff',
+      );
+      error(
+        await claim(writer, blankCriteria, { idem: key() }),
+        409,
+        'not_ready_for_handoff',
+      );
+      assert.equal(
+        (await getTask(blankDescription, writer)).active_claim,
+        null,
+      );
+      assert.equal((await getTask(blankCriteria, writer)).active_claim, null);
+
+      const reserved = await claim(writer, complete, { idem: key() });
+      const afterClaim = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        afterClaim.tasks.map((row) => [row.id, row.selection_reason]),
+        [[assigned.id, 'assigned_open']],
+      );
+
+      const released = await release(writer, reserved, { idem: key() });
+      error(
+        await request(writer, 'POST', `${taskPath(complete.id)}/claim`, {
+          version: completeVersion,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'stale_version',
+      );
+      const afterRelease = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        afterRelease.tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [released.id, 'assigned_resume'],
+          [assigned.id, 'assigned_open'],
+        ],
+      );
+
+      const held = await claim(writer, assigned, { idem: key() });
+      const afterHold = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        afterHold.tasks.map((row) => [row.id, row.selection_reason]),
+        [[released.id, 'assigned_resume']],
+      );
+
+      await release(writer, held, { idem: key() });
+      const afterFree = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        afterFree.tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [released.id, 'assigned_resume'],
+          [assigned.id, 'assigned_resume'],
+        ],
+      );
+
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      const criteriaRequired = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        criteriaRequired.tasks.map((row) => row.id),
+        [released.id, assigned.id],
+      );
+
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+        require_acceptance_criteria: false,
+      });
+      const permissive = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        permissive.tasks.map((row) => row.id),
+        [blankDescription.id, blankCriteria.id, released.id, assigned.id],
+      );
+
+      await patchPolicy({
+        mode: 'advisory',
+        require_description: true,
+        require_acceptance_criteria: false,
+      });
+      const advisory = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      assert.deepEqual(
+        advisory.tasks.map((row) => row.id),
+        [blankDescription.id, blankCriteria.id, released.id, assigned.id],
+      );
     },
   );
 

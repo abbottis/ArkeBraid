@@ -13,6 +13,22 @@ export const satisfiedPrerequisite =
   "p.lifecycle='done' AND p.trashed_at IS NULL";
 
 /**
+ * The exact ECMAScript `\s` set: Unicode WhiteSpace plus LineTerminator.
+ * Readiness must treat exactly these code points as whitespace. PostgreSQL's
+ * `\s` is locale-dependent (it counts NBSP, BOM and U+202F as whitespace),
+ * so the SQL ready selector cannot use it; both surfaces bind this string.
+ */
+export const ECMASCRIPT_WHITESPACE =
+  '\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680' +
+  '\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A' +
+  '\u2028\u2029\u202F\u205F\u3000\uFEFF';
+
+/** True when `value` contains at least one non-whitespace character. */
+export function hasNonWhitespace(value: string): boolean {
+  return /\S/u.test(value);
+}
+
+/**
  * Project readiness policy is advisory metadata except when strict mode blocks
  * a handoff. This pure projection reports every unmet requirement so callers
  * can render it and strict claims can reject an unready task.
@@ -48,13 +64,13 @@ export function evaluateTaskReadiness(
   if (task.manual_blocker !== null) missing.push('manual_blocker');
   if (
     project.readiness_policy.require_description &&
-    !/\S/u.test(task.description)
+    !hasNonWhitespace(task.description)
   ) {
     missing.push('description');
   }
   if (
     project.readiness_policy.require_acceptance_criteria &&
-    !/\S/u.test(task.acceptance_criteria)
+    !hasNonWhitespace(task.acceptance_criteria)
   ) {
     missing.push('acceptance_criteria');
   }

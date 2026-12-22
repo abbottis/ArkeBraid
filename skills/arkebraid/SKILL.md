@@ -61,7 +61,8 @@ question, inbox or claim state.
 "forbidden"` means access is denied even though the connection works.
 5. `list_ready_tasks {project_id, limit: 10}` returns the eligible queue.
    `tasks: []` with `ready_tasks.status: "available"` is an empty ready queue,
-   not a denial.
+   not a denial. In a strict project the queue excludes tasks whose required
+   description or acceptance criteria are blank.
 
 Report the check result separately from any claim. Preserve the API error
 `code` and `status`; see [tool contracts](references/tools.md) for the

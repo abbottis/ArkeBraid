@@ -180,7 +180,10 @@ messages. New execution conflicts use HTTP 409: `project_paused`,
 `not_ready_for_handoff`, `conflict_open_children` and `conflict_hierarchy`.
 A project with `readiness_policy.mode = 'strict'` rejects a new claim whose task
 is missing a required description or acceptance criteria with
-`409 not_ready_for_handoff`; `advisory` projects still allow the claim.
+`409 not_ready_for_handoff`; `advisory` projects still allow the claim. The
+same rule filters `GET /tasks/ready` in a strict project, while quick
+completion, existing claims, saved progress, handoff and release keep their
+existing paths.
 Stale conditional versions use
 `conflict_stale_version`; archived/trashed/terminal boundaries keep their
 existing codes. Agent quick mode and non-owner recovery return 403. Stale or

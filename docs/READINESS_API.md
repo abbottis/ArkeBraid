@@ -100,13 +100,18 @@ false}`, project reads return the stored value, and `PATCH` accepts the same
 strict object. `advisory` reports gaps without changing eligibility or commands.
 `strict` is an explicit opt-in: a new claim is rejected with
 `409 not_ready_for_handoff` when the task lacks a required description or
-acceptance criteria. Strict mode does not alter `GET /tasks/ready` eligibility,
-and existing claims, saved progress, handoff and release remain available.
+acceptance criteria. The same rule applies to `GET /tasks/ready`: in a strict
+project a candidate is eligible only when its description and acceptance
+criteria satisfy the current policy, so the queue and the claim check share one
+rule. Advisory and legacy defaults are unchanged, and existing claims, saved
+progress, handoff and release remain available.
 
 `GET /tasks/ready` filters before pagination. Eligible leaves require an active
-project, an advanceable task version, no active claim and no blocker. Ordering
-is priority, position, exact creation timestamp and ID across all selection
-reasons. The `eligible_flat_leaf` scope identifies this queue.
+project, an advanceable task version, no active claim, no blocker and, in a
+strict project, a nonblank value for each required description or acceptance
+criteria field. Ordering is priority, position, exact creation timestamp and
+ID across all selection reasons. The `eligible_flat_leaf` scope identifies this
+queue.
 
 | Eligible assignment or pool                                                                                                 | Selection reason   |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------------ |

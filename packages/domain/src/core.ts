@@ -44,6 +44,7 @@ import { writeTaskAssignmentNotification } from './notification-writer.js';
 import {
   bumpDependentTasks,
   checkWaitCycle,
+  ECMASCRIPT_WHITESPACE,
   evaluateTaskReadiness,
   satisfiedPrerequisite,
   selectionReason,
@@ -1104,6 +1105,14 @@ export async function taskListIn(
     ) AND (
       (t.assignee_id=$12::uuid AND t.lifecycle IN ('open','in_progress'))
       OR (t.assignee_id IS NULL AND t.lifecycle='open' AND ($14::boolean OR ($13::boolean AND t.pull_enabled)))
+    ) AND (
+      p.readiness_policy->>'mode' <> 'strict'
+      OR (
+        (p.readiness_policy->>'require_description' <> 'true'
+          OR translate(t.description, $19, '') <> '')
+        AND (p.readiness_policy->>'require_acceptance_criteria' <> 'true'
+          OR translate(t.acceptance_criteria, $19, '') <> '')
+      )
     )))
     AND ($6::integer IS NULL OR (${ordering})>(${after}))
     ORDER BY ${ordering} LIMIT $10`,
@@ -1126,6 +1135,7 @@ export async function taskListIn(
       MAX_VERSION,
       labelId,
       triage,
+      ECMASCRIPT_WHITESPACE,
     ],
   );
   const rows = result.rows.slice(0, options.limit);

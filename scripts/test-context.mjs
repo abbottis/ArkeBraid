@@ -994,6 +994,102 @@ async function main() {
       assert.equal(mutated.version, currentVersion + 1);
     });
 
+    const projectStrict = {
+      id: uuid(),
+      workspaceId,
+      name: 'P6.2 Strict Context Project',
+    };
+    await database.pool.query(
+      `INSERT INTO public.projects (id, workspace_id, name, description, objective, working_rules, readiness_policy)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [
+        projectStrict.id,
+        workspaceId,
+        projectStrict.name,
+        'Strict project description',
+        'Strict project objective',
+        'Strict project working rules',
+        JSON.stringify({
+          mode: 'strict',
+          require_description: true,
+          require_acceptance_criteria: false,
+        }),
+      ],
+    );
+    const strictWriter = await makeAgent(
+      'P6.2 Strict Writer',
+      'p6.2-strict-writer',
+      'write',
+      true,
+      projectStrict.id,
+    );
+    const strictBlank = {
+      id: uuid(),
+    };
+    const strictReady = {
+      id: uuid(),
+    };
+    await insertTask(database.pool, {
+      id: strictBlank.id,
+      workspaceId,
+      projectId: projectStrict.id,
+      number: 100,
+      title: 'Strict blank task',
+      description: ' ',
+      acceptanceCriteria: 'done',
+      lifecycle: 'open',
+      assigneeId: null,
+      pullEnabled: true,
+      position: 0,
+    });
+    await insertTask(database.pool, {
+      id: strictReady.id,
+      workspaceId,
+      projectId: projectStrict.id,
+      number: 101,
+      title: 'Strict ready task',
+      description: '\u0085',
+      acceptanceCriteria: 'done',
+      lifecycle: 'open',
+      assigneeId: null,
+      pullEnabled: true,
+      position: 1,
+    });
+    const strictContext = await getProjectContext(
+      database.pool,
+      actorFor(strictWriter),
+      projectStrict.id,
+      { limit: 10 },
+    );
+    check('strict readiness is shared by the bounded context queue', () => {
+      assert.equal(strictContext.ready_work.status, 'available');
+      assert.deepEqual(
+        strictContext.ready_work.items.map((item) => item.id),
+        [strictReady.id],
+      );
+    });
+    const strictApi = await fetchJson(
+      `${baseUrl}/api/v1/projects/${projectStrict.id}/context?limit=10`,
+      { headers: authHeaders(strictWriter.token) },
+    );
+    check('strict readiness is shared by the HTTP project context', () => {
+      assert.equal(strictApi.status, 200);
+      assert.deepEqual(
+        strictApi.body.ready_work.items.map((item) => item.id),
+        [strictReady.id],
+      );
+    });
+    const strictSnapshotBefore = await snapshotState(database.pool);
+    const strictRepeat = await fetchJson(
+      `${baseUrl}/api/v1/projects/${projectStrict.id}/context?limit=10`,
+      { headers: authHeaders(strictWriter.token) },
+    );
+    const strictSnapshotAfter = await snapshotState(database.pool);
+    check('strict context reads remain repeatable and write-free', () => {
+      assert.equal(strictSnapshotBefore, strictSnapshotAfter);
+      assert.deepEqual(strictRepeat.body.ready_work, strictApi.body.ready_work);
+    });
+
     log('result', 'all P6.2 context checks passed');
   } finally {
     if (server) server.kill('SIGTERM');
