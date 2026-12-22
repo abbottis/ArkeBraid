@@ -92,9 +92,10 @@ credential separation is decided at configuration time.
   use a separate claim-free completion path.
 - **Readiness is advisory by default.** A project's readiness policy defaults to
   `advisory` with a required description and optional acceptance criteria. A
-  `strict` policy is opt-in and rejects a new claim that is missing a required
-  description or acceptance criteria. Strict mode does not change the ready
-  queue.
+  `strict` policy is opt-in. It filters a task that is missing a required
+  description or acceptance criteria out of the executable ready queue before
+  pagination and ordering, and the claim command applies the same rule. The
+  claim remains the authoritative write check in both modes.
 - **MCP access uses the same API.** The local stdio adapter exposes `core`,
   `planning` and `full` profiles over the versioned HTTP API. `core` is the
   documented worker default; `full` is the `0.x` fallback.
