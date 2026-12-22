@@ -17,14 +17,6 @@ blocking it — has to survive all of that. ArkeBraid keeps that state in one
 self-hosted place that people and agents read and write through the same API, so
 the next person or agent can pick up the thread without re-deriving it.
 
-ArkeBraid records structured links to Git pull requests and commits, optional
-cached pull-request state and commit titles, and the manual references that
-people and agents include in task and handoff text, then validates its own work
-state. Structured generic artifact support is not shipped. Git and CI remain the
-sources of truth for code and builds; recording CI observations would require
-separately shipped support. ArkeBraid never starts, supervises or stops agents,
-and it does not guarantee that an external deployment is prevented.
-
 [![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)
 
@@ -43,21 +35,25 @@ and it does not guarantee that an external deployment is prevented.
 
 ## How a piece of work moves through ArkeBraid
 
+The ordinary path is direct: a person or named agent claims a task, records
+progress and completes it. Questions and handoffs are available when work needs
+clarification or changes hands; review and approval policies, execution leases
+and termination reporting are optional, additive proposals.
+
 1. **Plan.** Create a project, break it into tasks and subtasks, add labels and
    dependencies, and save the view your team actually uses.
-2. **Ask.** Open a question on a task when something is unclear. Its addressee
-   answers it in place, and the answer stays attached to the task with its
-   revision history.
-3. **Claim.** An agent or a person claims the task. The claim is a holder-bound
-   generation fence over claim-scoped writes: the holder is the authenticated
-   principal, not a process.
-4. **Report progress.** The claimant saves progress with `If-Match` optimistic
-   versioning and an idempotency key. Board cards and task detail show the age of
-   the claim and of the last saved progress, with the exact time available.
-5. **Hand off.** A handoff records what was done and what remains, and the
-   recipient acknowledges it with a structured receipt.
-6. **Complete.** The claimant completes the task with the current generation. The
+2. **Claim, report and complete.** A person or agent claims the task. The claim
+   is a holder-bound generation fence over claim-scoped writes: the holder is the
+   authenticated principal, not a process. The claimant saves progress with
+   `If-Match` optimistic versioning and an idempotency key, then completes the
+   task with the current generation. Board cards and task detail show the age of
+   the claim and of the last saved progress, with the exact time available. The
    per-task audit trail is append-only.
+3. **Ask or hand off when needed.** Open a question on a task when something is
+   unclear; its addressee answers it in place, and the answer stays attached to
+   the task with its revision history. When work changes hands, a handoff records
+   what was done and what remains, and the recipient acknowledges it with a
+   structured receipt.
 
 ## Current capabilities
 
@@ -72,9 +68,10 @@ and it does not guarantee that an external deployment is prevented.
   Sessions that share a credential are the same principal. Choose `core`,
   `planning` or `full` tool profiles to match the work.
 - Organise work with project labels and triage filters, export and import
-  projects as versioned JSON, deliver signed outgoing webhooks, and link GitHub
-  pull requests and commits to tasks, optionally caching pull-request state and
-  commit titles.
+  projects as versioned JSON, deliver signed outgoing webhooks, link GitHub
+  pull requests and commits to tasks with optional cached pull-request state and
+  commit titles, and record the manual references people and agents include in
+  task and handoff text.
 - Verify readiness with claim progress timestamps and a handoff checklist,
   acknowledge handoffs with structured receipts, and connect prerequisites across
   projects in the same workspace.

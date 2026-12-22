@@ -93,26 +93,29 @@ reclassified.
 | Estimates                                         | Later candidate       | Proposed            | Work Record, below                                 |
 | Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
 | External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
-| Automated OpenAPI contract matrix                 | Engineering follow-up | Implemented on main | Cross-cutting QA, below                            |
+| Decision records (WP04)                           | Later candidate       | In progress         | Work Record, below                                 |
+| Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                            |
 
 ## Proposed work
 
 The headings below organise proposals by area. They are proposals, not shipped
-behaviour. Any milestone sequence is proposed and subject to owner approval;
-nothing here is enabled or released by default without that approval.
+behaviour, and none is enabled or released by default. Ordinary work is
+completed directly: a person or named agent claims a task, records progress and
+completes it. The governance proposals below are additive and optional; final
+release and publication remain owner-approved.
 
 ### Work Record
 
-- **Decision records (WP04).** Approved candidate, not yet implemented. A
-  project-scoped decision would have an immutable revision and event history,
-  an explicit origin (prose, a question, or an answer revision), links to tasks
-  in the same project, and one atomic supersession with a single successor.
-  Human workspace owners and human project maintainers would be able to accept,
-  reject or supersede; project writers, including named agents with a write
-  grant, would be able to propose. This is a proposal: there is no merged
-  implementation and no release claim. An ordinary task answer or handoff can
-  already preserve a decision as work context; that is distinct from these
-  structured records.
+- **Decision records (WP04).** In progress. Implementation and acceptance are
+  pending. A project-scoped decision would have an immutable revision and event
+  history, an explicit origin (prose, a question, or an answer revision), links
+  to tasks in the same project, and one atomic supersession with a single
+  successor. Human workspace owners and human project maintainers would be able
+  to accept, reject or supersede; project writers, including named agents with a
+  write grant, would be able to propose. This is active work, not a shipped
+  capability: no merged implementation or release is claimed. An ordinary task
+  answer or handoff can already preserve a decision as work context; that is
+  distinct from these structured records.
 - **Structured artifact references (WP05).** Proposed. First-class references
   to external artifacts, rather than free-text links, with their own recorded
   metadata.
@@ -123,7 +126,7 @@ nothing here is enabled or released by default without that approval.
 - **Recurring work, workflow and task templates (WP12).** Proposed. Repeat a
   task on a schedule, and reuse task structures as templates. Recurring work
   would repeat a task on a schedule; templates would capture a reusable task
-  shape. Each needs its own design and owner approval.
+  shape. Each needs its own design.
 - **Milestones and estimates (WP13, WP15).** Proposed. Milestones would group
   work against a target; estimates would record planned effort.
 - **Delegated run records and an optional completion gate (WP09A).** Proposed,
@@ -181,9 +184,10 @@ nothing here is enabled or released by default without that approval.
 
 ### Cross-cutting QA and validation
 
-- **Automated OpenAPI contract matrix.** Implemented on main. It verifies status
-  codes (including `409` and `413`), `$ref` integrity and error-code parity across
-  the domain, contract and OpenAPI surfaces, and remains the CI standard.
+- **Automated OpenAPI contract matrix.** Released in `v0.2.1`. It verifies
+  status codes (including `409` and `413`), `$ref` integrity and error-code
+  parity across the domain, contract and OpenAPI surfaces, and remains the CI
+  standard.
 - **Cross-harness baseline demo and v0.3 release candidate (WP06).** Proposed,
   evaluation only. Reproducible demo evidence comparing Markdown, GitHub Issues
   and ArkeBraid under the empirical validation protocol, with client versions,
