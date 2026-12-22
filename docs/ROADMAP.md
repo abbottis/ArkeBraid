@@ -1,16 +1,19 @@
 # Roadmap
 
-Arkebraid is the self-hosted, harness-independent collection, clarification and
+ArkeBraid is the self-hosted, harness-independent collection, clarification and
 handoff layer in front of external harnesses. It is not an execution harness and
 does not start or manage external agent runs. This document is the sole product
 roadmap: it owns shipped outcomes, candidate scope and proposed sequencing.
 Other documents link here instead of maintaining a competing candidate list.
 
-The `0.2.0` milestone is feature-complete and is the latest published release:
-`v0.2.1` at commit `3c00093261ce68c657ac8153b93e1ba33ae56d64`, published
-2026-12-18. A single instance owner can coordinate work with external agents and
-with project-scoped human subusers (`viewer`, `contributor` and `maintainer`
-roles) that carry their own notification ownership.
+The `0.2.0` milestone is feature-complete. The latest published release is
+[v0.2.1](https://github.com/abbottis/ArkeBraid/releases/tag/v0.2.1) at commit
+`3c00093261ce68c657ac8153b93e1ba33ae56d64`, published 2026-12-18, and it
+contains those `0.2.0` outcomes. `main` also carries later work that is not in
+that release; see [Implemented on main after 0.2.1](#implemented-on-main-after-021).
+A single instance owner can coordinate work with external agents and with
+project-scoped human subusers (`viewer`, `contributor` and `maintainer` roles)
+that carry their own notification ownership.
 
 ## Status legend
 
@@ -26,7 +29,7 @@ roles) that carry their own notification ownership.
 
 ## Implemented in 0.2.0
 
-These outcomes shipped in the published `v0.2.1` release.
+These nine outcomes shipped in the published `v0.2.1` release.
 
 | Proposal                                         | Outcome                                                                                                                                                                                                                                           |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,41 +49,19 @@ These changes are merged and independently verified on `main` and are **not**
 part of the published `v0.2.1` release. They become `Released` only when a
 published release includes them.
 
-| Proposal                                         | Outcome                                                                                                                                                                                                                                                                              | Evidence                                                |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| Strict readiness alignment (WP02)                | A `strict` readiness policy filters a task that is missing a required description or acceptance criteria out of the executable ready queue before pagination and ordering, using the same rule as the claim check. The advisory default and claim-time authority are unchanged.      | PR 31, merge `91a9b4444d79d868bb5bf427857290906b18bfbe` |
-| Task-view extraction with component tests (WP03) | The task detail component is extracted into its own module behind the same props, component identity and render order, with focused component regression coverage. No behavioural change.                                                                                            | PR 32, merge `70a7feba710e3c2af5ffc6fc81a105ec653baa10` |
-| Relative claim and saved-progress timing (WP03A) | Board cards and task detail show the age of an active claim and the age of the last recorded progress, with an accessible exact local time and timezone. A single shared, visibility-aware clock updates at minute boundaries. No extra requests, no liveness inference, no polling. | PR 33, merge `47c9df8fbd31b189226574fcf1d8b8fe3e976f47` |
+| Proposal                                         | Outcome                                                                                                                                                                                                                                                                              | Evidence                                                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Strict readiness alignment (WP02)                | A `strict` readiness policy filters a task that is missing a required description or acceptance criteria out of the executable ready queue before pagination and ordering, using the same rule as the claim check. The advisory default and claim-time authority are unchanged.      | [PR 31](https://github.com/abbottis/ArkeBraid/pull/31), merge `91a9b4444d79d868bb5bf427857290906b18bfbe` |
+| Task-view extraction with component tests (WP03) | The task detail component is extracted into its own module behind the same props, component identity and render order, with focused component regression coverage. No behavioural change.                                                                                            | [PR 32](https://github.com/abbottis/ArkeBraid/pull/32), merge `70a7feba710e3c2af5ffc6fc81a105ec653baa10` |
+| Relative claim and saved-progress timing (WP03A) | Board cards and task detail show the age of an active claim and the age of the last recorded progress, with an accessible exact local time and timezone. A single shared, visibility-aware clock updates at minute boundaries. No extra requests, no liveness inference, no polling. | [PR 33](https://github.com/abbottis/ArkeBraid/pull/33), merge `47c9df8fbd31b189226574fcf1d8b8fe3e976f47` |
 
-## Package inventory
-
-| Package                                                     | Area             | Status                 |
-| ----------------------------------------------------------- | ---------------- | ---------------------- |
-| WP01 Product contract and roadmap reconciliation            | Documentation    | Implemented on main    |
-| WP02 Strict readiness alignment                             | Work record      | Implemented on main    |
-| WP03 Extract task UI seams                                  | Cross-cutting QA | Implemented on main    |
-| WP03A Relative claim timing                                 | Work record      | Implemented on main    |
-| WP04 Decision records                                       | Governance       | Approved               |
-| WP05 Structured artifact references                         | Work record      | Proposed               |
-| WP06 Cross-harness baseline demo and v0.3 release candidate | Validation       | Evaluation             |
-| WP07 Granular agent permissions                             | Governance       | Proposed               |
-| WP08 Evidence and provenance                                | Work record      | Proposed               |
-| WP09 Optional review and approval                           | Governance       | Proposed               |
-| WP09A Delegated execution records and completion gate       | Work record      | Proposed               |
-| WP09B External run termination reporting                    | Interoperability | Proposed               |
-| WP10 Reminders and escalation                               | Management       | Proposed               |
-| WP11 Conditional leases and heartbeats                      | Governance       | Proposed (conditional) |
-| WP12 Recurring work and templates                           | Work record      | Proposed               |
-| WP13 Milestones and calendar                                | Management       | Proposed               |
-| WP14 Context snapshots                                      | Governance       | Proposed               |
-| WP15 Timeline and estimates                                 | Management       | Proposed               |
-| WP16 Interoperability and onboarding                        | Interoperability | Proposed               |
-| WP17 Reliability and 1.0 release candidate                  | Cross-cutting    | Proposed               |
-| WP18 Marketing, communication and external validation       | Validation       | In progress            |
-
-WP18's README and roadmap documentation tranche is the active piece; the website
-draft, pilot evidence and public campaigns require separate owner approval under
-the autonomous-mandate rules.
+The relative-timing change is UI-only: it reuses the existing
+`active_claim.acquired_at` and `last_progress_at` values with no migration, REST,
+MCP or server heartbeat, and updates while visible at minute granularity in `en`,
+`de`, `es` and `fr`. A null `last_progress_at` means no progress has been
+recorded, and no active claim means no timer. The exact timestamp remains
+accessible. The indication is an observation only: it must not infer a crash,
+activity, expiry or release, and it adds no polling.
 
 ## 1:1 reconciliation
 
@@ -89,30 +70,30 @@ that followed it is accounted for below. An item is either implemented, still a
 candidate, or an engineering follow-up. No item is dropped or silently
 reclassified.
 
-| Roadmap item                                      | Origin                | Status                 | Where it lives                                     |
-| ------------------------------------------------- | --------------------- | ---------------------- | -------------------------------------------------- |
-| Task labels and triage                            | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Workspace export and import                       | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Outgoing webhooks                                 | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| GitHub links                                      | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Implemented            | `0.2.0` table; relative timing implemented on main |
-| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Cross-project task dependencies                   | `0.2.0` outcome       | Implemented            | `0.2.0` table                                      |
-| Strict readiness alignment (WP02)                 | Engineering follow-up | Implemented on main    | Implemented on main after 0.2.1                    |
-| Task-view extraction with component tests (WP03)  | Engineering follow-up | Implemented on main    | Implemented on main after 0.2.1                    |
-| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Implemented on main    | Implemented on main after 0.2.1                    |
-| Opt-in execution leases with heartbeats           | Later candidate       | Proposed (conditional) | Governance, below                                  |
-| Recurring work                                    | Later candidate       | Proposed               | Work Record, below                                 |
-| Reminders                                         | Later candidate       | Proposed               | Management, below                                  |
-| Calendar views                                    | Later candidate       | Proposed               | Management, below                                  |
-| Timeline views                                    | Later candidate       | Proposed               | Management, below                                  |
-| Milestones                                        | Later candidate       | Proposed               | Work Record, below                                 |
-| Estimates                                         | Later candidate       | Proposed               | Work Record, below                                 |
-| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed               | Work Record, below                                 |
-| External termination reporting (WP09B)            | Later candidate       | Proposed               | Interoperability, below                            |
-| Automated OpenAPI contract matrix                 | Engineering follow-up | Implemented            | Cross-cutting QA, below                            |
+| Roadmap item                                      | Origin                | Status              | Where it lives                                     |
+| ------------------------------------------------- | --------------------- | ------------------- | -------------------------------------------------- |
+| Task labels and triage                            | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Workspace export and import                       | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Outgoing webhooks                                 | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| GitHub links                                      | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released            | `0.2.0` table; relative timing implemented on main |
+| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Cross-project task dependencies                   | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Strict readiness alignment (WP02)                 | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                    |
+| Task-view extraction with component tests (WP03)  | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                    |
+| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Implemented on main | Implemented on main after 0.2.1                    |
+| Opt-in execution leases with heartbeats           | Later candidate       | Proposed            | Governance, below                                  |
+| Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                 |
+| Reminders                                         | Later candidate       | Proposed            | Management, below                                  |
+| Calendar views                                    | Later candidate       | Proposed            | Management, below                                  |
+| Timeline views                                    | Later candidate       | Proposed            | Management, below                                  |
+| Milestones                                        | Later candidate       | Proposed            | Work Record, below                                 |
+| Estimates                                         | Later candidate       | Proposed            | Work Record, below                                 |
+| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
+| External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
+| Automated OpenAPI contract matrix                 | Engineering follow-up | Implemented on main | Cross-cutting QA, below                            |
 
 ## Proposed work
 
@@ -126,13 +107,15 @@ nothing here is enabled or released by default without that approval.
   project-scoped decision would have an immutable revision and event history,
   an explicit origin (prose, a question, or an answer revision), links to tasks
   in the same project, and one atomic supersession with a single successor.
-  Human workspace owners and human project maintainers may accept, reject or
-  supersede; project writers, including named agents with a write grant, may
-  propose. This is a proposal: there is no merged implementation and no release
-  claim. An ordinary task answer or handoff can already preserve a decision as
-  work context; that is distinct from these structured records.
+  Human workspace owners and human project maintainers would be able to accept,
+  reject or supersede; project writers, including named agents with a write
+  grant, would be able to propose. This is a proposal: there is no merged
+  implementation and no release claim. An ordinary task answer or handoff can
+  already preserve a decision as work context; that is distinct from these
+  structured records.
 - **Structured artifact references (WP05).** Proposed. First-class references
-  to external artifacts with their own lifecycle, rather than free-text links.
+  to external artifacts, rather than free-text links, with their own recorded
+  metadata.
 - **Evidence and provenance (WP08).** Proposed. Recorded evidence with explicit
   provenance for claims made about external systems.
 - **Review and approval policies (WP09).** Proposed. Optional human review and
@@ -146,7 +129,7 @@ nothing here is enabled or released by default without that approval.
 - **Delegated run records and an optional completion gate (WP09A).** Proposed,
   default-off and additive. The immediate safe mode is parent-mediated
   attribution: the parent alone claims, writes and completes, and workers report
-  findings through their harness with no Arkebraid write authority.
+  findings through their harness with no ArkeBraid write authority.
   Parent-mediated attribution is the minimal proposed model; separately
   authenticated worker reporting is a separate, contingent design decision. For
   distinct accountable writers, configure separately named agents with distinct,
@@ -164,12 +147,12 @@ nothing here is enabled or released by default without that approval.
 
 ### Governance
 
-- **Conditional opt-in execution leases with heartbeats (WP11).** Evaluate this
-  only when unattended agents leave enough stale claims to make manual recovery a
-  recurring problem. Manual recovery and reassignment remain available. If
-  implemented, stage it: first make the last renewal time and claim expiry
-  visible to the owner, then evaluate automatic expiry. Allow renewal only by
-  the authenticated claimant for its current generation, use server time, and
+- **Conditional opt-in execution leases with heartbeats (WP11).** Proposed.
+  Evaluate this only when unattended agents leave enough stale claims to make
+  manual recovery a recurring problem. Manual recovery and reassignment remain
+  available. If implemented, stage it: first make the last renewal time and claim
+  expiry visible to the owner, then evaluate automatic expiry. Allow renewal only
+  by the authenticated claimant for its current generation, use server time, and
   tolerate short connectivity outages. Expiry would fence late writes while
   preserving assignment and saved progress. Claim expiry would fence writes, not
   control an external process, so test lost connectivity, late renewal and
@@ -191,37 +174,37 @@ nothing here is enabled or released by default without that approval.
   trusted parent or controller. Do not assume a generic lifecycle hook API.
 - **Extended client interoperability and simplified onboarding (WP16).**
   Proposed. Support more clients and reduce setup effort.
-- **Remote MCP evaluation (WP16).** Evaluation. Assess remote MCP transport
-  before committing to it.
+- **Remote MCP evaluation (WP16).** Proposed, evaluation only. Assess remote MCP
+  transport before committing to it.
 - **API and MCP compatibility policy (WP16, WP17).** Proposed. A documented
   policy for keeping the HTTP API and the MCP surface aligned as both evolve.
 
 ### Cross-cutting QA and validation
 
-- **Automated OpenAPI contract matrix.** Implemented. It verifies status codes
-  (including `409` and `413`), `$ref` integrity and error-code parity across the
-  domain, contract and OpenAPI surfaces, and remains the CI standard.
-- **Cross-harness baseline demo and v0.3 release candidate (WP06).** Evaluation.
-  Reproducible demo evidence comparing Markdown, GitHub Issues and Arkebraid
-  under the empirical validation protocol, with client versions, measured
-  interventions and known limits.
-- **Empirical workflow benchmarks.** Evaluation. The benchmark compares Markdown,
-  GitHub Issues and Arkebraid with reproducible data. No unmeasured benefit or
-  exclusivity claim is made.
-- **CSV and GitHub Issues interchange evaluation.** Evaluation. The historical
-  evaluation at `17952aae` was lost when `b18f340` narrowed portability. It
-  remains an evaluation, not a feature commitment.
+- **Automated OpenAPI contract matrix.** Implemented on main. It verifies status
+  codes (including `409` and `413`), `$ref` integrity and error-code parity across
+  the domain, contract and OpenAPI surfaces, and remains the CI standard.
+- **Cross-harness baseline demo and v0.3 release candidate (WP06).** Proposed,
+  evaluation only. Reproducible demo evidence comparing Markdown, GitHub Issues
+  and ArkeBraid under the empirical validation protocol, with client versions,
+  measured interventions and known limits.
+- **Empirical workflow benchmarks.** Proposed, evaluation only. The benchmark
+  compares Markdown, GitHub Issues and ArkeBraid with reproducible data. No
+  unmeasured benefit or exclusivity claim is made.
+- **CSV and GitHub Issues interchange evaluation.** Proposed, evaluation only.
+  The historical evaluation at `17952aae` was lost when `b18f340` narrowed
+  portability. It remains an evaluation, not a feature commitment.
 - **Reliability and 1.0 release candidate (WP17).** Proposed. Regression,
   security, migration, portability and compatibility evidence before a 1.0
   release, subject to owner readiness.
 
 ## Rejected and deferred approaches
 
-- **Process control from Arkebraid.** Rejected. Arkebraid never starts,
+- **Process control from ArkeBraid.** Rejected. ArkeBraid never starts,
   supervises or stops agents, and it does not guarantee external deploy
   prevention.
 - **Duplicate authority for Git, CI or documents.** Rejected. Those systems own
-  their state; Arkebraid stores references and cached link details only.
+  their state; ArkeBraid stores references and cached link details only.
 - **The claim generation as a process identity or credential.** Rejected. It is
   a holder-bound fence over claim-scoped writes; sessions that share a
   credential are the same principal.

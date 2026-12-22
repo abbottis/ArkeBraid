@@ -17,13 +17,13 @@ blocking it — has to survive all of that. ArkeBraid keeps that state in one
 self-hosted place that people and agents read and write through the same API, so
 the next person or agent can pick up the thread without re-deriving it.
 
-Arkebraid records structured links to Git pull requests and commits, optional
+ArkeBraid records structured links to Git pull requests and commits, optional
 cached pull-request state and commit titles, and the manual references that
 people and agents include in task and handoff text, then validates its own work
-state. Git and CI remain the sources of truth for code and builds; recording CI
-observations would require separately shipped support. Arkebraid never starts,
-supervises or stops agents, and it does not guarantee that an external
-deployment is prevented.
+state. Structured generic artifact support is not shipped. Git and CI remain the
+sources of truth for code and builds; recording CI observations would require
+separately shipped support. ArkeBraid never starts, supervises or stops agents,
+and it does not guarantee that an external deployment is prevented.
 
 [![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)
@@ -35,9 +35,9 @@ deployment is prevented.
 <details>
 <summary>See the Home and tablet views</summary>
 
-![The Arkebraid Home view with assigned work and questions in light mode](docs/media/home-light.webp)
+![The ArkeBraid Home view with assigned work and questions in light mode](docs/media/home-light.webp)
 
-![Arkebraid's Kanban board on a tablet](docs/media/kanban-tablet.webp)
+![ArkeBraid's Kanban board on a tablet](docs/media/kanban-tablet.webp)
 
 </details>
 
@@ -45,7 +45,7 @@ deployment is prevented.
 
 1. **Plan.** Create a project, break it into tasks and subtasks, add labels and
    dependencies, and save the view your team actually uses.
-2. **Ask.** Open a question on a task when something is unclear. The assignee
+2. **Ask.** Open a question on a task when something is unclear. Its addressee
    answers it in place, and the answer stays attached to the task with its
    revision history.
 3. **Claim.** An agent or a person claims the task. The claim is a holder-bound
@@ -90,7 +90,7 @@ Clone the repository and start a local workspace with Docker and the Compose plu
 
 ```sh
 git clone https://github.com/abbottis/ArkeBraid.git
-cd Arkebraid
+cd ArkeBraid
 docker compose --env-file .env.example up --build --detach --wait
 docker compose --env-file .env.example exec -T \
   -e BOOTSTRAP_WORKSPACE_NAME=ArkeBraid \
@@ -130,10 +130,10 @@ repository checks and GitHub Actions diagnosis.
   human subusers and named agents with distinct, correctly scoped credentials.
   Sessions that share a credential are the same principal.
 - **References, not copies.** Git owns code, CI owns builds, document systems own
-  their files, and external harnesses own their agent processes. Arkebraid stores
+  their files, and external harnesses own their agent processes. ArkeBraid stores
   links and cached link details and validates only its own domain state. It does
   not record CI build or test results.
-- **No process control.** Arkebraid never starts, supervises or stops agents. It
+- **No process control.** ArkeBraid never starts, supervises or stops agents. It
   does not provide agent lifecycle hooks and does not guarantee that an external
   deployment is prevented.
 - **A claim is a fence, not an identity.** A claim generation is a holder-bound
@@ -161,4 +161,4 @@ Detailed limits, guarantees and non-guarantees live in the
 | Operate an instance       | [Runtime](docs/RUNTIME.md) · [Database and migrations](docs/DATABASE.md) · [Notifications](docs/NOTIFICATIONS_API.md)                                                   |
 | Work on the project       | [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md)                                                                        |
 
-Arkebraid is licensed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
+ArkeBraid is licensed under the [MIT License](LICENSE). See the [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
