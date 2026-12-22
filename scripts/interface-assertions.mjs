@@ -4360,20 +4360,25 @@ try {
       assert.equal(linked.links.length, 1);
       assert.equal(linked.links[0].task_id, responsiveAnchor.id);
       await page.goto(
-        `${fixture.origin}/#/projects/${responsiveProject.id}/decisions`,
+        `${fixture.origin}/#projects/${responsiveProject.id}/decisions`,
       );
       await expect
         .poll(() => page.locator('[data-testid="decision-detail"]').count())
         .toBe(10);
+      // The list is newest first, so the record seeded first is the oldest and
+      // must not appear on the first page.
       await expect(
         page.getByTestId('decision-detail').filter({ hasText: linked.title }),
-      ).toHaveCount(1);
+      ).toHaveCount(0);
       // The existing visible load-more control continues the same
       // project-scoped page.
       await page.locator('.load-more button').click();
       await expect
         .poll(() => page.locator('[data-testid="decision-detail"]').count())
         .toBe(11);
+      await expect(
+        page.getByTestId('decision-detail').filter({ hasText: linked.title }),
+      ).toHaveCount(1);
       const link = page
         .getByTestId('decision-links')
         .filter({ hasText: responsiveAnchor.id })
@@ -4393,9 +4398,11 @@ try {
           .filter({ hasText: linked.title }),
       ).toHaveCount(1);
       await noOverflow();
-      // Isolate the case: restore the project overview before the downstream
-      // Kanban touch case.
-      await page.goto(`${fixture.origin}/#/projects/${responsiveProject.id}`);
+      // Isolate the case: restore the narrow Kanban board the downstream touch
+      // case depends on.
+      await page.goto(`${fixture.origin}/#projects/${responsiveProject.id}`);
+      await page.getByTestId('task-surface').selectOption('board');
+      await expect(page.getByTestId('kanban-board')).toBeVisible();
     },
     { responsive: true },
   );

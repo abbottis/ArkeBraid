@@ -147,11 +147,28 @@ function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
   };
 }
 
+/** The V1 report shape is frozen: decision counters are V2-only. */
+function v1Appended(history: AppendedHistory): {
+  answer_revisions: number;
+  question_events: number;
+  task_progress: number;
+  comments: number;
+} {
+  return {
+    answer_revisions: history.answer_revisions,
+    question_events: history.question_events,
+    task_progress: history.task_progress,
+    comments: history.comments,
+  };
+}
+
 interface AppendedHistory {
   answer_revisions: number;
   question_events: number;
   task_progress: number;
   comments: number;
+  decision_revisions: number;
+  decision_events: number;
 }
 
 function emptyAppendedHistory(): AppendedHistory {
@@ -160,8 +177,22 @@ function emptyAppendedHistory(): AppendedHistory {
     question_events: 0,
     task_progress: 0,
     comments: 0,
+    decision_revisions: 0,
+    decision_events: 0,
   };
 }
+
+/**
+ * Decision edges must resolve to an exact target id. A missing entry is a
+ * validation failure, never a silent remap by task number or revision.
+ */
+const exactId = (map: Map<string, string>) => {
+  return (oldId: string): string => {
+    const id = map.get(oldId);
+    if (id === undefined) throw new DomainError('validation_failed');
+    return id;
+  };
+};
 
 function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
   return {
@@ -710,22 +741,17 @@ async function createImport(
     bundle,
     {
       idOf,
-      taskIdOf: (oldId) => {
-        const id = taskIdOf.get(oldId);
-        if (id === undefined) throw new DomainError('service_unavailable');
-        return id;
-      },
-      questionIdOf: (oldId) => {
-        const id = questionIdOf.get(oldId);
-        if (id === undefined) throw new DomainError('service_unavailable');
-        return id;
-      },
+      taskIdOf: exactId(taskIdOf),
+      questionIdOf: exactId(questionIdOf),
       actorOf: (id) => map.required(id),
     },
     write,
   );
   created.decisions += decisionWrite.created;
   skipped.decisions += decisionWrite.skipped;
+  created.decision_revision_links += decisionWrite.appendedLinks;
+  appended.decision_revisions += decisionWrite.appendedRevisions;
+  appended.decision_events += decisionWrite.appendedEvents;
 
   const report = {
     strategy: 'create_new' as const,
@@ -744,14 +770,15 @@ async function createImport(
         skipped: { ...skipped, decisions: skipped.decisions },
         appended_history: {
           ...appended,
-          decision_revisions: 0,
-          decision_events: 0,
+          decision_revisions: appended.decision_revisions,
+          decision_events: appended.decision_events,
         },
       })
     : projectImportResponseSchema.parse({
         ...report,
         created: v1Counts(created),
         skipped: v1Counts(skipped),
+        appended_history: v1Appended(appended),
       });
 }
 
@@ -1432,8 +1459,8 @@ async function mergeImport(
     bundle,
     {
       idOf: detId,
-      taskIdOf: (oldId) => taskIdOf.get(oldId)!,
-      questionIdOf: (oldId) => questionIdOf.get(oldId)!,
+      taskIdOf: exactId(taskIdOf),
+      questionIdOf: exactId(questionIdOf),
       actorOf: (id) => map.required(id),
     },
     write,
@@ -1441,6 +1468,9 @@ async function mergeImport(
   );
   created.decisions += decisionWrite.created;
   skipped.decisions += decisionWrite.skipped;
+  created.decision_revision_links += decisionWrite.appendedLinks;
+  appended.decision_revisions += decisionWrite.appendedRevisions;
+  appended.decision_events += decisionWrite.appendedEvents;
 
   if (write) {
     let maxUsed = 0;
@@ -1476,14 +1506,15 @@ async function mergeImport(
         schema_version: 2 as const,
         appended_history: {
           ...appended,
-          decision_revisions: 0,
-          decision_events: 0,
+          decision_revisions: appended.decision_revisions,
+          decision_events: appended.decision_events,
         },
       })
     : projectImportResponseSchema.parse({
         ...report,
         created: v1Counts(created),
         skipped: v1Counts(skipped),
+        appended_history: v1Appended(appended),
       });
 }
 

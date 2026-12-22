@@ -83,7 +83,7 @@ transaction and again before an idempotent replay. An agent with project write
 access may propose and may revise its own `proposed` decision; it can never bind
 one. Decisions are read-only observations for an agent: they never imply a
 claim, a completion or a write. The full decision surface is in
-[DECISIONS_API.md](../../docs/DECISIONS_API.md).
+[DECISIONS_API.md](../../../docs/DECISIONS_API.md).
 
 ## Connection check mapping
 

@@ -64,6 +64,7 @@ type DecisionRow = {
   created_by_id: string;
   created_at: Date;
   updated_at: Date;
+  cursor_at: string;
   created_by_kind: string | null;
   created_by_display_name: string | null;
   links: { task_id: string }[];
@@ -117,6 +118,7 @@ type ActivityRow = {
 const DECISION_COLUMNS = `d.id,d.workspace_id,d.project_id,d.revision,d.state,d.title,d.body,
   d.origin_kind,d.origin_question_id,d.origin_answer_revision,d.predecessor_id,d.successor_id,
   d.version,d.created_by_id,d.created_at,d.updated_at,
+  to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at,
   p.kind AS created_by_kind,p.display_name AS created_by_display_name,
   (SELECT coalesce(jsonb_agg(jsonb_build_object('task_id',l.task_id) ORDER BY l.task_id)
      FILTER (WHERE l.task_id IS NOT NULL),'[]'::jsonb)
@@ -537,7 +539,7 @@ async function listDecisionPage(
       result.rows.length > input.limit && last !== undefined
         ? encode({
             f: bound,
-            at: new Date(last.created_at).toISOString(),
+            at: last.cursor_at,
             id: last.id,
           })
         : null,

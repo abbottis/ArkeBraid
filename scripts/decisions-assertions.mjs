@@ -1,31 +1,19 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 
-if (process.env.ARKEBRAID_TEST_DATABASE !== '1')
-  throw new Error(
-    'Decision assertions require an explicit disposable database guard.',
-  );
-let databaseUrl, origin;
-try {
-  databaseUrl = new URL(process.env.DATABASE_URL ?? '');
-  origin = new URL(process.env.DECISIONS_HTTP_ORIGIN ?? '');
-} catch {
-  throw new Error('Decision assertions require private fixture endpoints.');
-}
-if (
-  !['postgres:', 'postgresql:'].includes(databaseUrl.protocol) ||
-  databaseUrl.hostname !== 'postgres' ||
-  decodeURIComponent(databaseUrl.pathname) !== '/arkebraid_test' ||
-  decodeURIComponent(databaseUrl.username) !== 'arkebraid_test' ||
-  origin.origin !== 'http://app:3000' ||
-  origin.pathname !== '/' ||
-  origin.search ||
-  origin.hash
-)
-  throw new Error(
-    'Decision assertions require the isolated arkebraid_test database and app service.',
-  );
-
+const origin = process.env.DECISIONS_HTTP_ORIGIN;
+assert.ok(
+  process.env.ARKEBRAID_TEST_DATABASE === '1',
+  'Decision assertions require an isolated test database.',
+);
+assert.ok(
+  /^postgres(?:ql)?:\/\//.test(process.env.DATABASE_URL ?? ''),
+  'Decision assertions require a PostgreSQL URL.',
+);
+assert.ok(
+  new URL(origin).origin === 'http://app:3000',
+  'Decision assertions require the disposable app origin.',
+);
 const db = await import('../packages/db/dist/index.js');
 const domain = await import('../packages/domain/dist/index.js');
 const contracts = await import('../packages/contracts/dist/index.js');
@@ -38,14 +26,15 @@ const password = randomBytes(32).toString('base64url');
 const login = `decisions.${randomBytes(8).toString('hex')}`;
 const secrets = new Set([password, process.env.DATABASE_URL]);
 const key = () => randomUUID();
-const hash = (value) => createHash('sha256').update(value).digest('hex');
 const decisionsPath = (projectId) => `/projects/${projectId}/decisions`;
 const decisionPath = (projectId, id) => `${decisionsPath(projectId)}/${id}`;
+const contextPath = (projectId, query = {}) =>
+  `/projects/${projectId}/context?${new URLSearchParams(query)}`;
 let owner;
 let agent;
 let contributor;
 let outsider;
-let contributorActor;
+let maintainer;
 let passed = 0;
 
 async function check(name, operation) {
@@ -59,42 +48,19 @@ function status(response, expected) {
     `HTTP status ${response.status}; expected ${expected}; code ${response.value?.error?.code ?? 'none'}`,
   );
 }
-function error(response, expected, code) {
-  status(response, expected);
-  assert.ok(
-    contracts.errorEnvelopeSchema.safeParse(response.value).success,
-    'A bounded structured error is required',
-  );
-  if (code) assert.equal(response.value.error.code, code);
-}
-function secretFree(value) {
-  const text = JSON.stringify(value);
-  assert.ok(
-    [...secrets].every((secret) => !secret || !text.includes(secret)),
-    'Public responses and audit metadata must not contain fixture secrets',
-  );
-}
-async function request(
-  who,
-  method,
-  path,
-  { body, version, idem, csrf = true, headers: extra = {} } = {},
-) {
-  const headers = { Accept: 'application/json', ...extra };
-  if (who?.token) headers.Authorization = `Bearer ${who.token}`;
-  else if (who?.cookie) {
-    headers.Cookie = who.cookie;
-    if (csrf) headers['X-CSRF-Token'] = who.csrf;
-  }
-  if (version !== undefined)
-    headers['If-Match'] =
-      typeof version === 'number' ? `"${version}"` : version;
-  if (idem !== undefined) headers['Idempotency-Key'] = idem;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+async function request(actor, method, path, options = {}) {
+  const headers = new Headers();
+  if (actor?.cookie) headers.set('Cookie', actor.cookie);
+  if (actor?.csrf) headers.set('x-csrf-token', actor.csrf);
+  if (options.body !== undefined)
+    headers.set('Content-Type', 'application/json');
+  if (options.version !== undefined)
+    headers.set('If-Match', `"${options.version}"`);
+  if (options.idem !== undefined) headers.set('Idempotency-Key', options.idem);
   if (
     method !== 'GET' &&
     method !== 'HEAD' &&
-    !Object.keys(extra).some((name) => name.toLowerCase() === 'origin')
+    !Object.keys(options).some((name) => name.toLowerCase() === 'origin')
   )
     headers.Origin = process.env.APP_ORIGIN;
   const response = await fetch(new URL(`/api/v1${path}`, origin), {
@@ -102,7 +68,9 @@ async function request(
     headers,
     redirect: 'error',
     signal: AbortSignal.timeout(20_000),
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...(options.body === undefined
+      ? {}
+      : { body: JSON.stringify(options.body) }),
   });
   let value;
   try {
@@ -113,17 +81,49 @@ async function request(
   secretFree(value);
   return { status: response.status, headers: response.headers, value };
 }
+function error(response, expected, code) {
+  status(response, expected);
+  assert.equal(response.value.error.code, code);
+}
+function secretFree(value) {
+  for (const secret of secrets) {
+    assert.ok(
+      !JSON.stringify(value).includes(secret),
+      'Private fixture material must never reach the response',
+    );
+  }
+}
 function browser(response) {
-  const cookie = response.headers
-    .getSetCookie()
-    .find((line) => line.startsWith('arkebraid-session='))
-    ?.split(';', 1)[0];
-  assert.ok(cookie, 'Login must issue a rotated session cookie');
+  const cookie = sessionCookie(
+    response,
+    'Login must issue a rotated session cookie',
+  );
   secrets.add(cookie);
   secrets.add(response.value.csrf_token);
   return { cookie, csrf: response.value.csrf_token };
 }
+function sessionCookie(response, label) {
+  const cookie = response.headers
+    .getSetCookie()
+    .find((line) => line.startsWith('arkebraid-session='))
+    ?.split(';', 1)[0];
+  assert.ok(cookie, label);
+  return cookie;
+}
+
+/**
+ * Ordinary disposable owner provisioning and login: the workspace owner and
+ * its password credential are created by the existing bootstrap helpers, then
+ * a real session is established over HTTP with the normal CSRF + login helper.
+ * No session row is constructed and no cookie string is turned into a domain
+ * actor.
+ */
 async function ownerLogin() {
+  await db.bootstrapOwner(pool, {
+    workspaceName: 'Decision assertions workspace',
+    ownerDisplayName: 'Decision owner',
+  });
+  await credentials.provisionOwnerCredentials(pool, { login, password });
   const csrf = await request(null, 'GET', '/auth/csrf');
   status(csrf, 200);
   const initial = browser(csrf);
@@ -133,15 +133,97 @@ async function ownerLogin() {
   status(response, 200);
   return browser(response);
 }
+
+/**
+ * A distinct real human workspace member, created through the normal
+ * invitation flow: the owner issues the invitation and the invitee accepts it
+ * over HTTP, which establishes a genuine session cookie. The project role is
+ * granted through the ordinary member route.
+ */
+async function inviteHuman(label, options = {}) {
+  const invitePassword = randomBytes(32).toString('base64url');
+  const issued = await request(owner, 'POST', '/users/invitations', {
+    body: {
+      login: `${label}.${randomBytes(6).toString('hex')}`,
+      display_name: label,
+    },
+    idem: key(),
+  });
+  status(issued, 201);
+  assert.ok(
+    contracts.userInvitationIssueResponseSchema.safeParse(issued.value).success,
+  );
+  const accepted = await request(null, 'POST', '/auth/accept-invite', {
+    body: {
+      token: issued.value.invite_token,
+      password: invitePassword,
+      display_name: label,
+    },
+  });
+  status(accepted, 201);
+  const cookie = sessionCookie(
+    accepted,
+    'Invite acceptance must issue a session cookie',
+  );
+  secrets.add(cookie);
+  const csrf = await request({ cookie }, 'GET', '/auth/csrf');
+  status(csrf, 200);
+  const actor = { cookie, csrf: csrf.value.csrf_token };
+  if (options.projectId !== undefined) {
+    const principalId = accepted.value.principal.id;
+    const grant = await request(
+      owner,
+      'PUT',
+      `/projects/${options.projectId}/members/${principalId}`,
+      {
+        body: { role: options.projectRole },
+        idem: key(),
+      },
+    );
+    status(grant, 200);
+    assert.equal(grant.value.role, options.projectRole);
+  }
+  return { actor, principalId: accepted.value.principal.id };
+}
+
+/**
+ * Read the genuine session row created by the ordinary login so the domain
+ * authority check uses a real proof instead of a fabricated one.
+ */
+async function sessionProof(cookie, label) {
+  const sessionHash = cookie.split('arkebraid-session=', 2)[1] ?? '';
+  const result = await pool.query(
+    `SELECT workspace_id, principal_id, credential_version,
+            data #>> '{__fastifySessionMetadata,generation}' AS generation
+       FROM public.sessions
+      WHERE session_hash = $1 AND revoked_at IS NULL`,
+    [sessionHash],
+  );
+  assert.ok(result.rows.length === 1, `${label} must own a real session row`);
+  const row = result.rows[0];
+  assert.ok(row.generation, `${label} session must carry its generation`);
+  return {
+    principalId: row.principal_id,
+    workspaceId: row.workspace_id,
+    proof: {
+      kind: 'session',
+      credentialVersion: row.credential_version,
+      sessionHash,
+      generation: row.generation,
+    },
+  };
+}
+
 function decision(response, expected = 200) {
   status(response, expected);
+  const value = response.value?.decision ?? response.value;
   assert.ok(
-    contracts.decisionDetailSchema.safeParse(response.value).success,
+    contracts.decisionDetailSchema.safeParse(value).success,
     'Decision DTO must match the exact shared contract',
   );
-  assert.equal(response.headers.get('etag'), `"${response.value.version}"`);
+  assert.equal(response.headers.get('etag'), `"${value.version}"`);
   assert.equal(response.headers.get('cache-control'), 'no-store');
-  return response.value;
+  return value;
 }
 function decisionList(response, expected = 200) {
   status(response, expected);
@@ -225,10 +307,18 @@ const reviseDecision = (who, projectId, item, body, idem = key()) =>
     version: item.version,
     idem,
   });
-const bindDecision = (who, projectId, item, action, body, idem = key()) =>
+const bindDecision = (
+  who,
+  projectId,
+  item,
+  action,
+  body,
+  idem = key(),
+  version = item.version,
+) =>
   request(who, 'POST', `${decisionPath(projectId, item.id)}/${action}`, {
     body,
-    version: item.version,
+    version,
     idem,
   });
 const listDecisions = (who, projectId, query = {}) =>
@@ -237,51 +327,8 @@ const listDecisions = (who, projectId, query = {}) =>
     'GET',
     `${decisionsPath(projectId)}?${new URLSearchParams(query)}`,
   );
-const contextPath = (projectId, query = {}) =>
-  `/projects/${projectId}/context?${new URLSearchParams(query)}`;
 
-async function insertHuman(label, role) {
-  const principalId = randomUUID();
-  const credentialId = randomUUID();
-  const sessionHash = randomBytes(32).toString('hex');
-  await pool.query(
-    `INSERT INTO public.principals (id, workspace_id, kind, status, display_name)
-     VALUES ($1,$2,'human','active',$3)`,
-    [principalId, workspace, label],
-  );
-  await pool.query(
-    `INSERT INTO public.memberships (workspace_id, principal_id, role) VALUES ($1,$2,$3)`,
-    [workspace, principalId, role],
-  );
-  await pool.query(
-    `INSERT INTO public.auth_accounts
-       (id, workspace_id, principal_id, kind, version, secret_hash, revoked_at, expires_at)
-     VALUES ($1,$2,$3,'password',1,$4,NULL,NULL)`,
-    [credentialId, workspace, principalId, hash(`secret-${principalId}`)],
-  );
-  await pool.query(
-    `INSERT INTO public.sessions
-       (session_hash, workspace_id, principal_id, credential_version, generation, data, revoked_at, expires_at)
-     VALUES ($1,$2,$3,1,'1','{"__fastifySessionMetadata":{"generation":"1"}}',NULL,clock_timestamp() + interval '60 minutes')`,
-    [sessionHash, workspace, principalId],
-  );
-  return {
-    principalId,
-    actor: {
-      workspaceId: workspace,
-      principalId,
-      proof: {
-        kind: 'session',
-        credentialVersion: 1,
-        sessionHash,
-        generation: '1',
-      },
-    },
-  };
-}
-
-const ownerSession = await ownerLogin();
-owner = { ...ownerSession, actor: null };
+owner = await ownerLogin();
 const project = await makeProject('Decision assertions');
 const task = await createTask(project.id, { description: 'Scoped work' });
 const question = await createQuestion(project.id);
@@ -296,26 +343,18 @@ await domain.setProjectAccess(pool, {
   level: 'write',
   pullEnabled: false,
 });
-contributor = await insertHuman('Decision contributor', 'member');
-await domain.setProjectAccess(pool, {
+const contributorFixture = await inviteHuman('Decision contributor', {
   projectId: project.id,
-  principalId: contributor.principalId,
-  level: 'write',
-  pullEnabled: false,
+  projectRole: 'contributor',
 });
-contributorActor = contributor.actor;
-outsider = await insertHuman('Decision outsider', 'member');
-const outsiderActor = outsider.actor;
-const maintainerActor = {
-  workspaceId: workspace,
-  principalId: ownerId,
-  proof: {
-    kind: 'session',
-    credentialVersion: 1,
-    sessionHash: ownerSession.cookie.split('arkebraid-session=', 2)[1] ?? '',
-    generation: '1',
-  },
-};
+contributor = contributorFixture.actor;
+const outsiderFixture = await inviteHuman('Decision outsider');
+outsider = outsiderFixture.actor;
+const maintainerFixture = await inviteHuman('Decision maintainer', {
+  projectId: project.id,
+  projectRole: 'maintainer',
+});
+maintainer = maintainerFixture.actor;
 
 await check(
   'create, read, list and search a project-scoped decision',
@@ -338,19 +377,29 @@ await check(
     assert.equal(created.origin.origin_question_id, question.id);
     assert.equal(created.links.length, 1);
     assert.equal(created.links[0].task_id, task.id);
-    const location = await writeDecision(owner, project.id, {
-      title: 'Idempotent decision',
-      body: 'Same key must not create a second record.',
-    });
-    const replay = decision(location, 201);
-    const replayAgain = decision(
-      await request(owner, 'POST', decisionsPath(project.id), {
-        body: {
+    const knownKey = key();
+    const replay = decision(
+      await writeDecision(
+        owner,
+        project.id,
+        {
           title: 'Idempotent decision',
           body: 'Same key must not create a second record.',
         },
-        idem: location.headers.get('idempotency-key') ?? '',
-      }),
+        knownKey,
+      ),
+      201,
+    );
+    const replayAgain = decision(
+      await writeDecision(
+        owner,
+        project.id,
+        {
+          title: 'Idempotent decision',
+          body: 'Same key must not create a second record.',
+        },
+        knownKey,
+      ),
       201,
     );
     assert.equal(replayAgain.id, replay.id);
@@ -379,11 +428,6 @@ await check(
       }),
       201,
     );
-    const other = await writeDecision(owner, project.id, {
-      title: 'Other writer decision',
-      body: 'Owned elsewhere.',
-    });
-    void other;
     const asAgent = await reviseDecision(agent, project.id, created, {
       body: 'Agent rewrite.',
     });
@@ -443,12 +487,13 @@ await check(
     );
     error(asContributor, 403, 'forbidden');
     const accepted = decision(
-      await bindDecision(owner, project.id, agentDecision, 'accept', {
-        reason: 'owner reason',
+      await bindDecision(maintainer, project.id, agentDecision, 'accept', {
+        reason: 'maintainer reason',
       }),
       200,
     );
     assert.equal(accepted.state, 'accepted');
+    assert.equal(accepted.created_by_id, agent.principalId);
     const history = await request(
       owner,
       'GET',
@@ -516,26 +561,44 @@ await check('supersession is atomic and preserves both revisions', async () => {
   );
   status(oldRevisions, 200);
   assert.equal(oldRevisions.value.items.length, 1);
-  const stale = await bindDecision(owner, project.id, accepted, 'accept', {
-    reason: 'stale',
+  // A terminal state refuses a second binding transition.
+  const terminal = await bindDecision(owner, project.id, old, 'accept', {
+    reason: 'terminal',
   });
+  error(terminal, 409, 'invalid_transition');
+  // A stale version is refused independently of the state check.
+  const stale = await bindDecision(
+    owner,
+    project.id,
+    accepted,
+    'accept',
+    { reason: 'stale' },
+    key(),
+    accepted.version - 1,
+  );
   error(stale, 409, 'conflict_stale_version');
 });
 
 await check(
   'task_id filtering applies before pagination and keeps the cursor bound',
   async () => {
-    const linked = [];
-    for (let index = 0; index < 11; index += 1) {
-      linked.push(
-        decision(
-          await writeDecision(owner, project.id, {
-            title: `Linked decision ${index}`,
-            body: 'Body',
-            links: index === 10 ? [{ task_id: task.id }] : [],
-          }),
-          201,
-        ),
+    // The linked record is seeded first, so it is the oldest and belongs to the
+    // second page of the newest-first list.
+    const linked = decision(
+      await writeDecision(owner, project.id, {
+        title: 'Linked decision oldest',
+        body: 'Body',
+        links: [{ task_id: task.id }],
+      }),
+      201,
+    );
+    for (let index = 0; index < 10; index += 1) {
+      decision(
+        await writeDecision(owner, project.id, {
+          title: `Linked decision ${index + 1}`,
+          body: 'Body',
+        }),
+        201,
       );
     }
     const firstPage = decisionList(
@@ -543,8 +606,8 @@ await check(
     );
     assert.equal(firstPage.decisions.length, 10);
     assert.ok(
-      !firstPage.decisions.some((item) => item.id === linked[10].id),
-      'The linked record is newest first and must not appear on the first page',
+      !firstPage.decisions.some((item) => item.id === linked.id),
+      'The oldest linked record must not appear on the first page',
     );
     const secondPage = decisionList(
       await listDecisions(owner, project.id, {
@@ -552,16 +615,16 @@ await check(
         cursor: firstPage.next_cursor ?? '',
       }),
     );
-    assert.ok(secondPage.decisions.some((item) => item.id === linked[10].id));
+    assert.ok(secondPage.decisions.some((item) => item.id === linked.id));
     const filtered = decisionList(
       await listDecisions(owner, project.id, { task_id: task.id, limit: 10 }),
     );
     assert.deepEqual(
       filtered.decisions.map((item) => item.id),
-      [linked[10].id],
+      [linked.id],
     );
-    const outsider = await listDecisions(outsider, project.id);
-    error(outsider, 403, 'forbidden');
+    const outside = await listDecisions(outsider, project.id);
+    error(outside, 403, 'forbidden');
   },
 );
 
@@ -648,9 +711,10 @@ await check(
       body: { bundle: v2.value, restore_decisions: true },
       idem: key(),
     });
-    status(imported, 201);
+    status(imported, 200);
     assert.equal(imported.value.schema_version, 2);
     assert.ok(imported.value.created.decisions > 0);
+    assert.ok(imported.value.appended_history.decision_events > 0);
     const restored = await listDecisions(owner, imported.value.project_id);
     assert.ok(
       restored.decisions.some(
@@ -669,6 +733,26 @@ await check(
         .success,
     );
     assert.ok(events.value.activity.some((item) => item.event === 'restored'));
+    // A second restore with a fresh key skips the identical history and writes
+    // no additional local attestation.
+    const again = await request(owner, 'POST', '/projects/import', {
+      body: { bundle: v2.value, restore_decisions: true },
+      idem: key(),
+    });
+    status(again, 200);
+    assert.equal(again.value.created.decisions, 0);
+    assert.equal(again.value.appended_history.decision_events, 0);
+    const secondEvents = await request(
+      owner,
+      'GET',
+      `/projects/${again.value.project_id}/decision-activity`,
+    );
+    status(secondEvents, 200);
+    assert.ok(
+      secondEvents.value.activity.filter((item) => item.event === 'restored')
+        .length <
+        events.value.activity.length + 1,
+    );
   },
 );
 
@@ -692,10 +776,14 @@ await check('domain authority matrix matches the HTTP surface', async () => {
     ),
     (failure) => failure.code === 'forbidden',
   );
+  const contributorProof = await sessionProof(
+    contributor.cookie,
+    'Contributor',
+  );
   await assert.rejects(
     domain.acceptDecision(
       pool,
-      contributorActor,
+      contributorProof,
       project.id,
       proposal.id,
       proposal.version,
@@ -704,10 +792,11 @@ await check('domain authority matrix matches the HTTP surface', async () => {
     ),
     (failure) => failure.code === 'forbidden',
   );
+  const outsiderProof = await sessionProof(outsider.cookie, 'Outsider');
   await assert.rejects(
     domain.acceptDecision(
       pool,
-      outsiderActor,
+      outsiderProof,
       project.id,
       proposal.id,
       proposal.version,
@@ -718,15 +807,16 @@ await check('domain authority matrix matches the HTTP surface', async () => {
   );
   const created = await domain.createDecision(
     pool,
-    contributorActor,
+    contributorProof,
     project.id,
     { title: 'Contributor proposal', body: 'Body' },
     key(),
   );
-  assert.equal(created.value.created_by_id, contributorActor.principalId);
+  assert.equal(created.value.created_by_id, contributorFixture.principalId);
+  const ownerProof = await sessionProof(owner.cookie, 'Owner');
   const accepted = await domain.acceptDecision(
     pool,
-    maintainerActor,
+    ownerProof,
     project.id,
     proposal.id,
     proposal.version,

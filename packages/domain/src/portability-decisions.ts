@@ -214,6 +214,9 @@ export interface DecisionImportIds {
 export interface DecisionImportResult {
   created: number;
   skipped: number;
+  appendedRevisions: number;
+  appendedEvents: number;
+  appendedLinks: number;
 }
 
 /** Append-only revision content, used to reject a conflicting re-import. */
@@ -236,8 +239,25 @@ export interface ExistingDecisionEvent {
   created_at: string;
 }
 
-const canonicalJson = (value: Record<string, unknown>): string =>
-  JSON.stringify(value, Object.keys(value).sort());
+/**
+ * Order-independent JSON encoding. Nested objects are canonicalised too, so
+ * a metadata document that only differs by key order or by nested key order
+ * is recognised as the same immutable record.
+ */
+export const canonicalJson = (value: unknown): string => {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, nested]) => nested !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return `{${entries
+      .map(([key, nested]) => `${JSON.stringify(key)}:${canonicalJson(nested)}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+};
 
 /** Decisions already present in the target project, keyed by local id. */
 export interface ExistingDecisionState {
@@ -260,10 +280,14 @@ export interface ExistingDecisionState {
   >;
   /** Key: `${decisionId}:${revision}`. */
   revisions: Map<string, ExistingDecisionRevision>;
-  /** Key: `${decisionId}:${revision}:${event}`. */
+  /** Key: `${decisionId}:${revision}:${event}` for non-restoration events. */
   events: Map<string, ExistingDecisionEvent>;
   /** Key: `${decisionId}:${revision}:${taskId}` — the full link content. */
   links: Set<string>;
+  /** Task ids grouped by `${decisionId}:${revision}`. */
+  linksByRevision: Map<string, Set<string>>;
+  /** Key: `${decisionId}:${revision}` for this target's own restorations. */
+  localAttestations: Set<string>;
 }
 
 export async function loadExistingDecisions(
@@ -309,6 +333,7 @@ export async function loadExistingDecisions(
     [workspaceId, projectId],
   );
   const events = await client.query<{
+    id: string;
     decision_id: string;
     revision: number;
     event: string;
@@ -318,19 +343,30 @@ export async function loadExistingDecisions(
     metadata: Record<string, unknown>;
     created_at: Date | string;
   }>(
-    `SELECT decision_id, revision, event, state, actor_id, reason, metadata,
+    `SELECT id, decision_id, revision, event, state, actor_id, reason, metadata,
        created_at
      FROM public.decision_events WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
   const links = await client
-    .query<{ key: string }>(
-      `SELECT (decision_id || ':' || revision || ':' || task_id) AS key
+    .query<{ decision_id: string; revision: number; task_id: string }>(
+      `SELECT decision_id, revision, task_id
        FROM public.decision_revision_links
        WHERE workspace_id=$1 AND project_id=$2`,
       [workspaceId, projectId],
     )
-    .then((rows) => new Set(rows.rows.map((row) => row.key)));
+    .then((rows) => {
+      const keys = new Set<string>();
+      const byRevision = new Map<string, Set<string>>();
+      for (const row of rows.rows) {
+        keys.add(`${row.decision_id}:${row.revision}:${row.task_id}`);
+        const group = `${row.decision_id}:${row.revision}`;
+        const tasks = byRevision.get(group) ?? new Set<string>();
+        tasks.add(row.task_id);
+        byRevision.set(group, tasks);
+      }
+      return { keys, byRevision };
+    });
   return {
     byId: new Map(
       decisions.rows.map((row) => [
@@ -366,18 +402,31 @@ export async function loadExistingDecisions(
       ]),
     ),
     events: new Map(
-      events.rows.map((row) => [
-        `${row.decision_id}:${row.revision}:${row.event}`,
-        {
-          state: row.state,
-          actor_id: row.actor_id,
-          reason: row.reason,
-          metadata: row.metadata,
-          created_at: instant(row.created_at),
-        },
-      ]),
+      events.rows
+        .filter((row) => row.event !== 'restored')
+        .map((row) => [
+          `${row.decision_id}:${row.revision}:${row.event}`,
+          {
+            state: row.state,
+            actor_id: row.actor_id,
+            reason: row.reason,
+            metadata: row.metadata,
+            created_at: instant(row.created_at),
+          },
+        ]),
     ),
-    links,
+    localAttestations: new Set(
+      events.rows
+        .filter(
+          (row) =>
+            row.event === 'restored' &&
+            (row.metadata as Record<string, unknown> | null)
+              ?.local_attestation === true,
+        )
+        .map((row) => `${row.decision_id}:${row.revision}`),
+    ),
+    links: links.keys,
+    linksByRevision: links.byRevision,
   };
 }
 
@@ -422,21 +471,91 @@ export async function writeImportedDecisions(
   write: boolean,
   existing?: ExistingDecisionState,
 ): Promise<DecisionImportResult> {
-  if (bundle.schema_version !== 2) return { created: 0, skipped: 0 };
-  const decisionIdOf = (oldId: string): string => ids.idOf('decision', oldId);
+  const empty: DecisionImportResult = {
+    created: 0,
+    skipped: 0,
+    appendedRevisions: 0,
+    appendedEvents: 0,
+    appendedLinks: 0,
+  };
+  if (bundle.schema_version !== 2) return empty;
+
   const seenSourceIds = new Set<string>();
   for (const decision of bundle.decisions) {
     if (seenSourceIds.has(decision.id))
       throw new DomainError('validation_failed');
     seenSourceIds.add(decision.id);
   }
+
+  /**
+   * A self-export keeps the target's exact decision id; anything else is
+   * remapped deterministically. Without this, merging a project's own export
+   * would clone every decision under a hashed id.
+   */
+  const decisionIdOf = (oldId: string): string =>
+    existing?.byId.has(oldId) === true ? oldId : ids.idOf('decision', oldId);
+
   const ordered = orderDecisionsForImport(bundle.decisions);
+
+  /**
+   * Decision edges must identify their target exactly. A task link resolves
+   * only to a task this import created or that already exists under the same
+   * id; an answer origin must match an exact (question, revision) pair. Task
+   * numbers and bare revision numbers are never used as inference.
+   */
+  const linkTasks = new Set<string>();
+  for (const link of bundle.decision_revision_links) {
+    linkTasks.add(ids.taskIdOf(link.task_id));
+  }
+  if (linkTasks.size > 0) {
+    const found = await client.query<{ id: string }>(
+      `SELECT id FROM public.tasks
+       WHERE workspace_id=$1 AND project_id=$2 AND id = ANY($3::uuid[])`,
+      [actor.workspaceId, projectId, [...linkTasks]],
+    );
+    if (found.rows.length !== linkTasks.size)
+      throw new DomainError('validation_failed');
+  }
+  const answerPairs = new Map<string, { question: string; revision: number }>();
+  const collectAnswer = (question: string | null, revision: number | null) => {
+    if (question === null || revision === null) return;
+    answerPairs.set(`${ids.questionIdOf(question)}:${revision}`, {
+      question: ids.questionIdOf(question),
+      revision,
+    });
+  };
+  for (const decision of bundle.decisions) {
+    collectAnswer(
+      decision.origin.origin_question_id,
+      decision.origin.origin_answer_revision,
+    );
+  }
+  for (const revision of bundle.decision_revisions) {
+    collectAnswer(
+      revision.origin.origin_question_id,
+      revision.origin.origin_answer_revision,
+    );
+  }
+  if (answerPairs.size > 0) {
+    const pairs = [...answerPairs.values()];
+    const found = await client.query<{ question_id: string; revision: number }>(
+      `SELECT question_id, revision FROM public.answer_revisions
+       WHERE (question_id, revision) IN (
+         SELECT * FROM unnest($1::uuid[], $2::int[])
+       )`,
+      [pairs.map((pair) => pair.question), pairs.map((pair) => pair.revision)],
+    );
+    if (found.rows.length !== pairs.length)
+      throw new DomainError('validation_failed');
+  }
+
   let created = 0;
   let skipped = 0;
-
   const fresh: ExportDecision[] = [];
+  const bundleDecisionIds = new Set<string>();
   for (const decision of ordered) {
     const id = decisionIdOf(decision.id);
+    bundleDecisionIds.add(id);
     const predecessor =
       decision.predecessor_id === null
         ? null
@@ -465,6 +584,22 @@ export async function writeImportedDecisions(
         stored.created_at === decision.created_at &&
         stored.updated_at === decision.updated_at;
       if (!same) throw new DomainError('validation_failed');
+      // Reciprocal supersession pointers must agree on both sides.
+      if (successor !== null) {
+        const successorRow = existing?.byId.get(successor);
+        if (successorRow !== undefined && successorRow.predecessor_id !== id) {
+          throw new DomainError('validation_failed');
+        }
+      }
+      if (predecessor !== null) {
+        const predecessorRow = existing?.byId.get(predecessor);
+        if (
+          predecessorRow !== undefined &&
+          predecessorRow.successor_id !== id
+        ) {
+          throw new DomainError('validation_failed');
+        }
+      }
       skipped += 1;
       continue;
     }
@@ -522,9 +657,14 @@ export async function writeImportedDecisions(
     );
   }
 
+  let appendedRevisions = 0;
+  const bundleRevisionKeys = new Map<string, Set<string>>();
   for (const revision of bundle.decision_revisions) {
     const decisionId = decisionIdOf(revision.decision_id);
     const key = `${decisionId}:${revision.revision}`;
+    const group = bundleRevisionKeys.get(decisionId) ?? new Set<string>();
+    group.add(key);
+    bundleRevisionKeys.set(decisionId, group);
     const mapped = {
       title: revision.title,
       body: revision.body,
@@ -550,6 +690,7 @@ export async function writeImportedDecisions(
       if (!same) throw new DomainError('validation_failed');
       continue;
     }
+    appendedRevisions += 1;
     if (!write) continue;
     await client.query(
       `INSERT INTO public.decision_revisions
@@ -573,28 +714,94 @@ export async function writeImportedDecisions(
     );
   }
 
+  // A matched decision keeps exactly the revisions the bundle carries.
+  for (const [decisionId, keys] of bundleRevisionKeys) {
+    if (existing?.byId.has(decisionId) !== true) continue;
+    const storedKeys = new Set<string>();
+    for (const key of existing.revisions.keys()) {
+      if (key.slice(0, 36) === decisionId) storedKeys.add(key);
+    }
+    if (
+      storedKeys.size !== keys.size ||
+      [...keys].some((key) => !storedKeys.has(key))
+    ) {
+      throw new DomainError('validation_failed');
+    }
+  }
+
+  let appendedLinks = 0;
+  const bundleLinks = new Map<string, Set<string>>();
   for (const link of bundle.decision_revision_links) {
     const decisionId = decisionIdOf(link.decision_id);
-    const key = `${decisionId}:${link.revision}:${ids.taskIdOf(link.task_id)}`;
-    // A link row is exactly its key, so key equality is exact set equality.
-    if (existing?.links.has(key) === true) continue;
+    const taskId = ids.taskIdOf(link.task_id);
+    const groupKey = `${decisionId}:${link.revision}`;
+    const tasks = bundleLinks.get(groupKey) ?? new Set<string>();
+    tasks.add(taskId);
+    bundleLinks.set(groupKey, tasks);
+    const stored = existing?.links.has(`${groupKey}:${taskId}`);
+    if (stored === true) continue;
+    appendedLinks += 1;
     if (!write) continue;
     await client.query(
       `INSERT INTO public.decision_revision_links
       (workspace_id, project_id, decision_id, revision, task_id)
        VALUES ($1,$2,$3,$4,$5)`,
-      [
-        actor.workspaceId,
-        projectId,
-        decisionId,
-        link.revision,
-        ids.taskIdOf(link.task_id),
-      ],
+      [actor.workspaceId, projectId, decisionId, link.revision, taskId],
     );
   }
 
+  // Exact link sets: an existing immutable link set may neither gain nor lose
+  // a task, and an ambiguous association is rejected rather than silently
+  // merged.
+  for (const [groupKey, tasks] of bundleLinks) {
+    if (existing?.byId.has(groupKey.slice(0, 36)) !== true) continue;
+    const stored = existing.linksByRevision.get(groupKey);
+    if (
+      stored === undefined ||
+      stored.size !== tasks.size ||
+      [...tasks].some((task) => !stored.has(task))
+    ) {
+      throw new DomainError('validation_failed');
+    }
+  }
+  const existingByld = existing?.byId;
+  for (const [groupKey, stored] of existing?.linksByRevision ?? []) {
+    if (existingByld?.has(groupKey.slice(0, 36)) !== true) continue;
+    if (bundleLinks.has(groupKey)) continue;
+    if (stored.size > 0) throw new DomainError('validation_failed');
+  }
+
+  let appendedEvents = 0;
+  /**
+   * A source `restored` row is provenance, never a local history row: it is
+   * never copied (its workspace-wide id would collide with the source project
+   * and it would reappear as a duplicate at the next export). Its actor and
+   * instant are carried into this target's own single local attestation.
+   */
+  const sourceProvenance = new Map<
+    string,
+    { sourceActor: string; sourceInstant: string }
+  >();
   for (const event of bundle.decision_events) {
     const decisionId = decisionIdOf(event.decision_id);
+    const revisionKey = `${decisionId}:${event.revision}`;
+    if (event.event === 'restored') {
+      if (existing?.localAttestations.has(revisionKey) === true) continue;
+      const metadata = event.metadata as Record<string, unknown>;
+      const sourceActor =
+        typeof metadata.source_actor_id === 'string'
+          ? metadata.source_actor_id
+          : event.actor_id;
+      const sourceInstant =
+        typeof metadata.source_created_at === 'string'
+          ? metadata.source_created_at
+          : event.created_at;
+      sourceProvenance.set(revisionKey, {
+        sourceActor,
+        sourceInstant,
+      });
+      continue;
+    }
     const key = `${decisionId}:${event.revision}:${event.event}`;
     const mapped = {
       state: event.state,
@@ -614,6 +821,7 @@ export async function writeImportedDecisions(
       if (!same) throw new DomainError('validation_failed');
       continue;
     }
+    appendedEvents += 1;
     if (!write) continue;
     await client.query(
       `INSERT INTO public.decision_events
@@ -636,37 +844,78 @@ export async function writeImportedDecisions(
     );
   }
 
-  if (!write) return { created, skipped };
-  // Authoritative restoration is attested locally: the importing owner is the
-  // actor, while the source actor and instant stay separate provenance. The
-  // `restored` event is distinguishable from a genuine local accept/supersede
-  // and is exported again, so a second restore keeps the provenance instead of
-  // inserting a duplicate event type.
-  const now = new Date().toISOString();
+  /**
+   * Authoritative restoration is attested locally, once per decision revision.
+   * The importing owner is the actor of the attestation; the original binding
+   * transition stays explicit source provenance in the metadata. A source
+   * attestation never confers local authority, and a repeat restore into the
+   * same target adds nothing.
+   */
+  const attestations: Array<{
+    id: string;
+    revision: number;
+    state: string;
+    sourceActor: string;
+    sourceInstant: string;
+  }> = [];
   for (const decision of ordered) {
     if (decision.state === 'proposed') continue;
     const id = decisionIdOf(decision.id);
-    const key = `${id}:${decision.revision}:restored`;
-    if (existing?.events.has(key) === true) continue;
-    await client.query(
-      `INSERT INTO public.decision_events
-      (workspace_id, project_id, decision_id, event, revision, state, actor_id,
-       reason, metadata, created_at)
-       VALUES ($1,$2,$3,'restored',$4,$5,$6,'',$7::jsonb,$8)`,
-      [
-        actor.workspaceId,
-        projectId,
-        id,
-        decision.revision,
-        decision.state,
-        actor.principalId,
-        JSON.stringify({
-          source_actor_id: decision.created_by_id,
-          source_created_at: decision.created_at,
-        }),
-        now,
-      ],
+    const key = `${id}:${decision.revision}`;
+    if (existing?.localAttestations.has(key) === true) continue;
+    const provenance = sourceProvenance.get(key);
+    const transition = bundle.decision_events.find(
+      (event) =>
+        event.decision_id === decision.id &&
+        event.revision === decision.revision &&
+        event.event === decision.state,
     );
+    attestations.push({
+      id,
+      revision: decision.revision,
+      state: decision.state,
+      sourceActor:
+        provenance?.sourceActor ??
+        transition?.actor_id ??
+        decision.created_by_id,
+      sourceInstant:
+        provenance?.sourceInstant ??
+        transition?.created_at ??
+        decision.created_at,
+    });
   }
-  return { created, skipped };
+  appendedEvents += attestations.length;
+  if (write && attestations.length > 0) {
+    const now = new Date().toISOString();
+    for (const attestation of attestations) {
+      await client.query(
+        `INSERT INTO public.decision_events
+        (workspace_id, project_id, decision_id, event, revision, state, actor_id,
+         reason, metadata, created_at)
+         VALUES ($1,$2,$3,'restored',$4,$5,$6,'',$7::jsonb,$8)`,
+        [
+          actor.workspaceId,
+          projectId,
+          attestation.id,
+          attestation.revision,
+          attestation.state,
+          actor.principalId,
+          JSON.stringify({
+            source_actor_id: attestation.sourceActor,
+            source_created_at: attestation.sourceInstant,
+            local_attestation: true,
+          }),
+          now,
+        ],
+      );
+    }
+  }
+
+  return {
+    created,
+    skipped,
+    appendedRevisions,
+    appendedEvents,
+    appendedLinks,
+  };
 }
