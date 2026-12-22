@@ -28,7 +28,7 @@ import type { Locale } from '@arkebraid/i18n';
 import type { Task } from '@arkebraid/contracts';
 import { blockingReasons, lifecycleKey, taskNumber } from './TaskHierarchy.js';
 import { TaskLabelChips } from './TaskLabelPicker.js';
-import { formatTaskInstant } from './taskInstant.js';
+import { TaskClaimTiming } from './TaskClaimTiming.js';
 import './kanban-board.css';
 
 type Lifecycle = Task['lifecycle'];
@@ -204,24 +204,12 @@ function KanbanCard({
           className="task-claim-meta"
           data-testid={`kanban-claim-meta-${task.id}`}
         >
-          <span>
-            {t('tasks:claimStartedAt', {
-              time: formatTaskInstant(task.active_claim.acquired_at, {
-                locale: i18n.language as Locale,
-                timezone,
-              }),
-            })}
-          </span>
-          <span>
-            {task.active_claim.last_progress_at !== null
-              ? t('tasks:lastSavedAt', {
-                  time: formatTaskInstant(task.active_claim.last_progress_at, {
-                    locale: i18n.language as Locale,
-                    timezone,
-                  }),
-                })
-              : t('tasks:noSavedProgress')}
-          </span>
+          <TaskClaimTiming
+            acquiredAt={task.active_claim.acquired_at}
+            lastProgressAt={task.active_claim.last_progress_at}
+            locale={i18n.language as Locale}
+            timezone={timezone}
+          />
         </div>
       )}
       {actions}

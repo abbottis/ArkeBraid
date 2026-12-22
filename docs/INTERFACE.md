@@ -216,9 +216,14 @@ separate owner action with a required reason. The submitted expected execution
 is derived from the displayed task; technical generation IDs are not user controls.
 Paused projects offer release while preventing Start/Done; archived projects are
 read-only. Assignment/pull controls reflect current protected/terminal fields.
-Active claims on board cards, task lists and the task detail show both
-`acquired_at` (start time) and `last_progress_at` (last saved progress, or
-"No saved progress yet" when no progress has been saved).
+Active claims on board cards and the task detail show the age of the claim and
+the age of the last recorded progress (`acquired_at` and `last_progress_at`, or
+"No saved progress yet" when no progress has been saved). Both ages are relative
+to this device's clock, refresh about once a minute while the view is visible,
+and are labelled approximate; the exact local instants and the effective time
+zone stay available in a keyboard- and touch-operable disclosure. They are
+observations about recorded timestamps only and never imply that a process is
+alive, crashed, expiring or needs intervention, and they add no request.
 
 For a crashed agent or a change of assignee, follow the
 [claim recovery and transfer steps](STARTUP_RECOVERY.md#6-recovery-after-losing-a-process-or-claim).

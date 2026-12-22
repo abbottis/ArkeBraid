@@ -141,3 +141,28 @@
     block-size: 100%;
   }
 }
+
+/* Shared relative claim timing, used by board cards and the task detail. */
+.task-claim-timing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.task-claim-exact {
+  flex-basis: 100%;
+  min-inline-size: 0;
+}
+
+.task-claim-exact > summary {
+  cursor: pointer;
+}
+
+.task-claim-exact p {
+  margin: 2px 0 0;
+}

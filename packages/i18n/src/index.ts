@@ -5,7 +5,13 @@ import type { Locale } from './locale.js';
 
 export { locales } from './locale.js';
 export type { Locale } from './locale.js';
-export { formatDateOnly, formatInstant } from './format.js';
+export {
+  formatDateOnly,
+  formatInstant,
+  formatUtcOffset,
+  parseInstant,
+  resolveTimezone,
+} from './format.js';
 
 const namespaces = [
   'common',
