@@ -100,13 +100,30 @@ false}`, project reads return the stored value, and `PATCH` accepts the same
 strict object. `advisory` reports gaps without changing eligibility or commands.
 `strict` is an explicit opt-in: a new claim is rejected with
 `409 not_ready_for_handoff` when the task lacks a required description or
-acceptance criteria. Strict mode does not alter `GET /tasks/ready` eligibility,
-and existing claims, saved progress, handoff and release remain available.
+acceptance criteria. The same rule applies to `GET /tasks/ready`: in a strict
+project a candidate is eligible only when its description and acceptance
+criteria satisfy the current policy, so the queue and the claim check share one
+rule. Advisory and legacy defaults are unchanged, and existing claims, saved
+progress, handoff and release remain available.
+
+Strict mode changes the `GET /tasks/ready` result set, not its wire contract.
+Existing clients keep the same route, query parameters, cursor, ordering,
+`eligible_flat_leaf` scope and task shape; a strict project simply omits
+candidates that lack a required nonblank description or acceptance criteria.
+Excluded tasks remain visible in ordinary task lists, planning views and task
+reads, together with their `readiness` diagnostics. MCP clients see the same
+membership through `ready_tasks`, and the HTTP project context exposes it as
+`ready_work`. No new flag, route or claim gate is introduced. Because rollout
+can change which tasks are eligible, an existing Strict consumer should restart
+paging from the first page after upgrading: the wire contract is unchanged, but
+a cursor captured before the change may not line up with later pages.
 
 `GET /tasks/ready` filters before pagination. Eligible leaves require an active
-project, an advanceable task version, no active claim and no blocker. Ordering
-is priority, position, exact creation timestamp and ID across all selection
-reasons. The `eligible_flat_leaf` scope identifies this queue.
+project, an advanceable task version, no active claim, no blocker and, in a
+strict project, a nonblank value for each required description or acceptance
+criteria field. Ordering is priority, position, exact creation timestamp and
+ID across all selection reasons. The `eligible_flat_leaf` scope identifies this
+queue.
 
 | Eligible assignment or pool                                                                                                 | Selection reason   |
 | --------------------------------------------------------------------------------------------------------------------------- | ------------------ |

@@ -504,6 +504,41 @@ describe('P2.5 MCP tool mapping', () => {
     });
   });
 
+  it('passes the ready task filter through with the documented scope', async () => {
+    const { client, seen } = await testPair();
+    const result = await client.callTool({
+      name: 'list_ready_tasks',
+      arguments: { project_id: projectId, limit: 25 },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: {
+        tasks: [{ id: taskId, selection_reason: 'assigned_resume' }],
+        returned: 1,
+        next_cursor: 'more-ready',
+        scope: 'eligible_flat_leaf',
+      },
+    });
+    const requested = new URL(
+      seen.mock.calls[0]![0],
+      'https://api.example.test',
+    );
+    expect(requested.pathname).toBe('/tasks/ready');
+    expect(Object.fromEntries(requested.searchParams)).toEqual({
+      project_id: projectId,
+      limit: '25',
+    });
+  });
+
+  it('rejects malformed ready filters through the same strict schema', async () => {
+    const { client } = await testPair();
+    const result = await client.callTool({
+      name: 'list_ready_tasks',
+      arguments: { project_id: 'not-a-uuid', limit: 25 },
+    });
+    expect(result.isError).toBe(true);
+  });
+
   it('advertises strict tool schemas and distinguishes reads, keyed commands and PATCH', async () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();

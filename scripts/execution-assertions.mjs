@@ -35,6 +35,11 @@ if (
 const db = await import('../packages/db/dist/index.js');
 const domain = await import('../packages/domain/dist/index.js');
 const contracts = await import('../packages/contracts/dist/index.js');
+const {
+  ECMASCRIPT_WHITESPACE,
+  ECMASCRIPT_WHITESPACE_PATTERN,
+  hasNonWhitespace,
+} = await import('../packages/domain/dist/readiness.js');
 const credentials = await import('../apps/server/dist/auth/credentials.js');
 const database = db.createDatabase(process.env.DATABASE_URL);
 const { pool } = database;
@@ -958,6 +963,345 @@ try {
         ),
       );
       assert.ok(!human.tasks.some((row) => row.id === resumable.id));
+    },
+  );
+
+  await check(
+    'readiness rule parity is exact across SQL and JavaScript',
+    async () => {
+      assert.equal(
+        [...ECMASCRIPT_WHITESPACE]
+          .map((character) => character.codePointAt(0))
+          .join(','),
+        [
+          0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001,
+          0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+          0x200a, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+        ].join(','),
+      );
+      const whitespaceOnly = [
+        '',
+        ' ',
+        '\t',
+        '\n',
+        '\r',
+        '\u000b',
+        '\u000c',
+        '\u00a0',
+        '\u1680',
+        '\u2000',
+        '\u2003',
+        '\u200a',
+        '\u2028',
+        '\u2029',
+        '\u202f',
+        '\u205f',
+        '\u3000',
+        '\ufeff',
+      ];
+      const substantive = [
+        '\u0085',
+        '\u200b',
+        'a',
+        '\u{1f600}',
+        '\u0085\u200b',
+      ];
+      for (const value of [...whitespaceOnly, ...substantive]) {
+        assert.equal(
+          hasNonWhitespace(value),
+          /\S/u.test(value),
+          `JavaScript whitespace parity for ${JSON.stringify(value)}`,
+        );
+        const row = (
+          await pool.query(`SELECT ($1 COLLATE "C") !~ $2 AS present`, [
+            value,
+            ECMASCRIPT_WHITESPACE_PATTERN,
+          ])
+        ).rows[0];
+        assert.equal(
+          row.present,
+          /\S/u.test(value),
+          `SQL pattern parity for ${JSON.stringify(value)}`,
+        );
+      }
+    },
+  );
+
+  await check(
+    'strict readiness filters before pagination and leaves claim authority unchanged',
+    async () => {
+      const project = await makeProject('strict readiness');
+      let current = project;
+      const patchPolicy = async (policy) => {
+        const response = await request(
+          owner,
+          'PATCH',
+          `/projects/${project.id}`,
+          {
+            body: { readiness_policy: policy },
+            version: current.version,
+            idem: key(),
+          },
+        );
+        status(response, 200);
+        current = contracts.projectSchema.parse(response.value);
+        return current;
+      };
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: false,
+      });
+
+      const eligible = async () =>
+        ready(await request(writer, 'GET', readyPath(project.id)));
+
+      // Unassigned agent-pull fixtures need the task flag: the contract default
+      // is false, so without it the task is not eligible for agent pull.
+      const blankDescription = await createTask(project.id, {
+        description: ' ',
+        acceptance_criteria: 'done',
+        priority: 'urgent',
+        position: 0,
+        pull_enabled: true,
+      });
+      const blankCriteria = await createTask(project.id, {
+        description: 'ok',
+        acceptance_criteria: ' ',
+        priority: 'high',
+        position: 0,
+        pull_enabled: true,
+      });
+      const complete = await createTask(project.id, {
+        description: '\u0085',
+        acceptance_criteria: ' ',
+        priority: 'normal',
+        position: 0,
+        pull_enabled: true,
+      });
+      const assigned = await createTask(project.id, {
+        description: 'ok',
+        acceptance_criteria: 'done',
+        assignee_id: writer.principalId,
+        priority: 'normal',
+        position: 1,
+      });
+
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [blankCriteria.id, 'agent_pull'],
+          [complete.id, 'agent_pull'],
+          [assigned.id, 'assigned_open'],
+        ],
+      );
+
+      const firstPage = ready(
+        await request(writer, 'GET', readyPath(project.id, { limit: '1' })),
+      );
+      assert.deepEqual(
+        firstPage.tasks.map((row) => row.id),
+        [blankCriteria.id],
+      );
+      assert.ok(firstPage.next_cursor);
+      const secondPage = ready(
+        await request(
+          writer,
+          'GET',
+          readyPath(project.id, { limit: '1', cursor: firstPage.next_cursor }),
+        ),
+      );
+      assert.deepEqual(
+        secondPage.tasks.map((row) => row.id),
+        [complete.id],
+      );
+      const thirdPage = ready(
+        await request(
+          writer,
+          'GET',
+          readyPath(project.id, { limit: '1', cursor: secondPage.next_cursor }),
+        ),
+      );
+      assert.deepEqual(
+        thirdPage.tasks.map((row) => row.id),
+        [assigned.id],
+      );
+      assert.equal(thirdPage.next_cursor, null);
+
+      // Expected failures use the raw invoke because claim() asserts a
+      // successful execution. The blank required description reaches the
+      // strict gate rather than an earlier selection failure.
+      error(
+        await invoke(writer, blankDescription, 'claim', {}, { idem: key() }),
+        409,
+        'not_ready_for_handoff',
+      );
+      assert.equal(
+        (await getTask(blankDescription, writer)).active_claim,
+        null,
+      );
+
+      // With the criteria flag off, blank acceptance criteria is allowed and
+      // the claim succeeds.
+      const reserved = await claim(writer, blankCriteria, { idem: key() });
+      assert.equal(reserved.active_claim.principal_id, writer.principalId);
+      const released = await release(writer, reserved, { idem: key() });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [released.id, 'assigned_resume'],
+          [complete.id, 'agent_pull'],
+          [assigned.id, 'assigned_open'],
+        ],
+      );
+
+      // A post-selection edit that empties the required description bumps the
+      // version: the stale version is rejected as stale, and the fresh version
+      // is rejected by the strict gate with no new claim.
+      const emptied = task(
+        await request(owner, 'PATCH', taskPath(complete.id), {
+          body: { description: ' ' },
+          version: complete.version,
+          idem: key(),
+        }),
+      );
+      assert.ok(emptied.version > complete.version);
+      error(
+        await request(writer, 'POST', `${taskPath(complete.id)}/claim`, {
+          version: complete.version,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'conflict_stale_version',
+      );
+      error(
+        await request(writer, 'POST', `${taskPath(emptied.id)}/claim`, {
+          version: emptied.version,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'not_ready_for_handoff',
+      );
+      assert.equal((await getTask(emptied, writer)).active_claim, null);
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [released.id, assigned.id],
+      );
+
+      // Restoring suitable text returns the task to the same position.
+      const edited = task(
+        await request(owner, 'PATCH', taskPath(emptied.id), {
+          body: { description: 'Planning changes keep the same execution' },
+          version: emptied.version,
+          idem: key(),
+        }),
+      );
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [released.id, edited.id, assigned.id],
+      );
+
+      // A post-selection policy-only change: read the version from the
+      // selection before the policy patch, verify it is unchanged, then claim
+      // with that earlier version. The released own task has genuinely blank
+      // optional criteria.
+      const selected = ready(
+        await request(writer, 'GET', readyPath(project.id)),
+      );
+      const selectedReleased = selected.tasks.find(
+        (row) => row.id === released.id,
+      );
+      assert.ok(selectedReleased);
+      assert.equal(selectedReleased.selection_reason, 'assigned_resume');
+      const selectedVersion = selectedReleased.version;
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      const afterPolicy = await getTask(released, writer);
+      assert.equal(afterPolicy.version, selectedVersion);
+      error(
+        await request(writer, 'POST', `${taskPath(released.id)}/claim`, {
+          version: selectedVersion,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'not_ready_for_handoff',
+      );
+      assert.equal((await getTask(released, writer)).active_claim, null);
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [assigned.id],
+      );
+
+      // Disabled policy flags allow blank text, matching the claim gate; true
+      // and false are explicit. Omitting the criteria flag keeps its schema
+      // default false, so blank criteria still pass.
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+        require_acceptance_criteria: true,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, assigned.id],
+      );
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [assigned.id],
+      );
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+        require_acceptance_criteria: false,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id, assigned.id],
+      );
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id, assigned.id],
+      );
+      await patchPolicy({
+        mode: 'advisory',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id, assigned.id],
+      );
+
+      // Held claims and resume stay on their existing paths.
+      const held = await claim(writer, assigned, { idem: key() });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id],
+      );
+      await release(writer, held, { idem: key() });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [blankDescription.id, 'agent_pull'],
+          [released.id, 'assigned_resume'],
+          [edited.id, 'agent_pull'],
+          [assigned.id, 'assigned_resume'],
+        ],
+      );
     },
   );
 

@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { DomainError, type Actor } from './context.js';
 import { claimTask } from './execution.js';
 import { handoffTask, saveTaskResult } from './questions.js';
-import { evaluateTaskReadiness } from './readiness.js';
+import {
+  ECMASCRIPT_WHITESPACE,
+  evaluateTaskReadiness,
+  hasNonWhitespace,
+} from './readiness.js';
 
 const workspaceId = '00000000-0000-4000-8000-000000000001';
 const ownerId = '00000000-0000-4000-8000-000000000002';
@@ -252,6 +256,18 @@ function route(
   if (sql.startsWith('INSERT INTO public.claims'))
     return { rows: [], rowCount: 1 };
 
+  if (sql.startsWith('UPDATE public.tasks SET lifecycle=')) {
+    state.task = {
+      ...state.task,
+      lifecycle: params[3],
+      assignee_id: params[4],
+      assignee_name: params[4] === null ? null : 'Owner',
+      assignee_kind: params[4] === null ? null : 'human',
+      version: Number(state.task.version) + 1,
+    };
+    return { rows: [{ id: taskId }], rowCount: 1 };
+  }
+
   if (sql.startsWith('UPDATE public.tasks SET version=version+1')) {
     state.task = { ...state.task, version: Number(state.task.version) + 1 };
     return { rows: [{ id: taskId }], rowCount: 1 };
@@ -290,6 +306,52 @@ function readiness(
 ) {
   return evaluateTaskReadiness(task, project);
 }
+
+describe('hasNonWhitespace', () => {
+  it('defines the exact ECMAScript whitespace code points', () => {
+    expect([...ECMASCRIPT_WHITESPACE].map((c) => c.codePointAt(0))).toEqual([
+      0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x20, 0xa0, 0x1680, 0x2000, 0x2001, 0x2002,
+      0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a, 0x2028,
+      0x2029, 0x202f, 0x205f, 0x3000, 0xfeff,
+    ]);
+  });
+
+  it('agrees with /\\S/u on ECMAScript whitespace and substantive edges', () => {
+    const whitespace = [
+      '',
+      ' ',
+      '\t',
+      '\n',
+      '\r',
+      '\u000b',
+      '\u000c',
+      '\u00a0',
+      '\u1680',
+      '\u2000',
+      '\u2003',
+      '\u200a',
+      '\u2028',
+      '\u2029',
+      '\u202f',
+      '\u205f',
+      '\u3000',
+      '\ufeff',
+    ];
+    const substantive = [
+      '\u0085',
+      '\u200b',
+      'a',
+      '\u{1f600}',
+      '\u0085\u200b',
+      ' a ',
+    ];
+    for (const value of [...whitespace, ...substantive]) {
+      expect(hasNonWhitespace(value)).toBe(/\S/u.test(value));
+    }
+    for (const value of whitespace) expect(hasNonWhitespace(value)).toBe(false);
+    for (const value of substantive) expect(hasNonWhitespace(value)).toBe(true);
+  });
+});
 
 describe('evaluateTaskReadiness', () => {
   const leaf = {
@@ -364,6 +426,97 @@ describe('evaluateTaskReadiness', () => {
     expect(result.ready_for_handoff).toBe(false);
   });
 
+  it('enforces only the flags the policy enables', () => {
+    const descriptionOnly = {
+      ...activeProject,
+      readiness_policy: {
+        mode: 'strict' as const,
+        require_description: true,
+        require_acceptance_criteria: false,
+      },
+    };
+    const blankDescription = readiness(
+      { ...leaf, description: '' },
+      descriptionOnly,
+    );
+    expect(blankDescription.missing).toContain('description');
+    expect(blankDescription.missing).not.toContain('acceptance_criteria');
+
+    const criteriaOnly = {
+      ...activeProject,
+      readiness_policy: {
+        mode: 'strict' as const,
+        require_description: false,
+        require_acceptance_criteria: true,
+      },
+    };
+    const blankCriteria = readiness(
+      { ...leaf, acceptance_criteria: '' },
+      criteriaOnly,
+    );
+    expect(blankCriteria.missing).toContain('acceptance_criteria');
+    expect(blankCriteria.missing).not.toContain('description');
+
+    const neither = {
+      ...activeProject,
+      readiness_policy: {
+        mode: 'strict' as const,
+        require_description: false,
+        require_acceptance_criteria: false,
+      },
+    };
+    expect(
+      readiness({ ...leaf, description: '', acceptance_criteria: '' }, neither)
+        .ready_for_handoff,
+    ).toBe(true);
+  });
+
+  it('uses the exact ECMAScript whitespace set for both requirements', () => {
+    const strict = {
+      ...activeProject,
+      readiness_policy: {
+        mode: 'strict' as const,
+        require_description: true,
+        require_acceptance_criteria: true,
+      },
+    };
+    const whitespace = [
+      '',
+      ' ',
+      '\t',
+      '\n',
+      '\r',
+      '\u000b',
+      '\u000c',
+      '\u00a0',
+      '\u1680',
+      '\u2003',
+      '\u2028',
+      '\u2029',
+      '\u202f',
+      '\u205f',
+      '\u3000',
+      '\ufeff',
+    ];
+    const substantive = ['\u0085', '\u200b', 'a', '\u{1f600}'];
+    for (const value of whitespace) {
+      expect(
+        readiness(
+          { ...leaf, description: value, acceptance_criteria: value },
+          strict,
+        ).ready_for_handoff,
+      ).toBe(false);
+    }
+    for (const value of substantive) {
+      expect(
+        readiness(
+          { ...leaf, description: value, acceptance_criteria: value },
+          strict,
+        ).ready_for_handoff,
+      ).toBe(true);
+    }
+  });
+
   it('reports a blocking question', () => {
     const result = readiness(
       { ...leaf, blocking_question_count: 1 },
@@ -400,23 +553,19 @@ describe('evaluateTaskReadiness', () => {
 });
 
 describe('claimTask', () => {
+  const strictPolicy = {
+    mode: 'strict' as const,
+    require_description: true,
+    require_acceptance_criteria: false,
+  };
+
   it('rejects an unready task in strict mode without inserting a claim', async () => {
     const state = makeState(
-      {
-        readiness_policy: {
-          mode: 'strict',
-          require_description: true,
-          require_acceptance_criteria: false,
-        },
-      },
+      { readiness_policy: strictPolicy },
       {
         description: '',
         lifecycle: 'open',
-        project_readiness_policy: {
-          mode: 'strict',
-          require_description: true,
-          require_acceptance_criteria: false,
-        },
+        project_readiness_policy: strictPolicy,
       },
     );
 
@@ -438,6 +587,102 @@ describe('claimTask', () => {
         query.sql.startsWith('INSERT INTO public.claims'),
       ),
     ).toBe(false);
+  });
+
+  it('rejects only the requirement the policy enables', async () => {
+    const cases = [
+      {
+        policy: {
+          mode: 'strict' as const,
+          require_description: true,
+          require_acceptance_criteria: false,
+        },
+        blank: 'description',
+      },
+      {
+        policy: {
+          mode: 'strict' as const,
+          require_description: false,
+          require_acceptance_criteria: true,
+        },
+        blank: 'acceptance_criteria',
+      },
+    ];
+    for (const { policy, blank } of cases) {
+      const state = makeState(
+        { readiness_policy: policy },
+        {
+          [blank]: '',
+          lifecycle: 'open',
+          project_readiness_policy: policy,
+        },
+      );
+      const promise = claimTask(
+        readinessPool(state),
+        owner,
+        taskId,
+        1,
+        `claim-${blank}`,
+        {},
+      );
+      await expect(promise).rejects.toMatchObject({
+        code: 'not_ready_for_handoff',
+      });
+      expect(
+        state.queries.some((query) =>
+          query.sql.startsWith('INSERT INTO public.claims'),
+        ),
+      ).toBe(false);
+    }
+  });
+
+  it('treats ECMAScript whitespace as blank and substantive characters as present', async () => {
+    const blank = [' ', '\t', '\n', '\u00a0', '\ufeff', '\u2003', '\u2028'];
+    for (const description of blank) {
+      const state = makeState(
+        { readiness_policy: strictPolicy },
+        {
+          description,
+          lifecycle: 'open',
+          project_readiness_policy: strictPolicy,
+        },
+      );
+      await expect(
+        claimTask(
+          readinessPool(state),
+          owner,
+          taskId,
+          1,
+          `claim-blank-${description.codePointAt(0)}`,
+          {},
+        ),
+      ).rejects.toMatchObject({ code: 'not_ready_for_handoff' });
+    }
+    const substantive = ['\u0085', '\u200b', 'a', '\u{1f600}'];
+    for (const description of substantive) {
+      const state = makeState(
+        { readiness_policy: strictPolicy },
+        {
+          description,
+          lifecycle: 'open',
+          project_readiness_policy: strictPolicy,
+        },
+      );
+      const result = await claimTask(
+        readinessPool(state),
+        owner,
+        taskId,
+        1,
+        `claim-present-${description.codePointAt(0)}`,
+        {},
+      );
+      expect(result.value).toMatchObject({ id: taskId });
+      expect(
+        state.queries.some((query) =>
+          query.sql.startsWith('INSERT INTO public.claims'),
+        ),
+      ).toBe(true);
+    }
   });
 });
 

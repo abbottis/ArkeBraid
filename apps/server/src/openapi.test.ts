@@ -1101,6 +1101,9 @@ describe('released OpenAPI transport contract', () => {
     expect(document.paths['/api/v1/tasks/ready']!.get!.description).toMatch(
       /blocking questions are excluded before ordering and pagination/,
     );
+    expect(document.paths['/api/v1/tasks/ready']!.get!.description).toMatch(
+      /readiness policy is strict/,
+    );
     expect(
       document.paths['/api/v1/tasks/{task_id}/complete']!.post!.description,
     ).toMatch(

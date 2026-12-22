@@ -234,7 +234,9 @@ cursor for another scope is 400.
 and adds `scope: eligible_flat_leaf` and a `selection_reason` per item. It excludes
 grouping tasks, active claims and tasks with any effective blocker before limits and includes own open/resumable work, human explicit
 unassigned candidates, or unassigned agent pull with both task and ACL flags.
-Paused/archived projects return no candidates. The scope value is retained
+Paused/archived projects return no candidates. In a strict project a candidate
+also needs a nonblank value for each required description or acceptance
+criteria field. The scope value is retained
 for existing clients of the flat list. See [readiness](READINESS_API.md) for
 dependencies, blockers and the checks repeated under lock at acquisition.
 See the [execution contract](EXECUTION_API.md) for reasons and action rules.

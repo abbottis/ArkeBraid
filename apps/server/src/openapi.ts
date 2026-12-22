@@ -2592,7 +2592,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             parameters: queryParameters(readyTaskQuerySchema),
             description:
-              'Write ACL required. An inactive project returns an empty page. The compatible scope label eligible_flat_leaf covers eligible unclaimed leaves. Grouping tasks, active claims, foreign assignments, exhausted task versions and tasks with unsatisfied prerequisites, manual blockers or open blocking questions are excluded before ordering and pagination. Own assigned open/resumable work is eligible with either pull flag disabled. An unassigned open task is eligible for human self-assignment or for an agent with both task.pull_enabled and the current project write grant’s pull_enabled. Ordering is priority, position, exact creation time and ID. This read does not claim work.',
+              'Write ACL required. An inactive project returns an empty page. The compatible scope label eligible_flat_leaf covers eligible unclaimed leaves. Grouping tasks, active claims, foreign assignments, exhausted task versions and tasks with unsatisfied prerequisites, manual blockers or open blocking questions are excluded before ordering and pagination. In a project whose readiness policy is strict, a candidate is eligible only when its description and acceptance criteria satisfy that policy. Own assigned open/resumable work is eligible with either pull flag disabled. An unassigned open task is eligible for human self-assignment or for an agent with both task.pull_enabled and the current project write grant’s pull_enabled. Ordering is priority, position, exact creation time and ID. This read does not claim work.',
           },
         ),
       },

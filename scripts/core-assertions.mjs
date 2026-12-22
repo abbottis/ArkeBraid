@@ -1383,6 +1383,298 @@ try {
     },
   );
   await check(
+    'SQL ready whitespace matches the ECMAScript readiness rule',
+    async () => {
+      const { ECMASCRIPT_WHITESPACE_PATTERN: pattern } =
+        await import('../packages/domain/dist/readiness.js');
+      const blank = [
+        '',
+        ' ',
+        '\t',
+        '\n',
+        '\r',
+        '\u000b',
+        '\u000c',
+        '\u00a0',
+        '\u1680',
+        '\u2000',
+        '\u2003',
+        '\u200a',
+        '\u2028',
+        '\u2029',
+        '\u202f',
+        '\u205f',
+        '\u3000',
+        '\ufeff',
+      ];
+      const present = ['\u0085', '\u200b', 'a', '\u{1f600}', ' a '];
+      for (const value of [...blank, ...present]) {
+        const row = (
+          await pool.query(`SELECT ($1 COLLATE "C") !~ $2 AS present`, [
+            value,
+            pattern,
+          ])
+        ).rows[0];
+        assert.equal(
+          row.present,
+          /\S/u.test(value),
+          `SQL pattern parity for ${JSON.stringify(value)}`,
+        );
+      }
+    },
+  );
+  await check(
+    'strict readiness filters the ready queue before pagination and keeps claim authority',
+    async () => {
+      const strict = await makeProject('Strict ready queue');
+      await domain.setProjectAccess(pool, {
+        projectId: strict.id,
+        principalId: writer.principalId,
+        level: 'write',
+        pullEnabled: true,
+      });
+      let current = strict;
+      const patchPolicy = async (readiness_policy) => {
+        current = project(
+          await request(owner, 'PATCH', projectPath(current.id), {
+            body: { readiness_policy },
+            version: current.version,
+          }),
+          200,
+        );
+        return current;
+      };
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: false,
+      });
+
+      const blank = await createTask(owner, strict.id, {
+        description: ' ',
+        acceptance_criteria: 'done',
+        priority: 'urgent',
+        position: 0,
+        pull_enabled: true,
+      });
+      const nbsp = await createTask(owner, strict.id, {
+        description: '\u00a0',
+        acceptance_criteria: 'done',
+        priority: 'urgent',
+        position: 1,
+        pull_enabled: true,
+      });
+      const high = await createTask(owner, strict.id, {
+        description: '\u0085',
+        acceptance_criteria: 'done',
+        priority: 'high',
+        position: 0,
+        pull_enabled: true,
+      });
+      const criteria = await createTask(owner, strict.id, {
+        description: 'ok',
+        acceptance_criteria: '\u200b',
+        priority: 'normal',
+        position: 0,
+        pull_enabled: true,
+      });
+      const assigned = await createTask(owner, strict.id, {
+        description: 'ok',
+        acceptance_criteria: 'done',
+        assignee_id: writer.principalId,
+        priority: 'normal',
+        position: 1,
+      });
+      const blankCriteria = await createTask(owner, strict.id, {
+        description: 'ok',
+        acceptance_criteria: '',
+        priority: 'low',
+        position: 0,
+        pull_enabled: true,
+      });
+
+      const ready = list(
+        await request(writer, 'GET', readyPath(strict.id)),
+        true,
+      );
+      assert.deepEqual(
+        ready.tasks.map((value) => [value.id, value.selection_reason]),
+        [
+          [high.id, 'agent_pull'],
+          [criteria.id, 'agent_pull'],
+          [assigned.id, 'assigned_open'],
+          [blankCriteria.id, 'agent_pull'],
+        ],
+      );
+
+      // Ordinary strict listing is unchanged: the excluded task is still
+      // visible with its diagnostics and its original text.
+      const listed = list(
+        await request(writer, 'GET', listPath(strict.id)),
+        false,
+      );
+      const listedBlank = listed.tasks.find((value) => value.id === blank.id);
+      assert.ok(
+        listedBlank,
+        'strict listing must still contain the blank task',
+      );
+      assert.equal(listedBlank.description, ' ');
+      assert.equal(listedBlank.readiness.policy_mode, 'strict');
+      assert.ok(
+        listedBlank.readiness.missing.includes('description'),
+        'strict listing must report the missing description',
+      );
+      assert.equal(listedBlank.readiness.ready_for_handoff, false);
+
+      const firstPage = list(
+        await request(writer, 'GET', readyPath(strict.id, { limit: '2' })),
+        true,
+      );
+      assert.deepEqual(
+        firstPage.tasks.map((value) => value.id),
+        [high.id, criteria.id],
+      );
+      assert.ok(firstPage.next_cursor, 'first page must offer continuation');
+      const secondPage = list(
+        await request(
+          writer,
+          'GET',
+          readyPath(strict.id, { limit: '2', cursor: firstPage.next_cursor }),
+        ),
+        true,
+      );
+      assert.deepEqual(
+        secondPage.tasks.map((value) => value.id),
+        [assigned.id, blankCriteria.id],
+      );
+
+      error(
+        await request(writer, 'POST', `/tasks/${blank.id}/claim`, {
+          body: {},
+          version: blank.version,
+          idem: key(),
+        }),
+        409,
+        'not_ready_for_handoff',
+      );
+      assert.equal((await getTask(writer, blank.id)).active_claim, null);
+
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      const withCriteria = list(
+        await request(writer, 'GET', readyPath(strict.id)),
+        true,
+      );
+      assert.deepEqual(
+        withCriteria.tasks.map((value) => value.id),
+        [high.id, criteria.id, assigned.id],
+      );
+
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+        require_acceptance_criteria: false,
+      });
+      const permissive = list(
+        await request(writer, 'GET', readyPath(strict.id)),
+        true,
+      );
+      assert.deepEqual(
+        permissive.tasks.map((value) => value.id),
+        [
+          blank.id,
+          nbsp.id,
+          high.id,
+          criteria.id,
+          assigned.id,
+          blankCriteria.id,
+        ],
+      );
+
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: false,
+      });
+      const restored = list(
+        await request(writer, 'GET', readyPath(strict.id)),
+        true,
+      );
+      assert.deepEqual(
+        restored.tasks.map((value) => value.id),
+        [high.id, criteria.id, assigned.id, blankCriteria.id],
+      );
+
+      const revived = task(
+        await update(owner, blank, { description: 'now substantive' }),
+      );
+      const afterText = list(
+        await request(writer, 'GET', readyPath(strict.id)),
+        true,
+      );
+      assert.deepEqual(
+        afterText.tasks.map((value) => value.id),
+        [revived.id, high.id, criteria.id, assigned.id, blankCriteria.id],
+      );
+      await update(owner, revived, { description: ' ' });
+      const afterBlank = list(
+        await request(writer, 'GET', readyPath(strict.id)),
+        true,
+      );
+      assert.deepEqual(
+        afterBlank.tasks.map((value) => value.id),
+        [high.id, criteria.id, assigned.id, blankCriteria.id],
+      );
+
+      const advisory = await makeProject('Advisory ready queue');
+      await domain.setProjectAccess(pool, {
+        projectId: advisory.id,
+        principalId: writer.principalId,
+        level: 'write',
+        pullEnabled: true,
+      });
+      const advisoryBlank = await createTask(owner, advisory.id, {
+        description: ' ',
+        acceptance_criteria: '',
+        priority: 'normal',
+        position: 0,
+        pull_enabled: true,
+      });
+      const advisoryReady = list(
+        await request(writer, 'GET', readyPath(advisory.id)),
+        true,
+      );
+      assert.deepEqual(
+        advisoryReady.tasks.map((value) => value.id),
+        [advisoryBlank.id],
+      );
+
+      await domain.setProjectAccess(pool, {
+        projectId: strict.id,
+        principalId: writer.principalId,
+        level: 'read',
+        pullEnabled: false,
+      });
+      try {
+        error(
+          await request(writer, 'GET', readyPath(strict.id)),
+          403,
+          'forbidden',
+        );
+      } finally {
+        await domain.setProjectAccess(pool, {
+          projectId: strict.id,
+          principalId: writer.principalId,
+          level: 'write',
+          pullEnabled: true,
+        });
+      }
+    },
+  );
+  await check(
     'both lock orders for two eligible agents pulling one task leave exactly one claim',
     async () => {
       for (const [first, second] of [

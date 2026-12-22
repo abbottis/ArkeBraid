@@ -277,7 +277,10 @@ Each collection supplies the returned count, a cheap total where available, a
 truncation flag and a continuation when available. The context defaults to
 five items per section and accepts up to ten. Other list tools accept up to 25
 records per page. Read-only agents can see the allowed summary sections and
-receive an explicit forbidden status for ready work. The summary provides
+receive an explicit forbidden status for ready work. The HTTP context field
+`ready_work` uses the same eligibility as the MCP `ready_tasks` projection
+(`list_ready_tasks`), including the strict project description and acceptance
+criteria rule. The summary provides
 detail links for truncated authored text and long answers; answer bodies are
 never silently dropped, and a truncated answer carries its revision and a
 detail reference. Current versions come from the detailed reads before
