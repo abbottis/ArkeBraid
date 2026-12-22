@@ -211,6 +211,26 @@ export interface DecisionImportIds {
   actorOf: (id: string) => string;
 }
 
+/**
+ * Exact target rows established by the surrounding import plan. A preview has
+ * no physical rows yet, so planned ids and pairs stand in for them; only
+ * references the plan does not establish are resolved against live project
+ * rows. The legacy task-number fallback is tracked separately so Decision
+ * edges can reject it while every other V1 collection keeps its mapping.
+ */
+export interface DecisionImportTargets {
+  /** Target task ids the plan creates. */
+  plannedTaskIds: Set<string>;
+  /** Source task ids resolved only through the legacy task-number fallback. */
+  numberMappedTaskIds: Set<string>;
+  /** Target task ids already present in the target project. */
+  existingTaskIds: Set<string>;
+  /** Exact existing `${questionId}:${revision}` -> answer revision row id. */
+  existingAnswerRowIds: Map<string, string>;
+  /** Exact `${questionId}:${revision}` answer pairs the plan creates. */
+  plannedAnswerPairs: Set<string>;
+}
+
 export interface DecisionImportResult {
   created: number;
   skipped: number;
@@ -470,6 +490,7 @@ export async function writeImportedDecisions(
   ids: DecisionImportIds,
   write: boolean,
   existing?: ExistingDecisionState,
+  targets?: DecisionImportTargets,
 ): Promise<DecisionImportResult> {
   const empty: DecisionImportResult = {
     created: 0,
@@ -501,13 +522,29 @@ export async function writeImportedDecisions(
    * Decision edges must identify their target exactly. A task link resolves
    * only to a task this import created or that already exists under the same
    * id; an answer origin must match an exact (question, revision) pair. Task
-   * numbers and bare revision numbers are never used as inference.
+   * numbers and bare revision numbers are never used as inference. In a
+   * preview the plan's exact rows stand in for physical rows that do not
+   * exist yet; a real apply keeps the live database checks below.
    */
   const linkTasks = new Set<string>();
   for (const link of bundle.decision_revision_links) {
-    linkTasks.add(ids.taskIdOf(link.task_id));
+    if (
+      targets !== undefined &&
+      targets.numberMappedTaskIds.has(link.task_id)
+    ) {
+      throw new DomainError('validation_failed');
+    }
+    const taskId = ids.taskIdOf(link.task_id);
+    if (
+      targets !== undefined &&
+      !targets.plannedTaskIds.has(taskId) &&
+      !targets.existingTaskIds.has(taskId)
+    ) {
+      throw new DomainError('validation_failed');
+    }
+    linkTasks.add(taskId);
   }
-  if (linkTasks.size > 0) {
+  if (linkTasks.size > 0 && (targets === undefined || write)) {
     const found = await client.query<{ id: string }>(
       `SELECT id FROM public.tasks
        WHERE workspace_id=$1 AND project_id=$2 AND id = ANY($3::uuid[])`,
@@ -536,7 +573,45 @@ export async function writeImportedDecisions(
       revision.origin.origin_answer_revision,
     );
   }
-  if (answerPairs.size > 0) {
+  if (targets !== undefined) {
+    /**
+     * Every bundle revision maps to one exact target row for its own
+     * (question, revision) pair: the preserved source id or the
+     * deterministic local id. Several bundle revisions sharing one pair make
+     * the reference ambiguous, and an existing row with the same pair but a
+     * different id is a revision-number collision and is rejected rather
+     * than silently used. A referenced answer this import does not plan is
+     * invalid: a validated bundle always carries the source answer revision.
+     */
+    const plannedAnswers = new Map<string, string[]>();
+    for (const revision of bundle.answer_revisions) {
+      const key = `${ids.questionIdOf(revision.question_id)}:${revision.revision}`;
+      const candidate = ids.idOf('answerRevision', revision.id);
+      const existingId = targets.existingAnswerRowIds.get(key);
+      const targetId =
+        existingId === revision.id || existingId === candidate
+          ? existingId
+          : candidate;
+      const group = plannedAnswers.get(key) ?? [];
+      group.push(targetId);
+      plannedAnswers.set(key, group);
+    }
+    for (const pair of answerPairs.values()) {
+      const key = `${pair.question}:${pair.revision}`;
+      const planned = plannedAnswers.get(key);
+      if (planned === undefined) throw new DomainError('validation_failed');
+      if (planned.length !== 1) throw new DomainError('validation_failed');
+      const plannedId = planned[0]!;
+      const existingId = targets.existingAnswerRowIds.get(key);
+      if (existingId !== undefined) {
+        if (existingId !== plannedId)
+          throw new DomainError('validation_failed');
+      } else if (!targets.plannedAnswerPairs.has(key)) {
+        throw new DomainError('validation_failed');
+      }
+    }
+  }
+  if (answerPairs.size > 0 && (targets === undefined || write)) {
     const pairs = [...answerPairs.values()];
     const found = await client.query<{ question_id: string; revision: number }>(
       `SELECT question_id, revision FROM public.answer_revisions
@@ -813,7 +888,9 @@ export async function writeImportedDecisions(
     const revisionKey = `${decisionId}:${event.revision}`;
     if (event.event === 'restored') {
       const metadata = event.metadata as Record<string, unknown>;
-      const provenance: SourceProvenance = sourceProvenance.get(revisionKey) ?? {
+      const provenance: SourceProvenance = sourceProvenance.get(
+        revisionKey,
+      ) ?? {
         sourceActor: '',
         sourceInstant: '',
         sourceRestorations: [],
@@ -822,9 +899,7 @@ export async function writeImportedDecisions(
         actor_id: event.actor_id,
         created_at: event.created_at,
       });
-      provenance.sourceRestorations.push(
-        ...readSourceRestorations(metadata),
-      );
+      provenance.sourceRestorations.push(...readSourceRestorations(metadata));
       if (provenance.sourceActor === '') {
         provenance.sourceActor =
           typeof metadata.source_actor_id === 'string'

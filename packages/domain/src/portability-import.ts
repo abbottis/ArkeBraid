@@ -36,6 +36,7 @@ import {
 import {
   loadExistingDecisions,
   writeImportedDecisions,
+  type DecisionImportTargets,
 } from './portability-decisions.js';
 
 const WARNING_LIMIT = 200;
@@ -713,6 +714,18 @@ async function createImport(
 
   if (write) await currentProof(client, current);
 
+  const decisionTargets: DecisionImportTargets = {
+    plannedTaskIds: new Set(taskIdOf.values()),
+    numberMappedTaskIds: new Set(),
+    existingTaskIds: new Set(),
+    existingAnswerRowIds: new Map(),
+    plannedAnswerPairs: new Set(
+      bundle.answer_revisions.map(
+        (revision) =>
+          `${exactId(questionIdOf)(revision.question_id)}:${revision.revision}`,
+      ),
+    ),
+  };
   const decisionWrite = await writeImportedDecisions(
     client,
     current,
@@ -725,6 +738,8 @@ async function createImport(
       actorOf: (id) => map.required(id),
     },
     write,
+    undefined,
+    decisionTargets,
   );
   created.decisions += decisionWrite.created;
   skipped.decisions += decisionWrite.skipped;
@@ -936,6 +951,19 @@ async function mergeImport(
   const ideaIdOf = new Map<string, string>();
   const taskIdOf = new Map<string, string>();
   const questionIdOf = new Map<string, string>();
+  /**
+   * Decision edges may only use an exact task mapping. The legacy
+   * task-number fallback stays available to the other V1 collections, but a
+   * link that relies on it is rejected instead of matching an unrelated task.
+   */
+  const numberMappedTaskIds = new Set<string>();
+  const plannedTaskIds = new Set<string>();
+  const existingAnswerRowIds = new Map(
+    existingRevisions.rows.map(
+      (row) => [`${row.question_id}:${row.revision}`, row.id] as const,
+    ),
+  );
+  const plannedAnswerPairs = new Set<string>();
   const detId = (kind: string, oldId: string): string =>
     deterministicUuid(`${projectId}:${kind}:${oldId}`);
 
@@ -1028,7 +1056,10 @@ async function mergeImport(
     else if (taskIds.has(candidate)) matched = candidate;
     else {
       const byNumber = taskNumbers.get(task.number);
-      if (byNumber !== undefined) matched = byNumber;
+      if (byNumber !== undefined) {
+        matched = byNumber;
+        numberMappedTaskIds.add(task.id);
+      }
     }
     if (matched !== null) {
       skipped.tasks++;
@@ -1043,6 +1074,7 @@ async function mergeImport(
     usedNumbers.add(number);
     nextNumber = Math.max(nextNumber, number + 1);
     taskIdOf.set(task.id, candidate);
+    plannedTaskIds.add(candidate);
     created.tasks++;
     if (write) {
       await client.query(
@@ -1247,6 +1279,7 @@ async function mergeImport(
     }
     revisionIds.add(candidate);
     revisionKeys.add(key);
+    plannedAnswerPairs.add(key);
     appended.answer_revisions++;
     if (write) {
       await client.query(
@@ -1467,6 +1500,13 @@ async function mergeImport(
     },
     write,
     existingDecisions,
+    {
+      plannedTaskIds,
+      numberMappedTaskIds,
+      existingTaskIds: taskIds,
+      existingAnswerRowIds,
+      plannedAnswerPairs,
+    },
   );
   created.decisions += decisionWrite.created;
   skipped.decisions += decisionWrite.skipped;
