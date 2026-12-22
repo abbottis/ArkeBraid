@@ -390,7 +390,12 @@ async function insertRevision(
   );
 }
 
-async function replaceRevisionLinks(
+/**
+ * Links belong to the freshly inserted revision, so they are append-only.
+ * The runtime role holds SELECT/INSERT on the immutable link table (no
+ * DELETE), and the revision number is new, so no prior rows exist for it.
+ */
+async function insertRevisionLinks(
   client: PoolClient,
   actor: Actor,
   projectId: string,
@@ -398,11 +403,6 @@ async function replaceRevisionLinks(
   revision: number,
   taskIds: string[],
 ): Promise<void> {
-  await client.query(
-    `DELETE FROM public.decision_revision_links
-    WHERE workspace_id=$1 AND project_id=$2 AND decision_id=$3 AND revision=$4`,
-    [actor.workspaceId, projectId, decisionId, revision],
-  );
   for (const taskId of taskIds) {
     await client.query(
       `INSERT INTO public.decision_revision_links
@@ -656,7 +656,7 @@ export async function createDecision(
           { title: input.title, body: input.body, origin },
           current.principalId,
         );
-        await replaceRevisionLinks(client, current, projectId, id, 1, taskIds);
+        await insertRevisionLinks(client, current, projectId, id, 1, taskIds);
         await insertEvent(
           client,
           current,
@@ -773,7 +773,7 @@ export async function updateDecision(
           { title: content.title, body: content.body, origin },
           current.principalId,
         );
-        await replaceRevisionLinks(
+        await insertRevisionLinks(
           client,
           current,
           projectId,
@@ -1025,7 +1025,7 @@ export async function supersedeDecision(
           { title: input.title, body: input.body, origin },
           current.principalId,
         );
-        await replaceRevisionLinks(
+        await insertRevisionLinks(
           client,
           current,
           projectId,
