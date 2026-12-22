@@ -5,7 +5,7 @@ import type { TaskExecutionDraft, TaskExecutionIntent } from './drafts.js';
 import type { PreferenceDraft } from './preferences.js';
 import { blockingReasons } from './TaskHierarchy.js';
 import { taskExecutionAvailability } from './taskExecutionAvailability.js';
-import { formatTaskInstant } from './taskInstant.js';
+import { TaskClaimTiming } from './TaskClaimTiming.js';
 
 export interface TaskExecutionPanelProps {
   task: Task;
@@ -92,14 +92,6 @@ export function TaskExecutionPanel({
               ? t('claimHeldByYou')
               : t('claimHeldByName', { name: claim.principal.display_name })}
           </p>
-          <p
-            className="claim-timestamps field-help"
-            data-testid="task-claim-started"
-          >
-            {t('claimStartedAt', {
-              time: formatTaskInstant(claim.acquired_at, draft),
-            })}
-          </p>
           {claim.acknowledged_handoff_id !== null && (
             <p
               className="claim-timestamps field-help"
@@ -108,16 +100,12 @@ export function TaskExecutionPanel({
               {t('taskPlanning:acknowledgedHandoff')}
             </p>
           )}
-          <p
-            className="claim-timestamps field-help"
-            data-testid="task-claim-last-saved"
-          >
-            {claim.last_progress_at !== null
-              ? t('lastSavedAt', {
-                  time: formatTaskInstant(claim.last_progress_at, draft),
-                })
-              : t('noSavedProgress')}
-          </p>
+          <TaskClaimTiming
+            acquiredAt={claim.acquired_at}
+            lastProgressAt={claim.last_progress_at}
+            locale={draft.locale}
+            timezone={draft.timezone}
+          />
         </>
       )}
       {executionError && (

@@ -2,7 +2,7 @@ import { createI18n } from '@arkebraid/i18n';
 import type { Task } from '@arkebraid/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   TaskExecutionPanel,
   type TaskExecutionPanelProps,
@@ -92,6 +92,10 @@ function render(overrides: Partial<TaskExecutionPanelProps> = {}) {
 }
 
 describe('task execution panel', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('shows the own claim, start time, and release/done actions', () => {
     const markup = render({
       task: task({
@@ -115,6 +119,33 @@ describe('task execution panel', () => {
     expect(markup).not.toContain('task-claim-acknowledged');
     expect(markup).toContain('task-release');
     expect(markup).toContain('task-done');
+  });
+
+  it('shows approximate relative claim ages with the exact zone and instants', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-02T03:07:05.000Z'));
+    const markup = render({
+      task: task({
+        active_claim: {
+          generation: '66666666-6666-4666-8666-666666666666',
+          principal_id: actorId,
+          principal: {
+            id: actorId,
+            kind: 'human',
+            display_name: 'You',
+          },
+          acquired_at: '2026-01-02T03:04:05.000Z',
+          last_progress_at: '2026-01-02T03:06:05.000Z',
+          acknowledged_handoff_id: null,
+        },
+      }),
+    });
+    expect(markup).toContain('Approximate, based on the device clock');
+    expect(markup).toContain('Claim started 3 minutes ago');
+    expect(markup).toContain('Last progress 1 minute ago');
+    expect(markup).toContain('Actual time zone: UTC');
+    expect(markup).toContain('Started Jan 2, 2026, 3:04:05 AM');
+    expect(markup).toContain('Last saved Jan 2, 2026, 3:06:05 AM');
   });
 
   it('shows a foreign claim and the owner recovery form', () => {
