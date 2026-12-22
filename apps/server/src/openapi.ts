@@ -21,7 +21,7 @@ import {
   agentTokenRevokeResponseSchema,
   availableWorkspaceHumanSchema,
   activityListQuerySchema,
-  contextQuerySchema,
+  contextHttpQuerySchema,
   activityListResponseSchema,
   answerListResponseSchema,
   answerRevisionSchema,
@@ -76,6 +76,7 @@ import {
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
+  portabilityExportRequestSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
   projectLabelPatchSchema,
@@ -124,6 +125,23 @@ import {
   taskExternalLinkIdSchema,
   taskExternalLinkListResponseSchema,
   taskExternalLinkSchema,
+  decisionActivityListResponseSchema,
+  decisionActivityQuerySchema,
+  decisionCreateSchema,
+  decisionDetailSchema,
+  decisionEditSchema,
+  decisionHistoryQuerySchema,
+  decisionHistoryResponseSchema,
+  decisionIdSchema,
+  decisionListQuerySchema,
+  decisionListResponseSchema,
+  decisionReasonSchema,
+  decisionRevisionListQuerySchema,
+  decisionRevisionListResponseSchema,
+  decisionSupersedeSchema,
+  decisionWriteResponseSchema,
+  searchDecisionQuerySchema,
+  searchDecisionResponseSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskLabelsWriteSchema,
@@ -437,6 +455,21 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskExternalLinkListResponse: jsonSchema(
       taskExternalLinkListResponseSchema,
     ),
+    Decision: jsonSchema(decisionDetailSchema),
+    DecisionCreate: jsonSchema(decisionCreateSchema, 'input'),
+    DecisionEdit: jsonSchema(decisionEditSchema, 'input'),
+    DecisionReason: jsonSchema(decisionReasonSchema, 'input'),
+    DecisionSupersede: jsonSchema(decisionSupersedeSchema, 'input'),
+    DecisionWriteResponse: jsonSchema(decisionWriteResponseSchema),
+    DecisionListResponse: jsonSchema(decisionListResponseSchema),
+    DecisionHistoryResponse: jsonSchema(decisionHistoryResponseSchema),
+    DecisionRevisionListResponse: jsonSchema(
+      decisionRevisionListResponseSchema,
+    ),
+    DecisionActivityListResponse: jsonSchema(
+      decisionActivityListResponseSchema,
+    ),
+    SearchDecisionResponse: jsonSchema(searchDecisionResponseSchema),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -667,6 +700,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const savedViewId = parameter('SavedViewId');
   const ideaId = parameter('IdeaId');
   const taskId = parameter('TaskId');
+  const decisionId = parameter('DecisionId');
   const questionId = parameter('QuestionId');
   const notificationChannel = {
     name: 'channel',
@@ -777,6 +811,30 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       true,
     );
 
+  const decisionWrite = response(
+    'DecisionWriteResponse',
+    'Current decision with its strong version, or the stored successful result on replay.',
+    { ...etag, 'Idempotency-Replayed': replayHeader },
+  );
+  const decisionCommand = (
+    operationId: string,
+    summary: string,
+    description: string,
+  ) =>
+    operation(
+      operationId,
+      summary,
+      { 200: decisionWrite },
+      {
+        parameters: [projectId, decisionId, parameter('IfMatch'), ...keyed],
+        requestBody: jsonBody('DecisionReason'),
+        ...mutation,
+        description: `${idempotency} ${description}`,
+      },
+      true,
+      true,
+    );
+
   return {
     openapi: '3.1.0',
     info: {
@@ -817,6 +875,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           in: 'path',
           required: true,
           schema: jsonSchema(taskIdSchema),
+        },
+        DecisionId: {
+          name: 'decision_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(decisionIdSchema),
+          description:
+            'Selector only; foreign or inaccessible decisions are indistinguishable from missing records.',
         },
         IdeaId: {
           name: 'idea_id',
@@ -2000,17 +2066,18 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             parameters: [
               projectId,
-              ...queryParameters(contextQuerySchema, '5').map((parameter) =>
-                parameter.name === 'limit'
-                  ? {
-                      ...parameter,
-                      schema: {
-                        type: 'string',
-                        pattern: '^(?:[1-9]|10)$',
-                        default: '5',
-                      },
-                    }
-                  : parameter,
+              ...queryParameters(contextHttpQuerySchema, '5').map(
+                (parameter) =>
+                  parameter.name === 'limit'
+                    ? {
+                        ...parameter,
+                        schema: {
+                          type: 'string',
+                          pattern: '^(?:[1-9]|10)$',
+                          default: '5',
+                        },
+                      }
+                    : parameter,
               ),
             ],
             description:
@@ -2025,7 +2092,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectExport',
-              'Versioned project export bundle (schema_version 1).',
+              'Versioned project export bundle (V1 by default, V2 with format=v2).',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',
@@ -2035,9 +2102,12 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ),
           },
           {
-            parameters: [projectId],
+            parameters: [
+              projectId,
+              ...queryParameters(portabilityExportRequestSchema, '1'),
+            ],
             description:
-              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings.',
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection; `format=v2` additionally carries the project decision graph and the participants derived from it.',
           },
         ),
       },
@@ -2904,6 +2974,165 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
           true,
           true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions': {
+        get: operation(
+          'listDecisions',
+          'List accessible project decision records',
+          {
+            200: response(
+              'DecisionListResponse',
+              'Scoped decision page with immutable revision/version metadata.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(decisionListQuerySchema),
+            ],
+            description:
+              'Project read access required. Includes proposed, accepted, rejected and superseded decisions. Current state, revision and links precede ordering/limit; cursors are scoped to caller, project and state filter. Superseded records are retained and remain readable.',
+          },
+        ),
+        post: operation(
+          'createDecision',
+          'Propose a project decision record',
+          { 201: creation('DecisionWriteResponse') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('DecisionCreate'),
+            ...mutation,
+            description: `${idempotency} Project write access required: any human project writer and any named agent with a project write grant may propose. No task version, claim or generation is involved. The record starts as proposed with revision 1. Origin question/answer references and task links are validated in-project; the originating answer itself is not modified. Paused planning is permitted; archived new writes are rejected. Body limit: 65536 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions/{decision_id}': {
+        get: operation(
+          'getDecision',
+          'Read one accessible decision record',
+          {
+            200: response(
+              'Decision',
+              'Current decision state, revision, immutable origin and revision-linked task links.',
+              etag,
+            ),
+          },
+          { parameters: [projectId, decisionId] },
+        ),
+        patch: operation(
+          'updateDecision',
+          'Revise a proposed decision authored by the caller',
+          { 200: decisionWrite },
+          {
+            parameters: [projectId, decisionId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('DecisionEdit'),
+            ...mutation,
+            description: `${idempotency} Project write access and current DECISION version required, plus attribution: only the original author may revise, and only while the record is proposed. Author and live write checks precede replay; the proposed-state and version checks run in the execution callback so an authorized retry after a successful revision replays. The revision increments and a new immutable revision is stored; accepted, rejected and superseded records are immutable. Body limit: 65536 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions/{decision_id}/history': {
+        get: operation(
+          'listDecisionHistory',
+          'Read immutable decision events in ascending order',
+          {
+            200: response(
+              'DecisionHistoryResponse',
+              'Attributed, append-only decision history including the authored accept/reject reason.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              decisionId,
+              ...queryParameters(decisionHistoryQuerySchema),
+            ],
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions/{decision_id}/revisions': {
+        get: operation(
+          'listDecisionRevisions',
+          'Read immutable decision content revisions in ascending order',
+          {
+            200: response(
+              'DecisionRevisionListResponse',
+              'Bounded, scoped revision history; each revision is append-only and retains its own origin and links.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              decisionId,
+              ...queryParameters(decisionRevisionListQuerySchema),
+            ],
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions/{decision_id}/accept': {
+        post: decisionCommand(
+          'acceptDecision',
+          'Bind a proposed decision as accepted',
+          'Only an active human workspace owner or human project maintainer may bind, and the same project-locked transaction re-checks that human session and current maintain access before the change and again before an idempotent replay. Accept requires the current proposed decision version. The decision becomes accepted, immutable and visible to the opt-in startup decisions projection. No task version or claim is involved.',
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions/{decision_id}/reject': {
+        post: decisionCommand(
+          'rejectDecision',
+          'Reject a proposed decision with a reason',
+          'Only an active human workspace owner or human project maintainer may bind, and the same project-locked transaction re-checks that human session and current maintain access before the change and again before an idempotent replay. Reject requires the current proposed decision version. The authored reason is retained in the append-only history; the decision becomes rejected and immutable.',
+        ),
+      },
+      '/api/v1/projects/{project_id}/decisions/{decision_id}/supersede': {
+        post: decisionCommand(
+          'supersedeDecision',
+          'Replace an accepted decision with one new accepted successor',
+          'Only an active human workspace owner or human project maintainer may bind, and the same project-locked transaction re-checks that human session and current maintain access before the change and again before an idempotent replay. Supersede requires an accepted decision and its current version. Atomically creates exactly one accepted successor, links it to the same project, marks the predecessor superseded once, and retains both histories; self-links, cross-project targets and competing successors are rejected. Body limit: 65536 bytes.',
+        ),
+      },
+      '/api/v1/projects/{project_id}/decision-activity': {
+        get: operation(
+          'listDecisionActivity',
+          'Read a bounded project decision activity projection',
+          {
+            200: response(
+              'DecisionActivityListResponse',
+              'Scoped decision events ordered newest first; state and event filters precede ordering/limit.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(decisionActivityQuerySchema),
+            ],
+            description:
+              'Project read access required. This is an explicitly selected projection: the legacy default project activity route and its cursor are unchanged, and no decision event is injected into the default activity feed.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/decision-search': {
+        get: operation(
+          'searchProjectDecisions',
+          'Search decisions within one accessible project',
+          {
+            200: response(
+              'SearchDecisionResponse',
+              'Decision matches scoped to the project, with a decision-specific cursor.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(searchDecisionQuerySchema),
+            ],
+            description:
+              'Project read access required. Decision results appear only through this explicitly selected projection; the legacy global search default result set, cursor fingerprint and shape are unchanged.',
+          },
         ),
       },
       '/api/v1/tasks/{task_id}/questions': {

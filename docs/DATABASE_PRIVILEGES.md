@@ -10,6 +10,14 @@ can create the database with a non-superuser owner for a new installation.
 For existing databases, keep the current object owner as the migration
 identity. Changing ownership requires a separate maintenance operation.
 
+Append-only history includes `answer_revisions`, `question_events`,
+`task_progress`, `comments` and the three decision history tables
+(`decision_revisions`, `decision_revision_links`, `decision_events`). The
+runtime receives `SELECT, INSERT` on those tables only; `UPDATE`, `DELETE` and
+`TRUNCATE` are neither granted nor permitted by the `reject_*_mutation()`
+triggers. `decisions` itself is an operational table with normal application
+DML.
+
 1. Apply the release migrations with the object owner's connection.
 
    ```sh

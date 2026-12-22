@@ -176,6 +176,13 @@
       "when": 1797460723735,
       "tag": "0024_cross_project_dependencies",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797946565529,
+      "tag": "0025_decision_records",
+      "breakpoints": true
     }
   ]
 }

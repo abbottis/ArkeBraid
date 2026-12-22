@@ -4338,6 +4338,67 @@ try {
     },
     { responsive: true },
   );
+  await check(
+    'task-linked decisions stay inside the project page scope and navigate to the existing task detail',
+    async () => {
+      const decisions = [];
+      for (let index = 0; index < 11; index += 1) {
+        const response = await coreApi(
+          'POST',
+          `/projects/${responsiveProject.id}/decisions`,
+          {
+            title: `Scoped task-link fixture decision ${index + 1}`,
+            body: 'Fixture decision for the task-linked projection.',
+            // The list is newest first, so the linked record is seeded first
+            // and therefore belongs on the first page.
+            ...(index === 0 ? { links: [responsiveAnchor.id] } : {}),
+          },
+        );
+        decisions.push(response.decision);
+      }
+      const linked = decisions[0];
+      assert.equal(linked.links.length, 1);
+      assert.equal(linked.links[0].task_id, responsiveAnchor.id);
+      await page.goto(
+        `${fixture.origin}/#/projects/${responsiveProject.id}/decisions`,
+      );
+      await expect
+        .poll(() => page.locator('[data-testid="decision-detail"]').count())
+        .toBe(10);
+      await expect(
+        page.getByTestId('decision-detail').filter({ hasText: linked.title }),
+      ).toHaveCount(1);
+      // The existing visible load-more control continues the same
+      // project-scoped page.
+      await page.locator('.load-more button').click();
+      await expect
+        .poll(() => page.locator('[data-testid="decision-detail"]').count())
+        .toBe(11);
+      const link = page
+        .getByTestId('decision-links')
+        .filter({ hasText: responsiveAnchor.id })
+        .getByRole('link');
+      await expect(link).toHaveAttribute(
+        'href',
+        `#projects/${responsiveProject.id}/tasks/${responsiveAnchor.id}`,
+      );
+      await link.click();
+      await expect
+        .poll(() => page.evaluate(() => window.location.hash))
+        .toBe(`#projects/${responsiveProject.id}/tasks/${responsiveAnchor.id}`);
+      await expect(page.getByTestId('task-detail-dialog')).toBeVisible();
+      await expect(
+        page
+          .getByTestId('task-decision-title')
+          .filter({ hasText: linked.title }),
+      ).toHaveCount(1);
+      await noOverflow();
+      // Isolate the case: restore the project overview before the downstream
+      // Kanban touch case.
+      await page.goto(`${fixture.origin}/#/projects/${responsiveProject.id}`);
+    },
+    { responsive: true },
+  );
   if (browserType === chromium)
     await check(
       'Chromium touch hold and drag works in the narrow Kanban layout',

@@ -30,6 +30,7 @@ const env = {
   POSTGRES_PASSWORD: randomBytes(30).toString('base64url'),
   ARKEBRAID_TEST_DATABASE: '1',
   CORE_HTTP_ORIGIN: 'http://app:3000',
+  DECISIONS_HTTP_ORIGIN: 'http://app:3000',
 };
 env.DATABASE_URL = `postgresql://arkebraid_test:${env.POSTGRES_PASSWORD}@postgres:5432/arkebraid_test`;
 const secrets = [env.POSTGRES_PASSWORD, env.DATABASE_URL, env.SESSION_SECRET];
@@ -110,6 +111,26 @@ try {
     'scripts/core-assertions.mjs',
   ]);
   console.log(scrub(result.stdout).trim());
+  const decisions = docker([
+    'run',
+    '--rm',
+    '--network',
+    `${project}_default`,
+    '--label',
+    `com.docker.compose.project=${project}`,
+    '--label',
+    'com.docker.compose.service=decisions-assertions',
+    ...[
+      'DATABASE_URL',
+      'ARKEBRAID_TEST_DATABASE',
+      'DECISIONS_HTTP_ORIGIN',
+      'APP_ORIGIN',
+    ].flatMap((key) => ['--env', key]),
+    'arkebraid:test-runtime-build',
+    'node',
+    'scripts/decisions-assertions.mjs',
+  ]);
+  console.log(scrub(decisions.stdout).trim());
 } finally {
   const cleanup = docker(
     [...prefix, 'down', '--volumes', '--remove-orphans'],

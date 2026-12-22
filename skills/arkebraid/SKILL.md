@@ -89,6 +89,11 @@ envelope and codes.
 5. If a restart, conflict or foreign claim invalidates the generation,
    re-read the task and question state before writing again. Never reuse a
    stale generation.
+6. Use `list_decisions` / `get_decision` to read the project's accepted
+   decisions, and `propose_decision` to record a proposal when the owner asks
+   for one. Agents never accept, reject or supersede a decision: those actions
+   need a human workspace owner or project maintainer. A decision is an
+   observation, not a task, a claim or a completion.
 
 ## Handoff note
 
@@ -105,6 +110,6 @@ unverified checks.
 ## References
 
 - [setup](references/setup.md) — external MCP and skill setup for Pi and Codex.
-- [tool contracts](references/tools.md) — tool names, parameters and error codes.
+- [tool contracts](references/tools.md) — tool names, parameters, decisions and error codes.
 - [task selection](references/task-selection.md) — authority and queue order.
 - [handoff and recovery](references/recovery.md) — claims, generations, notes.

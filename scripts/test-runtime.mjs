@@ -55,6 +55,7 @@ const addedMigrationTags = [
   '0022_user_invitations_and_subuser_notifications',
   '0023_stronger_signin',
   '0024_cross_project_dependencies',
+  '0025_decision_records',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -286,6 +287,10 @@ const businessTables = [
   'mfa_totp_factors',
   'mfa_recovery_codes',
   'oidc_identities',
+  'decisions',
+  'decision_revisions',
+  'decision_revision_links',
+  'decision_events',
 ];
 // Columns added by migrations 0019-0021 did not exist in the schema-fifteen baseline.
 // Strip them from previous-release snapshots so a real upgrade does not look changed.

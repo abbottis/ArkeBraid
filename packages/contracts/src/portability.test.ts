@@ -6,6 +6,7 @@ import {
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
   type ProjectExport,
+  type ProjectExportV2,
 } from './index.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -460,5 +461,194 @@ describe('validateProjectExportBundle', () => {
         question_id: questionId,
       }).success,
     ).toBe(false);
+  });
+});
+
+const decisionA = '00000000-0000-4000-8000-0000000000b1';
+const decisionB = '00000000-0000-4000-8000-0000000000b2';
+const decisionRevisionA = '00000000-0000-4000-8000-0000000000b3';
+const decisionRevisionB = '00000000-0000-4000-8000-0000000000b4';
+const decisionEventA = '00000000-0000-4000-8000-0000000000b5';
+const decisionEventB = '00000000-0000-4000-8000-0000000000b6';
+const proseOrigin = {
+  origin_kind: 'prose',
+  origin_question_id: null,
+  origin_answer_revision: null,
+} as const;
+
+function makeDecisionBundle(): ProjectExportV2 {
+  return {
+    ...makeBundle(),
+    schema_version: 2 as const,
+    decisions: [
+      {
+        id: decisionA,
+        revision: 1,
+        state: 'superseded',
+        title: 'First decision',
+        body: 'Body',
+        origin: proseOrigin,
+        predecessor_id: null,
+        successor_id: decisionB,
+        created_by_id: participantId,
+        created_at: instant,
+        updated_at: instant,
+      },
+      {
+        id: decisionB,
+        revision: 1,
+        state: 'accepted',
+        title: 'Second decision',
+        body: 'Body',
+        origin: proseOrigin,
+        predecessor_id: decisionA,
+        successor_id: null,
+        created_by_id: participantId,
+        created_at: instant,
+        updated_at: instant,
+      },
+    ],
+    decision_revisions: [
+      {
+        id: decisionRevisionA,
+        decision_id: decisionA,
+        revision: 1,
+        title: 'First decision',
+        body: 'Body',
+        origin: proseOrigin,
+        author_id: participantId,
+        created_at: instant,
+      },
+      {
+        id: decisionRevisionB,
+        decision_id: decisionB,
+        revision: 1,
+        title: 'Second decision',
+        body: 'Body',
+        origin: proseOrigin,
+        author_id: participantId,
+        created_at: instant,
+      },
+    ],
+    decision_revision_links: [],
+    decision_events: [
+      {
+        id: decisionEventA,
+        decision_id: decisionA,
+        event: 'proposed',
+        revision: 1,
+        state: 'proposed',
+        actor_id: participantId,
+        reason: '',
+        metadata: {},
+        created_at: instant,
+      },
+      {
+        id: decisionEventB,
+        decision_id: decisionB,
+        event: 'accepted',
+        revision: 1,
+        state: 'accepted',
+        actor_id: participantId,
+        reason: '',
+        metadata: {},
+        created_at: instant,
+      },
+    ],
+  };
+}
+
+describe('decision export validation', () => {
+  it('accepts a referentially sound V2 bundle', () => {
+    expect(validateProjectExportBundle(makeDecisionBundle())).toEqual({
+      ok: true,
+    });
+  });
+
+  it('rejects a successor pointer that does not point back', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decisions[1]!.predecessor_id = null;
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('does not point back'),
+    });
+  });
+
+  it('rejects a predecessor pointer that does not point back', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decisions[0]!.successor_id = null;
+    bundle.decisions[0]!.state = 'accepted';
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('does not point back'),
+    });
+  });
+
+  it('rejects duplicate decision ids', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decisions[1]!.id = decisionA;
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate decision id'),
+    });
+  });
+
+  it('rejects duplicate revision ids', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decision_revisions[1]!.id = decisionRevisionA;
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate decision revision id'),
+    });
+  });
+
+  it('rejects duplicate decision revisions', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decision_revisions[1]!.decision_id = decisionA;
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate decision revision'),
+    });
+  });
+
+  it('rejects duplicate decision event ids', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decision_events[1]!.id = decisionEventA;
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate decision event id'),
+    });
+  });
+
+  it('rejects duplicate decision revision links', () => {
+    const bundle = makeDecisionBundle();
+    const link = {
+      decision_id: decisionA,
+      revision: 1,
+      task_id: parentTaskId,
+    };
+    bundle.decision_revision_links = [link, { ...link }];
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate decision revision link'),
+    });
+  });
+
+  it('rejects a declared current revision that does not exist', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decisions[0]!.revision = 7;
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('unknown current revision'),
+    });
+  });
+
+  it('rejects a current decision that disagrees with its immutable revision', () => {
+    const bundle = makeDecisionBundle();
+    bundle.decisions[0]!.title = 'Edited after the fact';
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('does not match immutable revision'),
+    });
   });
 });

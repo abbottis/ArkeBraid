@@ -75,6 +75,7 @@ export const de = {
     cancel: 'Abbrechen',
     projectCreated: 'Projekt erstellt.',
     projectQuestions: 'Fragen',
+    projectDecisions: 'Entscheidungen',
     assignedToMe: 'Mir zugewiesen',
     inboxPreview: 'Postfachvorschau',
     assignedTasks: 'Zugewiesene Aufgaben',
@@ -406,6 +407,8 @@ export const de = {
     readinessMissing_not_leaf: 'Teilaufgaben abschließen',
     readinessMissing_project_inactive:
       'Aufgabe geschlossen, im Papierkorb oder Projekt inaktiv',
+    decisionLinkLabel: 'Verknüpfte Entscheidungen',
+    linkDecision: 'Entscheidung verknüpfen',
   },
   questions: {
     title: 'Fragen',

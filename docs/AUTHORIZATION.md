@@ -237,6 +237,27 @@ and eligible agent writers with display names. `inbox-preview` requires current
 project read access and the human owner, and filters by the authenticated
 recipient. Both recheck current credentials, membership and project authority.
 
+## Decision permissions
+
+[Decisions](DECISIONS_API.md) are project-scoped and reuse the same lock, ACL,
+idempotency and audit constructs. Proposing and revising a decision require
+current `project:write`; only the original proposer may revise, and only while
+the decision is `proposed`.
+
+Accepting, rejecting and superseding are reserved for a **human** workspace
+owner or human project `maintainer`. The generic `project:maintain` precheck is
+not sufficient on its own: the binding command additionally requires a session
+proof (`proof.kind === 'session'`), because the generic helper accepts a bearer
+actor that holds project write. The owner shortcut and the current maintainer
+role are re-checked inside the same project-locked transaction and again before
+an idempotent replay, so a revoked session or a lost maintainer role cannot take
+effect through a replayed key. A named agent with a `write` grant may therefore
+propose a decision but can never accept, reject or supersede one.
+
+Decision list/detail/history/revisions/activity and scoped search require
+current `project:read`. An archived project keeps decision reads and rejects new
+writes with `project_archived`, exactly like the rest of the project model.
+
 ## Verification
 
 Run `pnpm check`, `pnpm test:db`, `pnpm test:auth`, `pnpm test:access` and the

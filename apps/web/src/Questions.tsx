@@ -21,6 +21,7 @@ import {
 import { formatInstant } from '@arkebraid/i18n';
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Spinner, errorCode } from './components.js';
+import { PromoteAnswerButton } from './Decisions.js';
 import { Comments } from './Comments.js';
 import {
   emptyQuestionDraft,
@@ -712,6 +713,17 @@ export function QuestionDetail({
               <h3>{t('latestAnswer')}</h3>
               <AnswerBody item={item.current_answer} />
             </div>
+          )}
+          {item.current_answer && projectStatus !== 'archived' && (
+            <PromoteAnswerButton
+              api={api}
+              projectId={projectId}
+              questionId={item.id}
+              answerRevision={item.current_answer.revision}
+              title={`${item.text.slice(0, 200)}`}
+              body={item.current_answer.answer}
+              onDone={reload}
+            />
           )}
           {form.error && <ErrorNotice code={form.error} />}
           {(canAnswer || form.pending) && (

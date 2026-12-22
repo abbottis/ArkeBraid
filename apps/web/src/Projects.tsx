@@ -25,6 +25,7 @@ import {
 import { validTimezone, type PreferenceDraft } from './preferences.js';
 import { TaskSection } from './Tasks.js';
 import { QuestionDetail, QuestionSection } from './Questions.js';
+import { DecisionsSection } from './Decisions.js';
 import { AssignedView, InboxPreview } from './ProjectCollaboration.js';
 import { IdeasView } from './Ideas.js';
 import { ActivityView } from './Activity.js';
@@ -36,6 +37,7 @@ export type ProjectView =
       kind:
         | 'tasks'
         | 'questions'
+        | 'decisions'
         | 'assigned'
         | 'inbox'
         | 'ideas'
@@ -297,6 +299,12 @@ export function ProjectDetail({
       testId: 'project-questions-open',
     },
     {
+      kind: 'decisions',
+      href: `${projectPath}/decisions`,
+      label: t('projectDecisions'),
+      testId: 'project-decisions-open',
+    },
+    {
       kind: 'assigned',
       href: `${projectPath}/assigned`,
       label: t('assignedToMe'),
@@ -473,6 +481,16 @@ export function ProjectDetail({
           projectStatus={item.status}
           actorId={actorId}
           draftStore={draftStore}
+        />
+      )}
+      {item && view.kind === 'decisions' && (
+        <DecisionsSection
+          api={api}
+          projectId={item.id}
+          actorId={actorId}
+          actorKind={actorKind}
+          projectStatus={item.status}
+          draft={draft}
         />
       )}
       {item && view.kind === 'question' && (

@@ -202,7 +202,7 @@ describe('portability HTTP integration', () => {
       projectId,
       'read',
     );
-    expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId);
+    expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId, 'v1');
   });
 
   it('creates a dry-run import and reports no replay', async () => {
@@ -219,6 +219,7 @@ describe('portability HTTP integration', () => {
       strategy: 'create_new',
       dry_run: true,
       bundle,
+      restore_decisions: false,
     });
   });
 
@@ -240,6 +241,7 @@ describe('portability HTTP integration', () => {
       strategy: 'create_new',
       dry_run: false,
       bundle,
+      restore_decisions: false,
     });
   });
 
@@ -294,6 +296,7 @@ describe('portability HTTP integration', () => {
         strategy: 'merge_append_only',
         dry_run: false,
         bundle,
+        restore_decisions: false,
       },
     );
   });

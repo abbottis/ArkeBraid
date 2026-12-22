@@ -48,6 +48,7 @@ import { notificationRoutes } from '../notifications/routes.js';
 import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
 import { linkRoutes } from '../links/routes.js';
+import { decisionRoutes } from '../decisions/routes.js';
 import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
 
@@ -545,6 +546,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(questionRoutes, { pool });
   await app.register(notificationRoutes, { pool });
   await app.register(collaborationRoutes, { pool });
+  await app.register(decisionRoutes, { pool });
   await app.register(webhookRoutes, {
     pool,
     webhookSecretKey: config.webhookSecretKey ?? null,

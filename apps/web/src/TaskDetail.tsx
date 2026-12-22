@@ -80,6 +80,7 @@ export function TaskDetail({
   onSaved,
   onTrashed,
   onRestored,
+  decisions,
 }: {
   api: ApiClient;
   projectId: string;
@@ -97,6 +98,7 @@ export function TaskDetail({
   onSaved: () => void;
   onTrashed: () => void;
   onRestored: () => void;
+  decisions?: ReactNode;
 }) {
   const { t } = useTranslation(['tasks', 'taskPlanning']);
   const [task, setTask] = useState<Task | null>(null);
@@ -1125,6 +1127,15 @@ export function TaskDetail({
               onChanged={() => void refreshRelations()}
             />
           )}
+        </section>
+      )}
+      {decisions !== undefined && (
+        <section
+          className="task-related"
+          aria-labelledby="task-decisions-title"
+        >
+          <h3 id="task-decisions-title">{t('tasks:decisionLinkLabel')}</h3>
+          {decisions}
         </section>
       )}
       <TaskPlanning

@@ -3,6 +3,7 @@ import type { Database } from '@arkebraid/db';
 import {
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
+  portabilityExportRequestSchema,
 } from '@arkebraid/contracts';
 import {
   exportProject,
@@ -42,10 +43,16 @@ export const portabilityRoutes: FastifyPluginAsync<{
     { config: { accessPolicy: 'project:read' } },
     async (request, reply) => {
       const projectId = selected(request.authorizedProject).id;
+      const input = parsed(
+        portabilityExportRequestSchema,
+        request.query,
+        'Invalid project export request.',
+      );
       const bundle = await exportProject(
         pool,
         authenticatedActor(request),
         projectId,
+        input.format,
       );
       return reply
         .header(

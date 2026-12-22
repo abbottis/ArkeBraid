@@ -1,0 +1,672 @@
+import {
+  exportDecisionEventSchema,
+  exportDecisionLinkSchema,
+  exportDecisionRevisionSchema,
+  exportDecisionSchema,
+  type ExportDecision,
+  type ExportDecisionEvent,
+  type ExportDecisionLink,
+  type ExportDecisionRevision,
+  type ProjectExportBundle,
+} from '@arkebraid/contracts';
+import type { PoolClient } from 'pg';
+import { DomainError, type Actor } from './context.js';
+
+const instant = (value: Date | string): string => new Date(value).toISOString();
+
+/** Raw `decisions` row. `decisions` is the mutable current projection. */
+export interface ExportDecisionRow {
+  id: string;
+  revision: number;
+  state: string;
+  title: string;
+  body: string;
+  origin_kind: string;
+  origin_question_id: string | null;
+  origin_answer_revision: number | null;
+  predecessor_id: string | null;
+  successor_id: string | null;
+  version: number;
+  created_by_id: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+/** Append-only `decision_revisions` row. */
+export interface ExportDecisionRevisionRow {
+  id: string;
+  decision_id: string;
+  revision: number;
+  title: string;
+  body: string;
+  origin_kind: string;
+  origin_question_id: string | null;
+  origin_answer_revision: number | null;
+  author_id: string;
+  created_at: Date | string;
+}
+
+/** Append-only `decision_revision_links` row. */
+export interface ExportDecisionLinkRow {
+  decision_id: string;
+  revision: number;
+  task_id: string;
+}
+
+/** Append-only `decision_events` row. */
+export interface ExportDecisionEventRow {
+  id: string;
+  decision_id: string;
+  event: string;
+  revision: number;
+  state: string;
+  actor_id: string;
+  reason: string;
+  metadata: Record<string, unknown>;
+  created_at: Date | string;
+}
+
+interface OriginRow {
+  origin_kind: string;
+  origin_question_id: string | null;
+  origin_answer_revision: number | null;
+}
+
+const origin = (row: OriginRow) => ({
+  origin_kind: row.origin_kind,
+  origin_question_id: row.origin_question_id,
+  origin_answer_revision: row.origin_answer_revision,
+});
+
+export function exportDecision(row: ExportDecisionRow): ExportDecision {
+  return exportDecisionSchema.parse({
+    id: row.id,
+    revision: row.revision,
+    state: row.state,
+    title: row.title,
+    body: row.body,
+    origin: origin(row),
+    predecessor_id: row.predecessor_id,
+    successor_id: row.successor_id,
+    created_by_id: row.created_by_id,
+    created_at: instant(row.created_at),
+    updated_at: instant(row.updated_at),
+  });
+}
+
+export function exportDecisionRevision(
+  row: ExportDecisionRevisionRow,
+): ExportDecisionRevision {
+  return exportDecisionRevisionSchema.parse({
+    id: row.id,
+    decision_id: row.decision_id,
+    revision: row.revision,
+    title: row.title,
+    body: row.body,
+    origin: origin(row),
+    author_id: row.author_id,
+    created_at: instant(row.created_at),
+  });
+}
+
+export function exportDecisionLink(
+  row: ExportDecisionLinkRow,
+): ExportDecisionLink {
+  return exportDecisionLinkSchema.parse({
+    decision_id: row.decision_id,
+    revision: row.revision,
+    task_id: row.task_id,
+  });
+}
+
+export function exportDecisionEvent(
+  row: ExportDecisionEventRow,
+): ExportDecisionEvent {
+  return exportDecisionEventSchema.parse({
+    id: row.id,
+    decision_id: row.decision_id,
+    event: row.event,
+    revision: row.revision,
+    state: row.state,
+    actor_id: row.actor_id,
+    reason: row.reason,
+    metadata: row.metadata,
+    created_at: instant(row.created_at),
+  });
+}
+
+export interface ProjectDecisionBundle {
+  decisions: ExportDecision[];
+  decision_revisions: ExportDecisionRevision[];
+  decision_revision_links: ExportDecisionLink[];
+  decision_events: ExportDecisionEvent[];
+}
+
+/**
+ * Collect the full decision history for one project. Runs in the caller's
+ * transaction; the caller owns the project read check.
+ */
+export async function collectProjectDecisions(
+  client: PoolClient,
+  workspaceId: string,
+  projectId: string,
+): Promise<ProjectDecisionBundle> {
+  const decisions = await client.query<ExportDecisionRow>(
+    `SELECT id, revision, state, title, body, origin_kind, origin_question_id,
+       origin_answer_revision, predecessor_id, successor_id, version,
+       created_by_id, created_at, updated_at
+     FROM public.decisions
+     WHERE workspace_id=$1 AND project_id=$2
+     ORDER BY created_at ASC, id ASC`,
+    [workspaceId, projectId],
+  );
+  const decisionIds = decisions.rows.map((row) => row.id);
+  const revisions =
+    decisionIds.length === 0
+      ? { rows: [] as ExportDecisionRevisionRow[] }
+      : await client.query<ExportDecisionRevisionRow>(
+          `SELECT id, decision_id, revision, title, body, origin_kind,
+             origin_question_id, origin_answer_revision, author_id, created_at
+           FROM public.decision_revisions
+           WHERE workspace_id=$1 AND project_id=$2
+           ORDER BY decision_id ASC, revision ASC`,
+          [workspaceId, projectId],
+        );
+  const links =
+    decisionIds.length === 0
+      ? { rows: [] as ExportDecisionLinkRow[] }
+      : await client.query<ExportDecisionLinkRow>(
+          `SELECT decision_id, revision, task_id
+           FROM public.decision_revision_links
+           WHERE workspace_id=$1 AND project_id=$2
+           ORDER BY decision_id ASC, revision ASC, task_id ASC`,
+          [workspaceId, projectId],
+        );
+  const events =
+    decisionIds.length === 0
+      ? { rows: [] as ExportDecisionEventRow[] }
+      : await client.query<ExportDecisionEventRow>(
+          `SELECT id, decision_id, event, revision, state, actor_id, reason,
+             metadata, created_at
+           FROM public.decision_events
+           WHERE workspace_id=$1 AND project_id=$2
+           ORDER BY decision_id ASC, created_at ASC, id ASC`,
+          [workspaceId, projectId],
+        );
+  return {
+    decisions: decisions.rows.map(exportDecision),
+    decision_revisions: revisions.rows.map(exportDecisionRevision),
+    decision_revision_links: links.rows.map(exportDecisionLink),
+    decision_events: events.rows.map(exportDecisionEvent),
+  };
+}
+
+/** Local id mapping shared with the other import collections. */
+export interface DecisionImportIds {
+  /** Deterministic local id for a source entity (`kind` mirrors the other collections). */
+  idOf: (kind: string, oldId: string) => string;
+  taskIdOf: (oldId: string) => string;
+  questionIdOf: (oldId: string) => string;
+  /** Resolve a source actor to a local principal, warning when unmapped. */
+  actorOf: (id: string) => string;
+}
+
+export interface DecisionImportResult {
+  created: number;
+  skipped: number;
+}
+
+/** Append-only revision content, used to reject a conflicting re-import. */
+export interface ExistingDecisionRevision {
+  title: string;
+  body: string;
+  origin_kind: string;
+  origin_question_id: string | null;
+  origin_answer_revision: number | null;
+  author_id: string;
+  created_at: string;
+}
+
+/** Append-only event content, used to reject a conflicting re-import. */
+export interface ExistingDecisionEvent {
+  state: string;
+  actor_id: string;
+  reason: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+const canonicalJson = (value: Record<string, unknown>): string =>
+  JSON.stringify(value, Object.keys(value).sort());
+
+/** Decisions already present in the target project, keyed by local id. */
+export interface ExistingDecisionState {
+  byId: Map<
+    string,
+    {
+      revision: number;
+      state: string;
+      title: string;
+      body: string;
+      origin_kind: string;
+      origin_question_id: string | null;
+      origin_answer_revision: number | null;
+      predecessor_id: string | null;
+      successor_id: string | null;
+      created_by_id: string;
+      created_at: string;
+      updated_at: string;
+    }
+  >;
+  /** Key: `${decisionId}:${revision}`. */
+  revisions: Map<string, ExistingDecisionRevision>;
+  /** Key: `${decisionId}:${revision}:${event}`. */
+  events: Map<string, ExistingDecisionEvent>;
+  /** Key: `${decisionId}:${revision}:${taskId}` — the full link content. */
+  links: Set<string>;
+}
+
+export async function loadExistingDecisions(
+  client: PoolClient,
+  workspaceId: string,
+  projectId: string,
+): Promise<ExistingDecisionState> {
+  const decisions = await client.query<{
+    id: string;
+    revision: number;
+    state: string;
+    title: string;
+    body: string;
+    origin_kind: string;
+    origin_question_id: string | null;
+    origin_answer_revision: number | null;
+    predecessor_id: string | null;
+    successor_id: string | null;
+    created_by_id: string;
+    created_at: Date | string;
+    updated_at: Date | string;
+  }>(
+    `SELECT id, revision, state, title, body, origin_kind, origin_question_id,
+       origin_answer_revision, predecessor_id, successor_id, created_by_id,
+       created_at, updated_at
+     FROM public.decisions WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const revisions = await client.query<{
+    decision_id: string;
+    revision: number;
+    title: string;
+    body: string;
+    origin_kind: string;
+    origin_question_id: string | null;
+    origin_answer_revision: number | null;
+    author_id: string;
+    created_at: Date | string;
+  }>(
+    `SELECT decision_id, revision, title, body, origin_kind, origin_question_id,
+       origin_answer_revision, author_id, created_at
+     FROM public.decision_revisions WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const events = await client.query<{
+    decision_id: string;
+    revision: number;
+    event: string;
+    state: string;
+    actor_id: string;
+    reason: string;
+    metadata: Record<string, unknown>;
+    created_at: Date | string;
+  }>(
+    `SELECT decision_id, revision, event, state, actor_id, reason, metadata,
+       created_at
+     FROM public.decision_events WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const links = await client
+    .query<{ key: string }>(
+      `SELECT (decision_id || ':' || revision || ':' || task_id) AS key
+       FROM public.decision_revision_links
+       WHERE workspace_id=$1 AND project_id=$2`,
+      [workspaceId, projectId],
+    )
+    .then((rows) => new Set(rows.rows.map((row) => row.key)));
+  return {
+    byId: new Map(
+      decisions.rows.map((row) => [
+        row.id,
+        {
+          revision: row.revision,
+          state: row.state,
+          title: row.title,
+          body: row.body,
+          origin_kind: row.origin_kind,
+          origin_question_id: row.origin_question_id,
+          origin_answer_revision: row.origin_answer_revision,
+          predecessor_id: row.predecessor_id,
+          successor_id: row.successor_id,
+          created_by_id: row.created_by_id,
+          created_at: instant(row.created_at),
+          updated_at: instant(row.updated_at),
+        },
+      ]),
+    ),
+    revisions: new Map(
+      revisions.rows.map((row) => [
+        `${row.decision_id}:${row.revision}`,
+        {
+          title: row.title,
+          body: row.body,
+          origin_kind: row.origin_kind,
+          origin_question_id: row.origin_question_id,
+          origin_answer_revision: row.origin_answer_revision,
+          author_id: row.author_id,
+          created_at: instant(row.created_at),
+        },
+      ]),
+    ),
+    events: new Map(
+      events.rows.map((row) => [
+        `${row.decision_id}:${row.revision}:${row.event}`,
+        {
+          state: row.state,
+          actor_id: row.actor_id,
+          reason: row.reason,
+          metadata: row.metadata,
+          created_at: instant(row.created_at),
+        },
+      ]),
+    ),
+    links,
+  };
+}
+
+/**
+ * Order decisions so a predecessor is written before its successor; the
+ * supersession foreign keys are not deferrable.
+ */
+export function orderDecisionsForImport(
+  decisions: ExportDecision[],
+): ExportDecision[] {
+  const byId = new Map(decisions.map((decision) => [decision.id, decision]));
+  const ordered: ExportDecision[] = [];
+  const visiting = new Set<string>();
+  const visit = (decision: ExportDecision): void => {
+    if (visiting.has(decision.id)) {
+      throw new DomainError('validation_failed');
+    }
+    if (ordered.includes(decision)) return;
+    visiting.add(decision.id);
+    if (decision.predecessor_id !== null) {
+      const predecessor = byId.get(decision.predecessor_id);
+      if (predecessor !== undefined) visit(predecessor);
+    }
+    visiting.delete(decision.id);
+    ordered.push(decision);
+  };
+  for (const decision of decisions) visit(decision);
+  return ordered;
+}
+
+/**
+ * Write the imported decision history. `existing` is empty for a create-new
+ * import; a merge passes the target project's current decision index so an
+ * identical deterministic re-import is skipped and a conflicting one aborts.
+ */
+export async function writeImportedDecisions(
+  client: PoolClient,
+  actor: Actor,
+  projectId: string,
+  bundle: ProjectExportBundle,
+  ids: DecisionImportIds,
+  write: boolean,
+  existing?: ExistingDecisionState,
+): Promise<DecisionImportResult> {
+  if (bundle.schema_version !== 2) return { created: 0, skipped: 0 };
+  const decisionIdOf = (oldId: string): string => ids.idOf('decision', oldId);
+  const seenSourceIds = new Set<string>();
+  for (const decision of bundle.decisions) {
+    if (seenSourceIds.has(decision.id))
+      throw new DomainError('validation_failed');
+    seenSourceIds.add(decision.id);
+  }
+  const ordered = orderDecisionsForImport(bundle.decisions);
+  let created = 0;
+  let skipped = 0;
+
+  const fresh: ExportDecision[] = [];
+  for (const decision of ordered) {
+    const id = decisionIdOf(decision.id);
+    const predecessor =
+      decision.predecessor_id === null
+        ? null
+        : decisionIdOf(decision.predecessor_id);
+    const successor =
+      decision.successor_id === null
+        ? null
+        : decisionIdOf(decision.successor_id);
+    const stored = existing?.byId.get(id);
+    if (stored !== undefined) {
+      const same =
+        stored.revision === decision.revision &&
+        stored.state === decision.state &&
+        stored.title === decision.title &&
+        stored.body === decision.body &&
+        stored.origin_kind === decision.origin.origin_kind &&
+        stored.origin_question_id ===
+          (decision.origin.origin_question_id === null
+            ? null
+            : ids.questionIdOf(decision.origin.origin_question_id)) &&
+        stored.origin_answer_revision ===
+          decision.origin.origin_answer_revision &&
+        stored.predecessor_id === predecessor &&
+        stored.successor_id === successor &&
+        stored.created_by_id === ids.actorOf(decision.created_by_id) &&
+        stored.created_at === decision.created_at &&
+        stored.updated_at === decision.updated_at;
+      if (!same) throw new DomainError('validation_failed');
+      skipped += 1;
+      continue;
+    }
+    created += 1;
+    fresh.push(decision);
+  }
+
+  // One set-based INSERT satisfies the immediate same-project predecessor and
+  // successor foreign keys together: PostgreSQL fires the referential
+  // triggers after every row of the statement has been inserted. Inserting the
+  // chain row by row in predecessor-first order cannot do that.
+  if (write && fresh.length > 0) {
+    await client.query(
+      `INSERT INTO public.decisions
+        (id, workspace_id, project_id, revision, state, title, body, origin_kind,
+         origin_question_id, origin_answer_revision, predecessor_id, successor_id,
+         version, created_by_id, created_at, updated_at)
+       SELECT d.id, $1, $2, d.revision, d.state, d.title, d.body, d.origin_kind,
+         d.origin_question_id, d.origin_answer_revision, d.predecessor_id,
+         d.successor_id, 1, d.created_by_id, d.created_at, d.updated_at
+       FROM unnest(
+         $3::uuid[], $4::int[], $5::text[], $6::text[], $7::text[], $8::text[],
+         $9::uuid[], $10::int[], $11::uuid[], $12::uuid[], $13::uuid[],
+         $14::timestamptz[], $15::timestamptz[]
+       ) AS d(
+         id, revision, state, title, body, origin_kind, origin_question_id,
+         origin_answer_revision, predecessor_id, successor_id, created_by_id,
+         created_at, updated_at
+       )`,
+      [
+        actor.workspaceId,
+        projectId,
+        fresh.map((d) => decisionIdOf(d.id)),
+        fresh.map((d) => d.revision),
+        fresh.map((d) => d.state),
+        fresh.map((d) => d.title),
+        fresh.map((d) => d.body),
+        fresh.map((d) => d.origin.origin_kind),
+        fresh.map((d) =>
+          d.origin.origin_question_id === null
+            ? null
+            : ids.questionIdOf(d.origin.origin_question_id),
+        ),
+        fresh.map((d) => d.origin.origin_answer_revision),
+        fresh.map((d) =>
+          d.predecessor_id === null ? null : decisionIdOf(d.predecessor_id),
+        ),
+        fresh.map((d) =>
+          d.successor_id === null ? null : decisionIdOf(d.successor_id),
+        ),
+        fresh.map((d) => ids.actorOf(d.created_by_id)),
+        fresh.map((d) => d.created_at),
+        fresh.map((d) => d.updated_at),
+      ],
+    );
+  }
+
+  for (const revision of bundle.decision_revisions) {
+    const decisionId = decisionIdOf(revision.decision_id);
+    const key = `${decisionId}:${revision.revision}`;
+    const mapped = {
+      title: revision.title,
+      body: revision.body,
+      origin_kind: revision.origin.origin_kind,
+      origin_question_id:
+        revision.origin.origin_question_id === null
+          ? null
+          : ids.questionIdOf(revision.origin.origin_question_id),
+      origin_answer_revision: revision.origin.origin_answer_revision,
+      author_id: ids.actorOf(revision.author_id),
+      created_at: revision.created_at,
+    };
+    const stored = existing?.revisions.get(key);
+    if (stored !== undefined) {
+      const same =
+        stored.title === mapped.title &&
+        stored.body === mapped.body &&
+        stored.origin_kind === mapped.origin_kind &&
+        stored.origin_question_id === mapped.origin_question_id &&
+        stored.origin_answer_revision === mapped.origin_answer_revision &&
+        stored.author_id === mapped.author_id &&
+        stored.created_at === mapped.created_at;
+      if (!same) throw new DomainError('validation_failed');
+      continue;
+    }
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.decision_revisions
+      (id, workspace_id, project_id, decision_id, revision, title, body,
+       origin_kind, origin_question_id, origin_answer_revision, author_id, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+      [
+        ids.idOf('decisionRevision', revision.id),
+        actor.workspaceId,
+        projectId,
+        decisionId,
+        revision.revision,
+        mapped.title,
+        mapped.body,
+        mapped.origin_kind,
+        mapped.origin_question_id,
+        mapped.origin_answer_revision,
+        mapped.author_id,
+        mapped.created_at,
+      ],
+    );
+  }
+
+  for (const link of bundle.decision_revision_links) {
+    const decisionId = decisionIdOf(link.decision_id);
+    const key = `${decisionId}:${link.revision}:${ids.taskIdOf(link.task_id)}`;
+    // A link row is exactly its key, so key equality is exact set equality.
+    if (existing?.links.has(key) === true) continue;
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.decision_revision_links
+      (workspace_id, project_id, decision_id, revision, task_id)
+       VALUES ($1,$2,$3,$4,$5)`,
+      [
+        actor.workspaceId,
+        projectId,
+        decisionId,
+        link.revision,
+        ids.taskIdOf(link.task_id),
+      ],
+    );
+  }
+
+  for (const event of bundle.decision_events) {
+    const decisionId = decisionIdOf(event.decision_id);
+    const key = `${decisionId}:${event.revision}:${event.event}`;
+    const mapped = {
+      state: event.state,
+      actor_id: ids.actorOf(event.actor_id),
+      reason: event.reason,
+      metadata: canonicalJson(event.metadata),
+      created_at: event.created_at,
+    };
+    const stored = existing?.events.get(key);
+    if (stored !== undefined) {
+      const same =
+        stored.state === mapped.state &&
+        stored.actor_id === mapped.actor_id &&
+        stored.reason === mapped.reason &&
+        canonicalJson(stored.metadata) === mapped.metadata &&
+        stored.created_at === mapped.created_at;
+      if (!same) throw new DomainError('validation_failed');
+      continue;
+    }
+    if (!write) continue;
+    await client.query(
+      `INSERT INTO public.decision_events
+      (id, workspace_id, project_id, decision_id, event, revision, state,
+       actor_id, reason, metadata, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11)`,
+      [
+        ids.idOf('decisionEvent', event.id),
+        actor.workspaceId,
+        projectId,
+        decisionId,
+        event.event,
+        event.revision,
+        mapped.state,
+        mapped.actor_id,
+        mapped.reason,
+        JSON.stringify(event.metadata),
+        mapped.created_at,
+      ],
+    );
+  }
+
+  if (!write) return { created, skipped };
+  // Authoritative restoration is attested locally: the importing owner is the
+  // actor, while the source actor and instant stay separate provenance. The
+  // `restored` event is distinguishable from a genuine local accept/supersede
+  // and is exported again, so a second restore keeps the provenance instead of
+  // inserting a duplicate event type.
+  const now = new Date().toISOString();
+  for (const decision of ordered) {
+    if (decision.state === 'proposed') continue;
+    const id = decisionIdOf(decision.id);
+    const key = `${id}:${decision.revision}:restored`;
+    if (existing?.events.has(key) === true) continue;
+    await client.query(
+      `INSERT INTO public.decision_events
+      (workspace_id, project_id, decision_id, event, revision, state, actor_id,
+       reason, metadata, created_at)
+       VALUES ($1,$2,$3,'restored',$4,$5,$6,'',$7::jsonb,$8)`,
+      [
+        actor.workspaceId,
+        projectId,
+        id,
+        decision.revision,
+        decision.state,
+        actor.principalId,
+        JSON.stringify({
+          source_actor_id: decision.created_by_id,
+          source_created_at: decision.created_at,
+        }),
+        now,
+      ],
+    );
+  }
+  return { created, skipped };
+}

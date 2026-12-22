@@ -98,6 +98,22 @@ nothing here is enabled or released by default without that approval.
 
 ### Governance
 
+- **Project decision records (WP04).** An explicit, project-scoped record of
+  a proposed, accepted, rejected or superseded choice, with immutable
+  revisions, revision task links and append-only events. A decision is
+  separate from a question, an answer, a comment or a task: promoting an answer
+  is an explicit action that links the decision to the originating answer
+  revision and leaves the answer unchanged. Proposing and revising need current
+  project write and are limited to the original proposer; accepting, rejecting
+  and superseding need a human workspace owner or project maintainer, rechecked
+  inside the project-locked transaction and again before an idempotent replay.
+  A named agent with a write grant may propose but never bind. Supersession is
+  atomic with exactly one successor; rejected and superseded decisions are
+  retained and there is no delete path. The default project export remains the
+  frozen V1 shape; an explicit V2 export carries the decision collections and a
+  V2 import requires explicit owner consent. See
+  [DECISIONS_API.md](DECISIONS_API.md).
+
 - **Conditional opt-in execution leases with heartbeats.** Evaluate this only
   when unattended agents leave enough stale claims to make manual recovery a
   recurring problem. Manual recovery and reassignment remain available. If

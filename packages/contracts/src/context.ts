@@ -8,6 +8,7 @@ import {
 } from './core.js';
 import { projectSchema } from './projects.js';
 import { questionIdSchema, taskProgressSchema } from './questions.js';
+import { decisionOriginSchema, decisionStateSchema } from './decisions.js';
 
 const positiveInteger = z.number().int().min(1).max(2_147_483_647);
 const nonNegativeInteger = z.number().int().min(0).max(2_147_483_647);
@@ -28,9 +29,28 @@ export const contextQuerySchema = z.strictObject({
   limit: contextLimitSchema,
   cursor: contextCursor.optional(),
   handoff_cursor: contextCursor.optional(),
+  decisions: z.boolean().default(false),
+  decisions_cursor: contextCursor.optional(),
 });
 
 export type ContextQuery = z.output<typeof contextQuerySchema>;
+
+export const contextDecisionFlagSchema = z
+  .enum(['true', 'false'])
+  .transform((value) => value === 'true');
+
+/**
+ * Fastify supplies query values as strings, so the opt-in decision selector is
+ * parsed strictly at the HTTP boundary. An omitted selector keeps the legacy
+ * context result.
+ */
+export const contextHttpQuerySchema = z.strictObject({
+  limit: contextLimitSchema,
+  cursor: contextCursor.optional(),
+  handoff_cursor: contextCursor.optional(),
+  decisions: contextDecisionFlagSchema.optional(),
+  decisions_cursor: contextCursor.optional(),
+});
 
 const contextPrincipalSchema = z.strictObject({
   id: z.uuid(),
@@ -66,6 +86,26 @@ const contextTaskRefSchema = z.strictObject({
   lifecycle: taskLifecycleSchema,
   version: positiveInteger,
   trashed: z.boolean().optional(),
+  detail: z.string().min(1),
+});
+
+export const contextDecisionLinkSchema = z.strictObject({
+  task_id: z.uuid(),
+  number: positiveInteger,
+  detail: z.string().min(1),
+});
+
+export const contextDecisionSchema = z.strictObject({
+  id: z.uuid(),
+  revision: positiveInteger,
+  state: decisionStateSchema,
+  title: authoredTextSchema(400),
+  body: authoredTextSchema(20_000),
+  body_truncated: z.boolean(),
+  origin: decisionOriginSchema,
+  created_by: contextPrincipalSchema,
+  created_at: z.iso.datetime(),
+  links: z.array(contextDecisionLinkSchema).max(10),
   detail: z.string().min(1),
 });
 
@@ -209,6 +249,13 @@ export const contextBlockersSectionSchema = z.strictObject({
   items: z.array(contextBlockerSchema).max(10),
 });
 
+export const contextDecisionsSectionSchema = z.strictObject({
+  status: z.literal('available'),
+  scope: z.literal('current_accepted_decisions'),
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextDecisionSchema).max(10),
+});
+
 export const contextTruncationSchema = z.strictObject({
   sections: z
     .array(
@@ -220,6 +267,7 @@ export const contextTruncationSchema = z.strictObject({
           'requested_questions',
           'recent_handoffs',
           'prerequisites_blockers',
+          'decisions',
         ]),
         limit: z.number().int().min(1).max(10),
         returned: z.number().int().min(0).max(10),
@@ -228,7 +276,7 @@ export const contextTruncationSchema = z.strictObject({
         next_cursor: contextCursor.nullable(),
       }),
     )
-    .max(6),
+    .max(7),
 });
 
 export const contextFreshnessSchema = z.strictObject({
@@ -249,6 +297,7 @@ export const projectContextResponseSchema = z.strictObject({
   requested_questions: contextQuestionsSectionSchema,
   recent_handoffs: contextHandoffsSectionSchema,
   prerequisites_blockers: contextBlockersSectionSchema,
+  decisions: contextDecisionsSectionSchema.optional(),
   truncation: contextTruncationSchema,
   freshness: contextFreshnessSchema,
 });
@@ -260,3 +309,4 @@ export type ContextReadyTask = z.output<typeof contextReadyTaskSchema>;
 export type ContextQuestion = z.output<typeof contextQuestionSchema>;
 export type ContextHandoff = z.output<typeof contextHandoffSchema>;
 export type ContextBlocker = z.output<typeof contextBlockerSchema>;
+export type ContextDecision = z.output<typeof contextDecisionSchema>;

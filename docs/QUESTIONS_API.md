@@ -87,6 +87,22 @@ answer revision, full latest answer and timestamps. Older answers and change
 reasons remain available through the bounded answers/history routes. No question,
 answer, history or progress edit/delete route exists.
 
+## Promoting an answer to a decision
+
+A question and its answer revisions stay exactly as they are. A decision is a
+separate, explicitly authorized record; it is never created implicitly by
+answering. Promoting an answer is a deliberate action that creates a
+`proposed` decision whose origin is `{origin_kind: 'answer',
+origin_question_id, origin_answer_revision}`, where the revision is the
+`answer_revision` of the answer being promoted. The decision's own title and
+body are new authored content, so an existing answer is never rewritten or
+re-attributed.
+
+The origin is stored as typed source provenance and validated against the
+question's real revisions. `prose` and `question` origins are also accepted for
+decisions that do not come from an answer. See
+[DECISIONS_API.md](DECISIONS_API.md).
+
 ## Blockers, versions and concurrent execution
 
 An open blocking question contributes one effective question blocker. Answering

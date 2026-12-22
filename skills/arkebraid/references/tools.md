@@ -69,6 +69,22 @@ payload for 24 hours. Reusing a key with a different intent returns
 | ------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `manage_task_link` | `{ task_id, action: 'add' \| 'remove', expected_version, idempotency_key, ref?, link_id? }` | Add or remove an external GitHub pull request or commit link on a task. `ref` is required for `add`, `link_id` for `remove`. Bumps `version`; informational only and never affects claims or readiness. |
 
+## Decisions
+
+| Tool               | Parameters                                                       | Use                                                                                                                                                                 |
+| ------------------ | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_decisions`   | `{ project_id, limit?, cursor?, state? }`                        | Bounded project decision list. `state` is `proposed`, `accepted`, `rejected` or `superseded`.                                                                       |
+| `get_decision`     | `{ project_id, decision_id }`                                    | Decision detail with its current revision, origin and task links.                                                                                                   |
+| `propose_decision` | `{ project_id, title, body?, origin?, links?, idempotency_key }` | Create a `proposed` decision. `origin` is `prose` (default), `question` or `answer`; an answer origin names the question and answer revision. `links` are task ids. |
+
+Accept, reject and supersede are **not** exposed to agents. They need a human
+workspace owner or project maintainer, rechecked inside the project-locked
+transaction and again before an idempotent replay. An agent with project write
+access may propose and may revise its own `proposed` decision; it can never bind
+one. Decisions are read-only observations for an agent: they never imply a
+claim, a completion or a write. The full decision surface is in
+[DECISIONS_API.md](../../docs/DECISIONS_API.md).
+
 ## Connection check mapping
 
 | Observation                                    | Meaning                                            | Next step                                                                         |

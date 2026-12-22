@@ -5,12 +5,15 @@ import {
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
+  projectImportV2ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
+  type ProjectExportBundle,
   type ProjectImportCounts,
   type ProjectImportCreateRequest,
   type ProjectImportMergeRequest,
   type ProjectImportResponse,
+  type ProjectImportV2Counts,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -30,6 +33,10 @@ import {
   writable,
   type WriteResult,
 } from './core.js';
+import {
+  loadExistingDecisions,
+  writeImportedDecisions,
+} from './portability-decisions.js';
 
 const WARNING_LIMIT = 200;
 
@@ -101,6 +108,45 @@ export function emptyImportCounts(): ProjectImportCounts {
   };
 }
 
+function emptyImportV2Counts(): ProjectImportV2Counts {
+  return {
+    ...emptyImportCounts(),
+    decisions: 0,
+    decision_revisions: 0,
+    decision_revision_links: 0,
+    decision_events: 0,
+  };
+}
+
+function decisionCounts(
+  bundle: ProjectExportBundle,
+): Partial<ProjectImportV2Counts> {
+  if (bundle.schema_version !== 2) return {};
+  return {
+    decisions: bundle.decisions.length,
+    decision_revisions: bundle.decision_revisions.length,
+    decision_revision_links: bundle.decision_revision_links.length,
+    decision_events: bundle.decision_events.length,
+  };
+}
+
+function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
+  return {
+    labels: counts.labels,
+    ideas: counts.ideas,
+    tasks: counts.tasks,
+    dependencies: counts.dependencies,
+    manual_blockers: counts.manual_blockers,
+    task_completions: counts.task_completions,
+    questions: counts.questions,
+    answer_revisions: counts.answer_revisions,
+    question_events: counts.question_events,
+    task_progress: counts.task_progress,
+    comments: counts.comments,
+    external_links: counts.external_links,
+  };
+}
+
 interface AppendedHistory {
   answer_revisions: number;
   question_events: number;
@@ -117,8 +163,9 @@ function emptyAppendedHistory(): AppendedHistory {
   };
 }
 
-function bundleCounts(bundle: ProjectExport): ProjectImportCounts {
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
   return {
+    ...emptyImportV2Counts(),
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
     tasks: bundle.tasks.length,
@@ -131,6 +178,7 @@ function bundleCounts(bundle: ProjectExport): ProjectImportCounts {
     task_progress: bundle.task_progress.length,
     comments: bundle.comments.length,
     external_links: bundle.external_links.length,
+    ...decisionCounts(bundle),
   };
 }
 
@@ -182,7 +230,7 @@ async function principalMap(
 
 /** Report every exported reference the target workspace cannot resolve. */
 function previewPrincipalWarnings(
-  bundle: ProjectExport,
+  bundle: ProjectExportBundle,
   map: PrincipalMap,
   warnings: Set<string>,
 ): void {
@@ -226,6 +274,13 @@ function previewPrincipalWarnings(
   for (const link of bundle.external_links) {
     map.required(link.created_by_id);
   }
+  if (bundle.schema_version === 2) {
+    for (const decision of bundle.decisions)
+      map.required(decision.created_by_id);
+    for (const revision of bundle.decision_revisions)
+      map.required(revision.author_id);
+    for (const event of bundle.decision_events) map.required(event.actor_id);
+  }
   for (const dependency of bundle.external_dependencies) {
     warn(
       warnings,
@@ -248,8 +303,9 @@ async function createImport(
   previewPrincipalWarnings(bundle, map, warnings);
 
   const created = bundleCounts(bundle);
-  const skipped = emptyImportCounts();
+  const skipped = emptyImportV2Counts();
   const appended = emptyAppendedHistory();
+  const isV2 = bundle.schema_version === 2;
 
   if (write) {
     const nextTaskNumber =
@@ -647,15 +703,56 @@ async function createImport(
     });
   }
 
-  return projectImportResponseSchema.parse({
-    strategy: 'create_new',
+  const decisionWrite = await writeImportedDecisions(
+    client,
+    current,
+    newProjectId,
+    bundle,
+    {
+      idOf,
+      taskIdOf: (oldId) => {
+        const id = taskIdOf.get(oldId);
+        if (id === undefined) throw new DomainError('service_unavailable');
+        return id;
+      },
+      questionIdOf: (oldId) => {
+        const id = questionIdOf.get(oldId);
+        if (id === undefined) throw new DomainError('service_unavailable');
+        return id;
+      },
+      actorOf: (id) => map.required(id),
+    },
+    write,
+  );
+  created.decisions += decisionWrite.created;
+  skipped.decisions += decisionWrite.skipped;
+
+  const report = {
+    strategy: 'create_new' as const,
     dry_run: !write,
     project_id: write ? newProjectId : null,
     created,
     skipped,
     appended_history: appended,
     warnings: boundedWarnings(warnings),
-  });
+  };
+  return isV2
+    ? projectImportV2ResponseSchema.parse({
+        ...report,
+        schema_version: 2 as const,
+        created: { ...created, decisions: created.decisions },
+        skipped: { ...skipped, decisions: skipped.decisions },
+        appended_history: {
+          ...appended,
+          decision_revisions: 0,
+          decision_events: 0,
+        },
+      })
+    : projectImportResponseSchema.parse({
+        ...report,
+        created: v1Counts(created),
+        skipped: v1Counts(skipped),
+      });
 }
 
 /** Conservative append-only merge plan; writes only when `write` is true. */
@@ -663,7 +760,7 @@ async function mergeImport(
   client: PoolClient,
   current: Actor,
   projectId: string,
-  bundle: ProjectExport,
+  bundle: ProjectExportBundle,
   write: boolean,
 ): Promise<ProjectImportResponse> {
   const workspaceId = current.workspaceId;
@@ -671,9 +768,13 @@ async function mergeImport(
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportCounts();
-  const skipped = emptyImportCounts();
+  const created = emptyImportV2Counts();
+  const skipped = emptyImportV2Counts();
   const appended = emptyAppendedHistory();
+  const isV2 = bundle.schema_version === 2;
+  const existingDecisions = isV2
+    ? await loadExistingDecisions(client, workspaceId, projectId)
+    : undefined;
 
   const existingLabels = await client.query<{ id: string; name_key: string }>(
     `SELECT id, lower(name) AS name_key FROM public.project_labels
@@ -1324,6 +1425,23 @@ async function mergeImport(
     }
   }
 
+  const decisionWrite = await writeImportedDecisions(
+    client,
+    current,
+    projectId,
+    bundle,
+    {
+      idOf: detId,
+      taskIdOf: (oldId) => taskIdOf.get(oldId)!,
+      questionIdOf: (oldId) => questionIdOf.get(oldId)!,
+      actorOf: (id) => map.required(id),
+    },
+    write,
+    existingDecisions,
+  );
+  created.decisions += decisionWrite.created;
+  skipped.decisions += decisionWrite.skipped;
+
   if (write) {
     let maxUsed = 0;
     for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
@@ -1343,15 +1461,30 @@ async function mergeImport(
     });
   }
 
-  return projectImportResponseSchema.parse({
-    strategy: 'merge_append_only',
+  const report = {
+    strategy: 'merge_append_only' as const,
     dry_run: !write,
     project_id: projectId,
     created,
     skipped,
     appended_history: appended,
     warnings: boundedWarnings(warnings),
-  });
+  };
+  return isV2
+    ? projectImportV2ResponseSchema.parse({
+        ...report,
+        schema_version: 2 as const,
+        appended_history: {
+          ...appended,
+          decision_revisions: 0,
+          decision_events: 0,
+        },
+      })
+    : projectImportResponseSchema.parse({
+        ...report,
+        created: v1Counts(created),
+        skipped: v1Counts(skipped),
+      });
 }
 
 export async function importProjectCreate(
@@ -1365,10 +1498,18 @@ export async function importProjectCreate(
   const input = parsed(projectImportCreateRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
+  const isV2 = input.bundle.schema_version === 2;
+  if (isV2 && !input.restore_decisions)
+    throw new DomainError('validation_failed');
+  const responseSchema = isV2
+    ? projectImportV2ResponseSchema
+    : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
+      if (isV2 && current.proof.kind !== 'session')
+        throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
     });
@@ -1377,6 +1518,8 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
+    if (isV2 && current.proof.kind !== 'session')
+      throw new DomainError('forbidden');
     return idempotent(
       client,
       current,
@@ -1385,7 +1528,7 @@ export async function importProjectCreate(
       key,
       input,
       200,
-      projectImportResponseSchema,
+      responseSchema,
       () => createImport(client, current, input, true),
       (res) => res.project_id!,
     );
@@ -1404,11 +1547,19 @@ export async function importProjectMerge(
   const input = parsed(projectImportMergeRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
+  const isV2 = input.bundle.schema_version === 2;
+  if (isV2 && !input.restore_decisions)
+    throw new DomainError('validation_failed');
+  const responseSchema = isV2
+    ? projectImportV2ResponseSchema
+    : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
+    if (isV2 && current.proof.kind !== 'session')
+      throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,
       current,
@@ -1435,7 +1586,7 @@ export async function importProjectMerge(
       key,
       input,
       200,
-      projectImportResponseSchema,
+      responseSchema,
       () => mergeImport(client, current, projectId, input.bundle, true),
       (res) => res.project_id!,
     );

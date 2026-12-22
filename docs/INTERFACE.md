@@ -267,6 +267,33 @@ Retry uses those exact values. A definitive conflict reloads the current record
 and keeps the draft for an explicit resubmission. Confirmation reads current
 state, including after a historical replay. Session changes clear private drafts.
 
+## Decisions
+
+Open **Decisions** in a project. The list shows each decision's state, current
+revision, origin and the local creation time, newest first, with a state filter
+and bounded pagination. The create and edit forms store their draft in browser
+session memory with the same late/stale-response, retry/ETag and conflict rules
+as the other forms; a saved decision never appears optimistically.
+
+Propose a decision from prose, from a question, or from a specific answer
+revision. In a question's detail, **Promote answer** pre-fills a proposed
+decision linked to that answer revision. Task links are part of the current
+revision and are offered from the project's own tasks. A task's detail shows its
+linked decisions and links back to the existing task detail hash.
+
+Only a human workspace owner or project maintainer can **Accept**, **Reject**
+or **Supersede**. The browser hides those controls for everyone else, but the
+server re-checks the human session and current maintainer authority inside the
+project-locked transaction and again before an idempotent replay. A named agent
+with a write grant can propose, but never bind. Accept, reject and supersede ask
+for a reason where the contract requires one.
+
+**History** pages through the append-only events and **Activity** through the
+decision's audit slice. Rejected and superseded decisions stay visible and are
+never deleted. In a project with more decisions than one page, a decision linked
+to a task is still returned by the task-filtered view even when it sits beyond
+the first unfiltered page.
+
 ## Own-profile API
 
 This bounded metadata surface makes persisted language/theme choices usable in
