@@ -125,12 +125,15 @@ async function request(
   secretFree(value);
   return { status: response.status, headers: response.headers, value };
 }
-function browser(response) {
+function browser(
+  response,
+  label = 'Owner login must issue its rotated session cookie',
+) {
   const cookie = response.headers
     .getSetCookie()
     .find((line) => line.startsWith('arkebraid-session='))
     ?.split(';', 1)[0];
-  assert.ok(cookie, 'Owner login must issue its rotated session cookie');
+  assert.ok(cookie, label);
   secrets.add(cookie);
   secrets.add(response.value.csrf_token);
   return { cookie, csrf: response.value.csrf_token };
@@ -6323,6 +6326,20 @@ try {
       secretFree(spec);
     },
   );
+  await pool.query('TRUNCATE public.auth_rate_limits');
+  currentCheck = 'decision assertions';
+  const { runDecisionAssertions } = await import('./decisions-assertions.mjs');
+  await runDecisionAssertions({
+    origin: origin.origin,
+    pool,
+    workspace,
+    ownerId,
+    owner,
+    request,
+    browser,
+    secrets,
+    key,
+  });
   console.log(
     `Core API verification passed (${passed} real PostgreSQL/production HTTP groups).`,
   );
