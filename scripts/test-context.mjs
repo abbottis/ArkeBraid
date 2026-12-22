@@ -1029,6 +1029,9 @@ async function main() {
     const strictReady = {
       id: uuid(),
     };
+    const strictAssigned = {
+      id: uuid(),
+    };
     await insertTask(database.pool, {
       id: strictBlank.id,
       workspaceId,
@@ -1041,6 +1044,7 @@ async function main() {
       assigneeId: null,
       pullEnabled: true,
       position: 0,
+      createdById: ownerId,
     });
     await insertTask(database.pool, {
       id: strictReady.id,
@@ -1054,6 +1058,21 @@ async function main() {
       assigneeId: null,
       pullEnabled: true,
       position: 1,
+      createdById: ownerId,
+    });
+    await insertTask(database.pool, {
+      id: strictAssigned.id,
+      workspaceId,
+      projectId: projectStrict.id,
+      number: 102,
+      title: 'Strict assigned task',
+      description: 'Assigned work stays visible',
+      acceptanceCriteria: 'done',
+      lifecycle: 'open',
+      assigneeId: strictWriter.principalId,
+      pullEnabled: false,
+      position: 2,
+      createdById: ownerId,
     });
     const strictContext = await getProjectContext(
       database.pool,
@@ -1065,7 +1084,17 @@ async function main() {
       assert.equal(strictContext.ready_work.status, 'available');
       assert.deepEqual(
         strictContext.ready_work.items.map((item) => item.id),
-        [strictReady.id],
+        [strictReady.id, strictAssigned.id],
+      );
+      assert.ok(
+        strictContext.assigned_work.items.some(
+          (item) => item.id === strictAssigned.id,
+        ),
+      );
+      assert.ok(
+        !strictContext.ready_work.items.some(
+          (item) => item.id === strictBlank.id,
+        ),
       );
     });
     const strictApi = await fetchJson(
@@ -1076,7 +1105,7 @@ async function main() {
       assert.equal(strictApi.status, 200);
       assert.deepEqual(
         strictApi.body.ready_work.items.map((item) => item.id),
-        [strictReady.id],
+        [strictReady.id, strictAssigned.id],
       );
     });
     const strictSnapshotBefore = await snapshotState(database.pool);

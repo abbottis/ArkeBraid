@@ -35,8 +35,11 @@ if (
 const db = await import('../packages/db/dist/index.js');
 const domain = await import('../packages/domain/dist/index.js');
 const contracts = await import('../packages/contracts/dist/index.js');
-const { ECMASCRIPT_WHITESPACE, hasNonWhitespace } =
-  await import('../packages/domain/dist/readiness.js');
+const {
+  ECMASCRIPT_WHITESPACE,
+  ECMASCRIPT_WHITESPACE_PATTERN,
+  hasNonWhitespace,
+} = await import('../packages/domain/dist/readiness.js');
 const credentials = await import('../apps/server/dist/auth/credentials.js');
 const database = db.createDatabase(process.env.DATABASE_URL);
 const { pool } = database;
@@ -1010,15 +1013,15 @@ try {
           `JavaScript whitespace parity for ${JSON.stringify(value)}`,
         );
         const row = (
-          await pool.query(`SELECT translate($1,$2,'') <> '' AS present`, [
+          await pool.query(`SELECT ($1 COLLATE "C") !~ $2 AS present`, [
             value,
-            ECMASCRIPT_WHITESPACE,
+            ECMASCRIPT_WHITESPACE_PATTERN,
           ])
         ).rows[0];
         assert.equal(
           row.present,
           /\S/u.test(value),
-          `SQL translate parity for ${JSON.stringify(value)}`,
+          `SQL pattern parity for ${JSON.stringify(value)}`,
         );
       }
     },
@@ -1050,23 +1053,31 @@ try {
         require_acceptance_criteria: false,
       });
 
+      const eligible = async () =>
+        ready(await request(writer, 'GET', readyPath(project.id)));
+
+      // Unassigned agent-pull fixtures need the task flag: the contract default
+      // is false, so without it the task is not eligible for agent pull.
       const blankDescription = await createTask(project.id, {
         description: ' ',
         acceptance_criteria: 'done',
         priority: 'urgent',
         position: 0,
+        pull_enabled: true,
       });
       const blankCriteria = await createTask(project.id, {
         description: 'ok',
         acceptance_criteria: ' ',
         priority: 'high',
         position: 0,
+        pull_enabled: true,
       });
       const complete = await createTask(project.id, {
         description: '\u0085',
-        acceptance_criteria: '\u200b',
+        acceptance_criteria: ' ',
         priority: 'normal',
         position: 0,
+        pull_enabled: true,
       });
       const assigned = await createTask(project.id, {
         description: 'ok',
@@ -1075,14 +1086,11 @@ try {
         priority: 'normal',
         position: 1,
       });
-      const completeVersion = complete.version;
 
-      const eligible = ready(
-        await request(writer, 'GET', readyPath(project.id)),
-      );
       assert.deepEqual(
-        eligible.tasks.map((row) => [row.id, row.selection_reason]),
+        (await eligible()).tasks.map((row) => [row.id, row.selection_reason]),
         [
+          [blankCriteria.id, 'agent_pull'],
           [complete.id, 'agent_pull'],
           [assigned.id, 'assigned_open'],
         ],
@@ -1093,7 +1101,7 @@ try {
       );
       assert.deepEqual(
         firstPage.tasks.map((row) => row.id),
-        [complete.id],
+        [blankCriteria.id],
       );
       assert.ok(firstPage.next_cursor);
       const secondPage = ready(
@@ -1105,16 +1113,26 @@ try {
       );
       assert.deepEqual(
         secondPage.tasks.map((row) => row.id),
+        [complete.id],
+      );
+      const thirdPage = ready(
+        await request(
+          writer,
+          'GET',
+          readyPath(project.id, { limit: '1', cursor: secondPage.next_cursor }),
+        ),
+      );
+      assert.deepEqual(
+        thirdPage.tasks.map((row) => row.id),
         [assigned.id],
       );
+      assert.equal(thirdPage.next_cursor, null);
 
+      // Expected failures use the raw invoke because claim() asserts a
+      // successful execution. The blank required description reaches the
+      // strict gate rather than an earlier selection failure.
       error(
-        await claim(writer, blankDescription, { idem: key() }),
-        409,
-        'not_ready_for_handoff',
-      );
-      error(
-        await claim(writer, blankCriteria, { idem: key() }),
+        await invoke(writer, blankDescription, 'claim', {}, { idem: key() }),
         409,
         'not_ready_for_handoff',
       );
@@ -1122,96 +1140,133 @@ try {
         (await getTask(blankDescription, writer)).active_claim,
         null,
       );
-      assert.equal((await getTask(blankCriteria, writer)).active_claim, null);
 
-      const reserved = await claim(writer, complete, { idem: key() });
-      const afterClaim = ready(
-        await request(writer, 'GET', readyPath(project.id)),
-      );
-      assert.deepEqual(
-        afterClaim.tasks.map((row) => [row.id, row.selection_reason]),
-        [[assigned.id, 'assigned_open']],
-      );
-
+      // With the criteria flag off, blank acceptance criteria is allowed and
+      // the claim succeeds.
+      const reserved = await claim(writer, blankCriteria, { idem: key() });
+      assert.equal(reserved.active_claim.principal_id, writer.principalId);
       const released = await release(writer, reserved, { idem: key() });
-      error(
-        await request(writer, 'POST', `${taskPath(complete.id)}/claim`, {
-          version: completeVersion,
-          idem: key(),
-          body: {},
-        }),
-        409,
-        'stale_version',
-      );
-      const afterRelease = ready(
-        await request(writer, 'GET', readyPath(project.id)),
-      );
       assert.deepEqual(
-        afterRelease.tasks.map((row) => [row.id, row.selection_reason]),
+        (await eligible()).tasks.map((row) => [row.id, row.selection_reason]),
         [
           [released.id, 'assigned_resume'],
+          [complete.id, 'agent_pull'],
           [assigned.id, 'assigned_open'],
         ],
       );
 
-      const held = await claim(writer, assigned, { idem: key() });
-      const afterHold = ready(
-        await request(writer, 'GET', readyPath(project.id)),
+      // A post-selection text edit bumps the version: the stale version is
+      // rejected, and the fresh version still passes the strict gate.
+      const edited = task(
+        await request(owner, 'PATCH', taskPath(complete.id), {
+          body: { description: 'Planning changes keep the same execution' },
+          version: complete.version,
+          idem: key(),
+        }),
       );
-      assert.deepEqual(
-        afterHold.tasks.map((row) => [row.id, row.selection_reason]),
-        [[released.id, 'assigned_resume']],
+      assert.ok(edited.version > complete.version);
+      error(
+        await request(writer, 'POST', `${taskPath(complete.id)}/claim`, {
+          version: complete.version,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'conflict_stale_version',
       );
+      const claimedComplete = await claim(writer, edited, { idem: key() });
+      assert.equal(
+        claimedComplete.active_claim.principal_id,
+        writer.principalId,
+      );
+      await release(writer, claimedComplete, { idem: key() });
 
-      await release(writer, held, { idem: key() });
-      const afterFree = ready(
-        await request(writer, 'GET', readyPath(project.id)),
-      );
-      assert.deepEqual(
-        afterFree.tasks.map((row) => [row.id, row.selection_reason]),
-        [
-          [released.id, 'assigned_resume'],
-          [assigned.id, 'assigned_resume'],
-        ],
-      );
-
+      // A post-selection policy change leaves the task version unchanged: the
+      // same version is now rejected by the strict gate and records no claim.
       await patchPolicy({
         mode: 'strict',
         require_description: true,
         require_acceptance_criteria: true,
       });
-      const criteriaRequired = ready(
-        await request(writer, 'GET', readyPath(project.id)),
+      const afterPolicy = await getTask(edited, writer);
+      error(
+        await request(writer, 'POST', `${taskPath(edited.id)}/claim`, {
+          version: afterPolicy.version,
+          idem: key(),
+          body: {},
+        }),
+        409,
+        'not_ready_for_handoff',
       );
+      assert.equal((await getTask(edited, writer)).active_claim, null);
       assert.deepEqual(
-        criteriaRequired.tasks.map((row) => row.id),
-        [released.id, assigned.id],
+        (await eligible()).tasks.map((row) => row.id),
+        [assigned.id],
       );
 
+      // Disabled policy flags allow blank text, matching the claim gate; true
+      // and false are explicit. Omitting the criteria flag keeps its schema
+      // default false, so blank criteria still pass.
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+        require_acceptance_criteria: true,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, assigned.id],
+      );
+      await patchPolicy({
+        mode: 'strict',
+        require_description: true,
+        require_acceptance_criteria: true,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [assigned.id],
+      );
       await patchPolicy({
         mode: 'strict',
         require_description: false,
         require_acceptance_criteria: false,
       });
-      const permissive = ready(
-        await request(writer, 'GET', readyPath(project.id)),
-      );
       assert.deepEqual(
-        permissive.tasks.map((row) => row.id),
-        [blankDescription.id, blankCriteria.id, released.id, assigned.id],
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id, assigned.id],
       );
-
+      await patchPolicy({
+        mode: 'strict',
+        require_description: false,
+      });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id, assigned.id],
+      );
       await patchPolicy({
         mode: 'advisory',
         require_description: true,
-        require_acceptance_criteria: false,
+        require_acceptance_criteria: true,
       });
-      const advisory = ready(
-        await request(writer, 'GET', readyPath(project.id)),
-      );
       assert.deepEqual(
-        advisory.tasks.map((row) => row.id),
-        [blankDescription.id, blankCriteria.id, released.id, assigned.id],
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id, assigned.id],
+      );
+
+      // Held claims and resume stay on their existing paths.
+      const held = await claim(writer, assigned, { idem: key() });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => row.id),
+        [blankDescription.id, released.id, edited.id],
+      );
+      await release(writer, held, { idem: key() });
+      assert.deepEqual(
+        (await eligible()).tasks.map((row) => [row.id, row.selection_reason]),
+        [
+          [blankDescription.id, 'agent_pull'],
+          [released.id, 'assigned_resume'],
+          [edited.id, 'assigned_resume'],
+          [assigned.id, 'assigned_resume'],
+        ],
       );
     },
   );

@@ -1385,7 +1385,7 @@ try {
   await check(
     'SQL ready whitespace matches the ECMAScript readiness rule',
     async () => {
-      const { ECMASCRIPT_WHITESPACE: whitespace } =
+      const { ECMASCRIPT_WHITESPACE_PATTERN: pattern } =
         await import('../packages/domain/dist/readiness.js');
       const blank = [
         '',
@@ -1410,15 +1410,15 @@ try {
       const present = ['\u0085', '\u200b', 'a', '\u{1f600}', ' a '];
       for (const value of [...blank, ...present]) {
         const row = (
-          await pool.query(`SELECT translate($1, $2, '') <> '' AS present`, [
+          await pool.query(`SELECT ($1 COLLATE "C") !~ $2 AS present`, [
             value,
-            whitespace,
+            pattern,
           ])
         ).rows[0];
         assert.equal(
           row.present,
           /\S/u.test(value),
-          `SQL translate parity for ${JSON.stringify(value)}`,
+          `SQL pattern parity for ${JSON.stringify(value)}`,
         );
       }
     },
@@ -1455,24 +1455,28 @@ try {
         acceptance_criteria: 'done',
         priority: 'urgent',
         position: 0,
+        pull_enabled: true,
       });
       const nbsp = await createTask(owner, strict.id, {
         description: '\u00a0',
         acceptance_criteria: 'done',
         priority: 'urgent',
         position: 1,
+        pull_enabled: true,
       });
       const high = await createTask(owner, strict.id, {
         description: '\u0085',
         acceptance_criteria: 'done',
         priority: 'high',
         position: 0,
+        pull_enabled: true,
       });
       const criteria = await createTask(owner, strict.id, {
         description: 'ok',
         acceptance_criteria: '\u200b',
         priority: 'normal',
         position: 0,
+        pull_enabled: true,
       });
       const assigned = await createTask(owner, strict.id, {
         description: 'ok',
@@ -1486,6 +1490,7 @@ try {
         acceptance_criteria: '',
         priority: 'low',
         position: 0,
+        pull_enabled: true,
       });
 
       const ready = list(
@@ -1501,6 +1506,25 @@ try {
           [blankCriteria.id, 'agent_pull'],
         ],
       );
+
+      // Ordinary strict listing is unchanged: the excluded task is still
+      // visible with its diagnostics and its original text.
+      const listed = list(
+        await request(writer, 'GET', listPath(strict.id)),
+        false,
+      );
+      const listedBlank = listed.tasks.find((value) => value.id === blank.id);
+      assert.ok(
+        listedBlank,
+        'strict listing must still contain the blank task',
+      );
+      assert.equal(listedBlank.description, ' ');
+      assert.equal(listedBlank.readiness.policy_mode, 'strict');
+      assert.ok(
+        listedBlank.readiness.missing.includes('description'),
+        'strict listing must report the missing description',
+      );
+      assert.equal(listedBlank.readiness.ready_for_handoff, false);
 
       const firstPage = list(
         await request(writer, 'GET', readyPath(strict.id, { limit: '2' })),
@@ -1617,6 +1641,7 @@ try {
         acceptance_criteria: '',
         priority: 'normal',
         position: 0,
+        pull_enabled: true,
       });
       const advisoryReady = list(
         await request(writer, 'GET', readyPath(advisory.id)),

@@ -44,7 +44,7 @@ import { writeTaskAssignmentNotification } from './notification-writer.js';
 import {
   bumpDependentTasks,
   checkWaitCycle,
-  ECMASCRIPT_WHITESPACE,
+  ECMASCRIPT_WHITESPACE_PATTERN,
   evaluateTaskReadiness,
   satisfiedPrerequisite,
   selectionReason,
@@ -1106,12 +1106,12 @@ export async function taskListIn(
       (t.assignee_id=$12::uuid AND t.lifecycle IN ('open','in_progress'))
       OR (t.assignee_id IS NULL AND t.lifecycle='open' AND ($14::boolean OR ($13::boolean AND t.pull_enabled)))
     ) AND (
-      p.readiness_policy->>'mode' <> 'strict'
+      p.readiness_policy->>'mode' IS DISTINCT FROM 'strict'
       OR (
-        (p.readiness_policy->>'require_description' <> 'true'
-          OR translate(t.description, $19, '') <> '')
-        AND (p.readiness_policy->>'require_acceptance_criteria' <> 'true'
-          OR translate(t.acceptance_criteria, $19, '') <> '')
+        (p.readiness_policy->>'require_description' IS DISTINCT FROM 'true'
+          OR (t.description COLLATE "C") !~ $19)
+        AND (p.readiness_policy->>'require_acceptance_criteria' IS DISTINCT FROM 'true'
+          OR (t.acceptance_criteria COLLATE "C") !~ $19)
       )
     )))
     AND ($6::integer IS NULL OR (${ordering})>(${after}))
@@ -1135,7 +1135,7 @@ export async function taskListIn(
       MAX_VERSION,
       labelId,
       triage,
-      ECMASCRIPT_WHITESPACE,
+      ECMASCRIPT_WHITESPACE_PATTERN,
     ],
   );
   const rows = result.rows.slice(0, options.limit);
