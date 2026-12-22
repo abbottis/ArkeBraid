@@ -2199,6 +2199,45 @@ try {
       assert.equal(started.value.version, item.version + 1);
       assert.deepEqual(started.intent.body, {});
       const firstGeneration = started.value.active_claim.generation;
+      // Relative claim timing: the ages are approximate device-clock values and
+      // the exact instants live in a disclosure that starts closed.
+      await expect(page.getByTestId('task-claim-approximate')).toHaveText(
+        'Approximate, based on the device clock',
+      );
+      await expect(page.getByTestId('task-claim-age')).toContainText(
+        'Claim started',
+      );
+      await expect(page.getByTestId('task-progress-age')).toHaveText(
+        'No saved progress yet',
+      );
+      const exactSummary = page.locator(
+        '[data-testid="task-execution"] details.task-claim-exact > summary',
+      );
+      await expect(exactSummary).toBeVisible();
+      await expect(page.getByTestId('task-claim-started')).not.toBeVisible();
+      await exactSummary.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('task-claim-started')).toBeVisible();
+      // Derive the expected local text in the browser itself so Node and WebKit
+      // ICU differences cannot create a false exact-text mismatch.
+      const expectedStart = await page.evaluate(
+        (instant) =>
+          new Intl.DateTimeFormat('en', {
+            dateStyle: 'medium',
+            timeStyle: 'medium',
+            timeZone: 'UTC',
+          }).format(new Date(instant)),
+        started.value.active_claim.acquired_at,
+      );
+      await expect(page.getByTestId('task-claim-started')).toHaveText(
+        `Started ${expectedStart} (UTC+00:00)`,
+      );
+      await expect(page.getByTestId('task-claim-timezone')).toHaveText(
+        'Actual time zone: UTC',
+      );
+      await exactSummary.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByTestId('task-claim-started')).not.toBeVisible();
       await expect(page.getByTestId('task-result')).toHaveValue(result);
       await expect(page.getByTestId('task-edit-assign')).toBeDisabled();
       await expect(page.getByTestId('task-edit-pull')).toBeDisabled();
