@@ -1,6 +1,6 @@
 # 0001 — Work record boundary
 
-- Status: Proposed — pending owner wording, release and default-policy decision
+- Status: Accepted
 - Date: 2026-12-21
 
 ## Context

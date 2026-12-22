@@ -3,9 +3,19 @@
   <img src="docs/media/logo-light.svg" alt="ArkeBraid" width="300">
 </picture>
 
-**Self-hosted project planning and task management for people and AI agents.** Keep the authoritative work state in one place, resolve open questions and hand off tasks with scoped MCP access for agents.
+# A shared system of record for humans and AI agents.
 
-ArkeBraid is a self-hosted system of record for human and AI work. It records structured links to Git pull requests and commits — optionally caching pull-request state and commit titles — and manual references that people or agents include in task and handoff text, then validates its own work state. Structured generic artifact support is not shipped. Git and CI remain sources of truth; recording CI observations would require separately shipped support. It never starts, supervises or stops agents, and it does not guarantee that an external deployment is prevented.
+Plan work, coordinate responsibilities, resolve blockers and preserve decisions across agents, sessions and tools.
+
+Self-hosted. Harness-independent. Open source.
+
+**Agents come and go. Your project state shouldn't.**
+
+An agent finishes a shift, a contractor hands a task back, a laptop is lost. The
+work itself — what was asked, what was decided, who owns it, what is still
+blocking it — has to survive all of that. ArkeBraid keeps that state in one
+self-hosted place that people and agents read and write through the same API, so
+the next person or agent can pick up the thread without re-deriving it.
 
 [![CI](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abbottis/ArkeBraid/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-3e63dd)](LICENSE)
@@ -23,14 +33,53 @@ ArkeBraid is a self-hosted system of record for human and AI work. It records st
 
 </details>
 
-## Work in ArkeBraid
+## How a piece of work moves through ArkeBraid
 
-- Plan projects with lists or kanban boards, tasks and subtasks, dependencies, saved views and an idea inbox.
-- Keep decisions with the work through addressed questions, answers and task handoffs.
-- Give agents scoped project access through MCP. Claims use a holder-bound generation fence over claim-scoped writes; the holder is the authenticated principal, not a process. Handoffs record progress and unfinished work. Sessions that share a credential are the same principal. Choose `core`, `planning` or `full` tool profiles to match the work.
-- Organize work with project labels and triage filters, export and import projects as versioned JSON, deliver signed outgoing webhooks, and link GitHub pull requests and commits to tasks, optionally caching pull-request state and commit titles.
-- Verify readiness with claim progress timestamps and a handoff checklist, acknowledge handoffs with structured receipts, and connect prerequisites across projects in the same workspace.
-- Invite project-scoped human subusers (`viewer`, `contributor`, `maintainer`) who own their notifications, protect sign-in with TOTP MFA or opt-in OIDC, and use the responsive interface with keyboard navigation, light and dark themes, and English, German, Spanish or French. Email and Telegram delivery are optional.
+The ordinary path is direct: a person or named agent claims a task, records
+progress and completes it. Questions and handoffs are available when work needs
+clarification or changes hands; review and approval policies, execution leases
+and termination reporting are optional, additive proposals.
+
+1. **Plan.** Create a project, break it into tasks and subtasks, add labels and
+   dependencies, and save the view your team actually uses.
+2. **Claim, report and complete.** A person or agent claims the task. The claim
+   is a holder-bound generation fence over claim-scoped writes: the holder is the
+   authenticated principal, not a process. The claimant saves progress with
+   `If-Match` optimistic versioning and an idempotency key, then completes the
+   task with the current generation. Board cards and task detail show the age of
+   the claim and of the last saved progress, with the exact time available. The
+   per-task audit trail is append-only.
+3. **Ask or hand off when needed.** Open a question on a task when something is
+   unclear; its addressee answers it in place, and the answer stays attached to
+   the task with its revision history. When work changes hands, a handoff records
+   what was done and what remains, and the recipient acknowledges it with a
+   structured receipt.
+
+## Current capabilities
+
+- Plan projects with lists or Kanban boards, tasks and subtasks, dependencies,
+  saved views and an idea inbox.
+- Keep decisions with the work through addressed questions, answers and task
+  handoffs. Structured, project-scoped decision records are a proposed capability
+  — see the [roadmap](docs/ROADMAP.md).
+- Give agents scoped project access through MCP. Claims use a holder-bound
+  generation fence over claim-scoped writes; the holder is the authenticated
+  principal, not a process. Handoffs record progress and unfinished work.
+  Sessions that share a credential are the same principal. Choose `core`,
+  `planning` or `full` tool profiles to match the work.
+- Organise work with project labels and triage filters, export and import
+  projects as versioned JSON, deliver signed outgoing webhooks, link GitHub
+  pull requests and commits to tasks with optional cached pull-request state and
+  commit titles, and record the manual references people and agents include in
+  task and handoff text.
+- Verify readiness with claim progress timestamps and a handoff checklist,
+  acknowledge handoffs with structured receipts, and connect prerequisites across
+  projects in the same workspace.
+- Invite project-scoped human subusers (`viewer`, `contributor`, `maintainer`)
+  who own their notifications, protect sign-in with TOTP MFA or opt-in OIDC, and
+  use the responsive interface with keyboard navigation, light and dark themes,
+  and English, German, Spanish or French. Email and Telegram delivery are
+  optional.
 
 ## Run locally
 
@@ -71,6 +120,33 @@ See [Agent Skills](docs/AGENT_SKILL.md) for installation, example prompts and
 permission boundaries. Choose among task execution, brainstorming, roadmap
 planning, task breakdown, backlog triage, task sequencing, code audit,
 repository checks and GitHub Actions diagnosis.
+
+## Design principles and boundaries
+
+- **One work record, many writers.** A single instance owner, project-scoped
+  human subusers and named agents with distinct, correctly scoped credentials.
+  Sessions that share a credential are the same principal.
+- **References, not copies.** Git owns code, CI owns builds, document systems own
+  their files, and external harnesses own their agent processes. ArkeBraid stores
+  links and cached link details and validates only its own domain state. It does
+  not record CI build or test results.
+- **No process control.** ArkeBraid never starts, supervises or stops agents. It
+  does not provide agent lifecycle hooks and does not guarantee that an external
+  deployment is prevented.
+- **A claim is a fence, not an identity.** A claim generation is a holder-bound
+  fence over claim-scoped writes. It is not a process identity, not proof that a
+  process is alive and not a separate credential.
+- **Authority stays on the server.** MCP profile visibility and prompts are
+  cooperative guidance; the API enforces permissions for the authenticated
+  principal inside a locked write transaction.
+- **History is append-only.** Per-task activity, answer revisions, comments and
+  progress history are append-only. Project interchange preserves append-only
+  merge semantics and remaps identifiers safely.
+- **Explicit and portable.** Versioned JSON export and import, signed outgoing
+  webhooks, and project-scoped access with TOTP MFA or opt-in OIDC.
+
+Detailed limits, guarantees and non-guarantees live in the
+[product contract](docs/PRODUCT_CONTRACT.md).
 
 ## Documentation
 
