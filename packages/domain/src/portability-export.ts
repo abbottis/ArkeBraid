@@ -1,7 +1,8 @@
 import {
   projectExportSchema,
+  projectExportV2Schema,
   type HandoffReceipt,
-  type ProjectExport,
+  type ProjectExportBundle,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -15,6 +16,7 @@ import {
   type Pool,
 } from './context.js';
 import { satisfiedPrerequisite } from './readiness.js';
+import { collectProjectDecisions } from './portability-decisions.js';
 
 const instant = (value: Date | string): string => new Date(value).toISOString();
 
@@ -372,7 +374,8 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-): Promise<ProjectExport> {
+  format: 'v1' | 'v2' = 'v1',
+): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
   return readTransaction(pool, async (client) => {
@@ -511,6 +514,11 @@ export async function exportProject(
       [actor.workspaceId, projectId],
     );
 
+    const decisionBundle =
+      format === 'v2'
+        ? await collectProjectDecisions(client, actor.workspaceId, projectId)
+        : null;
+
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
       if (value !== null) principalIds.add(value);
@@ -543,6 +551,17 @@ export async function exportProject(
     for (const row of taskProgress.rows) reference(row.author_id);
     for (const row of comments.rows) reference(row.author_id);
     for (const row of externalLinks.rows) reference(row.created_by_id);
+    if (decisionBundle !== null) {
+      for (const decision of decisionBundle.decisions) {
+        reference(decision.created_by_id);
+      }
+      for (const revision of decisionBundle.decision_revisions) {
+        reference(revision.author_id);
+      }
+      for (const event of decisionBundle.decision_events) {
+        reference(event.actor_id);
+      }
+    }
 
     const participants = await client.query<ExportParticipantRow>(
       `SELECT id, kind, display_name
@@ -554,9 +573,8 @@ export async function exportProject(
 
     await currentProof(client, actor);
 
-    return projectExportSchema.parse({
-      format: 'arkebraid.project.export',
-      schema_version: 1,
+    const base = {
+      format: 'arkebraid.project.export' as const,
       exported_at: instant(now.rows[0]!.now),
       project: {
         id: proj.id,
@@ -595,6 +613,19 @@ export async function exportProject(
       task_progress: taskProgress.rows.map(exportTaskProgress),
       comments: comments.rows.map(exportComment),
       external_links: externalLinks.rows.map(exportExternalLink),
+    };
+
+    if (decisionBundle === null) {
+      return projectExportSchema.parse({ ...base, schema_version: 1 as const });
+    }
+
+    return projectExportV2Schema.parse({
+      ...base,
+      schema_version: 2 as const,
+      decisions: decisionBundle.decisions,
+      decision_revisions: decisionBundle.decision_revisions,
+      decision_revision_links: decisionBundle.decision_revision_links,
+      decision_events: decisionBundle.decision_events,
     });
   });
 }

@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import { ListChecks, Plus } from 'lucide-react';
 import {
@@ -20,6 +26,7 @@ import { ProjectViewSaveNotice } from './ProjectViewSaveNotice.js';
 import { SavedViewBar, SavedViewPanel, useSavedViews } from './SavedViews.js';
 import { taskListQuery } from './taskListQuery.js';
 import { TaskDetail, type Project } from './TaskDetail.js';
+import { TaskDecisionLinks } from './Decisions.js';
 import './task-detail.css';
 
 const pageSize = 25;
@@ -34,6 +41,7 @@ export function TaskSection({
   draftStore,
   revision,
   linkedTaskId,
+  decisions,
 }: {
   api: ApiClient;
   projectId: string;
@@ -44,6 +52,7 @@ export function TaskSection({
   draftStore: DraftStore;
   revision: number;
   linkedTaskId?: string | undefined;
+  decisions?: ReactNode | undefined;
 }) {
   const { t } = useTranslation(['tasks', 'taskPlanning', 'taskMovement']);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -263,6 +272,15 @@ export function TaskSection({
           setNotice('taskRestored');
           setReload((value) => value + 1);
         }}
+        decisions={
+          decisions ?? (
+            <TaskDecisionLinks
+              api={api}
+              projectId={projectId}
+              taskId={openTaskId}
+            />
+          )
+        }
       />
     </TaskDetailPanel>
   );

@@ -7,6 +7,12 @@ import {
   commentListQuerySchema,
   commentListResponseSchema,
   commentSchema,
+  decisionCreateSchema,
+  decisionDetailSchema,
+  decisionIdSchema,
+  decisionListResponseSchema,
+  decisionStateSchema,
+  decisionWriteResponseSchema,
   ideaConvertSchema,
   ideaCreateSchema,
   ideaIdSchema,
@@ -1451,6 +1457,63 @@ export function registerArkeBraidTools(
         taskExternalLinkSchema,
         { method: 'DELETE', version, idempotencyKey },
       );
+    },
+  );
+
+  register(
+    'list_decisions',
+    'List project decisions with bounded pagination. Follow next_cursor for the next page.',
+    projectSelector.extend({
+      limit,
+      cursor: z.string().min(1).max(1024).optional(),
+      state: decisionStateSchema.optional(),
+    }),
+    'read',
+    (query) =>
+      client.request(
+        queryPath(`/projects/${query.project_id}/decisions`, {
+          limit: query.limit,
+          cursor: query.cursor,
+          state: query.state,
+        }),
+        decisionListResponseSchema,
+      ),
+  );
+
+  register(
+    'get_decision',
+    'Read one project decision with its current revision, links and origin.',
+    z.strictObject({
+      project_id: projectIdSchema,
+      decision_id: decisionIdSchema,
+    }),
+    'read',
+    ({ project_id, decision_id }) =>
+      client.request(
+        `/projects/${project_id}/decisions/${decision_id}`,
+        decisionDetailSchema,
+      ),
+  );
+
+  register(
+    'propose_decision',
+    'Propose a new decision in a project. Binding accept, reject and supersede remain outside the agent surface by default.',
+    decisionCreateSchema.extend({
+      project_id: projectIdSchema,
+      idempotency_key: idempotencyKeySchema,
+    }),
+    'keyed-write',
+    async ({ project_id, idempotency_key, ...body }) => {
+      const result = await client.request(
+        `/projects/${project_id}/decisions`,
+        decisionWriteResponseSchema,
+        {
+          method: 'POST',
+          body,
+          idempotencyKey: idempotency_key,
+        },
+      );
+      return { data: result.data.decision, replayed: result.replayed };
     },
   );
 }

@@ -6,7 +6,7 @@ import {
   projectCreateSchema,
   projectLifecycleActions,
   projectUnarchiveSchema,
-  contextQuerySchema,
+  contextHttpQuerySchema,
 } from '@arkebraid/contracts';
 import {
   createProject,
@@ -170,7 +170,7 @@ export const projectRoutes: FastifyPluginAsync<{
           'unauthenticated',
           'Authentication required.',
         );
-      const query = contextQuerySchema.safeParse(request.query);
+      const query = contextHttpQuerySchema.safeParse(request.query);
       if (!query.success)
         throw new AuthHttpError(
           400,
@@ -181,7 +181,13 @@ export const projectRoutes: FastifyPluginAsync<{
         pool,
         request.authActor,
         request.authorizedProject.id,
-        query.data,
+        {
+          limit: query.data.limit,
+          cursor: query.data.cursor,
+          handoff_cursor: query.data.handoff_cursor,
+          decisions: query.data.decisions ?? false,
+          decisions_cursor: query.data.decisions_cursor,
+        },
       );
       reply.header('ETag', JSON.stringify(context.freshness.as_of));
       return context;

@@ -5,12 +5,15 @@ import {
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
+  projectImportV2ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
+  type ProjectExportBundle,
   type ProjectImportCounts,
   type ProjectImportCreateRequest,
   type ProjectImportMergeRequest,
   type ProjectImportResponse,
+  type ProjectImportV2Counts,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -30,6 +33,11 @@ import {
   writable,
   type WriteResult,
 } from './core.js';
+import {
+  loadExistingDecisions,
+  writeImportedDecisions,
+  type DecisionImportTargets,
+} from './portability-decisions.js';
 
 const WARNING_LIMIT = 200;
 
@@ -101,11 +109,55 @@ export function emptyImportCounts(): ProjectImportCounts {
   };
 }
 
+function emptyImportV2Counts(): ProjectImportV2Counts {
+  return {
+    ...emptyImportCounts(),
+    decisions: 0,
+    decision_revisions: 0,
+    decision_revision_links: 0,
+    decision_events: 0,
+  };
+}
+
+function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
+  return {
+    labels: counts.labels,
+    ideas: counts.ideas,
+    tasks: counts.tasks,
+    dependencies: counts.dependencies,
+    manual_blockers: counts.manual_blockers,
+    task_completions: counts.task_completions,
+    questions: counts.questions,
+    answer_revisions: counts.answer_revisions,
+    question_events: counts.question_events,
+    task_progress: counts.task_progress,
+    comments: counts.comments,
+    external_links: counts.external_links,
+  };
+}
+
+/** The V1 report shape is frozen: decision counters are V2-only. */
+function v1Appended(history: AppendedHistory): {
+  answer_revisions: number;
+  question_events: number;
+  task_progress: number;
+  comments: number;
+} {
+  return {
+    answer_revisions: history.answer_revisions,
+    question_events: history.question_events,
+    task_progress: history.task_progress,
+    comments: history.comments,
+  };
+}
+
 interface AppendedHistory {
   answer_revisions: number;
   question_events: number;
   task_progress: number;
   comments: number;
+  decision_revisions: number;
+  decision_events: number;
 }
 
 function emptyAppendedHistory(): AppendedHistory {
@@ -114,11 +166,26 @@ function emptyAppendedHistory(): AppendedHistory {
     question_events: 0,
     task_progress: 0,
     comments: 0,
+    decision_revisions: 0,
+    decision_events: 0,
   };
 }
 
-function bundleCounts(bundle: ProjectExport): ProjectImportCounts {
+/**
+ * Decision edges must resolve to an exact target id. A missing entry is a
+ * validation failure, never a silent remap by task number or revision.
+ */
+const exactId = (map: Map<string, string>) => {
+  return (oldId: string): string => {
+    const id = map.get(oldId);
+    if (id === undefined) throw new DomainError('validation_failed');
+    return id;
+  };
+};
+
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
   return {
+    ...emptyImportV2Counts(),
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
     tasks: bundle.tasks.length,
@@ -182,7 +249,7 @@ async function principalMap(
 
 /** Report every exported reference the target workspace cannot resolve. */
 function previewPrincipalWarnings(
-  bundle: ProjectExport,
+  bundle: ProjectExportBundle,
   map: PrincipalMap,
   warnings: Set<string>,
 ): void {
@@ -226,6 +293,13 @@ function previewPrincipalWarnings(
   for (const link of bundle.external_links) {
     map.required(link.created_by_id);
   }
+  if (bundle.schema_version === 2) {
+    for (const decision of bundle.decisions)
+      map.required(decision.created_by_id);
+    for (const revision of bundle.decision_revisions)
+      map.required(revision.author_id);
+    for (const event of bundle.decision_events) map.required(event.actor_id);
+  }
   for (const dependency of bundle.external_dependencies) {
     warn(
       warnings,
@@ -248,8 +322,9 @@ async function createImport(
   previewPrincipalWarnings(bundle, map, warnings);
 
   const created = bundleCounts(bundle);
-  const skipped = emptyImportCounts();
+  const skipped = emptyImportV2Counts();
   const appended = emptyAppendedHistory();
+  const isV2 = bundle.schema_version === 2;
 
   if (write) {
     const nextTaskNumber =
@@ -637,25 +712,91 @@ async function createImport(
     );
   }
 
+  if (write) await currentProof(client, current);
+
+  const decisionTargets: DecisionImportTargets = {
+    plannedTaskIds: new Set(taskIdOf.values()),
+    numberMappedTaskIds: new Set(),
+    existingTaskIds: new Set(),
+    existingAnswerRowIds: new Map(),
+    plannedAnswerPairs: new Set(
+      bundle.answer_revisions.map(
+        (revision) =>
+          `${exactId(questionIdOf)(revision.question_id)}:${revision.revision}`,
+      ),
+    ),
+  };
+  const decisionWrite = await writeImportedDecisions(
+    client,
+    current,
+    newProjectId,
+    bundle,
+    {
+      idOf,
+      taskIdOf: exactId(taskIdOf),
+      questionIdOf: exactId(questionIdOf),
+      actorOf: (id) => map.required(id),
+    },
+    write,
+    undefined,
+    decisionTargets,
+  );
+  created.decisions += decisionWrite.created;
+  skipped.decisions += decisionWrite.skipped;
+  created.decision_revision_links += decisionWrite.appendedLinks;
+  appended.decision_revisions += decisionWrite.appendedRevisions;
+  appended.decision_events += decisionWrite.appendedEvents;
+
   if (write) {
-    await currentProof(client, current);
-    await audit(client, current, 'project_imported', newProjectId, {
-      strategy: 'create_new',
-      created,
-      skipped,
-      warning_count: warnings.size,
-    });
+    await audit(
+      client,
+      current,
+      'project_imported',
+      newProjectId,
+      isV2
+        ? {
+            strategy: 'create_new',
+            created,
+            skipped,
+            appended_history: appended,
+            warning_count: warnings.size,
+          }
+        : {
+            strategy: 'create_new',
+            created: v1Counts(created),
+            skipped: v1Counts(skipped),
+            warning_count: warnings.size,
+          },
+    );
   }
 
-  return projectImportResponseSchema.parse({
-    strategy: 'create_new',
+  const report = {
+    strategy: 'create_new' as const,
     dry_run: !write,
     project_id: write ? newProjectId : null,
     created,
     skipped,
     appended_history: appended,
     warnings: boundedWarnings(warnings),
-  });
+  };
+  return isV2
+    ? projectImportV2ResponseSchema.parse({
+        ...report,
+        schema_version: 2 as const,
+        created: { ...created, decisions: created.decisions },
+        skipped: { ...skipped, decisions: skipped.decisions },
+        appended_history: {
+          ...appended,
+          decision_revisions: appended.decision_revisions,
+          decision_events: appended.decision_events,
+        },
+      })
+    : projectImportResponseSchema.parse({
+        ...report,
+        created: v1Counts(created),
+        skipped: v1Counts(skipped),
+        appended_history: v1Appended(appended),
+      });
 }
 
 /** Conservative append-only merge plan; writes only when `write` is true. */
@@ -663,7 +804,7 @@ async function mergeImport(
   client: PoolClient,
   current: Actor,
   projectId: string,
-  bundle: ProjectExport,
+  bundle: ProjectExportBundle,
   write: boolean,
 ): Promise<ProjectImportResponse> {
   const workspaceId = current.workspaceId;
@@ -671,9 +812,13 @@ async function mergeImport(
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportCounts();
-  const skipped = emptyImportCounts();
+  const created = emptyImportV2Counts();
+  const skipped = emptyImportV2Counts();
   const appended = emptyAppendedHistory();
+  const isV2 = bundle.schema_version === 2;
+  const existingDecisions = isV2
+    ? await loadExistingDecisions(client, workspaceId, projectId)
+    : undefined;
 
   const existingLabels = await client.query<{ id: string; name_key: string }>(
     `SELECT id, lower(name) AS name_key FROM public.project_labels
@@ -806,6 +951,19 @@ async function mergeImport(
   const ideaIdOf = new Map<string, string>();
   const taskIdOf = new Map<string, string>();
   const questionIdOf = new Map<string, string>();
+  /**
+   * Decision edges may only use an exact task mapping. The legacy
+   * task-number fallback stays available to the other V1 collections, but a
+   * link that relies on it is rejected instead of matching an unrelated task.
+   */
+  const numberMappedTaskIds = new Set<string>();
+  const plannedTaskIds = new Set<string>();
+  const existingAnswerRowIds = new Map(
+    existingRevisions.rows.map(
+      (row) => [`${row.question_id}:${row.revision}`, row.id] as const,
+    ),
+  );
+  const plannedAnswerPairs = new Set<string>();
   const detId = (kind: string, oldId: string): string =>
     deterministicUuid(`${projectId}:${kind}:${oldId}`);
 
@@ -898,7 +1056,10 @@ async function mergeImport(
     else if (taskIds.has(candidate)) matched = candidate;
     else {
       const byNumber = taskNumbers.get(task.number);
-      if (byNumber !== undefined) matched = byNumber;
+      if (byNumber !== undefined) {
+        matched = byNumber;
+        numberMappedTaskIds.add(task.id);
+      }
     }
     if (matched !== null) {
       skipped.tasks++;
@@ -913,6 +1074,7 @@ async function mergeImport(
     usedNumbers.add(number);
     nextNumber = Math.max(nextNumber, number + 1);
     taskIdOf.set(task.id, candidate);
+    plannedTaskIds.add(candidate);
     created.tasks++;
     if (write) {
       await client.query(
@@ -1117,6 +1279,7 @@ async function mergeImport(
     }
     revisionIds.add(candidate);
     revisionKeys.add(key);
+    plannedAnswerPairs.add(key);
     appended.answer_revisions++;
     if (write) {
       await client.query(
@@ -1324,7 +1487,43 @@ async function mergeImport(
     }
   }
 
-  if (write) {
+  const decisionWrite = await writeImportedDecisions(
+    client,
+    current,
+    projectId,
+    bundle,
+    {
+      idOf: detId,
+      taskIdOf: exactId(taskIdOf),
+      questionIdOf: exactId(questionIdOf),
+      actorOf: (id) => map.required(id),
+    },
+    write,
+    existingDecisions,
+    {
+      plannedTaskIds,
+      numberMappedTaskIds,
+      existingTaskIds: taskIds,
+      existingAnswerRowIds,
+      plannedAnswerPairs,
+    },
+  );
+  created.decisions += decisionWrite.created;
+  skipped.decisions += decisionWrite.skipped;
+  created.decision_revision_links += decisionWrite.appendedLinks;
+  appended.decision_revisions += decisionWrite.appendedRevisions;
+  appended.decision_events += decisionWrite.appendedEvents;
+
+  /**
+   * A V2 operation with no actual effect must not touch the project or append
+   * a `project_imported` audit event. Skipped duplicates are not effects; only
+   * rows that were created or appended are. V1 keeps its historical update and
+   * audit behaviour.
+   */
+  const hasEffects =
+    Object.values(created).some((value) => value > 0) ||
+    Object.values(appended).some((value) => value > 0);
+  if (write && (!isV2 || hasEffects)) {
     let maxUsed = 0;
     for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
     const newNext = Math.max(currentNext, maxUsed + 1);
@@ -1334,24 +1533,54 @@ async function mergeImport(
       [newNext, workspaceId, projectId],
     );
     await currentProof(client, current);
-    await audit(client, current, 'project_imported', projectId, {
-      strategy: 'merge_append_only',
-      created,
-      skipped,
-      appended_history: appended,
-      warning_count: warnings.size,
-    });
+    await audit(
+      client,
+      current,
+      'project_imported',
+      projectId,
+      isV2
+        ? {
+            strategy: 'merge_append_only',
+            created,
+            skipped,
+            appended_history: appended,
+            warning_count: warnings.size,
+          }
+        : {
+            strategy: 'merge_append_only',
+            created: v1Counts(created),
+            skipped: v1Counts(skipped),
+            appended_history: v1Appended(appended),
+            warning_count: warnings.size,
+          },
+    );
   }
 
-  return projectImportResponseSchema.parse({
-    strategy: 'merge_append_only',
+  const report = {
+    strategy: 'merge_append_only' as const,
     dry_run: !write,
     project_id: projectId,
     created,
     skipped,
     appended_history: appended,
     warnings: boundedWarnings(warnings),
-  });
+  };
+  return isV2
+    ? projectImportV2ResponseSchema.parse({
+        ...report,
+        schema_version: 2 as const,
+        appended_history: {
+          ...appended,
+          decision_revisions: appended.decision_revisions,
+          decision_events: appended.decision_events,
+        },
+      })
+    : projectImportResponseSchema.parse({
+        ...report,
+        created: v1Counts(created),
+        skipped: v1Counts(skipped),
+        appended_history: v1Appended(appended),
+      });
 }
 
 export async function importProjectCreate(
@@ -1365,10 +1594,18 @@ export async function importProjectCreate(
   const input = parsed(projectImportCreateRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
+  const isV2 = input.bundle.schema_version === 2;
+  if (isV2 && !input.restore_decisions)
+    throw new DomainError('validation_failed');
+  const responseSchema = isV2
+    ? projectImportV2ResponseSchema
+    : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
+      if (isV2 && current.proof.kind !== 'session')
+        throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
     });
@@ -1377,6 +1614,8 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
+    if (isV2 && current.proof.kind !== 'session')
+      throw new DomainError('forbidden');
     return idempotent(
       client,
       current,
@@ -1385,7 +1624,7 @@ export async function importProjectCreate(
       key,
       input,
       200,
-      projectImportResponseSchema,
+      responseSchema,
       () => createImport(client, current, input, true),
       (res) => res.project_id!,
     );
@@ -1404,11 +1643,19 @@ export async function importProjectMerge(
   const input = parsed(projectImportMergeRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
+  const isV2 = input.bundle.schema_version === 2;
+  if (isV2 && !input.restore_decisions)
+    throw new DomainError('validation_failed');
+  const responseSchema = isV2
+    ? projectImportV2ResponseSchema
+    : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
+    if (isV2 && current.proof.kind !== 'session')
+      throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,
       current,
@@ -1435,7 +1682,7 @@ export async function importProjectMerge(
       key,
       input,
       200,
-      projectImportResponseSchema,
+      responseSchema,
       () => mergeImport(client, current, projectId, input.bundle, true),
       (res) => res.project_id!,
     );

@@ -1,6 +1,7 @@
 import {
   projectContextResponseSchema,
   type ContextBlocker,
+  type ContextDecision,
   type ContextHandoff,
   type ContextQuestion,
   type ContextQuery,
@@ -23,6 +24,7 @@ import {
   type Pool,
 } from './context.js';
 import { taskListIn } from './core.js';
+import { listAcceptedDecisionsForContext } from './decisions.js';
 import { listQuestionsIn } from './questions.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 
@@ -610,6 +612,86 @@ export async function getProjectContext(
       null,
     );
 
+    const decisions =
+      query.decisions === true
+        ? await listAcceptedDecisionsForContext(client, actor, projectId, {
+            limit,
+            cursor: query.decisions_cursor,
+          })
+        : null;
+    let decisionItems: ContextDecision[] = [];
+    let decisionMeta: SectionMeta | undefined;
+    if (decisions !== null) {
+      const linkTaskIds = [
+        ...new Set(
+          decisions.decisions.flatMap((decision) =>
+            decision.links.map((link) => link.task_id),
+          ),
+        ),
+      ];
+      const numbers = new Map<string, number>();
+      if (linkTaskIds.length > 0) {
+        const rows = await client.query<{ id: string; number: number }>(
+          `SELECT id, number FROM public.tasks
+           WHERE workspace_id=$1 AND project_id=$2 AND id = ANY($3::uuid[])`,
+          [actor.workspaceId, projectId, linkTaskIds],
+        );
+        for (const row of rows.rows) numbers.set(row.id, row.number);
+      }
+      decisionItems = decisions.decisions.map((decision) => {
+        const body = previewText(decision.body);
+        return {
+          id: decision.id,
+          revision: decision.revision,
+          state: decision.state,
+          title: decision.title,
+          body: body.text,
+          body_truncated: body.truncated,
+          origin: decision.origin,
+          created_by: {
+            id: decision.created_by.id,
+            workspace_id: actor.workspaceId,
+            kind: decision.created_by.kind,
+            display_name: decision.created_by.display_name,
+          },
+          created_at: decision.created_at,
+          // The projection declares a bounded link list; the full record stays
+          // at `detail`.
+          links: decision.links
+            .flatMap((link) => {
+              const number = numbers.get(link.task_id);
+              return number === undefined
+                ? []
+                : [
+                    {
+                      task_id: link.task_id,
+                      number,
+                      detail: `/api/v1/tasks/${link.task_id}`,
+                    },
+                  ];
+            })
+            .slice(0, limit),
+          detail: `/api/v1/projects/${projectId}/decisions/${decision.id}`,
+        };
+      });
+      decisionMeta = sectionMeta(
+        limit,
+        decisions.returned,
+        decisions.total,
+        decisions.next_cursor,
+        decisions.next_cursor
+          ? {
+              path: `/api/v1/projects/${projectId}/decisions`,
+              query: {
+                limit: String(limit),
+                state: 'accepted',
+                cursor: decisions.next_cursor,
+              },
+            }
+          : null,
+      );
+    }
+
     const response = {
       identity: {
         principal: {
@@ -665,6 +747,16 @@ export async function getProjectContext(
         ...blockerMeta,
         items: blockerRows.map(blockerValue),
       },
+      ...(decisionMeta === undefined
+        ? {}
+        : {
+            decisions: {
+              status: 'available' as const,
+              scope: 'current_accepted_decisions' as const,
+              ...decisionMeta,
+              items: decisionItems,
+            },
+          }),
       truncation: {
         sections: [
           {
@@ -717,6 +809,18 @@ export async function getProjectContext(
             truncated: blockerMeta.truncated,
             next_cursor: blockerMeta.next_cursor,
           },
+          ...(decisionMeta === undefined
+            ? []
+            : [
+                {
+                  section: 'decisions' as const,
+                  limit,
+                  returned: decisionMeta.returned,
+                  total: decisionMeta.total,
+                  truncated: decisionMeta.truncated,
+                  next_cursor: decisionMeta.next_cursor,
+                },
+              ]),
         ],
       },
       freshness: {

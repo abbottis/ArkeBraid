@@ -207,6 +207,19 @@ export {
 } from './questions.js';
 export { exportProject } from './portability-export.js';
 export {
+  listDecisions,
+  getDecision,
+  createDecision,
+  updateDecision,
+  acceptDecision,
+  rejectDecision,
+  supersedeDecision,
+  listDecisionHistory,
+  listDecisionRevisions,
+  listDecisionActivity,
+  searchProjectDecisions,
+} from './decisions.js';
+export {
   importProjectCreate,
   importProjectMerge,
   deterministicUuid,

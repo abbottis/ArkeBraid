@@ -15,39 +15,50 @@ en/de/es/fr. Authored content is preserved.
 
 ## Routes and permissions
 
-| Route                                              | Behaviour                                                                                 |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `GET /me`                                          | Current authenticated identity                                                            |
-| `GET /agents`                                      | Owner-session named-agent list and canonical API origin                                   |
-| `POST /agents`                                     | Owner session; create a named agent without a token or grant                              |
-| `GET /agents/{agent_id}`                           | Owner-session agent detail with token and project-grant metadata                          |
-| `POST /agents/{agent_id}/tokens`                   | Owner session; issue one token, raw value disclosed exactly once                          |
-| `POST /agents/{agent_id}/tokens/{token_id}/revoke` | Owner session; revoke one token; idempotent                                               |
-| `PUT /projects/{project_id}/grants/{agent_id}`     | Owner session; explicit `read`/`write` grant with optional pull                           |
-| `DELETE /projects/{project_id}/grants/{agent_id}`  | Owner session; revoke the grant; idempotent                                               |
-| `GET /projects`                                    | Scoped project list, bounded cursor pagination                                            |
-| `POST /projects`                                   | Owner-only creation in the authenticated workspace; active by default                     |
-| `GET /projects/{project_id}`                       | Scoped project detail and ETag                                                            |
-| `PATCH /projects/{project_id}`                     | Versioned project and repository metadata changes                                         |
-| `POST /projects/{project_id}/pause`                | Pause an active project and retain its current claims                                     |
-| `POST /projects/{project_id}/resume`               | Resume a paused project                                                                   |
-| `POST /projects/{project_id}/archive`              | Archive an active or paused project with no active claims                                 |
-| `POST /projects/{project_id}/unarchive`            | Explicitly return an archived project to active or paused                                 |
-| `GET /tasks`                                       | Project-scoped, filtered, paginated tasks; live records by default                        |
-| `POST /tasks`                                      | Create a root task or subtask. A root needs only project_id and title                     |
-| `GET /tasks/ready`                                 | Eligible unclaimed leaves, including permitted pull/resume. Requires current write access |
-| `GET /tasks/{task_id}`                             | Scoped detail, including an authorised trashed record for recovery                        |
-| `PATCH /tasks/{task_id}`                           | Versioned ordinary task fields                                                            |
-| `DELETE /tasks/{task_id}`                          | Versioned recoverable trash, preserving ID/number/content                                 |
-| `POST /tasks/{task_id}/restore`                    | Restore a trashed task after checking its ancestors                                       |
-| `POST /tasks/{task_id}/move`                       | Change parent or position with current versions                                           |
-| `POST /tasks/{task_id}/cancel`                     | Cancel unfinished unclaimed work after its children are closed or moved                   |
-| `POST /tasks/{task_id}/reopen`                     | Reopen a live closed task after checking its ancestors                                    |
-| `POST /tasks/{task_id}/claim`                      | Acquire a generation for an eligible leaf                                                 |
-| `POST /tasks/{task_id}/release`                    | Release the current holder's generation; retain responsibility                            |
-| `POST /tasks/{task_id}/complete`                   | Claimed leaf, human quick or grouping completion                                          |
-| `POST /tasks/{task_id}/recover`                    | Explicit reason-bearing owner recovery                                                    |
-| `GET /openapi.json`                                | Authenticated OpenAPI 3.1 contract                                                        |
+| Route                                                           | Behaviour                                                                                 |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `GET /me`                                                       | Current authenticated identity                                                            |
+| `GET /agents`                                                   | Owner-session named-agent list and canonical API origin                                   |
+| `POST /agents`                                                  | Owner session; create a named agent without a token or grant                              |
+| `GET /agents/{agent_id}`                                        | Owner-session agent detail with token and project-grant metadata                          |
+| `POST /agents/{agent_id}/tokens`                                | Owner session; issue one token, raw value disclosed exactly once                          |
+| `POST /agents/{agent_id}/tokens/{token_id}/revoke`              | Owner session; revoke one token; idempotent                                               |
+| `PUT /projects/{project_id}/grants/{agent_id}`                  | Owner session; explicit `read`/`write` grant with optional pull                           |
+| `DELETE /projects/{project_id}/grants/{agent_id}`               | Owner session; revoke the grant; idempotent                                               |
+| `GET /projects`                                                 | Scoped project list, bounded cursor pagination                                            |
+| `POST /projects`                                                | Owner-only creation in the authenticated workspace; active by default                     |
+| `GET /projects/{project_id}`                                    | Scoped project detail and ETag                                                            |
+| `PATCH /projects/{project_id}`                                  | Versioned project and repository metadata changes                                         |
+| `POST /projects/{project_id}/pause`                             | Pause an active project and retain its current claims                                     |
+| `POST /projects/{project_id}/resume`                            | Resume a paused project                                                                   |
+| `POST /projects/{project_id}/archive`                           | Archive an active or paused project with no active claims                                 |
+| `POST /projects/{project_id}/unarchive`                         | Explicitly return an archived project to active or paused                                 |
+| `GET /tasks`                                                    | Project-scoped, filtered, paginated tasks; live records by default                        |
+| `POST /tasks`                                                   | Create a root task or subtask. A root needs only project_id and title                     |
+| `GET /tasks/ready`                                              | Eligible unclaimed leaves, including permitted pull/resume. Requires current write access |
+| `GET /tasks/{task_id}`                                          | Scoped detail, including an authorised trashed record for recovery                        |
+| `PATCH /tasks/{task_id}`                                        | Versioned ordinary task fields                                                            |
+| `DELETE /tasks/{task_id}`                                       | Versioned recoverable trash, preserving ID/number/content                                 |
+| `POST /tasks/{task_id}/restore`                                 | Restore a trashed task after checking its ancestors                                       |
+| `POST /tasks/{task_id}/move`                                    | Change parent or position with current versions                                           |
+| `POST /tasks/{task_id}/cancel`                                  | Cancel unfinished unclaimed work after its children are closed or moved                   |
+| `POST /tasks/{task_id}/reopen`                                  | Reopen a live closed task after checking its ancestors                                    |
+| `POST /tasks/{task_id}/claim`                                   | Acquire a generation for an eligible leaf                                                 |
+| `POST /tasks/{task_id}/release`                                 | Release the current holder's generation; retain responsibility                            |
+| `POST /tasks/{task_id}/complete`                                | Claimed leaf, human quick or grouping completion                                          |
+| `POST /tasks/{task_id}/recover`                                 | Explicit reason-bearing owner recovery                                                    |
+| `GET /projects/{project_id}/decisions`                          | Bounded project decision list; optional state and current-revision task filter            |
+| `POST /projects/{project_id}/decisions`                         | Propose a decision with an optional origin and task links                                 |
+| `GET /projects/{project_id}/decisions/{decision_id}`            | Scoped decision detail with its current revision and task links                           |
+| `PATCH /projects/{project_id}/decisions/{decision_id}`          | Revise a proposed decision; original proposer only                                        |
+| `POST /projects/{project_id}/decisions/{decision_id}/accept`    | Human owner/maintainer binding accept                                                     |
+| `POST /projects/{project_id}/decisions/{decision_id}/reject`    | Human owner/maintainer explicit reject                                                    |
+| `POST /projects/{project_id}/decisions/{decision_id}/supersede` | Human owner/maintainer atomic supersession with one successor                             |
+| `GET /projects/{project_id}/decisions/{decision_id}/history`    | Bounded decision event history                                                            |
+| `GET /projects/{project_id}/decisions/{decision_id}/revisions`  | Bounded immutable revision list                                                           |
+| `GET /projects/{project_id}/decision-activity`                  | Bounded decision audit slice                                                              |
+| `GET /projects/{project_id}/decision-search`                    | Scoped decision search over title, body and revision text                                 |
+| `GET /openapi.json`                                             | Authenticated OpenAPI 3.1 contract                                                        |
 
 All paths use `/api/v1`. Existing login/CSRF/logout and own-profile preferences
 remain unchanged; see [authentication](AUTHENTICATION.md) and
@@ -320,6 +331,31 @@ reason. For grouping tasks the browser offers Done once the children are
 closed or moved and the group is eligible for completion. Result and recovery
 drafts and uncertain action intents use the same session-memory boundaries.
 
+## Project decisions
+
+Decisions are a bounded, project-scoped record of a proposed, accepted, rejected
+or superseded choice. They are separate from questions, answers, comments and
+tasks: promoting an answer to a decision is an explicit action that links the
+decision to the originating answer revision and leaves the answer unchanged.
+
+Proposing and revising a decision need current `project:write`; only the
+original proposer may revise, and only while the decision is `proposed`.
+Accepting, rejecting and superseding need a **human** workspace owner or
+project maintainer: the command re-checks the owner shortcut and the current
+maintainer role inside the same project-locked transaction, and it re-runs on
+idempotent replay. A named agent with a write grant can therefore propose but
+can never bind a decision. Revisions, revision task links and events are
+append-only; supersession creates exactly one successor atomically and rejected
+or superseded decisions are retained. There is no delete path.
+
+`GET …/decisions` accepts `limit`, `cursor`, `state` and `task_id`. The task
+filter is part of the project-scoped SQL predicate **before** pagination, so a
+decision linked to a task beyond the first unfiltered page is still returned,
+and the default list keeps its previous cursor fingerprint.
+
+Full request/response shapes, error codes and the export/import behaviour are in
+[DECISIONS_API.md](DECISIONS_API.md).
+
 ## Verification and recovery
 
 ```bash
@@ -352,6 +388,13 @@ metadata (name, description, objective, working_rules, status, `repo_url`,
 `question_events`, `task_progress`, `comments` and `external_links`.
 `participants` carry only `id`, `kind` and `display_name`; credentials, API
 tokens, sessions and notification bindings are never exported.
+
+The default export is this frozen V1 shape. `GET …/export` also accepts
+`format: "v2"`, which keeps every V1 field and adds `schema_version: 2` plus
+`decisions`, `decision_revisions`, `decision_revision_links` and
+`decision_events`; only a V2 export adds decision-derived participants. A V1
+export never changes shape when new collections are added. See
+[project portability](PROJECT_PORTABILITY.md).
 
 `POST /api/v1/projects/import` is owner-only (cookie session with CSRF and an
 `Idempotency-Key`) and accepts `strategy: "create_new"` (default), `dry_run` and

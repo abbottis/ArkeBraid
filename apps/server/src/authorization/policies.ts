@@ -135,6 +135,22 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'GET /api/v1/projects/:project_id/inbox-preview': 'project:read',
   'GET /api/v1/projects/:project_id/questions': 'project:read',
   'POST /api/v1/projects/:project_id/questions': 'project:write',
+  'GET /api/v1/projects/:project_id/decisions': 'project:read',
+  'POST /api/v1/projects/:project_id/decisions': 'project:write',
+  'GET /api/v1/projects/:project_id/decisions/:decision_id': 'project:read',
+  'PATCH /api/v1/projects/:project_id/decisions/:decision_id': 'project:write',
+  'GET /api/v1/projects/:project_id/decisions/:decision_id/history':
+    'project:read',
+  'GET /api/v1/projects/:project_id/decisions/:decision_id/revisions':
+    'project:read',
+  'POST /api/v1/projects/:project_id/decisions/:decision_id/accept':
+    'project:maintain',
+  'POST /api/v1/projects/:project_id/decisions/:decision_id/reject':
+    'project:maintain',
+  'POST /api/v1/projects/:project_id/decisions/:decision_id/supersede':
+    'project:maintain',
+  'GET /api/v1/projects/:project_id/decision-activity': 'project:read',
+  'GET /api/v1/projects/:project_id/decision-search': 'project:read',
   'GET /api/v1/tasks/:task_id/questions': 'task:read',
   'POST /api/v1/tasks/:task_id/questions': 'task:write',
   'GET /api/v1/questions/:question_id': 'question:read',

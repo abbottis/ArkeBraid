@@ -33,6 +33,7 @@ describe('createI18n', () => {
       'taskMovement',
       'viewPreferences',
       'notifications',
+      'decisions',
     ]);
     expect(instance.options.initAsync).toBe(false);
     expect(instance.options.interpolation?.escapeValue).toBe(false);

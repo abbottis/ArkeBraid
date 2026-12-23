@@ -76,6 +76,7 @@ export const es = {
     cancel: 'Cancelar',
     projectCreated: 'Proyecto creado.',
     projectQuestions: 'Preguntas',
+    projectDecisions: 'Decisiones',
     assignedToMe: 'Asignado a mí',
     inboxPreview: 'Vista previa de la bandeja de entrada',
     assignedTasks: 'Tareas asignadas',
@@ -396,6 +397,8 @@ export const es = {
     readinessMissing_not_leaf: 'Cerrar o mover subtareas',
     readinessMissing_project_inactive:
       'Tarea cerrada, en la papelera o proyecto inactivo',
+    decisionLinkLabel: 'Decisiones vinculadas',
+    linkDecision: 'Vincular decisión',
   },
   questions: {
     title: 'Preguntas',

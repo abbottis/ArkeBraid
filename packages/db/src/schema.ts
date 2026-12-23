@@ -2352,3 +2352,308 @@ export const oidcIdentities = pgTable(
     ),
   ],
 );
+
+export const decisions = pgTable(
+  'decisions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    revision: integer('revision').default(1).notNull(),
+    state: text('state', {
+      enum: ['proposed', 'accepted', 'rejected', 'superseded'],
+    })
+      .default('proposed')
+      .notNull(),
+    title: text('title').notNull(),
+    body: text('body').default('').notNull(),
+    originKind: text('origin_kind', {
+      enum: ['prose', 'question', 'answer'],
+    })
+      .default('prose')
+      .notNull(),
+    originQuestionId: uuid('origin_question_id'),
+    originAnswerRevision: integer('origin_answer_revision'),
+    predecessorId: uuid('predecessor_id'),
+    successorId: uuid('successor_id'),
+    version: integer('version').default(1).notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique('decisions_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'decisions_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'decisions_workspace_creator_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.successorId],
+      foreignColumns: [table.workspaceId, table.projectId, table.id],
+      name: 'decisions_workspace_project_successor_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.predecessorId],
+      foreignColumns: [table.workspaceId, table.projectId, table.id],
+      name: 'decisions_workspace_project_predecessor_fk',
+    }),
+    index('decisions_project_state_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.state,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    uniqueIndex('decisions_workspace_project_successor_unique')
+      .on(table.workspaceId, table.projectId, table.successorId)
+      .where(sql`${table.successorId} is not null`),
+    uniqueIndex('decisions_workspace_project_predecessor_unique')
+      .on(table.workspaceId, table.projectId, table.predecessorId)
+      .where(sql`${table.predecessorId} is not null`),
+    check(
+      'decisions_state_valid',
+      sql`${table.state} in ('proposed','accepted','rejected','superseded')`,
+    ),
+    check(
+      'decisions_revision_version_positive',
+      sql`${table.revision} > 0 and ${table.version} > 0`,
+    ),
+    check(
+      'decisions_superseded_successor_shape',
+      sql`(${table.state} = 'superseded') = (${table.successorId} is not null)`,
+    ),
+    check(
+      'decisions_no_self_reference',
+      sql`${table.successorId} is null or ${table.successorId} <> ${table.id}`,
+    ),
+    check(
+      'decisions_predecessor_shape',
+      sql`${table.predecessorId} is null or (${table.state} = 'accepted' or ${table.state} = 'superseded')`,
+    ),
+    check(
+      'decisions_title_bounded',
+      sql`${table.title} ~ '[^[:space:]]' and char_length(${table.title}) <= 400`,
+    ),
+    check('decisions_body_bounded', sql`char_length(${table.body}) <= 20000`),
+    check(
+      'decisions_origin_shape',
+      sql`(
+        ${table.originKind} = 'prose' and ${table.originQuestionId} is null and ${table.originAnswerRevision} is null
+      ) or (
+        ${table.originKind} = 'question' and ${table.originQuestionId} is not null and ${table.originAnswerRevision} is null
+      ) or (
+        ${table.originKind} = 'answer' and ${table.originQuestionId} is not null
+        and ${table.originAnswerRevision} is not null and ${table.originAnswerRevision} > 0
+      )`,
+    ),
+  ],
+);
+
+export const decisionRevisions = pgTable(
+  'decision_revisions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    decisionId: uuid('decision_id').notNull(),
+    revision: integer('revision').notNull(),
+    title: text('title').notNull(),
+    body: text('body').default('').notNull(),
+    originKind: text('origin_kind', {
+      enum: ['prose', 'question', 'answer'],
+    })
+      .default('prose')
+      .notNull(),
+    originQuestionId: uuid('origin_question_id'),
+    originAnswerRevision: integer('origin_answer_revision'),
+    authorId: uuid('author_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.decisionId],
+      foreignColumns: [
+        decisions.workspaceId,
+        decisions.projectId,
+        decisions.id,
+      ],
+      name: 'decision_revisions_workspace_project_decision_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'decision_revisions_workspace_author_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.originQuestionId],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.id,
+      ],
+      name: 'decision_revisions_workspace_project_question_fk',
+    }),
+    foreignKey({
+      columns: [table.originQuestionId, table.originAnswerRevision],
+      foreignColumns: [answerRevisions.questionId, answerRevisions.revision],
+      name: 'decision_revisions_origin_answer_fk',
+    }),
+    unique('decision_revisions_workspace_project_decision_revision_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.decisionId,
+      table.revision,
+    ),
+    index('decision_revisions_decision_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.decisionId,
+      table.revision,
+    ),
+    check('decision_revisions_revision_positive', sql`${table.revision} > 0`),
+    check(
+      'decision_revisions_title_bounded',
+      sql`${table.title} ~ '[^[:space:]]' and char_length(${table.title}) <= 400`,
+    ),
+    check(
+      'decision_revisions_body_bounded',
+      sql`char_length(${table.body}) <= 20000`,
+    ),
+    check(
+      'decision_revisions_origin_shape',
+      sql`(
+        ${table.originKind} = 'prose' and ${table.originQuestionId} is null and ${table.originAnswerRevision} is null
+      ) or (
+        ${table.originKind} = 'question' and ${table.originQuestionId} is not null and ${table.originAnswerRevision} is null
+      ) or (
+        ${table.originKind} = 'answer' and ${table.originQuestionId} is not null
+        and ${table.originAnswerRevision} is not null and ${table.originAnswerRevision} > 0
+      )`,
+    ),
+  ],
+);
+
+export const decisionRevisionLinks = pgTable(
+  'decision_revision_links',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    decisionId: uuid('decision_id').notNull(),
+    revision: integer('revision').notNull(),
+    taskId: uuid('task_id').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.decisionId, table.revision, table.taskId],
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.decisionId,
+        table.revision,
+      ],
+      foreignColumns: [
+        decisionRevisions.workspaceId,
+        decisionRevisions.projectId,
+        decisionRevisions.decisionId,
+        decisionRevisions.revision,
+      ],
+      name: 'decision_revision_links_revision_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'decision_revision_links_task_fk',
+    }),
+    check(
+      'decision_revision_links_revision_positive',
+      sql`${table.revision} > 0`,
+    ),
+  ],
+);
+
+export const decisionEvents = pgTable(
+  'decision_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    decisionId: uuid('decision_id').notNull(),
+    event: text('event', {
+      enum: [
+        'proposed',
+        'revised',
+        'accepted',
+        'rejected',
+        'superseded',
+        'restored',
+      ],
+    }).notNull(),
+    revision: integer('revision').notNull(),
+    state: text('state', {
+      enum: ['proposed', 'accepted', 'rejected', 'superseded'],
+    }).notNull(),
+    actorId: uuid('actor_id').notNull(),
+    reason: text('reason').default('').notNull(),
+    metadata: jsonb('metadata')
+      .$type<Record<string, unknown>>()
+      .default({})
+      .notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.decisionId],
+      foreignColumns: [
+        decisions.workspaceId,
+        decisions.projectId,
+        decisions.id,
+      ],
+      name: 'decision_events_workspace_project_decision_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.actorId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'decision_events_workspace_actor_fk',
+    }),
+    index('decision_events_decision_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.decisionId,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check('decision_events_revision_positive', sql`${table.revision} > 0`),
+    check(
+      'decision_events_state_valid',
+      sql`${table.state} in ('proposed','accepted','rejected','superseded')`,
+    ),
+    check(
+      'decision_events_reason_bounded',
+      sql`char_length(${table.reason}) <= 1000`,
+    ),
+    check(
+      'decision_events_metadata_object',
+      sql`jsonb_typeof(${table.metadata}) = 'object'`,
+    ),
+  ],
+);

@@ -11,6 +11,7 @@ import { kanban } from './kanban.js';
 import { taskMovement } from './taskMovement.js';
 import { viewPreferences } from './viewPreferences.js';
 import { notifications } from './notifications.js';
+import { decisions } from './decisions.js';
 
 export const resources = {
   en: {
@@ -23,6 +24,7 @@ export const resources = {
     taskMovement: taskMovement.en,
     viewPreferences: viewPreferences.en,
     notifications: notifications.en,
+    decisions: decisions.en,
   },
   de: {
     ...de,
@@ -34,6 +36,7 @@ export const resources = {
     taskMovement: taskMovement.de,
     viewPreferences: viewPreferences.de,
     notifications: notifications.de,
+    decisions: decisions.de,
   },
   es: {
     ...es,
@@ -45,6 +48,7 @@ export const resources = {
     taskMovement: taskMovement.es,
     viewPreferences: viewPreferences.es,
     notifications: notifications.es,
+    decisions: decisions.es,
   },
   fr: {
     ...fr,
@@ -56,5 +60,6 @@ export const resources = {
     taskMovement: taskMovement.fr,
     viewPreferences: viewPreferences.fr,
     notifications: notifications.fr,
+    decisions: decisions.fr,
   },
 } satisfies Resource;

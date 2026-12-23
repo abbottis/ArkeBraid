@@ -202,7 +202,7 @@ describe('portability HTTP integration', () => {
       projectId,
       'read',
     );
-    expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId);
+    expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId, 'v1');
   });
 
   it('creates a dry-run import and reports no replay', async () => {

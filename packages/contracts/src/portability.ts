@@ -6,6 +6,11 @@ import {
   taskLifecycleSchema,
 } from './core.js';
 import { handoffReceiptSchema } from './questions.js';
+import {
+  decisionEventSchema,
+  decisionOriginSchema,
+  decisionStateSchema,
+} from './decisions.js';
 import { exportExternalLinkSchema } from './links.js';
 import {
   labelColorSchema,
@@ -187,6 +192,15 @@ export const exportCommentSchema = z
     (comment) => (comment.task_id === null) !== (comment.question_id === null),
   );
 
+export const portabilityExportRequestSchema = z.strictObject({
+  /**
+   * `v1` (default) keeps the frozen V1 export, including its participant
+   * projection. `v2` additionally carries the project decision graph and the
+   * participants derived from it. No other export shape exists.
+   */
+  format: z.literal('v1').or(z.literal('v2')).default('v1'),
+});
+
 export const projectExportSchema = z.strictObject({
   format: z.literal('arkebraid.project.export'),
   schema_version: z.literal(1),
@@ -223,17 +237,86 @@ export const projectExportSchema = z.strictObject({
   external_links: z.array(exportExternalLinkSchema).max(2_000).default([]),
 });
 
+export const exportDecisionSchema = z.strictObject({
+  id: uuid,
+  revision: positiveInt,
+  state: decisionStateSchema,
+  title: authoredTextSchema(400),
+  body: authoredTextSchema(20_000),
+  origin: decisionOriginSchema,
+  predecessor_id: uuid.nullable(),
+  successor_id: uuid.nullable(),
+  created_by_id: uuid,
+  created_at: instant,
+  updated_at: instant,
+});
+
+export const exportDecisionRevisionSchema = z.strictObject({
+  id: uuid,
+  decision_id: uuid,
+  revision: positiveInt,
+  title: authoredTextSchema(400),
+  body: authoredTextSchema(20_000),
+  origin: decisionOriginSchema,
+  author_id: uuid,
+  created_at: instant,
+});
+
+export const exportDecisionLinkSchema = z.strictObject({
+  decision_id: uuid,
+  revision: positiveInt,
+  task_id: uuid,
+});
+
+export const exportDecisionEventSchema = z.strictObject({
+  id: uuid,
+  decision_id: uuid,
+  event: decisionEventSchema,
+  revision: positiveInt,
+  state: decisionStateSchema,
+  actor_id: uuid,
+  reason: authoredTextSchema(1_000),
+  metadata: z.record(z.string(), z.unknown()),
+  created_at: instant,
+});
+
+/**
+ * Full-fidelity export (`schema_version: 2`). The V1 collections are reused
+ * unchanged; V2 additionally carries decision records, revisions, revision
+ * links and the immutable event history.
+ */
+export const projectExportV2Schema = projectExportSchema.extend({
+  schema_version: z.literal(2),
+  decisions: z.array(exportDecisionSchema).max(2_000),
+  decision_revisions: z.array(exportDecisionRevisionSchema).max(5_000),
+  decision_revision_links: z.array(exportDecisionLinkSchema).max(5_000),
+  decision_events: z.array(exportDecisionEventSchema).max(5_000),
+});
+
+export const projectExportBundleSchema = z.union([
+  projectExportSchema,
+  projectExportV2Schema,
+]);
+
 export const projectImportCreateRequestSchema = z.strictObject({
   strategy: z.literal('create_new').default('create_new'),
   dry_run: z.boolean().default(false),
   project_name: authoredNameSchema.optional(),
-  bundle: projectExportSchema,
+  /**
+   * Explicit consent to restore the V2 decision graph. A V2 bundle cannot be
+   * imported without it, and the importing actor must be a human workspace
+   * owner (re-checked inside the transaction). Optional so an existing V1
+   * request literal without the field keeps its inferred shape.
+   */
+  restore_decisions: z.boolean().optional(),
+  bundle: projectExportBundleSchema,
 });
 
 export const projectImportMergeRequestSchema = z.strictObject({
   strategy: z.literal('merge_append_only').default('merge_append_only'),
   dry_run: z.boolean().default(false),
-  bundle: projectExportSchema,
+  restore_decisions: z.boolean().optional(),
+  bundle: projectExportBundleSchema,
 });
 
 export const projectImportCountsSchema = z.strictObject({
@@ -265,6 +348,32 @@ export const projectImportResponseSchema = z.strictObject({
   }),
   warnings: z.array(z.string().max(300)).max(200),
 });
+
+export const projectImportV2CountsSchema = projectImportCountsSchema.extend({
+  decisions: nonNegInt,
+  decision_revisions: nonNegInt,
+  decision_revision_links: nonNegInt,
+  decision_events: nonNegInt,
+});
+
+/**
+ * V2 import report. The V1 report shape is preserved exactly for V1 bundles.
+ */
+export const projectImportV2ResponseSchema = projectImportResponseSchema.extend(
+  {
+    schema_version: z.literal(2),
+    created: projectImportV2CountsSchema,
+    skipped: projectImportV2CountsSchema,
+    appended_history: z.strictObject({
+      answer_revisions: nonNegInt,
+      question_events: nonNegInt,
+      task_progress: nonNegInt,
+      comments: nonNegInt,
+      decision_revisions: nonNegInt,
+      decision_events: nonNegInt,
+    }),
+  },
+);
 
 type VisitState = 0 | 1 | 2;
 
@@ -310,7 +419,7 @@ const findCycle = (
  * acyclicity of both the task parent tree and the dependency graph.
  */
 export function validateProjectExportBundle(
-  bundle: ProjectExport,
+  bundle: ProjectExportBundle,
 ): { ok: true } | { ok: false; reason: string } {
   const uniqueIdChecks: ReadonlyArray<
     readonly [string, ReadonlyArray<string>]
@@ -563,6 +672,279 @@ export function validateProjectExportBundle(
     };
   }
 
+  if (bundle.schema_version !== 2) return { ok: true };
+
+  const decisionIds = new Set<string>();
+  for (const decision of bundle.decisions) {
+    if (decisionIds.has(decision.id)) {
+      return { ok: false, reason: `duplicate decision id: ${decision.id}` };
+    }
+    decisionIds.add(decision.id);
+  }
+  const decisionById = new Map(
+    bundle.decisions.map((decision) => [decision.id, decision]),
+  );
+  const revisionIds = new Set<string>();
+  const revisionKeys = new Set<string>();
+  const revisionByKey = new Map<
+    string,
+    (typeof bundle.decision_revisions)[number]
+  >();
+  for (const revision of bundle.decision_revisions) {
+    if (revisionIds.has(revision.id)) {
+      return {
+        ok: false,
+        reason: `duplicate decision revision id: ${revision.id}`,
+      };
+    }
+    revisionIds.add(revision.id);
+    const key = `${revision.decision_id}\u0000${revision.revision}`;
+    if (revisionKeys.has(key)) {
+      return {
+        ok: false,
+        reason: `duplicate decision revision ${revision.decision_id} revision ${revision.revision}`,
+      };
+    }
+    revisionKeys.add(key);
+    revisionByKey.set(key, revision);
+  }
+  const answerRevisionKeys = new Set(
+    bundle.answer_revisions.map(
+      (revision) => `${revision.question_id}\u0000${revision.revision}`,
+    ),
+  );
+  const predecessorCounts = new Map<string, number>();
+  const successorCounts = new Map<string, number>();
+
+  for (const decision of bundle.decisions) {
+    if (
+      decision.predecessor_id !== null &&
+      decision.predecessor_id === decision.id
+    ) {
+      return {
+        ok: false,
+        reason: `decision ${decision.id} is its own predecessor`,
+      };
+    }
+    if (
+      decision.successor_id !== null &&
+      decision.successor_id === decision.id
+    ) {
+      return {
+        ok: false,
+        reason: `decision ${decision.id} is its own successor`,
+      };
+    }
+    if (
+      (decision.state === 'superseded') !==
+      (decision.successor_id !== null)
+    ) {
+      return {
+        ok: false,
+        reason: `decision ${decision.id} has an inconsistent successor state`,
+      };
+    }
+    if (
+      decision.predecessor_id !== null &&
+      decision.state !== 'accepted' &&
+      decision.state !== 'superseded'
+    ) {
+      return {
+        ok: false,
+        reason: `decision ${decision.id} references a predecessor while ${decision.state}`,
+      };
+    }
+    if (decision.predecessor_id !== null) {
+      predecessorCounts.set(
+        decision.predecessor_id,
+        (predecessorCounts.get(decision.predecessor_id) ?? 0) + 1,
+      );
+    }
+    if (decision.successor_id !== null) {
+      successorCounts.set(
+        decision.successor_id,
+        (successorCounts.get(decision.successor_id) ?? 0) + 1,
+      );
+    }
+    const current = revisionByKey.get(
+      `${decision.id}\u0000${decision.revision}`,
+    );
+    if (current === undefined) {
+      return {
+        ok: false,
+        reason: `decision ${decision.id} declares unknown current revision ${decision.revision}`,
+      };
+    }
+    if (
+      current.title !== decision.title ||
+      current.body !== decision.body ||
+      current.origin.origin_kind !== decision.origin.origin_kind ||
+      current.origin.origin_question_id !==
+        decision.origin.origin_question_id ||
+      current.origin.origin_answer_revision !==
+        decision.origin.origin_answer_revision
+    ) {
+      return {
+        ok: false,
+        reason: `decision ${decision.id} current content does not match immutable revision ${decision.revision}`,
+      };
+    }
+  }
+
+  for (const [id, count] of predecessorCounts) {
+    if (count > 1) {
+      return { ok: false, reason: `decision ${id} has multiple successors` };
+    }
+  }
+  for (const [id, count] of successorCounts) {
+    if (count > 1) {
+      return { ok: false, reason: `decision ${id} has multiple predecessors` };
+    }
+  }
+
+  for (const decision of bundle.decisions) {
+    if (decision.successor_id !== null) {
+      const successor = decisionById.get(decision.successor_id);
+      if (successor === undefined) {
+        return {
+          ok: false,
+          reason: `decision ${decision.id} references unknown successor ${decision.successor_id}`,
+        };
+      }
+      if (successor.predecessor_id !== decision.id) {
+        return {
+          ok: false,
+          reason: `decision ${decision.id} successor ${decision.successor_id} does not point back to it`,
+        };
+      }
+    }
+    if (decision.predecessor_id !== null) {
+      const predecessor = decisionById.get(decision.predecessor_id);
+      if (predecessor === undefined) {
+        return {
+          ok: false,
+          reason: `decision ${decision.id} references unknown predecessor ${decision.predecessor_id}`,
+        };
+      }
+      if (predecessor.successor_id !== decision.id) {
+        return {
+          ok: false,
+          reason: `decision ${decision.id} predecessor ${decision.predecessor_id} does not point back to it`,
+        };
+      }
+    }
+  }
+
+  for (const revision of bundle.decision_revisions) {
+    if (!decisionIds.has(revision.decision_id)) {
+      return {
+        ok: false,
+        reason: `decision revision ${revision.id} references unknown decision ${revision.decision_id}`,
+      };
+    }
+    if (revision.revision < 1) {
+      return {
+        ok: false,
+        reason: `decision revision ${revision.id} has a non-positive revision`,
+      };
+    }
+    if (revision.origin.origin_kind === 'question') {
+      if (
+        revision.origin.origin_question_id === null ||
+        !questionIds.has(revision.origin.origin_question_id)
+      ) {
+        return {
+          ok: false,
+          reason: `decision revision ${revision.id} references an unknown question`,
+        };
+      }
+    }
+    if (revision.origin.origin_kind === 'answer') {
+      if (
+        revision.origin.origin_question_id === null ||
+        revision.origin.origin_answer_revision === null ||
+        !answerRevisionKeys.has(
+          `${revision.origin.origin_question_id}\u0000${revision.origin.origin_answer_revision}`,
+        )
+      ) {
+        return {
+          ok: false,
+          reason: `decision revision ${revision.id} references an unknown answer revision`,
+        };
+      }
+    }
+  }
+
+  const eventIds = new Set<string>();
+  const eventKeys = new Set<string>();
+  for (const event of bundle.decision_events) {
+    if (eventIds.has(event.id)) {
+      return { ok: false, reason: `duplicate decision event id: ${event.id}` };
+    }
+    eventIds.add(event.id);
+    const key = `${event.decision_id}\u0000${event.revision}\u0000${event.event}`;
+    if (eventKeys.has(key)) {
+      return { ok: false, reason: `duplicate decision event: ${key}` };
+    }
+    eventKeys.add(key);
+    if (!decisionIds.has(event.decision_id)) {
+      return {
+        ok: false,
+        reason: `decision event ${event.id} references unknown decision ${event.decision_id}`,
+      };
+    }
+    if (!revisionKeys.has(`${event.decision_id}\u0000${event.revision}`)) {
+      return {
+        ok: false,
+        reason: `decision event ${event.id} references an unknown revision`,
+      };
+    }
+  }
+
+  const linkKeys = new Set<string>();
+  for (const link of bundle.decision_revision_links) {
+    const key = `${link.decision_id}\u0000${link.revision}\u0000${link.task_id}`;
+    if (linkKeys.has(key)) {
+      return { ok: false, reason: `duplicate decision revision link: ${key}` };
+    }
+    linkKeys.add(key);
+    if (!decisionIds.has(link.decision_id)) {
+      return {
+        ok: false,
+        reason: `decision link references unknown decision ${link.decision_id}`,
+      };
+    }
+    if (!revisionKeys.has(`${link.decision_id}\u0000${link.revision}`)) {
+      return {
+        ok: false,
+        reason: `decision link references an unknown revision`,
+      };
+    }
+    if (!taskIds.has(link.task_id)) {
+      return {
+        ok: false,
+        reason: `decision link references unknown task ${link.task_id}`,
+      };
+    }
+  }
+
+  const successorEdges = new Map<string, string[]>(
+    bundle.decisions.map((decision) => [decision.id, []]),
+  );
+  for (const decision of bundle.decisions) {
+    if (decision.successor_id !== null) {
+      successorEdges.get(decision.id)?.push(decision.successor_id);
+    }
+  }
+  const decisionIdList = bundle.decisions.map((decision) => decision.id);
+  const decisionCycle = findCycle(decisionIdList, successorEdges);
+  if (decisionCycle !== undefined) {
+    return {
+      ok: false,
+      reason: `decision supersession cycle detected at ${decisionCycle}`,
+    };
+  }
+
   return { ok: true };
 }
 
@@ -582,6 +964,17 @@ export type ExportQuestionEvent = z.infer<typeof exportQuestionEventSchema>;
 export type ExportTaskProgress = z.infer<typeof exportTaskProgressSchema>;
 export type ExportComment = z.infer<typeof exportCommentSchema>;
 export type ProjectExport = z.infer<typeof projectExportSchema>;
+export type ProjectExportV2 = z.infer<typeof projectExportV2Schema>;
+export type ProjectExportBundle = z.infer<typeof projectExportBundleSchema>;
+export type ExportDecision = z.infer<typeof exportDecisionSchema>;
+export type ExportDecisionRevision = z.infer<
+  typeof exportDecisionRevisionSchema
+>;
+export type ExportDecisionLink = z.infer<typeof exportDecisionLinkSchema>;
+export type ExportDecisionEvent = z.infer<typeof exportDecisionEventSchema>;
+export type ProjectImportV2Response = z.infer<
+  typeof projectImportV2ResponseSchema
+>;
 export type ProjectImportCreateRequest = z.infer<
   typeof projectImportCreateRequestSchema
 >;
@@ -589,4 +982,5 @@ export type ProjectImportMergeRequest = z.infer<
   typeof projectImportMergeRequestSchema
 >;
 export type ProjectImportCounts = z.infer<typeof projectImportCountsSchema>;
+export type ProjectImportV2Counts = z.infer<typeof projectImportV2CountsSchema>;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;

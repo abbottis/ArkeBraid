@@ -77,6 +77,7 @@ export const fr = {
     cancel: 'Annuler',
     projectCreated: 'Projet créé.',
     projectQuestions: 'Questions',
+    projectDecisions: 'Décisions',
     assignedToMe: 'Mes attributions',
     inboxPreview: 'Aperçu de la boîte de réception',
     assignedTasks: 'Tâches attribuées',
@@ -402,6 +403,8 @@ export const fr = {
     readinessMissing_not_leaf: 'Fermer ou déplacer les sous-tâches',
     readinessMissing_project_inactive:
       'Tâche fermée, à la corbeille ou projet inactif',
+    decisionLinkLabel: 'Décisions liées',
+    linkDecision: 'Lier une décision',
   },
   questions: {
     title: 'Questions',

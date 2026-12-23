@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { readyTaskQuerySchema } from './core.js';
+import { decisionStateSchema } from './decisions.js';
 
 export const activityEventSchema = z.enum([
   'project_created',
@@ -86,5 +87,54 @@ export const activityListResponseSchema = z.strictObject({
   next_cursor: cursor.unwrap().nullable(),
 });
 
+export const decisionActivityEventSchema = z.enum([
+  'decision_proposed',
+  'decision_revised',
+  'decision_accepted',
+  'decision_rejected',
+  'decision_superseded',
+  'decision_restored',
+]);
+
+/**
+ * Explicitly selected, bounded project decision activity projection. The
+ * default activity route keeps its event enum and wire shape.
+ */
+export const decisionActivitySchema = z.strictObject({
+  id: z.uuid(),
+  project_id: z.uuid(),
+  decision_id: z.uuid(),
+  event: decisionActivityEventSchema,
+  revision: z.number().int().min(1).max(2_147_483_647),
+  state: decisionStateSchema,
+  actor: z
+    .strictObject({
+      id: z.uuid(),
+      kind: z.enum(['human', 'agent']),
+      display_name: z.string(),
+    })
+    .nullable(),
+  reason: z.string(),
+  metadata: z.record(z.string(), z.unknown()),
+  created_at: z.iso.datetime(),
+});
+
+export const decisionActivityQuerySchema = z.strictObject({
+  limit,
+  cursor,
+  state: decisionStateSchema.optional(),
+  event: decisionActivityEventSchema.optional(),
+});
+
+export const decisionActivityListResponseSchema = z.strictObject({
+  activity: z.array(decisionActivitySchema).max(100),
+  returned: z.number().int().min(0).max(100),
+  next_cursor: cursor.unwrap().nullable(),
+});
+
 export type Activity = z.infer<typeof activitySchema>;
 export type ActivityListResponse = z.infer<typeof activityListResponseSchema>;
+export type DecisionActivity = z.infer<typeof decisionActivitySchema>;
+export type DecisionActivityListResponse = z.infer<
+  typeof decisionActivityListResponseSchema
+>;

@@ -74,6 +74,7 @@ export const en = {
     cancel: 'Cancel',
     projectCreated: 'Project created.',
     projectQuestions: 'Questions',
+    projectDecisions: 'Decisions',
     assignedToMe: 'Assigned to me',
     inboxPreview: 'Inbox preview',
     assignedTasks: 'Assigned tasks',
@@ -387,6 +388,8 @@ export const en = {
     readinessMissing_not_leaf: 'Split or close subtasks',
     readinessMissing_project_inactive:
       'Task is closed, trashed, or the project is inactive',
+    decisionLinkLabel: 'Linked decisions',
+    linkDecision: 'Link decision',
   },
   questions: {
     title: 'Questions',

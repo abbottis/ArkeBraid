@@ -30,6 +30,7 @@ const namespaces = [
   'taskMovement',
   'viewPreferences',
   'notifications',
+  'decisions',
 ] as const;
 
 /**

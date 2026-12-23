@@ -200,6 +200,15 @@ start:
   recent progress/handoffs;
   `prerequisites_blockers` covers open questions, unsatisfied prerequisites and
   active manual blockers.
+- `decisions` is **opt-in**. Pass `decisions: true` (and optionally
+  `decisions_cursor`) to receive `status`, `scope:
+'current_accepted_decisions'`, `limit`, `returned`, `total`, `truncated`,
+  `next_cursor` and a `continuation` pointing at
+  `GET /api/v1/projects/{project_id}/decisions?state=accepted&limit=…`. The
+  section lists accepted decisions only, with their current revision, a bounded
+  body preview and a bounded list of linked task references; the full record is
+  at `detail`. Without `decisions: true` the response has exactly the same six
+  sections as before. Decisions never imply a claim, a completion or a write.
 - Previews are truncated at 600 code points. The full record is always reachable
   through the reference; nothing is silently dropped.
 - `identity.principal` identifies the caller. The compact MCP context carries

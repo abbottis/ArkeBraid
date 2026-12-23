@@ -17,6 +17,7 @@ const ideaId = '10000000-0000-4000-8000-00000000000a';
 const prerequisiteId = '10000000-0000-4000-8000-00000000000b';
 const labelId = '10000000-0000-4000-8000-00000000000d';
 const linkId = '10000000-0000-4000-8000-00000000000e';
+const decisionId = '10000000-0000-4000-8000-00000000000f';
 const ownerId = '10000000-0000-4000-8000-000000000005';
 const workspaceId = '10000000-0000-4000-8000-000000000006';
 const generation = '10000000-0000-4000-8000-000000000007';
@@ -170,6 +171,28 @@ const link = {
   cached_synced_at: instant,
   created_by_id: actorId,
   created_at: instant,
+} as const;
+const decision = {
+  id: decisionId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  revision: 1,
+  state: 'proposed',
+  title: 'Use the shared decision record',
+  body: '',
+  origin: {
+    origin_kind: 'prose',
+    origin_question_id: null,
+    origin_answer_revision: null,
+  },
+  predecessor_id: null,
+  successor_id: null,
+  version: 3,
+  created_by_id: actorId,
+  created_by: { id: actorId, kind: 'human', display_name: 'Ada' },
+  created_at: instant,
+  updated_at: instant,
+  links: [],
 } as const;
 const comment = {
   id: '10000000-0000-4000-8000-00000000000c',
@@ -442,6 +465,12 @@ const defaultRoute: Handler = (path, options) => {
     return options?.method === 'POST'
       ? { question, task: endpoint.startsWith('/tasks') ? task : null }
       : questionPage;
+  if (endpoint === `/projects/${projectId}/decisions`)
+    return options?.method === 'POST'
+      ? { decision }
+      : { decisions: [decision], returned: 1, next_cursor: null };
+  if (endpoint === `/projects/${projectId}/decisions/${decisionId}`)
+    return decision;
   if (endpoint?.endsWith('/handoff')) return { task, progress, question };
   return task;
 };
@@ -539,11 +568,70 @@ describe('P2.5 MCP tool mapping', () => {
     expect(result.isError).toBe(true);
   });
 
+  it('passes decision list and detail reads through', async () => {
+    const { client, seen } = await testPair();
+    const listed = await client.callTool({
+      name: 'list_decisions',
+      arguments: { project_id: projectId, limit: 5 },
+    });
+    expect(listed.isError).not.toBe(true);
+    expect(listed.structuredContent).toMatchObject({
+      data: { decisions: [{ id: decisionId }], returned: 1, next_cursor: null },
+    });
+    const listedRequest = new URL(
+      seen.mock.calls[0]![0],
+      'https://api.example.test',
+    );
+    expect(listedRequest.pathname).toBe(`/projects/${projectId}/decisions`);
+    expect(Object.fromEntries(listedRequest.searchParams)).toEqual({
+      limit: '5',
+    });
+
+    const detail = await client.callTool({
+      name: 'get_decision',
+      arguments: { project_id: projectId, decision_id: decisionId },
+    });
+    expect(detail.isError).not.toBe(true);
+    expect(detail.structuredContent).toMatchObject({
+      data: { id: decisionId },
+    });
+    const detailRequest = new URL(
+      seen.mock.calls[1]![0],
+      'https://api.example.test',
+    );
+    expect(detailRequest.pathname).toBe(
+      `/projects/${projectId}/decisions/${decisionId}`,
+    );
+    expect(detailRequest.searchParams.toString()).toBe('');
+  });
+
+  it('proposes a decision as a keyed write', async () => {
+    const { client, seen } = await testPair();
+    const result = await client.callTool({
+      name: 'propose_decision',
+      arguments: {
+        project_id: projectId,
+        title: 'Use the shared decision record',
+        body: 'Body',
+        idempotency_key: 'decision-key',
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: { id: decisionId, state: 'proposed' },
+      replayed: true,
+    });
+    expect(seen.mock.calls[0]![1]).toMatchObject({
+      method: 'POST',
+      idempotencyKey: 'decision-key',
+    });
+  });
+
   it('advertises strict tool schemas and distinguishes reads, keyed commands and PATCH', async () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(59);
+    expect(tools).toHaveLength(62);
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);

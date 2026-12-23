@@ -106,6 +106,21 @@ The change and attributed audit event commit together. Owners are confined to
 their own workspace and agents need explicit project grants. See
 [authorisation](AUTHORIZATION.md) for the endpoint and permission boundaries.
 
+Decisions add a project-scoped current record plus three append-only history
+tables. `decisions` keeps the state, the bounded title/body, the typed origin
+(`prose`, `question` or `answer`), the predecessor/successor pair and the
+positive version. Database checks keep a `superseded` decision paired with a
+successor, forbid self references, require a predecessor only on
+`accepted`/`superseded`, keep the title nonblank and bound the body. Two partial
+unique indexes enforce at most one current successor and one predecessor per
+decision. `decision_revisions` is consecutive per decision and foreign-keys its
+answer origin to a real `(question, answer_revision)` pair;
+`decision_revision_links` binds one exact revision to tasks; `decision_events`
+records the state transitions with the actor, reason and server time. Three
+`reject_*_mutation()` triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on the
+history tables with SQLSTATE 55000, and the runtime role is granted
+`SELECT, INSERT` only. See [DECISIONS_API.md](DECISIONS_API.md).
+
 Password and token credentials have distinct database shapes. API token secrets
 are stored only as SHA-256 hashes; sessions hash their stable lookup keys and
 retain the public generation metadata required for atomic compare-and-set.

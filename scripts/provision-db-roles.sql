@@ -53,11 +53,15 @@ GRANT SELECT, INSERT ON TABLE public.answer_revisions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.comments TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.question_events TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_progress TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.decision_events TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.decision_revision_links TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.decision_revisions TO "arkebraid_runtime";
 
 -- Operational tables: normal application DML without TRUNCATE or DDL.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_accounts TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_rate_limits TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.claims TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE ON TABLE public.decisions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idempotency_records TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idea_labels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.ideas TO "arkebraid_runtime";

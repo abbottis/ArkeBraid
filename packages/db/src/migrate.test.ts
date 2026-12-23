@@ -225,6 +225,7 @@ describe('loadMigrationManifest', () => {
       '0022_user_invitations_and_subuser_notifications',
       '0023_stronger_signin',
       '0024_cross_project_dependencies',
+      '0025_decision_records',
     ]);
   });
 

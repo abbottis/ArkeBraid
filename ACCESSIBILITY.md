@@ -20,6 +20,11 @@ assessment is pending.
   with the onscreen keyboard, touch reordering in Kanban, opening a question
   and saving a task with VoiceOver, and reaching navigation, Save and Back at
   200% page zoom.
+- **Decisions:** The browser suite checks the decision list, its pagination and
+  the task-linked decision view in a narrow window, and navigates from a linked
+  decision to the existing task detail. The decision detail exposes its state,
+  revision, origin and exact times through native `details`/`summary`
+  disclosures, so the same content is reachable by keyboard and touch.
 
 ## Gaps in test coverage
 
