@@ -144,7 +144,7 @@ const REVISION_FROM = `public.decision_revisions AS r
   LEFT JOIN public.principals AS p
     ON p.workspace_id=r.workspace_id AND p.id=r.author_id`;
 
-const ACTIVITY_COLUMNS = `e.id,$2::text AS project_id,e.decision_id,e.event,e.revision,e.state,
+const ACTIVITY_COLUMNS = `e.id,e.project_id,e.decision_id,e.event,e.revision,e.state,
   e.actor_id,e.reason,e.metadata,
   to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
   p.kind AS actor_kind,p.display_name AS actor_display_name`;
