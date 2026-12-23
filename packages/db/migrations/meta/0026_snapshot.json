@@ -6020,7 +6020,19 @@
         },
         "task_external_links_url_generic_plain": {
           "name": "task_external_links_url_generic_plain",
-          "value": "(\"task_external_links\".\"provider\" = 'github' or \"task_external_links\".\"kind\" <> 'generic_reference') or (\"task_external_links\".\"url\" !~ '[?#]')"
+          "value": "\"task_external_links\".\"provider\" = 'github' or \"task_external_links\".\"url\" !~ '[?#]'"
+        },
+        "task_external_links_provider_kind_valid": {
+          "name": "task_external_links_provider_kind_valid",
+          "value": "(\"task_external_links\".\"provider\" = 'github' and \"task_external_links\".\"kind\" in ('pull_request', 'commit', 'ci_run')) or (\"task_external_links\".\"provider\" = 'https' and \"task_external_links\".\"kind\" in ('document_url', 'report_url', 'generic_reference'))"
+        },
+        "task_external_links_https_subtype_plain": {
+          "name": "task_external_links_https_subtype_plain",
+          "value": "\"task_external_links\".\"provider\" <> 'https' or (\"task_external_links\".\"repo_owner\" is null and \"task_external_links\".\"repo_name\" is null and \"task_external_links\".\"external_ref\" is null)"
+        },
+        "task_external_links_ci_run_ref_digits": {
+          "name": "task_external_links_ci_run_ref_digits",
+          "value": "\"task_external_links\".\"provider\" <> 'github' or \"task_external_links\".\"kind\" <> 'ci_run' or (\"task_external_links\".\"external_ref\" ~ '^[1-9][0-9]{0,63}$')"
         },
         "task_external_links_title_bounded": {
           "name": "task_external_links_title_bounded",

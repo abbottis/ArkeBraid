@@ -321,59 +321,66 @@ const manageReferenceInput = z
     kind: artifactReferenceCreateSchema.shape.kind.optional(),
     ref: artifactReferenceCreateSchema.shape.ref,
     url: artifactReferenceCreateSchema.shape.url,
-    progress_id: artifactReferenceCreateSchema.shape.progress_id,
-    title: artifactReferenceCreateSchema.shape.title,
-    label: artifactReferenceCreateSchema.shape.label,
-    source: artifactReferenceCreateSchema.shape.source,
-    revision: artifactReferenceCreateSchema.shape.revision,
-    commit: artifactReferenceCreateSchema.shape.commit,
-    version: artifactReferenceCreateSchema.shape.version,
+    progress_id: artifactReferenceCreateSchema.shape.progress_id
+      .unwrap()
+      .optional(),
+    title: artifactReferenceCreateSchema.shape.title.unwrap().optional(),
+    label: artifactReferenceCreateSchema.shape.label.unwrap().optional(),
+    source: artifactReferenceCreateSchema.shape.source.unwrap().optional(),
+    revision: artifactReferenceCreateSchema.shape.revision.unwrap().optional(),
+    commit: artifactReferenceCreateSchema.shape.commit.unwrap().optional(),
+    version: artifactReferenceCreateSchema.shape.version.unwrap().optional(),
     reference_id: z.uuid().optional(),
   })
-  .refine(
-    ({
-      action,
-      kind,
-      ref,
-      url,
-      progress_id,
-      title,
-      label,
-      source,
-      revision,
-      commit,
-      version,
-      reference_id,
-    }) => {
-      if (action === 'add')
-        return (
-          reference_id === undefined &&
-          kind !== undefined &&
-          (ref !== undefined || url !== undefined) &&
-          progress_id === null &&
-          title !== undefined &&
-          label !== undefined &&
-          source !== undefined &&
-          revision !== undefined &&
-          commit !== undefined &&
-          version !== undefined
-        );
-      return (
-        reference_id !== undefined &&
-        kind === undefined &&
-        ref === undefined &&
-        url === undefined &&
-        progress_id === undefined &&
-        title === undefined &&
-        label === undefined &&
-        source === undefined &&
-        revision === undefined &&
-        commit === undefined &&
-        version === undefined
-      );
-    },
-    'Add requires kind plus ref or url and explicit optional fields; remove requires reference_id only.',
-  );
+  .superRefine((value, context) => {
+    if (value.action === 'add') {
+      if (value.reference_id !== undefined)
+        context.addIssue({
+          code: 'custom',
+          message: 'Add does not accept reference_id.',
+          path: ['reference_id'],
+        });
+      if (value.kind === undefined)
+        context.addIssue({
+          code: 'custom',
+          message: 'Add requires kind.',
+          path: ['kind'],
+        });
+      if (value.ref === undefined && value.url === undefined)
+        context.addIssue({
+          code: 'custom',
+          message: 'Add requires ref or url.',
+          path: ['ref'],
+        });
+      return;
+    }
+    if (value.reference_id === undefined) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Remove requires reference_id.',
+        path: ['reference_id'],
+      });
+    }
+    for (const name of [
+      'kind',
+      'ref',
+      'url',
+      'progress_id',
+      'title',
+      'label',
+      'source',
+      'revision',
+      'commit',
+      'version',
+    ] as const) {
+      if (value[name] !== undefined)
+        context.addIssue({
+          code: 'custom',
+          message: `Remove does not accept ${name}.`,
+          path: [name],
+        });
+    }
+  });
 
 const contextualTextLimit = 600;
 const mimeType = 'application/json';

@@ -6,11 +6,11 @@ client and an older export can still be imported by a newer one.
 
 ## Routes
 
-| Method | Path                                   | Auth                | Success                     |
-| ------ | -------------------------------------- | ------------------- | --------------------------- |
-| `GET`  | `/api/v1/projects/{project_id}/export` | `project:read`      | `200 ProjectExportBundle`   |
-| `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponse` |
-| `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponse` |
+| Method | Path                                   | Auth                | Success                              |
+| ------ | -------------------------------------- | ------------------- | ------------------------------------ |
+| `GET`  | `/api/v1/projects/{project_id}/export` | `project:read`      | `200 ProjectExportVersioned`         |
+| `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponseVersioned` |
+| `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
 `GET …/export` accepts `format` (`v1` default, `v2`, `v3`). The **default export is
 the frozen V1 shape** — adding a new collection never changes a V1 response, so
@@ -37,7 +37,11 @@ A V2 or V3 bundle additionally requires `restore_decisions: true`. Owner authori
 is re-checked inside the import transaction on preview, write and replay, so a
 replayed key cannot restore decisions without a currently valid owner session.
 There is no separate `restore_references` flag: a V3 import remaps its artifact
-references under the same target lock as every other row.
+references under the same target lock as every other row. Import failures
+return `validation_failed` for malformed bundles, unmapped progress or
+cross-task progress relations, and conflicting immutable reference meaning, and
+`conflict_link_exists` when an incoming row collides with an existing primary
+key; a dry run reports the same failures without writing.
 
 ## Identity, remapping and history
 

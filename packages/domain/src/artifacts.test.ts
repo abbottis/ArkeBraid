@@ -80,7 +80,9 @@ function makeProjectRow(): Record<string, unknown> {
   };
 }
 
-function makeTaskRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeTaskRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     id: taskId,
     workspace_id: workspaceId,
@@ -256,9 +258,7 @@ function route(
     )
   ) {
     const found = state.progressIds.includes(String(params[3]));
-    return found
-      ? { rows: [{ id: params[3] }], rowCount: 1 }
-      : empty;
+    return found ? { rows: [{ id: params[3] }], rowCount: 1 } : empty;
   }
 
   if (sql.startsWith('INSERT INTO public.task_external_links')) {
@@ -389,7 +389,7 @@ describe('addTaskArtifactReference', () => {
     expect(state.task.version).toBe(2);
   });
 
-  it('normalizes a document URL, keeps a query and persists optional metadata', async () => {
+  it('normalizes a plain document URL and persists optional metadata', async () => {
     const state = seedState();
     const result = await addTaskArtifactReference(
       artifactPool(state),
@@ -399,7 +399,7 @@ describe('addTaskArtifactReference', () => {
       'reference-add-2',
       {
         kind: 'document_url',
-        url: 'https://example.com/spec?version=3#section',
+        url: 'https://example.com/spec',
         label: 'Spec',
         source: 'agent',
         revision: 'r-12',
@@ -413,7 +413,7 @@ describe('addTaskArtifactReference', () => {
     expect(result.value).toMatchObject({
       provider: 'https',
       kind: 'document_url',
-      url: 'https://example.com/spec?version=3',
+      url: 'https://example.com/spec',
       label: 'Spec',
       source: 'agent',
       revision: 'r-12',
@@ -423,14 +423,47 @@ describe('addTaskArtifactReference', () => {
     });
   });
 
+  it('rejects query strings and fragments in document and report URLs', async () => {
+    const state = seedState();
+    for (const kind of ['document_url', 'report_url'] as const) {
+      await expect(
+        addTaskArtifactReference(
+          artifactPool(state),
+          owner,
+          taskId,
+          1,
+          `reference-${kind}-query`,
+          { ...baseCreate, kind, url: 'https://example.com/spec?version=3' },
+        ),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+      await expect(
+        addTaskArtifactReference(
+          artifactPool(state),
+          owner,
+          taskId,
+          1,
+          `reference-${kind}-fragment`,
+          { ...baseCreate, kind, url: 'https://example.com/spec#section' },
+        ),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+    }
+  });
+
   it('rejects query strings and credentials in generic references', async () => {
     const state = seedState();
     await expect(
-      addTaskArtifactReference(artifactPool(state), owner, taskId, 1, 'reference-3', {
-        ...baseCreate,
-        kind: 'generic_reference',
-        url: 'https://example.com/a?token=secret',
-      }),
+      addTaskArtifactReference(
+        artifactPool(state),
+        owner,
+        taskId,
+        1,
+        'reference-3',
+        {
+          ...baseCreate,
+          kind: 'generic_reference',
+          url: 'https://example.com/a?token=secret',
+        },
+      ),
     ).rejects.toMatchObject({ code: 'validation_failed' });
     await expect(
       addTaskArtifactReference(
@@ -438,11 +471,13 @@ describe('addTaskArtifactReference', () => {
         owner,
         taskId,
         1,
-        'reference-4', {
-        ...baseCreate,
-        kind: 'generic_reference',
-        url: 'https://user:pass@example.com/a',
-      }),
+        'reference-4',
+        {
+          ...baseCreate,
+          kind: 'generic_reference',
+          url: 'https://user:pass@example.com/a',
+        },
+      ),
     ).rejects.toMatchObject({ code: 'validation_failed' });
     expect(
       state.queries.some((query) =>
@@ -454,11 +489,18 @@ describe('addTaskArtifactReference', () => {
   it('rejects a GitHub kind when the normalized kind differs', async () => {
     const state = seedState();
     await expect(
-      addTaskArtifactReference(artifactPool(state), owner, taskId, 1, 'reference-5', {
-        ...baseCreate,
-        kind: 'commit',
-        url: 'https://github.com/abbottis/ArkeBraid/pull/7',
-      }),
+      addTaskArtifactReference(
+        artifactPool(state),
+        owner,
+        taskId,
+        1,
+        'reference-5',
+        {
+          ...baseCreate,
+          kind: 'commit',
+          url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+        },
+      ),
     ).rejects.toMatchObject({ code: 'validation_failed' });
   });
 
@@ -470,12 +512,14 @@ describe('addTaskArtifactReference', () => {
         owner,
         taskId,
         1,
-        'reference-6', {
-        ...baseCreate,
-        kind: 'ci_run',
-        url: 'https://github.com/abbottis/ArkeBraid/actions/runs/9',
-        progress_id: progressId,
-      }),
+        'reference-6',
+        {
+          ...baseCreate,
+          kind: 'ci_run',
+          url: 'https://github.com/abbottis/ArkeBraid/actions/runs/9',
+          progress_id: progressId,
+        },
+      ),
     ).rejects.toMatchObject({ name: 'DomainError', code: 'not_found' });
   });
 
@@ -507,11 +551,13 @@ describe('addTaskArtifactReference', () => {
         owner,
         taskId,
         1,
-        'reference-8', {
-        ...baseCreate,
-        kind: 'document_url',
-        url: 'https://example.com/report',
-      }),
+        'reference-8',
+        {
+          ...baseCreate,
+          kind: 'document_url',
+          url: 'https://example.com/report',
+        },
+      ),
     ).rejects.toMatchObject({ code: 'conflict_link_exists' });
   });
 
@@ -522,13 +568,15 @@ describe('addTaskArtifactReference', () => {
       owner,
       taskId,
       1,
-      'reference-9', {
-      ...baseCreate,
-      kind: 'document_url',
-      url: 'https://example.com/private-report',
-      title: 'Secret title',
-      label: 'Secret label',
-    });
+      'reference-9',
+      {
+        ...baseCreate,
+        kind: 'document_url',
+        url: 'https://example.com/private-report',
+        title: 'Secret title',
+        label: 'Secret label',
+      },
+    );
     const audit = state.queries.find((query) =>
       query.sql.includes('INSERT INTO public.activity_log'),
     );

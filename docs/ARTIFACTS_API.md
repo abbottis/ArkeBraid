@@ -7,14 +7,14 @@ verification or authorization claim.
 
 ## Kinds
 
-| Kind                | Provider | Required fields                          |
-| ------------------- | -------- | ---------------------------------------- |
+| Kind                | Provider | Required fields                                            |
+| ------------------- | -------- | ---------------------------------------------------------- |
 | `pull_request`      | `github` | `repo_owner`, `repo_name`, `external_ref`, canonical `url` |
-| `commit`            | `github` | same as above                            |
-| `ci_run`            | `github` | same as above                            |
-| `document_url`      | `https`  | `url`                                    |
-| `report_url`        | `https`  | `url`                                    |
-| `generic_reference` | `https`  | `url` (no query string or fragment)      |
+| `commit`            | `github` | same as above                                              |
+| `ci_run`            | `github` | same as above                                              |
+| `document_url`      | `https`  | `url`                                                      |
+| `report_url`        | `https`  | `url`                                                      |
+| `generic_reference` | `https`  | `url` (no query string or fragment)                        |
 
 GitHub references are normalized from a pull request URL, `owner/repo#number`,
 a bare `#number` or commit SHA resolved against the project's `repo_url`. HTTPS
@@ -32,12 +32,12 @@ server.
 
 ## Routes
 
-| Method   | Path                                             | Auth       | Success                              |
-| -------- | ------------------------------------------------ | ---------- | ------------------------------------ |
-| `GET`    | `/api/v1/tasks/{task_id}/references`             | `task:read` | `200 ArtifactReferenceListResponse`  |
-| `POST`   | `/api/v1/tasks/{task_id}/references`             | `task:write` | `201 ArtifactReference`            |
-| `DELETE` | `/api/v1/tasks/{task_id}/references/{reference_id}` | `task:write` | `200 ArtifactReference`          |
-| `GET`    | `/api/v1/projects/{project_id}/references`       | `project:read` | `200 ProjectArtifactReferencePage` |
+| Method   | Path                                                | Auth           | Success                             |
+| -------- | --------------------------------------------------- | -------------- | ----------------------------------- |
+| `GET`    | `/api/v1/tasks/{task_id}/references`                | `task:read`    | `200 ArtifactReferenceListResponse` |
+| `POST`   | `/api/v1/tasks/{task_id}/references`                | `task:write`   | `201 ArtifactReference`             |
+| `DELETE` | `/api/v1/tasks/{task_id}/references/{reference_id}` | `task:write`   | `200 ArtifactReference`             |
+| `GET`    | `/api/v1/projects/{project_id}/references`          | `project:read` | `200 ProjectArtifactReferencePage`  |
 
 `POST` requires a strong `If-Match` with the current task version and an
 `Idempotency-Key`; it accepts `{ kind, ref? | url?, progress_id?, title?,
@@ -59,6 +59,17 @@ Legacy `/links` routes are unchanged strict projections over
 `pull_request`/`commit` rows only; a CI run or HTTPS reference is invisible to
 legacy list, delete and sync paths. Explicit GitHub sync still exists only on
 `/links/{link_id}/sync`.
+
+## Context opt-in
+
+`GET /api/v1/projects/{project_id}/context` keeps its existing response shape
+and remains compatible with established MCP context consumers. Artifact
+references are opt-in: pass `references=true` to add a `references` section
+(`scope` `project_artifact_references`, at most 10 items) and `references_cursor`
+to continue from that section's `next_cursor`. Omitting both parameters returns
+the previous context response unchanged. The section reuses the project
+reference identity fingerprint and keyset contract, so a context cursor can
+continue at `/projects/{project_id}/references` with the default selector.
 
 ## Portability
 

@@ -25,7 +25,7 @@ const artifactReferenceLabel = (reference: ArtifactReference) =>
   reference.label ??
   (reference.kind === 'pull_request'
     ? `${reference.repo_owner ?? ''}/${reference.repo_name ?? ''}#${reference.external_ref ?? ''}`
-    : reference.external_ref ?? reference.url);
+    : (reference.external_ref ?? reference.url));
 
 export function ArtifactReferenceList({
   references,
@@ -90,7 +90,9 @@ export function TaskArtifactReferences({
   const { t } = useTranslation(['taskPlanning', 'tasks', 'common']);
   const inputId = useId();
   const [references, setReferences] = useState<ArtifactReference[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [kind, setKind] = useState<ArtifactReferenceKind>('document_url');
   const [value, setValue] = useState('');
@@ -111,6 +113,7 @@ export function TaskArtifactReferences({
       .then((response) => {
         if (controller.signal.aborted) return;
         setReferences(response.references);
+        setNextCursor(response.next_cursor);
         setLoading(false);
       })
       .catch((failure: unknown) => {
@@ -180,6 +183,31 @@ export function TaskArtifactReferences({
     }
   }
 
+  async function loadOlderReferences() {
+    if (loadingMore || nextCursor === null) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setLoadingMore(true);
+    setError(null);
+    try {
+      const parameters = new URLSearchParams({ cursor: nextCursor });
+      const response = await api.request(
+        `/tasks/${encodeURIComponent(task.id)}/references?${parameters}`,
+        artifactReferenceListResponseSchema,
+        { signal: controller.signal },
+      );
+      if (controller.signal.aborted) return;
+      setReferences((current) => [...current, ...response.references]);
+      setNextCursor(response.next_cursor);
+    } catch (failure) {
+      if (aborted(failure) || controller.signal.aborted) return;
+      setError(errorCode(failure));
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setLoadingMore(false);
+    }
+  }
+
   async function removeReference(reference: ArtifactReference) {
     if (busy) return;
     const controller = new AbortController();
@@ -229,12 +257,27 @@ export function TaskArtifactReferences({
         ) : references.length === 0 ? (
           <p className="field-help">{t('artifactReferencesEmpty')}</p>
         ) : (
-          <ArtifactReferenceList
-            references={references}
-            canWrite={canWrite}
-            busy={busy}
-            onRemove={(reference) => void removeReference(reference)}
-          />
+          <>
+            <ArtifactReferenceList
+              references={references}
+              canWrite={canWrite}
+              busy={busy}
+              onRemove={(reference) => void removeReference(reference)}
+            />
+            {nextCursor !== null && (
+              <div className="form-actions">
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  data-testid="task-artifact-references-load-more"
+                  disabled={loadingMore}
+                  onClick={() => void loadOlderReferences()}
+                >
+                  {t('artifactReferencesLoadMore')}
+                </button>
+              </div>
+            )}
+          </>
         )}
         {canWrite && (
           <form

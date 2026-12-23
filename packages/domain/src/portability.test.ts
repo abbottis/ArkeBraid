@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
-import type { ProjectExport } from '@arkebraid/contracts';
+import type {
+  ProjectExport,
+  ProjectExportV2,
+  ProjectExportV3,
+} from '@arkebraid/contracts';
 import {
   deterministicUuid,
   emptyImportCounts,
@@ -8,6 +12,7 @@ import {
   importProjectMerge,
   sortTasksTopologically,
 } from './portability-import.js';
+import { exportProject } from './portability-export.js';
 import { type Actor } from './context.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -28,6 +33,13 @@ const mergeTaskId = '00000000-0000-4000-8000-00000000000e';
 const mergeQuestionId = '00000000-0000-4000-8000-00000000000f';
 const mergeCommentId = '00000000-0000-4000-8000-000000000010';
 const artifactReferenceId = '00000000-0000-4000-8000-000000000030';
+const nativeProgressId = '00000000-0000-4000-8000-000000000031';
+const linkedArtifactReferenceId = '00000000-0000-4000-8000-000000000033';
+const addedArtifactReferenceId = '00000000-0000-4000-8000-000000000034';
+const otherTaskId = '00000000-0000-4000-8000-000000000035';
+const sourceProgressId = '00000000-0000-4000-8000-000000000050';
+const ciRunUrl = 'https://github.com/abbottis/ArkeBraid/actions/runs/99';
+const addedCiRunUrl = 'https://github.com/abbottis/ArkeBraid/actions/runs/100';
 const topoRootId = '00000000-0000-4000-8000-000000000020';
 const topoChildId = '00000000-0000-4000-8000-000000000021';
 const topoSiblingId = '00000000-0000-4000-8000-000000000022';
@@ -201,9 +213,7 @@ function cyclicBundle(): ProjectExport {
   };
 }
 
-function makeArtifactReferenceRow(
-  taskId: string,
-): Record<string, unknown> {
+function makeArtifactReferenceRow(taskId: string): Record<string, unknown> {
   return {
     id: artifactReferenceId,
     task_id: taskId,
@@ -241,6 +251,104 @@ function makeV3Bundle(): ProjectExport {
   } as unknown as ProjectExport;
 }
 
+function makeLinkedArtifactReference(
+  id: string,
+  taskId: string,
+  progressId: string | null,
+  url: string,
+  externalRef = '99',
+  createdById = participantId,
+): ProjectExportV3['artifact_references'][number] {
+  return {
+    id,
+    task_id: taskId,
+    progress_id: progressId,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: externalRef,
+    url,
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: createdById,
+    created_at: instant,
+  };
+}
+
+function makeExistingReferenceRow(
+  id: string,
+  taskId: string,
+  progressId: string | null,
+  url: string,
+  createdById = participantId,
+): FakeState['externalLinks'][number] {
+  return {
+    id,
+    task_id: taskId,
+    progress_id: progressId,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: '99',
+    url,
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: createdById,
+    created_at: instant,
+  };
+}
+
+function makeV3MergeBundle(
+  taskId: string,
+  references: ProjectExportV3['artifact_references'],
+  progressId = nativeProgressId,
+): ProjectExportV3 {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  delete base.external_links;
+  return {
+    ...base,
+    schema_version: 3,
+    tasks: [makeTask(taskId, null, 7)],
+    dependencies: [],
+    external_dependencies: [],
+    questions: [makeQuestion(mergeQuestionId, taskId)],
+    comments: [makeComment(mergeCommentId, taskId)],
+    task_progress: [
+      {
+        id: progressId,
+        task_id: taskId,
+        generation: '00000000-0000-4000-8000-000000000040',
+        author_id: participantId,
+        kind: 'result',
+        note: 'Linked progress',
+        question_id: null,
+        released: false,
+        handoff_receipt: null,
+        created_at: instant,
+      },
+    ],
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+    artifact_references: references,
+  } as unknown as ProjectExportV3;
+}
+
 interface FakeState {
   members: string[];
   principals: { id: string; kind: 'human' | 'agent'; status: string }[];
@@ -259,26 +367,37 @@ interface FakeState {
     generation: string;
   }[];
   project: Record<string, unknown>;
-  labels: { id: string; name_key: string }[];
+  labels: Record<string, unknown>[];
   ideas: { id: string }[];
-  tasks: { id: string; number: number }[];
+  tasks: Record<string, unknown>[];
   dependencies: { prerequisite: string; dependent: string }[];
   blockers: { id: string; task_id: string; active: boolean }[];
   completions: { id: string }[];
   questions: { id: string }[];
   revisions: { id: string; question_id: string; revision: number }[];
   events: { id: string; question_id: string; question_version: number }[];
-  progress: { id: string }[];
+  progress: { id: string; task_id: string }[];
   comments: { id: string }[];
   externalLinks: {
     id: string;
     task_id: string;
+    progress_id: string | null;
     provider: string;
     kind: string;
-    repo_owner: string;
-    repo_name: string;
-    external_ref: string;
+    repo_owner: string | null;
+    repo_name: string | null;
+    external_ref: string | null;
     url?: string;
+    title?: string;
+    label?: string | null;
+    source?: string | null;
+    revision?: string | null;
+    commit?: string | null;
+    version?: string | null;
+    cached_state?: string | null;
+    cached_synced_at?: string | null;
+    created_by_id?: string;
+    created_at?: string;
   }[];
   nextTaskNumber: number;
   queries: string[];
@@ -383,6 +502,7 @@ function route(
   )
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
+  if (sql.includes('public.idempotency_records')) return empty;
   if (sql.includes('SELECT now()') || sql.includes('clock_timestamp() AS now'))
     return result([{ now: new Date(instant).toISOString() }]);
 
@@ -481,14 +601,27 @@ function route(
   if (sql.includes('FROM public.question_events')) return result(state.events);
   if (sql.includes('FROM public.task_progress')) return result(state.progress);
   if (sql.includes('FROM public.comments')) return result(state.comments);
-  if (sql.includes('FROM public.task_external_links'))
-    return result(state.externalLinks);
+  if (sql.includes('FROM public.task_external_links')) {
+    const legacyOnly =
+      sql.includes("provider='github'") &&
+      sql.includes("kind IN ('pull_request','commit')");
+    return result(
+      legacyOnly
+        ? state.externalLinks.filter(
+            (row) =>
+              row.provider === 'github' &&
+              (row.kind === 'pull_request' || row.kind === 'commit'),
+          )
+        : state.externalLinks,
+    );
+  }
   if (sql.includes('FROM public.decisions')) return empty;
   if (sql.includes('FROM public.decision_revisions')) return empty;
   if (sql.includes('FROM public.decision_revision_links')) return empty;
   if (sql.includes('FROM public.decision_events')) return empty;
-  if (sql.includes('FROM public.tasks'))
-    return result(state.tasks);
+  if (sql.includes('FROM public.tasks')) return result(state.tasks);
+  if (/^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\./iu.test(sql))
+    return empty;
   throw new Error(`Unrouted SQL: ${sql}`);
 }
 
@@ -693,7 +826,6 @@ describe('importProjectCreate', () => {
   });
 });
 
-
 describe('importProjectMerge', () => {
   it('previews merge_append_only without writes, skipping matches and appending the new comment', async () => {
     const state = seedState();
@@ -727,5 +859,258 @@ describe('importProjectMerge', () => {
       comments: 1,
     });
     expect(writes(state)).toEqual([]);
+  });
+
+  it('skips an unchanged V3 self-merge reference linked to native progress', async () => {
+    const state = seedState();
+    state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
+    state.externalLinks = [
+      makeExistingReferenceRow(
+        linkedArtifactReferenceId,
+        existingTaskId,
+        nativeProgressId,
+        ciRunUrl,
+        ownerId,
+      ),
+    ];
+    const bundle = makeV3MergeBundle(existingTaskId, [
+      makeLinkedArtifactReference(
+        linkedArtifactReferenceId,
+        existingTaskId,
+        nativeProgressId,
+        ciRunUrl,
+        '99',
+        ownerId,
+      ),
+    ]);
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.created.artifact_references).toBe(0);
+    expect(value.skipped.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('previews and applies a new V3 reference linked to existing native progress', async () => {
+    const state = seedState();
+    state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
+    const bundle = makeV3MergeBundle(existingTaskId, [
+      makeLinkedArtifactReference(
+        addedArtifactReferenceId,
+        existingTaskId,
+        nativeProgressId,
+        addedCiRunUrl,
+        '100',
+      ),
+    ]);
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const previewValue = preview.value as Extract<
+      typeof preview.value,
+      { schema_version: 3 }
+    >;
+    expect(previewValue.created.artifact_references).toBe(1);
+    expect(previewValue.skipped.artifact_references).toBe(0);
+    expect(writes(state)).toEqual([]);
+
+    const applied = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const appliedValue = applied.value as Extract<
+      typeof applied.value,
+      { schema_version: 3 }
+    >;
+    expect(appliedValue.created.artifact_references).toBe(1);
+    expect(
+      writes(state).some((sql) =>
+        sql.includes('INSERT INTO public.task_external_links'),
+      ),
+    ).toBe(true);
+  });
+
+  it('rejects a V3 reference whose deterministic progress target belongs to another task', async () => {
+    const state = seedState();
+    state.tasks.push({ id: otherTaskId, number: 8 });
+    const deterministicProgressId = deterministicUuid(
+      `${projectId}:progress:${sourceProgressId}`,
+    );
+    state.progress = [{ id: deterministicProgressId, task_id: existingTaskId }];
+    const bundle = makeV3MergeBundle(
+      otherTaskId,
+      [
+        makeLinkedArtifactReference(
+          addedArtifactReferenceId,
+          otherTaskId,
+          sourceProgressId,
+          addedCiRunUrl,
+          '100',
+        ),
+      ],
+      sourceProgressId,
+    );
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+});
+
+describe('exportProject artifact reference projection', () => {
+  it('exports only legacy GitHub links for V1/V2 and only artifact references for V3', async () => {
+    const state = seedState();
+    state.labels = [
+      {
+        id: existingLabelId,
+        name: 'bug',
+        color: 'blue',
+        description: '',
+        created_at: instant,
+        updated_at: instant,
+      },
+    ];
+    state.tasks = [
+      {
+        id: existingTaskId,
+        number: 7,
+        title: 'Exported task',
+        description: '',
+        acceptance_criteria: '',
+        lifecycle: 'open',
+        priority: 'normal',
+        position: 1,
+        due_date: null,
+        pull_enabled: false,
+        parent_id: null,
+        origin_idea_id: null,
+        assignee_id: null,
+        created_by_id: ownerId,
+        label_ids: [],
+        trashed_at: null,
+        trashed_by_id: null,
+        created_at: instant,
+        updated_at: instant,
+      },
+    ];
+    state.questions = [];
+    state.externalLinks = [
+      {
+        id: '00000000-0000-4000-8000-000000000060',
+        task_id: existingTaskId,
+        progress_id: null,
+        provider: 'github',
+        kind: 'pull_request',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '7',
+        url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+        title: 'Legacy link',
+        label: null,
+        source: 'user',
+        revision: null,
+        commit: null,
+        version: null,
+        cached_state: null,
+        cached_synced_at: null,
+        created_by_id: ownerId,
+        created_at: instant,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000061',
+        task_id: existingTaskId,
+        progress_id: null,
+        provider: 'https',
+        kind: 'document_url',
+        repo_owner: null,
+        repo_name: null,
+        external_ref: null,
+        url: 'https://example.test/spec',
+        title: '',
+        label: null,
+        source: 'user',
+        revision: null,
+        commit: null,
+        version: null,
+        cached_state: null,
+        cached_synced_at: null,
+        created_by_id: ownerId,
+        created_at: instant,
+      },
+    ];
+
+    const v1 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+    )) as ProjectExport;
+    expect(v1.schema_version).toBe(1);
+    expect(v1.external_links.map((link) => link.id)).toEqual([
+      '00000000-0000-4000-8000-000000000060',
+    ]);
+    expect('artifact_references' in v1).toBe(false);
+
+    const v2 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v2',
+    )) as ProjectExportV2;
+    expect(v2.schema_version).toBe(2);
+    expect(v2.external_links.map((link) => link.id)).toEqual([
+      '00000000-0000-4000-8000-000000000060',
+    ]);
+    expect('artifact_references' in v2).toBe(false);
+
+    const v3 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v3',
+    )) as ProjectExportV3;
+    expect(v3.schema_version).toBe(3);
+    expect(v3.artifact_references.map((reference) => reference.id)).toEqual([
+      '00000000-0000-4000-8000-000000000060',
+      '00000000-0000-4000-8000-000000000061',
+    ]);
+    expect('external_links' in v3).toBe(false);
+    expect(v3.decisions).toEqual([]);
+    expect(v3.decision_revisions).toEqual([]);
+    expect(v3.decision_revision_links).toEqual([]);
+    expect(v3.decision_events).toEqual([]);
   });
 });

@@ -70,9 +70,9 @@ export const taskPlanning = {
     artifactReferences: 'Artifact references',
     artifactReferenceKind: 'Type',
     artifactReferencesEmpty: 'No artifact references recorded yet.',
+    artifactReferencesLoadMore: 'Load older references',
     artifactReferenceValue: 'Reference',
-    artifactReferenceValuePlaceholder:
-      'URL, owner/name#number or commit SHA',
+    artifactReferenceValuePlaceholder: 'URL, owner/name#number or commit SHA',
     artifactReferenceLabel: 'Label (optional)',
     artifactReferenceAdd: 'Add reference',
     artifactReferenceRemove: 'Remove reference',
@@ -154,9 +154,9 @@ export const taskPlanning = {
     artifactReferences: 'Artifact-Referenzen',
     artifactReferenceKind: 'Typ',
     artifactReferencesEmpty: 'Noch keine Artifact-Referenzen erfasst.',
+    artifactReferencesLoadMore: 'Ältere Referenzen laden',
     artifactReferenceValue: 'Referenz',
-    artifactReferenceValuePlaceholder:
-      'URL, owner/name#Nummer oder Commit-SHA',
+    artifactReferenceValuePlaceholder: 'URL, owner/name#Nummer oder Commit-SHA',
     artifactReferenceLabel: 'Label (optional)',
     artifactReferenceAdd: 'Referenz hinzufügen',
     artifactReferenceRemove: 'Referenz entfernen',
@@ -238,9 +238,9 @@ export const taskPlanning = {
     artifactReferences: 'Referencias de artefactos',
     artifactReferenceKind: 'Tipo',
     artifactReferencesEmpty: 'Aún no hay referencias de artefactos.',
+    artifactReferencesLoadMore: 'Cargar referencias anteriores',
     artifactReferenceValue: 'Referencia',
-    artifactReferenceValuePlaceholder:
-      'URL, owner/name#número o SHA de commit',
+    artifactReferenceValuePlaceholder: 'URL, owner/name#número o SHA de commit',
     artifactReferenceLabel: 'Etiqueta (opcional)',
     artifactReferenceAdd: 'Añadir referencia',
     artifactReferenceRemove: 'Quitar referencia',
@@ -323,6 +323,7 @@ export const taskPlanning = {
     artifactReferences: 'Références d’artefacts',
     artifactReferenceKind: 'Type',
     artifactReferencesEmpty: 'Aucune référence d’artefact pour le moment.',
+    artifactReferencesLoadMore: 'Charger les références précédentes',
     artifactReferenceValue: 'Référence',
     artifactReferenceValuePlaceholder:
       'URL, owner/name#numéro ou SHA de commit',

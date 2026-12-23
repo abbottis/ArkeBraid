@@ -89,6 +89,13 @@ const repoPath = (value: URL): { owner: string; name: string } | null => {
 const positiveNumber = (value: string) =>
   /^\d+$/u.test(value) && positiveInteger.safeParse(Number(value)).success;
 
+/**
+ * CI run identifiers are large decimal values that exceed the legacy pull
+ * request integer bound, so they keep their digits as text with the storage
+ * column's length limit instead of being narrowed to a 32-bit number.
+ */
+const positiveRunId = (value: string) => /^[1-9][0-9]{0,63}$/u.test(value);
+
 const sha = (value: string) => /^[0-9a-f]{7,40}$/iu.test(value);
 
 /**
@@ -149,7 +156,11 @@ export function normalizeGitHubArtifactLinkInput(
         url: `${base}/commit/${external_ref}`,
       };
     }
-    if (segments.length === 4 && segments[2] === 'actions' && segments[3] === 'runs') {
+    if (
+      segments.length === 4 &&
+      segments[2] === 'actions' &&
+      segments[3] === 'runs'
+    ) {
       return null;
     }
     if (
@@ -158,7 +169,7 @@ export function normalizeGitHubArtifactLinkInput(
       segments[3] === 'runs'
     ) {
       const runId = segments[4]!;
-      if (!positiveNumber(runId)) return null;
+      if (!positiveRunId(runId)) return null;
       return {
         kind: 'ci_run',
         repo_owner: repo.owner,
@@ -222,14 +233,11 @@ export function normalizeGitHubArtifactLinkInput(
 }
 
 /**
- * Normalize a new HTTPS artifact URL. Credentials, fragments and (for generic
- * references) query strings are rejected. The value is validated offline; no
- * network request is ever made.
+ * Normalize a new HTTPS artifact URL. Credentials, fragments and query
+ * strings are rejected for every typed HTTPS reference. The value is
+ * validated offline; no network request is ever made.
  */
-export function normalizeHttpsArtifactUrl(
-  value: string,
-  kind: 'document_url' | 'report_url' | 'generic_reference',
-): string | null {
+export function normalizeHttpsArtifactUrl(value: string): string | null {
   const trimmed = value.trim();
   if (trimmed === '' || !supportedText(trimmed)) return null;
   if (/\p{Cc}/u.test(trimmed) || /\s/u.test(trimmed)) return null;
@@ -242,9 +250,11 @@ export function normalizeHttpsArtifactUrl(
   if (parsed.protocol.toLowerCase() !== 'https:') return null;
   if (parsed.username !== '' || parsed.password !== '') return null;
   if (parsed.hostname === '') return null;
-  if (kind === 'generic_reference' && (parsed.search !== '' || parsed.hash !== ''))
-    return null;
-  const canonical = `https://${parsed.host}${parsed.pathname}${parsed.search}`;
+  // Query strings and fragments are not part of any stored HTTPS reference
+  // identity. They are rejected for every typed HTTPS reference, including
+  // document and report URLs, rather than silently discarded on import.
+  if (parsed.search !== '' || parsed.hash !== '') return null;
+  const canonical = `https://${parsed.host}${parsed.pathname}`;
   if (canonical.length < 18 || canonical.length > 2048) return null;
   return canonical;
 }
@@ -279,7 +289,8 @@ export const artifactReferenceSchema = z
   })
   .refine(
     (value) =>
-      (value.provider === 'github') === isArtifactReferenceGitHubKind(value.kind),
+      (value.provider === 'github') ===
+      isArtifactReferenceGitHubKind(value.kind),
   )
   .refine(
     (value) =>
@@ -287,6 +298,13 @@ export const artifactReferenceSchema = z
       (value.repo_owner !== null &&
         value.repo_name !== null &&
         value.external_ref !== null),
+  )
+  .refine(
+    (value) =>
+      value.provider !== 'https' ||
+      (value.repo_owner === null &&
+        value.repo_name === null &&
+        value.external_ref === null),
   );
 
 export const artifactReferenceCreateSchema = z
@@ -331,7 +349,10 @@ export const artifactReferenceCreateSchema = z
 
 export const artifactReferenceListQuerySchema = z.strictObject({
   limit: z
-    .union([z.string().regex(/^(?:[1-9]|10)$/), z.number().int().min(1).max(10)])
+    .union([
+      z.string().regex(/^(?:[1-9]|10)$/),
+      z.number().int().min(1).max(10),
+    ])
     .transform((value) => (typeof value === 'string' ? Number(value) : value))
     .default(10),
   cursor: artifactReferenceCursorSchema.optional(),
@@ -339,7 +360,10 @@ export const artifactReferenceListQuerySchema = z.strictObject({
 
 export const projectArtifactReferenceListQuerySchema = z.strictObject({
   limit: z
-    .union([z.string().regex(/^(?:[1-9]|10)$/), z.number().int().min(1).max(10)])
+    .union([
+      z.string().regex(/^(?:[1-9]|10)$/),
+      z.number().int().min(1).max(10),
+    ])
     .transform((value) => (typeof value === 'string' ? Number(value) : value))
     .default(10),
   cursor: artifactReferenceCursorSchema.optional(),
@@ -371,29 +395,49 @@ export const projectArtifactReferencePageSchema = z.strictObject({
   summary: projectArtifactReferenceSummarySchema,
 });
 
-export const exportArtifactReferenceSchema = z.strictObject({
-  id: z.uuid(),
-  task_id: z.uuid(),
-  progress_id: z.uuid().nullable(),
-  provider: artifactReferenceProviderSchema,
-  kind: artifactReferenceKindSchema,
-  repo_owner: githubRepoOwnerSchema.nullable(),
-  repo_name: githubRepoNameSchema.nullable(),
-  external_ref: text(64).nullable(),
-  url: text(2_048).min(18),
-  title: text(300),
-  label: metadataText(120),
-  source: text(64).min(1),
-  revision: metadataText(64),
-  commit: text(40)
-    .nullable()
-    .refine((value) => value === null || /^[0-9a-f]{7,40}$/u.test(value)),
-  version: metadataText(64),
-  cached_state: taskExternalLinkStateSchema.nullable(),
-  cached_synced_at: z.iso.datetime().nullable(),
-  created_by_id: z.uuid(),
-  created_at: z.iso.datetime(),
-});
+export const exportArtifactReferenceSchema = z
+  .strictObject({
+    id: z.uuid(),
+    task_id: z.uuid(),
+    progress_id: z.uuid().nullable(),
+    provider: artifactReferenceProviderSchema,
+    kind: artifactReferenceKindSchema,
+    repo_owner: githubRepoOwnerSchema.nullable(),
+    repo_name: githubRepoNameSchema.nullable(),
+    external_ref: text(64).nullable(),
+    url: text(2_048).min(18),
+    title: text(300),
+    label: metadataText(120),
+    source: text(64).min(1),
+    revision: metadataText(64),
+    commit: text(40)
+      .nullable()
+      .refine((value) => value === null || /^[0-9a-f]{7,40}$/u.test(value)),
+    version: metadataText(64),
+    cached_state: taskExternalLinkStateSchema.nullable(),
+    cached_synced_at: z.iso.datetime().nullable(),
+    created_by_id: z.uuid(),
+    created_at: z.iso.datetime(),
+  })
+  .refine(
+    (value) =>
+      (value.provider === 'github') ===
+      isArtifactReferenceGitHubKind(value.kind),
+  )
+  .refine(
+    (value) =>
+      value.provider !== 'github' ||
+      (value.repo_owner !== null &&
+        value.repo_name !== null &&
+        value.external_ref !== null),
+  )
+  .refine(
+    (value) =>
+      value.provider !== 'https' ||
+      (value.repo_owner === null &&
+        value.repo_name === null &&
+        value.external_ref === null),
+  );
 
 export type ArtifactReference = z.infer<typeof artifactReferenceSchema>;
 export type ArtifactReferenceKind = z.infer<typeof artifactReferenceKindSchema>;

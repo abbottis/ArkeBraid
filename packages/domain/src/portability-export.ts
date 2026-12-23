@@ -24,6 +24,19 @@ const instant = (value: Date | string): string => new Date(value).toISOString();
 const instantOrNull = (value: Date | string | null): string | null =>
   value === null ? null : new Date(value).toISOString();
 
+// V3 reference rows are formatted as UTC microsecond text by SQL. Parsing
+// that text into a JavaScript date would truncate sub-millisecond provenance,
+// so reference timestamps pass through unchanged.
+const instantText = (value: Date | string): string =>
+  typeof value === 'string' ? value : new Date(value).toISOString();
+
+const instantTextOrNull = (value: Date | string | null): string | null =>
+  value === null
+    ? null
+    : typeof value === 'string'
+      ? value
+      : new Date(value).toISOString();
+
 interface ExportLabelRow {
   id: string;
   name: string;
@@ -404,9 +417,9 @@ function exportArtifactReference(row: ExportArtifactReferenceRow) {
     commit: row.commit,
     version: row.version,
     cached_state: row.cached_state,
-    cached_synced_at: instantOrNull(row.cached_synced_at),
+    cached_synced_at: instantTextOrNull(row.cached_synced_at),
     created_by_id: row.created_by_id,
-    created_at: instant(row.created_at),
+    created_at: instantText(row.created_at),
   };
 }
 
@@ -557,25 +570,36 @@ export async function exportProject(
       [actor.workspaceId, projectId],
     );
 
+    // V1 and V2 export the frozen GitHub-only link projection; HTTPS
+    // references exist only in V3.
+    const isV3 = format === 'v3';
     const externalLinks = await client.query<ExportExternalLinkRow>(
       `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
           external_ref, url, title, cached_state, cached_synced_at, created_by_id,
           created_at
        FROM public.task_external_links
        WHERE workspace_id=$1 AND project_id=$2
+         AND provider='github' AND kind IN ('pull_request','commit')
        ORDER BY created_at ASC, id ASC`,
       [actor.workspaceId, projectId],
     );
 
-    const artifactReferences = await client.query<ExportArtifactReferenceRow>(
-      `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
-          external_ref, url, title, label, source, revision, commit, version,
-          cached_state, cached_synced_at, created_by_id, created_at
-       FROM public.task_external_links
-       WHERE workspace_id=$1 AND project_id=$2
-       ORDER BY created_at ASC, id ASC`,
-      [actor.workspaceId, projectId],
-    );
+    const artifactReferences: ExportArtifactReferenceRow[] = isV3
+      ? (
+          await client.query<ExportArtifactReferenceRow>(
+            `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
+                external_ref, url, title, label, source, revision, commit, version,
+                cached_state,
+                to_char(cached_synced_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cached_synced_at,
+                created_by_id,
+                to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
+             FROM public.task_external_links
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY created_at ASC, id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
 
     const decisionBundle =
       format === 'v1'
@@ -614,7 +638,9 @@ export async function exportProject(
     for (const row of taskProgress.rows) reference(row.author_id);
     for (const row of comments.rows) reference(row.author_id);
     for (const row of externalLinks.rows) reference(row.created_by_id);
-    for (const row of artifactReferences.rows) reference(row.created_by_id);
+    if (isV3) {
+      for (const row of artifactReferences) reference(row.created_by_id);
+    }
     if (decisionBundle !== null) {
       for (const decision of decisionBundle.decisions) {
         reference(decision.created_by_id);
@@ -687,18 +713,7 @@ export async function exportProject(
       });
     }
 
-    if (format === 'v3') {
-      return projectExportV3Schema.parse({
-        ...base,
-        schema_version: 3 as const,
-        artifact_references: artifactReferences.rows.map(exportArtifactReference),
-      });
-    }
-
-    return projectExportV2Schema.parse({
-      ...base,
-      schema_version: 2 as const,
-      external_links: legacyLinks,
+    const decisionArrays = {
       decisions: decisionBundle === null ? [] : decisionBundle.decisions,
       decision_revisions:
         decisionBundle === null ? [] : decisionBundle.decision_revisions,
@@ -706,6 +721,22 @@ export async function exportProject(
         decisionBundle === null ? [] : decisionBundle.decision_revision_links,
       decision_events:
         decisionBundle === null ? [] : decisionBundle.decision_events,
+    };
+
+    if (format === 'v3') {
+      return projectExportV3Schema.parse({
+        ...base,
+        schema_version: 3 as const,
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+      });
+    }
+
+    return projectExportV2Schema.parse({
+      ...base,
+      schema_version: 2 as const,
+      external_links: legacyLinks,
+      ...decisionArrays,
     });
   });
 }

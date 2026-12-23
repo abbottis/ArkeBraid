@@ -2172,7 +2172,23 @@ export const taskExternalLinks = pgTable(
     ),
     check(
       'task_external_links_url_generic_plain',
-      sql`(${table.provider} = 'github' or ${table.kind} <> 'generic_reference') or (${table.url} !~ '[?#]')`,
+      sql`${table.provider} = 'github' or ${table.url} !~ '[?#]'`,
+    ),
+    // Provider and kind must describe the same physical representation.
+    check(
+      'task_external_links_provider_kind_valid',
+      sql`(${table.provider} = 'github' and ${table.kind} in ('pull_request', 'commit', 'ci_run')) or (${table.provider} = 'https' and ${table.kind} in ('document_url', 'report_url', 'generic_reference'))`,
+    ),
+    // HTTPS projections carry no repository subtype; GitHub rows keep it.
+    check(
+      'task_external_links_https_subtype_plain',
+      sql`${table.provider} <> 'https' or (${table.repoOwner} is null and ${table.repoName} is null and ${table.externalRef} is null)`,
+    ),
+    // CI-run references are canonical positive decimal text; reject zero or
+    // leading-zero aliases. Legacy GitHub PR/commit ref text is untouched.
+    check(
+      'task_external_links_ci_run_ref_digits',
+      sql`${table.provider} <> 'github' or ${table.kind} <> 'ci_run' or (${table.externalRef} ~ '^[1-9][0-9]{0,63}$')`,
     ),
     check(
       'task_external_links_title_bounded',

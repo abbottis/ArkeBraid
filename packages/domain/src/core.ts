@@ -73,7 +73,7 @@ const TASK_COLUMNS = `t.id,t.workspace_id,t.project_id,t.number,t.title,t.descri
       AND b.task_id=t.id AND b.blocking AND b.state='open') AS blocking_question_count,
   (SELECT count(*)::integer FROM public.task_external_links AS l
     WHERE l.workspace_id=t.workspace_id AND l.project_id=t.project_id
-      AND l.task_id=t.id) AS external_link_count,
+      AND l.task_id=t.id AND l.kind IN ('pull_request','commit')) AS external_link_count,
   children.child_count,children.open_child_count,deps.blocking_prerequisite_count,
   mb.id AS manual_blocker_id,mb.reason AS manual_blocker_reason,
   mb.set_by_id AS manual_blocker_author_id,mb.set_at AS manual_blocker_set_at,

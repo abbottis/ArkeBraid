@@ -40,7 +40,10 @@ import { liveTask } from './task-command.js';
 
 const ARTIFACT_COLUMNS = `id, workspace_id, project_id, task_id, progress_id, provider, kind, repo_owner, repo_name, external_ref, url, title, label, source, revision, commit, version, cached_state, cached_synced_at, created_by_id, created_at`;
 
-type ArtifactRow = Omit<ArtifactReference, 'cached_synced_at' | 'created_at'> & {
+type ArtifactRow = Omit<
+  ArtifactReference,
+  'cached_synced_at' | 'created_at'
+> & {
   cached_synced_at: Date | string | null;
   created_at: Date | string;
   cursor_at?: string;
@@ -54,6 +57,7 @@ const isUniqueViolation = (error: unknown): boolean =>
 
 function reference(row: ArtifactRow): ArtifactReference {
   const { cursor_at: _cursorAt, ...stored } = row;
+  void _cursorAt;
   return artifactReferenceSchema.parse({
     ...stored,
     cached_synced_at:
@@ -120,7 +124,7 @@ async function listReferences(
       ORDER BY ${REFERENCE_FINGERPRINT}, l.created_at DESC, l.id DESC
     )
     SELECT ${ARTIFACT_COLUMNS},
-      to_char(created_at, 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
     FROM scoped
     ORDER BY created_at DESC, id DESC
     LIMIT $${limitParameter}`,
@@ -128,13 +132,16 @@ async function listReferences(
   );
   const rows = result.rows.slice(0, options.limit);
   const overflow = result.rows[options.limit];
+  const last = rows[rows.length - 1];
+  // The cursor must point at the last row actually returned, not at the
+  // lookahead row that only proves another page exists.
   const nextCursor =
-    overflow === undefined
+    overflow === undefined || last === undefined
       ? null
       : encode({
           f: bound,
-          at: overflow.cursor_at,
-          id: overflow.id,
+          at: last.cursor_at,
+          id: last.id,
         });
   return artifactReferenceListResponseSchema.parse({
     references: rows.map(reference),
@@ -162,11 +169,10 @@ export async function listTaskArtifactReferences(
       const bound = fingerprint(current, project.id, 'task_references', [
         previous.id,
       ]);
-      const selected = cursor(
-        parsedQuery.cursor,
-        bound,
-        'time',
-      ) as { at: string; id: string } | null;
+      const selected = cursor(parsedQuery.cursor, bound, 'time') as {
+        at: string;
+        id: string;
+      } | null;
       return listReferences(
         client,
         current.workspaceId,
@@ -197,11 +203,10 @@ export async function listProjectArtifactReferences(
       parsedQuery.kind ?? null,
       parsedQuery.q ?? null,
     ]);
-    const selected = cursor(
-        parsedQuery.cursor,
-        bound,
-        'time',
-      ) as { at: string; id: string } | null;
+    const selected = cursor(parsedQuery.cursor, bound, 'time') as {
+      at: string;
+      id: string;
+    } | null;
     return listReferences(
       client,
       current.workspaceId,
@@ -276,8 +281,7 @@ export async function summarizeProjectArtifactReferences(
     for (const row of result.rows) {
       total += row.count;
       byKind[row.kind] = (byKind[row.kind] ?? 0) + row.count;
-      byProvider[row.provider] =
-        (byProvider[row.provider] ?? 0) + row.count;
+      byProvider[row.provider] = (byProvider[row.provider] ?? 0) + row.count;
     }
     return { summary: { total, by_kind: byKind, by_provider: byProvider } };
   });
@@ -345,7 +349,7 @@ export async function addTaskArtifactReference(
               url: candidate.url,
             };
           } else if (isArtifactReferenceHttpsKind(input.kind)) {
-            const url = normalizeHttpsArtifactUrl(input.url ?? '', input.kind);
+            const url = normalizeHttpsArtifactUrl(input.url ?? '');
             if (url === null) throw new DomainError('validation_failed');
             normalized = {
               provider: 'https',
@@ -401,8 +405,7 @@ export async function addTaskArtifactReference(
             throw error;
           }
           const saved = inserted.rows[0];
-          if (saved === undefined)
-            throw new DomainError('service_unavailable');
+          if (saved === undefined) throw new DomainError('service_unavailable');
           const updated = await client.query(
             `UPDATE public.tasks SET version=version+1,updated_at=clock_timestamp()
             WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND version=$4`,
@@ -492,10 +495,7 @@ async function asProjectScoped<T>(
   pool: Pool,
   supplied: Actor,
   projectId: string,
-  operation: (
-    client: import('pg').PoolClient,
-    actor: Actor,
-  ) => Promise<T>,
+  operation: (client: import('pg').PoolClient, actor: Actor) => Promise<T>,
 ): Promise<T> {
   const actor = actorInput(supplied);
   const id = uuid(projectId);

@@ -80,7 +80,9 @@ describe('normalizeGitHubArtifactLinkInput', () => {
   });
 
   it('accepts the owner/name#number shorthand and a bare SHA', () => {
-    expect(normalizeGitHubArtifactLinkInput('abbottis/ArkeBraid#7', null)).toMatchObject({
+    expect(
+      normalizeGitHubArtifactLinkInput('abbottis/ArkeBraid#7', null),
+    ).toMatchObject({
       kind: 'pull_request',
       external_ref: '7',
     });
@@ -110,31 +112,22 @@ describe('normalizeGitHubArtifactLinkInput', () => {
 });
 
 describe('normalizeHttpsArtifactUrl', () => {
-  it('strips fragments but preserves an informative query', () => {
-    expect(
-      normalizeHttpsArtifactUrl(
-        'https://example.com/spec?page=2#fragment',
-        'document_url',
-      ),
-    ).toBe('https://example.com/spec?page=2');
+  it('canonicalizes a plain HTTPS URL', () => {
+    expect(normalizeHttpsArtifactUrl('https://example.com/spec')).toBe(
+      'https://example.com/spec',
+    );
   });
 
-  it('rejects query strings and fragments for generic references', () => {
-    expect(
-      normalizeHttpsArtifactUrl('https://example.com/a?x=1', 'generic_reference'),
-    ).toBeNull();
-    expect(
-      normalizeHttpsArtifactUrl('https://example.com/a#b', 'generic_reference'),
-    ).toBeNull();
+  it('rejects query strings and fragments for every typed HTTPS reference', () => {
+    expect(normalizeHttpsArtifactUrl('https://example.com/a?x=1')).toBeNull();
+    expect(normalizeHttpsArtifactUrl('https://example.com/a#b')).toBeNull();
+    expect(normalizeHttpsArtifactUrl('https://example.com/a?x=1#b')).toBeNull();
   });
 
   it('rejects non-HTTPS values and embedded credentials', () => {
-    expect(normalizeHttpsArtifactUrl('http://example.com/a', 'report_url')).toBeNull();
+    expect(normalizeHttpsArtifactUrl('http://example.com/a')).toBeNull();
     expect(
-      normalizeHttpsArtifactUrl(
-        'https://user:pass@example.com/a',
-        'document_url',
-      ),
+      normalizeHttpsArtifactUrl('https://user:pass@example.com/a'),
     ).toBeNull();
   });
 });
@@ -180,7 +173,9 @@ describe('artifact reference contracts', () => {
   });
 
   it('stores full-fidelity GitHub references', () => {
-    expect(artifactReferenceSchema.safeParse(storedReference()).success).toBe(true);
+    expect(artifactReferenceSchema.safeParse(storedReference()).success).toBe(
+      true,
+    );
     expect(
       artifactReferenceSchema.safeParse(
         storedReference({ commit: 'abc1234', label: 'CI', version: 'v1' }),
@@ -191,14 +186,20 @@ describe('artifact reference contracts', () => {
   it('rejects a GitHub provider carrying an HTTPS-only kind', () => {
     expect(
       artifactReferenceSchema.safeParse(
-        storedReference({ kind: 'document_url', repo_owner: null, repo_name: null, external_ref: null }),
+        storedReference({
+          kind: 'document_url',
+          repo_owner: null,
+          repo_name: null,
+          external_ref: null,
+        }),
       ).success,
     ).toBe(false);
   });
 
   it('rejects an invalid immutable commit shape', () => {
     expect(
-      artifactReferenceSchema.safeParse(storedReference({ commit: 'xyz' })).success,
+      artifactReferenceSchema.safeParse(storedReference({ commit: 'xyz' }))
+        .success,
     ).toBe(false);
   });
 });

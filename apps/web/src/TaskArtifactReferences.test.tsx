@@ -104,7 +104,10 @@ describe('task artifact references panel', () => {
     expect(markup).toContain('No artifact references recorded yet.');
   });
 
-  it('offers the add form only to writers and requests the scoped list', () => {
+  // renderToStaticMarkup does not run effects, so this asserts static markup
+  // only; the scoped list request and load-more/remove behaviour are exercised
+  // by the responsive browser fixture in scripts/interface-assertions.mjs.
+  it('offers the add form only to writers in static markup', () => {
     const writable = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
         <TaskArtifactReferences
