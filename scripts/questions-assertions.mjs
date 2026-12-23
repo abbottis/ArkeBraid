@@ -3309,6 +3309,18 @@ try {
             () => pool.query(`TRUNCATE public.${table} CASCADE`),
             '55000',
           );
+        } else if (table === 'answer_revisions') {
+          await sqlFailure(
+            () => pool.query(`TRUNCATE public.${table}`),
+            '0A000',
+          );
+          await sqlFailure(
+            () =>
+              pool.query(
+                'TRUNCATE public.answer_revisions, public.decision_revisions, public.decision_revision_links',
+              ),
+            '55000',
+          );
         } else {
           await sqlFailure(
             () => pool.query(`TRUNCATE public.${table}`),
