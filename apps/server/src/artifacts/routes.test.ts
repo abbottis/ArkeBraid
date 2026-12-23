@@ -258,7 +258,7 @@ describe('artifact reference HTTP integration', () => {
   });
 
   it('lists project references with a scoped summary', async () => {
-    const result = await request({ method: "GET", url: projectCollection });
+    const result = await request({ method: 'GET', url: projectCollection });
     expect(result.statusCode).toBe(200);
     expect(result.json()).toEqual({
       references: [reference],

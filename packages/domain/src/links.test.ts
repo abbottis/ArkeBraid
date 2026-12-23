@@ -272,10 +272,7 @@ function route(
     sql.includes('ORDER BY')
   ) {
     const row = state.link;
-    if (
-      row !== null &&
-      (row.kind === 'pull_request' || row.kind === 'commit')
-    )
+    if (row !== null && (row.kind === 'pull_request' || row.kind === 'commit'))
       return { rows: [row], rowCount: 1 };
     return empty;
   }

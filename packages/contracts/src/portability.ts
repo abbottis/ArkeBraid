@@ -310,11 +310,10 @@ export const projectExportV3Schema = projectExportV2Schema
 
 export type ProjectExportV3 = z.infer<typeof projectExportV3Schema>;
 
-export const projectExportBundleSchema = z.discriminatedUnion('schema_version', [
-  projectExportSchema,
-  projectExportV2Schema,
-  projectExportV3Schema,
-]);
+export const projectExportBundleSchema = z.discriminatedUnion(
+  'schema_version',
+  [projectExportSchema, projectExportV2Schema, projectExportV3Schema],
+);
 
 export const projectImportCreateRequestSchema = z.strictObject({
   strategy: z.literal('create_new').default('create_new'),
@@ -397,13 +396,12 @@ export const projectImportV2ResponseSchema = projectImportResponseSchema.extend(
   },
 );
 
-export const projectImportV3ResponseSchema = projectImportV2ResponseSchema.extend(
-  {
+export const projectImportV3ResponseSchema =
+  projectImportV2ResponseSchema.extend({
     schema_version: z.literal(3),
     created: projectImportV3CountsSchema,
     skipped: projectImportV3CountsSchema,
-  },
-);
+  });
 
 type VisitState = 0 | 1 | 2;
 

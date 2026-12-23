@@ -493,6 +493,7 @@ const PARAMS = {
   token_id: null,
   webhook_id: null,
   link_id: null,
+  reference_id: null,
   decision_id: null,
   channel: 'email',
 };
@@ -795,6 +796,7 @@ async function main() {
     PARAMS.token_id = matrixAgent.tokenId;
     PARAMS.webhook_id = uuid();
     PARAMS.link_id = uuid();
+    PARAMS.reference_id = uuid();
 
     server = await startServer(databaseUrl);
     const base = server.baseUrl;
@@ -967,6 +969,7 @@ async function main() {
     PARAMS.view_id = viewA.id;
     PARAMS.label_id = labelA.id;
     PARAMS.link_id = uuid();
+    PARAMS.reference_id = uuid();
     PARAMS.decision_id = scopeDecisionResponse.body.decision.id;
 
     const isDomainResourceScope = (operation) =>

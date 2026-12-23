@@ -1,7 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  contextQuerySchema,
-} from '@arkebraid/contracts';
+import { contextQuerySchema } from '@arkebraid/contracts';
 import { encode } from './pagination.js';
 
 const state = vi.hoisted(() => ({
@@ -13,10 +11,8 @@ const state = vi.hoisted(() => ({
 vi.mock('./context.js', async (original) => ({
   ...(await original<typeof import('./context.js')>()),
   readTransaction: vi.fn(
-    async (
-      _pool: unknown,
-      run: (client: unknown) => Promise<unknown>,
-    ) => run(state.client),
+    async (_pool: unknown, run: (client: unknown) => Promise<unknown>) =>
+      run(state.client),
   ),
   fenceActor: vi.fn(async () => null),
   authorizedProject: vi.fn(async () => projectRow),
@@ -147,12 +143,12 @@ describe('project startup context references opt-in', () => {
     );
     expect(context.references).toBeUndefined();
     expect(context.decisions).toBeUndefined();
-    expect(context.truncation.sections.map((section) => section.section)).not.toContain(
-      'references',
-    );
-    expect(context.truncation.sections.map((section) => section.section)).not.toContain(
-      'decisions',
-    );
+    expect(
+      context.truncation.sections.map((section) => section.section),
+    ).not.toContain('references');
+    expect(
+      context.truncation.sections.map((section) => section.section),
+    ).not.toContain('decisions');
   });
 
   it('adds only the references section when selected independently', async () => {
@@ -178,9 +174,9 @@ describe('project startup context references opt-in', () => {
         },
       ],
     });
-    expect(context.truncation.sections.map((section) => section.section)).toContain(
-      'references',
-    );
+    expect(
+      context.truncation.sections.map((section) => section.section),
+    ).toContain('references');
   });
 
   it('combines decisions and references and carries exact continuation metadata', async () => {
@@ -189,7 +185,11 @@ describe('project startup context references opt-in', () => {
       {} as never,
       actor,
       projectId,
-      contextQuerySchema.parse({ decisions: true, references: true, limit: 10 }),
+      contextQuerySchema.parse({
+        decisions: true,
+        references: true,
+        limit: 10,
+      }),
     );
     expect(context.references?.status).toBe('available');
     expect(context.decisions).toMatchObject({
@@ -228,7 +228,10 @@ describe('project startup context references opt-in', () => {
         {} as never,
         actor,
         projectId,
-        contextQuerySchema.parse({ references: true, references_cursor: foreign }),
+        contextQuerySchema.parse({
+          references: true,
+          references_cursor: foreign,
+        }),
       ),
     ).rejects.toMatchObject({ code: 'validation_failed' });
   });
