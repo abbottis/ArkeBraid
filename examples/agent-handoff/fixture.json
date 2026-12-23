@@ -147,6 +147,7 @@
   },
   "expected_outcomes": {
     "foreign_claim_before_reassignment": "conflict_foreign_claim",
+    "blocked_claim_while_blocked": "blocked_question",
     "outsider_access": "verify actual status: 404 not_found for get_task with no project access row; 403 forbidden for a read-only grant attempting a write",
     "second_claim": "assigned_resume",
     "second_generation": "different from first generation",
@@ -167,7 +168,7 @@
     "unverified_capability": "A capability described by the contracts but not executed in this tranche; recorded as unknown."
   },
   "unknowns": [
-    "Whether the GitHub Issues condition can be executed in an approved isolated venue.",
+    "Whether a GitHub Issues trial has been executed in the approved isolated venue. The venue is approved; this assignment makes no external writes.",
     "Whether a non-Pi harness can complete the full write sequence under its own approval rules.",
     "Whether reconstruction input tokens are observable in each condition."
   ]

@@ -38,8 +38,14 @@ value only; writer B derives the result from its own fresh answer read.
   and counterbalance the condition order.
 - Record failure, timeout and censored trials; report raw data and variability.
 - Keep raw evidence private. Publish only the receipt summary.
-- Do not write to GitHub Issues without a verified, approved, isolated venue.
+- Use the approved isolated venue for the GitHub Issues condition; this
+  assignment makes no external writes outside that venue.
 - Do not make a benchmark or product claim from an unrun protocol.
+
+The disposable ArkeBraid runtime verification is
+[`scripts/test-work-record-demo.mjs`](../../scripts/test-work-record-demo.mjs).
+The full matched-condition measurement protocol is
+[`docs/benchmarks/WORK_COORDINATION_PROTOCOL.md`](../../docs/benchmarks/WORK_COORDINATION_PROTOCOL.md).
 
 ## Walkthrough checklist
 
@@ -100,9 +106,11 @@ step names the real UI action or the real tool name and parameters. Replace
 
 ### Observe the blocker before the answer
 
-- [ ] Call `list_ready_tasks` and confirm the task is not eligible, and call
-      `start_task` with the current version to confirm the `409 blocked_question`
-      outcome. Stop here. Do not answer the question as an agent.
+- [ ] Call `list_ready_tasks` and confirm the task is not eligible. As writer
+      A (the released assignee), call `start_task` with the current version to
+      confirm the `409 blocked_question` outcome. Writer B's foreign attempt
+      returns `409 conflict_foreign_claim` (checked under contention below).
+      Stop here. Do not answer the question as an agent.
 
 ### Owner answers and decides
 
@@ -158,9 +166,10 @@ step names the real UI action or the real tool name and parameters. Replace
 - [ ] Call `save_result` with generation 2, the returned task
       `expected_version`, the final result derived from the fresh answer read
       and an `idempotency_key`.
-- [ ] Call `manage_task_reference` with the final artifact `url`, the current
-      task `expected_version` and an `idempotency_key` (again `planning` or
-      `full` profile). This bumps `task.version`.
+- [ ] Call `manage_task_reference` with the final artifact `url`, the
+      `progress_id` of the resumed `save_result` record, the current task
+      `expected_version` and an `idempotency_key` (again `planning` or `full`
+      profile). This bumps `task.version`.
 - [ ] Call `get_task` and record the latest `version`; `manage_task_reference`
       returns the reference, not the task.
 - [ ] Call `complete_task` with generation 2, the task `version` from that
@@ -218,10 +227,12 @@ credentials.
   },
   "checks": {
     "foreign_claim_before_reassignment": "<conflict_foreign_claim|...>",
+    "blocked_claim_while_blocked": "<blocked_question|...>",
     "outsider_access": "<404 not_found|403 forbidden|...>",
     "second_claim": "<assigned_resume|...>",
     "final_lifecycle": "<done|...>",
     "final_active_claim": "<null|...>",
+    "final_completion_author": "<writer_second|...>",
     "legacy_direct_completion": "<pass|fail|not_run>"
   },
   "unknowns": ["<explicit unknown>"],

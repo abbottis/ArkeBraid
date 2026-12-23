@@ -10,6 +10,10 @@ live in
 [`examples/agent-handoff/README.md`](../../examples/agent-handoff/README.md).
 The machine-readable graph lives in
 [`examples/agent-handoff/fixture.json`](../../examples/agent-handoff/fixture.json).
+The disposable ArkeBraid runtime verification is
+[`scripts/test-work-record-demo.mjs`](../../scripts/test-work-record-demo.mjs),
+and the matched-condition measurement protocol is
+[`docs/benchmarks/WORK_COORDINATION_PROTOCOL.md`](../benchmarks/WORK_COORDINATION_PROTOCOL.md).
 This document explains why the fixture exists, what it records and transfers,
 and what the resulting evidence does and does not prove. It does not repeat the
 walkthrough steps.
@@ -79,17 +83,16 @@ Carried-forward limitations:
 - The v0.2.1 baseline `3c00093261ce68c657ac8153b93e1ba33ae56d64` is preserved.
   The separate exact clean, upgrade and restore test is future work and was not
   executed here.
-- No GitHub Issues trial write is permitted without a verified, approved,
-  isolated venue. The GitHub Issues condition is blocked or unmeasured until
-  then; it is never simulated.
+- The GitHub Issues isolated venue is approved, but this assignment makes no
+  external writes, so the condition remains unmeasured. It is never simulated.
 - WP06 evidence is planned, not complete. The default direct-completion path is
   preserved, and the checks that apply to it are listed in the example README.
 - The v0.3.0 reference is a candidate plan only, not a release decision.
 
 ## Explicit unknowns
 
-- Whether the GitHub Issues condition can be executed in an approved isolated
-  venue.
+- Whether a GitHub Issues trial has been executed in the approved isolated
+  venue. The venue is approved; this assignment makes no external writes.
 - Whether a non-Pi harness can complete the full write sequence under its own
   approval rules.
 - Whether reconstruction input tokens are observable in each condition. When
