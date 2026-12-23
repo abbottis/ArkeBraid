@@ -19,36 +19,49 @@ explicit `format=v2` adds the newer collections (currently decisions, decision
 revisions, revision links and decision events).
 
 `POST …/import` creates a new project; `POST /projects/{id}/import` merges into
-an existing writable project. Both are owner-only (a current human cookie
-session plus the CSRF token) and both accept `strategy` (`dry_run` or `apply`),
-an `idempotency_key`, and a `bundle`. Both return `strategy`, `dry_run`,
-`project_id`, `created`, `skipped`, `warnings` and a `project_imported` audit
-event.
+an existing writable project. Both require the current human workspace owner as
+a cookie session, and cookie writes also send the CSRF token. The key is taken
+from the `Idempotency-Key` header. Each accepts `strategy` (`create_new`,
+default on the create route; `merge_append_only`, default on the merge route),
+boolean `dry_run` (default `false`) and a `bundle`; the create route also
+accepts an optional `project_name`. Both return `strategy`, `dry_run`,
+`project_id`, `created`, `skipped`, `appended_history` and bounded `warnings`,
+plus the `Idempotency-Replayed` header. `project_imported` is recorded outside
+the response JSON on qualifying writes; an unchanged V2 merge makes no project
+or audit change (V1 merges keep their historical update and audit behaviour).
 
-A V2 bundle additionally requires `restore_decisions: true`. That consent is
-checked again inside the project-locked transaction, together with the human
-owner session, so a replayed key cannot restore decisions without a currently
-valid owner.
+A V2 bundle additionally requires `restore_decisions: true`. Owner authority is
+re-checked inside the import transaction on preview, write and replay, so a
+replayed key cannot restore decisions without a currently valid owner session.
 
 ## Identity, remapping and history
 
-- Every exported id is a UUID. On import, ids are remapped deterministically to
-  fresh UUIDs so the same bundle can be imported into the same project more
-  than once without colliding.
-- Imported actors are matched by `(workspace_id, kind, display_name)`. A
-  participant that does not exist yet is created as an unassigned human member
-  with a synthetic membership id; that member stays unassigned and is not
-  counted as a real collaborator.
+- Every exported id is a UUID. On import, ids are remapped deterministically
+  from the target project id, so the same bundle merged into the same project
+  resolves each source id consistently; an entity that exactly matches an
+  existing target row keeps that row's id rather than creating a duplicate, and
+  distinct projects never share primary keys. A create-new import uses a fresh
+  project id, so its rows differ from any other import.
+- Participant references are resolved by principal id against the target
+  workspace's memberships; display names are never used for matching. An
+  unknown required actor is attributed to the importing principal and an unknown
+  assignee is cleared; these resolutions are reported as bounded `warnings`.
+  No users or memberships are created during import.
 - Append-only history (`answer_revisions`, `question_events`, `task_progress`,
-  `comments`, decision revisions/links/events) is compared by content and by
-  exact link set. Identical deterministic rows are skipped; a conflicting or
-  ambiguous mapping (for example a task link that maps to two different tasks)
-  aborts the whole import atomically, including in a dry run.
+  `comments`, decision revisions/links/events) is matched by stable identity so
+  an identical re-import skips those rows. Decision revisions are compared
+  field-by-field and decision revision links must match the existing link set
+  exactly; a conflicting or ambiguous mapping (for example a task link that maps
+  to two different tasks) aborts the whole import atomically, including in a
+  dry run.
 - Decisions imported from another project keep their revision numbering and
   their typed origin references. A terminal decision (`accepted`, `rejected`,
-  `superseded`) is attested locally to the importing owner with a `restored`
-  event that carries the source actor and time in its metadata, so the bundle
-  can be exported and restored again without losing provenance or duplicating
+  `superseded`) that this import actually restores gets one local `restored`
+  attestation whose actor is the importing owner; its metadata keeps the
+  original binding actor and instant plus any preceding restoration
+  attestations as source provenance. Source `restored` rows are not copied, and
+  an already-restored decision gets no duplicate attestation, so the bundle can
+  be exported and restored again without losing provenance or duplicating
   events.
 
 ## Validation and atomicity
@@ -58,9 +71,10 @@ referential integrity, acyclic dependencies, and — for V2 — the decision
 supersession shape (a `superseded` decision must have exactly one successor, a
 predecessor may only exist on `accepted`/`superseded`, no self references,
 reciprocal pointers, and a current revision whose content matches the current
-row). Imported decisions, revisions, links and events are inserted in one
-bounded, FK-compatible set-based statement inside the project lock, so a chain
-with both immediate predecessor and successor pointers resolves atomically.
+row). Imported decision rows are inserted in one bounded, FK-compatible
+set-based statement inside the import transaction, so a chain with both immediate
+predecessor and successor pointers resolves atomically; revisions, links, events
+and local restoration attestations are appended as validated individual rows.
 
 ## Archive and retention
 

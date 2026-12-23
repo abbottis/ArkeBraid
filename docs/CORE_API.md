@@ -396,27 +396,34 @@ The default export is this frozen V1 shape. `GET …/export` also accepts
 export never changes shape when new collections are added. See
 [project portability](PROJECT_PORTABILITY.md).
 
-`POST /api/v1/projects/import` is owner-only (cookie session with CSRF and an
-`Idempotency-Key`) and accepts `strategy: "create_new"` (default), `dry_run` and
-an optional `project_name`. The body limit is 10 MiB (10,485,760 bytes). The
-bundle is validated before any database transaction: unique ids and task
-numbers, case-insensitively unique label names, referential integrity, and
-acyclicity of both the task parent tree and the dependency graph. Source ids are
-remapped deterministically to fresh UUIDs, so repeated imports are idempotent
-and distinct projects never share primary keys. Historical claims are imported
-as `released`; no active ghost claims are created. `dry_run` returns the same
-report without writing.
+`POST /api/v1/projects/import` is owner-only (a current human workspace-owner
+cookie session with CSRF) and takes `Idempotency-Key` from the header. It
+accepts `strategy: "create_new"` (default), boolean `dry_run` (default
+`false`), a `bundle`, and an optional `project_name`. The body limit is 10 MiB
+(10,485,760 bytes). The bundle is validated before any database transaction:
+unique ids and task numbers, case-insensitively unique label names, referential
+integrity, and acyclicity of both the task parent tree and the dependency graph.
+Source ids are remapped deterministically to fresh UUIDs, so repeated imports
+are idempotent and distinct projects never share primary keys. Historical claims
+are imported as `released`; no active ghost claims are created. `dry_run`
+returns the same report without writing.
 
-`POST /api/v1/projects/{project_id}/import` is owner-only and requires a writable
-target project. It accepts `strategy: "merge_append_only"` (default) and
-`dry_run`. The conservative merge never overwrites existing project, task, idea
-or question fields. It inserts only missing entities and appends missing
+`POST /api/v1/projects/{project_id}/import` is owner-only (the same human
+workspace-owner session) and requires a writable target project. It accepts
+`strategy: "merge_append_only"` (default), boolean `dry_run` (default `false`)
+and a `bundle`. The conservative merge never overwrites existing project, task,
+idea or question fields. It inserts only missing entities and appends missing
 append-only history (`answer_revisions`, `question_events`, `task_progress`,
 `comments`) with plain `INSERT`; already-present rows are reported as skipped.
 
 Both imports return `strategy`, `dry_run`, `project_id`, `created`/`skipped`
-counts, `appended_history` counts and bounded `warnings`, plus
-`Idempotency-Replayed`. A committed non-dry-run import records the
-`project_imported` audit event with the actor, target project and
-strategy/count metadata only. `external_dependencies` cannot be linked during a
+counts, `appended_history` counts and bounded `warnings`, plus the
+`Idempotency-Replayed` header. `project_imported` is an audit event outside the
+response JSON, carrying the actor, target project and strategy/count metadata
+only; it is recorded on qualifying writes, and an unchanged V2 merge makes no
+project or audit change (V1 merges keep their historical update and audit
+behaviour). A V2 bundle also requires `restore_decisions: true`, with owner
+authority re-checked inside the import transaction before preview, write and
+replay. The V2 report adds `schema_version: 2` and decision counters; the V1
+report shape is preserved. `external_dependencies` cannot be linked during a
 project-scoped import and are surfaced as warnings rather than imported.
