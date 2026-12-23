@@ -24,6 +24,8 @@ export const CORE_MCP_TOOLS = [
   'answer_question',
   'list_task_links',
   'manage_task_link',
+  'list_task_references',
+  'list_project_references',
   'list_decisions',
   'get_decision',
 ] as const;
@@ -64,6 +66,7 @@ export const PLANNING_ONLY_MCP_TOOLS = [
   'manage_project_label',
   'set_task_labels',
   'propose_decision',
+  'manage_task_reference',
 ] as const;
 
 export const FULL_ONLY_MCP_TOOLS = [

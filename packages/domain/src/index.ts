@@ -129,6 +129,14 @@ export {
   removeTaskLink,
   syncTaskLinkStatus,
 } from './links.js';
+export {
+  listTaskArtifactReferences,
+  listProjectArtifactReferences,
+  listProjectArtifactReferencesForContext,
+  summarizeProjectArtifactReferences,
+  addTaskArtifactReference,
+  removeTaskArtifactReference,
+} from './artifacts.js';
 export { searchWorkspace } from './search.js';
 export type {
   Actor,

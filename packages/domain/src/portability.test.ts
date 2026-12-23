@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
-import type { ProjectExport } from '@arkebraid/contracts';
+import type {
+  ProjectExport,
+  ProjectExportV2,
+  ProjectExportV3,
+} from '@arkebraid/contracts';
 import {
   deterministicUuid,
   emptyImportCounts,
@@ -8,6 +12,7 @@ import {
   importProjectMerge,
   sortTasksTopologically,
 } from './portability-import.js';
+import { exportProject } from './portability-export.js';
 import { type Actor } from './context.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -27,6 +32,14 @@ const existingTaskId = '00000000-0000-4000-8000-00000000000d';
 const mergeTaskId = '00000000-0000-4000-8000-00000000000e';
 const mergeQuestionId = '00000000-0000-4000-8000-00000000000f';
 const mergeCommentId = '00000000-0000-4000-8000-000000000010';
+const artifactReferenceId = '00000000-0000-4000-8000-000000000030';
+const nativeProgressId = '00000000-0000-4000-8000-000000000031';
+const linkedArtifactReferenceId = '00000000-0000-4000-8000-000000000033';
+const addedArtifactReferenceId = '00000000-0000-4000-8000-000000000034';
+const otherTaskId = '00000000-0000-4000-8000-000000000035';
+const sourceProgressId = '00000000-0000-4000-8000-000000000050';
+const ciRunUrl = 'https://github.com/abbottis/ArkeBraid/actions/runs/99';
+const addedCiRunUrl = 'https://github.com/abbottis/ArkeBraid/actions/runs/100';
 const topoRootId = '00000000-0000-4000-8000-000000000020';
 const topoChildId = '00000000-0000-4000-8000-000000000021';
 const topoSiblingId = '00000000-0000-4000-8000-000000000022';
@@ -200,6 +213,154 @@ function cyclicBundle(): ProjectExport {
   };
 }
 
+function makeArtifactReferenceRow(taskId: string): Record<string, unknown> {
+  return {
+    id: artifactReferenceId,
+    task_id: taskId,
+    progress_id: null,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: '99',
+    url: 'https://github.com/abbottis/ArkeBraid/actions/runs/99',
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: participantId,
+    created_at: instant,
+  };
+}
+
+function makeV3Bundle(): ProjectExport {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  delete base.external_links;
+  return {
+    ...base,
+    schema_version: 3,
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+    artifact_references: [makeArtifactReferenceRow(rootTaskId)],
+  } as unknown as ProjectExport;
+}
+
+function makeLinkedArtifactReference(
+  id: string,
+  taskId: string,
+  progressId: string | null,
+  url: string,
+  externalRef = '99',
+  createdById = participantId,
+): ProjectExportV3['artifact_references'][number] {
+  return {
+    id,
+    task_id: taskId,
+    progress_id: progressId,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: externalRef,
+    url,
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: createdById,
+    created_at: instant,
+  };
+}
+
+function makeExistingReferenceRow(
+  id: string,
+  taskId: string,
+  progressId: string | null,
+  url: string,
+  createdById = participantId,
+): FakeState['externalLinks'][number] {
+  return {
+    id,
+    task_id: taskId,
+    progress_id: progressId,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: '99',
+    url,
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: createdById,
+    created_at: instant,
+  };
+}
+
+function makeV3MergeBundle(
+  taskId: string,
+  references: ProjectExportV3['artifact_references'],
+  progressId = nativeProgressId,
+): ProjectExportV3 {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  delete base.external_links;
+  return {
+    ...base,
+    schema_version: 3,
+    tasks: [makeTask(taskId, null, 7)],
+    dependencies: [],
+    external_dependencies: [],
+    questions: [makeQuestion(mergeQuestionId, taskId)],
+    comments: [makeComment(mergeCommentId, taskId)],
+    task_progress: [
+      {
+        id: progressId,
+        task_id: taskId,
+        generation: '00000000-0000-4000-8000-000000000040',
+        author_id: participantId,
+        kind: 'result',
+        note: 'Linked progress',
+        question_id: null,
+        released: false,
+        handoff_receipt: null,
+        created_at: instant,
+      },
+    ],
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+    artifact_references: references,
+  } as unknown as ProjectExportV3;
+}
+
+function makeV2Bundle(): ProjectExportV2 {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 2,
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+  } as unknown as ProjectExportV2;
+}
+
 interface FakeState {
   members: string[];
   principals: { id: string; kind: 'human' | 'agent'; status: string }[];
@@ -218,27 +379,41 @@ interface FakeState {
     generation: string;
   }[];
   project: Record<string, unknown>;
-  labels: { id: string; name_key: string }[];
+  labels: Record<string, unknown>[];
   ideas: { id: string }[];
-  tasks: { id: string; number: number }[];
+  tasks: Record<string, unknown>[];
   dependencies: { prerequisite: string; dependent: string }[];
   blockers: { id: string; task_id: string; active: boolean }[];
   completions: { id: string }[];
   questions: { id: string }[];
   revisions: { id: string; question_id: string; revision: number }[];
   events: { id: string; question_id: string; question_version: number }[];
-  progress: { id: string }[];
+  progress: { id: string; task_id: string }[];
   comments: { id: string }[];
   externalLinks: {
     id: string;
     task_id: string;
+    progress_id: string | null;
     provider: string;
     kind: string;
-    repo_owner: string;
-    repo_name: string;
-    external_ref: string;
+    repo_owner: string | null;
+    repo_name: string | null;
+    external_ref: string | null;
+    url?: string;
+    title?: string;
+    label?: string | null;
+    source?: string | null;
+    revision?: string | null;
+    commit?: string | null;
+    version?: string | null;
+    cached_state?: string | null;
+    cached_synced_at?: string | null;
+    created_by_id?: string;
+    created_at?: string;
   }[];
   nextTaskNumber: number;
+  audits: { event: string; metadata: Record<string, unknown> }[];
+  inserts: { sql: string; params: readonly unknown[] }[];
   queries: string[];
 }
 
@@ -314,6 +489,8 @@ function seedState(): FakeState {
     comments: [],
     externalLinks: [],
     nextTaskNumber: 100,
+    audits: [],
+    inserts: [],
     queries: [],
   };
 }
@@ -334,13 +511,23 @@ function route(
   state.queries.push(sql);
   const empty: QueryResult = { rows: [], rowCount: 0 };
   if (
-    sql === 'BEGIN' ||
+    sql.startsWith('BEGIN') ||
     sql === 'COMMIT' ||
     sql === 'ROLLBACK' ||
     sql.startsWith('SET LOCAL')
   )
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
+  if (sql.includes('INSERT INTO public.activity_log')) {
+    state.audits.push({
+      event: String(params[2]),
+      metadata: JSON.parse(String(params[4])) as Record<string, unknown>,
+    });
+    return empty;
+  }
+  if (sql.includes('public.idempotency_records')) return empty;
+  if (sql.includes('SELECT now()') || sql.includes('clock_timestamp() AS now'))
+    return result([{ now: new Date(instant).toISOString() }]);
 
   if (
     sql.includes(
@@ -401,6 +588,7 @@ function route(
       ? empty
       : result([{ kind: row.kind, status: row.status }]);
   }
+  if (sql.includes('FROM public.principals')) return empty;
   if (sql.includes('SELECT role FROM public.memberships')) {
     const row = state.memberships.find(
       (entry) => entry.principalId === params[1],
@@ -436,10 +624,30 @@ function route(
   if (sql.includes('FROM public.question_events')) return result(state.events);
   if (sql.includes('FROM public.task_progress')) return result(state.progress);
   if (sql.includes('FROM public.comments')) return result(state.comments);
-  if (sql.includes('FROM public.task_external_links'))
-    return result(state.externalLinks);
-  if (sql.includes('FROM public.tasks WHERE workspace_id=$1 AND project_id=$2'))
-    return result(state.tasks);
+  if (sql.includes('FROM public.task_external_links')) {
+    const legacyOnly =
+      sql.includes("provider='github'") &&
+      sql.includes("kind IN ('pull_request','commit')");
+    return result(
+      legacyOnly
+        ? state.externalLinks.filter(
+            (row) =>
+              row.provider === 'github' &&
+              (row.kind === 'pull_request' || row.kind === 'commit'),
+          )
+        : state.externalLinks,
+    );
+  }
+  if (sql.includes('FROM public.decisions')) return empty;
+  if (sql.includes('FROM public.decision_revisions')) return empty;
+  if (sql.includes('FROM public.decision_revision_links')) return empty;
+  if (sql.includes('FROM public.decision_events')) return empty;
+  if (sql.includes('FROM public.tasks')) return result(state.tasks);
+  if (/^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\./iu.test(sql)) {
+    if (/^\s*INSERT\s+INTO\s+public\./iu.test(sql))
+      state.inserts.push({ sql, params });
+    return empty;
+  }
   throw new Error(`Unrouted SQL: ${sql}`);
 }
 
@@ -600,6 +808,243 @@ describe('importProjectCreate', () => {
     );
     expect(writes(state)).toEqual([]);
   });
+
+  it('imports a V3 bundle with artifact references only, no legacy link collection', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      restore_decisions: true,
+      bundle: makeV3Bundle(),
+    });
+
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.schema_version).toBe(3);
+    expect(value.created.external_links).toBe(0);
+    expect(value.created.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('counts an identical duplicate V3 create reference as skipped on preview and write', async () => {
+    const duplicateBundle = (): ProjectExportV3 => {
+      const bundle = makeV3Bundle();
+      (
+        bundle as unknown as { artifact_references: unknown[] }
+      ).artifact_references = [
+        makeArtifactReferenceRow(rootTaskId),
+        makeLinkedArtifactReference(
+          linkedArtifactReferenceId,
+          rootTaskId,
+          null,
+          ciRunUrl,
+        ),
+      ];
+      return bundle as unknown as ProjectExportV3;
+    };
+
+    const previewState = seedState();
+    const preview = await importProjectCreate(
+      fakePool(previewState),
+      owner,
+      key,
+      {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: duplicateBundle(),
+      },
+    );
+    const previewValue = preview.value as Extract<
+      typeof preview.value,
+      { schema_version: 3 }
+    >;
+    expect(previewValue.created.artifact_references).toBe(1);
+    expect(previewValue.skipped.artifact_references).toBe(1);
+    expect(previewValue.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Duplicate artifact reference identity'),
+      ]),
+    );
+    expect(writes(previewState)).toEqual([]);
+
+    const appliedState = seedState();
+    const applied = await importProjectCreate(
+      fakePool(appliedState),
+      owner,
+      key,
+      {
+        strategy: 'create_new',
+        dry_run: false,
+        restore_decisions: true,
+        bundle: duplicateBundle(),
+      },
+    );
+    const appliedValue = applied.value as Extract<
+      typeof applied.value,
+      { schema_version: 3 }
+    >;
+    expect(appliedValue.created.artifact_references).toBe(
+      previewValue.created.artifact_references,
+    );
+    expect(appliedValue.skipped.artifact_references).toBe(
+      previewValue.skipped.artifact_references,
+    );
+    expect(
+      writes(appliedState).some((sql) =>
+        sql.includes('INSERT INTO public.task_external_links'),
+      ),
+    ).toBe(true);
+    const record = appliedState.audits.find(
+      (entry) => entry.event === 'project_imported',
+    );
+    expect(record).toBeDefined();
+    expect(record?.metadata['created']).toMatchObject({
+      artifact_references: previewValue.created.artifact_references,
+    });
+    expect(record?.metadata['skipped']).toMatchObject({
+      artifact_references: previewValue.skipped.artifact_references,
+    });
+  });
+
+  it('round-trips a legacy GitHub URL whose repository case differs from the typed identity', async () => {
+    const legacyUrl =
+      'https://github.com/Abbottis/ArkeBraid/pull/123?diff=split';
+    const bundle = makeV3Bundle();
+    (
+      bundle as unknown as {
+        artifact_references: ProjectExportV3['artifact_references'];
+      }
+    ).artifact_references = [
+      {
+        ...makeLinkedArtifactReference(
+          artifactReferenceId,
+          rootTaskId,
+          null,
+          legacyUrl,
+          '123',
+        ),
+        kind: 'pull_request' as const,
+      },
+    ];
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      restore_decisions: true,
+      bundle,
+    });
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.created.artifact_references).toBe(1);
+    expect(value.skipped.artifact_references).toBe(0);
+    /**
+     * The typed repository identity is compared case-insensitively but the
+     * historical URL and the literal typed values are stored unchanged.
+     */
+    const insert = state.inserts.find((entry) =>
+      entry.sql.includes('INSERT INTO public.task_external_links'),
+    );
+    expect(insert).toBeDefined();
+    expect(insert?.params[7]).toBe('abbottis');
+    expect(insert?.params[8]).toBe('ArkeBraid');
+    expect(insert?.params[10]).toBe(legacyUrl);
+  });
+
+  it('rejects a legacy GitHub URL with an upper-case host in preview and write', async () => {
+    /**
+     * URL parsing lower-cases the host, so without the exact persisted prefix
+     * check this would pass preview and only fail the database CHECK on write.
+     */
+    const uppercaseHostUrl = 'https://GitHub.com/Abbottis/ArkeBraid/pull/123';
+    const bundle = makeV3Bundle();
+    (
+      bundle as unknown as {
+        artifact_references: ProjectExportV3['artifact_references'];
+      }
+    ).artifact_references = [
+      {
+        ...makeLinkedArtifactReference(
+          artifactReferenceId,
+          rootTaskId,
+          null,
+          uppercaseHostUrl,
+          '123',
+        ),
+        kind: 'pull_request' as const,
+      },
+    ];
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ name: 'DomainError', code: 'validation_failed' });
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('rejects a V3 create bundle whose references share an identity with different meaning', async () => {
+    const state = seedState();
+    const bundle = makeV3Bundle();
+    (
+      bundle as unknown as { artifact_references: unknown[] }
+    ).artifact_references = [
+      makeArtifactReferenceRow(rootTaskId),
+      {
+        ...makeLinkedArtifactReference(
+          linkedArtifactReferenceId,
+          rootTaskId,
+          null,
+          ciRunUrl,
+        ),
+        title: 'conflicting meaning',
+      },
+    ];
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('requires restore_decisions for a V3 bundle', async () => {
+    const state = seedState();
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        bundle: makeV3Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('rejects a non-owner agent API-token actor for V3 with forbidden', async () => {
+    const state = seedState();
+    await expect(
+      importProjectCreate(fakePool(state), agent, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: makeV3Bundle(),
+      }),
+    ).rejects.toMatchObject({ name: 'DomainError', code: 'forbidden' });
+  });
 });
 
 describe('importProjectMerge', () => {
@@ -635,5 +1080,331 @@ describe('importProjectMerge', () => {
       comments: 1,
     });
     expect(writes(state)).toEqual([]);
+  });
+
+  it('skips an unchanged V3 self-merge reference linked to native progress', async () => {
+    const state = seedState();
+    state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
+    state.externalLinks = [
+      makeExistingReferenceRow(
+        linkedArtifactReferenceId,
+        existingTaskId,
+        nativeProgressId,
+        ciRunUrl,
+        ownerId,
+      ),
+    ];
+    const bundle = makeV3MergeBundle(existingTaskId, [
+      makeLinkedArtifactReference(
+        linkedArtifactReferenceId,
+        existingTaskId,
+        nativeProgressId,
+        ciRunUrl,
+        '99',
+        ownerId,
+      ),
+    ]);
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.created.artifact_references).toBe(0);
+    expect(value.skipped.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('preserves a legacy pull request URL with query formatting through a V3 self-merge', async () => {
+    const legacyUrl =
+      'https://github.com/abbottis/ArkeBraid/pull/123?diff=split';
+    const state = seedState();
+    state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
+    state.externalLinks = [
+      {
+        ...makeExistingReferenceRow(
+          linkedArtifactReferenceId,
+          existingTaskId,
+          nativeProgressId,
+          legacyUrl,
+          ownerId,
+        ),
+        kind: 'pull_request',
+        external_ref: '123',
+      },
+    ];
+    const bundle = makeV3MergeBundle(existingTaskId, [
+      {
+        ...makeLinkedArtifactReference(
+          linkedArtifactReferenceId,
+          existingTaskId,
+          nativeProgressId,
+          legacyUrl,
+          '123',
+          ownerId,
+        ),
+        kind: 'pull_request' as const,
+        created_at: '2026-11-16T17:00:00Z',
+      },
+    ]);
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.created.artifact_references).toBe(0);
+    expect(value.skipped.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('previews and applies a new V3 reference linked to existing native progress', async () => {
+    const state = seedState();
+    state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
+    const bundle = makeV3MergeBundle(existingTaskId, [
+      makeLinkedArtifactReference(
+        addedArtifactReferenceId,
+        existingTaskId,
+        nativeProgressId,
+        addedCiRunUrl,
+        '100',
+      ),
+    ]);
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const previewValue = preview.value as Extract<
+      typeof preview.value,
+      { schema_version: 3 }
+    >;
+    expect(previewValue.created.artifact_references).toBe(1);
+    expect(previewValue.skipped.artifact_references).toBe(0);
+    expect(writes(state)).toEqual([]);
+
+    const applied = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const appliedValue = applied.value as Extract<
+      typeof applied.value,
+      { schema_version: 3 }
+    >;
+    expect(appliedValue.created.artifact_references).toBe(1);
+    expect(
+      writes(state).some((sql) =>
+        sql.includes('INSERT INTO public.task_external_links'),
+      ),
+    ).toBe(true);
+  });
+
+  it('records V2 merge audit counters without the V3 artifact reference shape', async () => {
+    const state = seedState();
+    await importProjectMerge(fakePool(state), owner, projectId, key, {
+      strategy: 'merge_append_only',
+      dry_run: false,
+      restore_decisions: true,
+      bundle: makeV2Bundle(),
+    });
+    const record = state.audits.find(
+      (entry) => entry.event === 'project_imported',
+    );
+    expect(record).toBeDefined();
+    expect(record?.metadata['created']).not.toHaveProperty(
+      'artifact_references',
+    );
+    expect(record?.metadata['skipped']).not.toHaveProperty(
+      'artifact_references',
+    );
+  });
+
+  it('rejects a V3 reference whose deterministic progress target belongs to another task', async () => {
+    const state = seedState();
+    state.tasks.push({ id: otherTaskId, number: 8 });
+    const deterministicProgressId = deterministicUuid(
+      `${projectId}:progress:${sourceProgressId}`,
+    );
+    state.progress = [{ id: deterministicProgressId, task_id: existingTaskId }];
+    const bundle = makeV3MergeBundle(
+      otherTaskId,
+      [
+        makeLinkedArtifactReference(
+          addedArtifactReferenceId,
+          otherTaskId,
+          sourceProgressId,
+          addedCiRunUrl,
+          '100',
+        ),
+      ],
+      sourceProgressId,
+    );
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+});
+
+describe('exportProject artifact reference projection', () => {
+  it('exports only legacy GitHub links for V1/V2 and only artifact references for V3', async () => {
+    const state = seedState();
+    state.labels = [
+      {
+        id: existingLabelId,
+        name: 'bug',
+        color: 'blue',
+        description: '',
+        created_at: instant,
+        updated_at: instant,
+      },
+    ];
+    state.tasks = [
+      {
+        id: existingTaskId,
+        number: 7,
+        title: 'Exported task',
+        description: '',
+        acceptance_criteria: '',
+        lifecycle: 'open',
+        priority: 'normal',
+        position: 1,
+        due_date: null,
+        pull_enabled: false,
+        parent_id: null,
+        origin_idea_id: null,
+        assignee_id: null,
+        created_by_id: ownerId,
+        label_ids: [],
+        trashed_at: null,
+        trashed_by_id: null,
+        created_at: instant,
+        updated_at: instant,
+      },
+    ];
+    state.questions = [];
+    state.externalLinks = [
+      {
+        id: '00000000-0000-4000-8000-000000000060',
+        task_id: existingTaskId,
+        progress_id: null,
+        provider: 'github',
+        kind: 'pull_request',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '7',
+        url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+        title: 'Legacy link',
+        label: null,
+        source: 'user',
+        revision: null,
+        commit: null,
+        version: null,
+        cached_state: null,
+        cached_synced_at: null,
+        created_by_id: ownerId,
+        created_at: instant,
+      },
+      {
+        id: '00000000-0000-4000-8000-000000000061',
+        task_id: existingTaskId,
+        progress_id: null,
+        provider: 'https',
+        kind: 'document_url',
+        repo_owner: null,
+        repo_name: null,
+        external_ref: null,
+        url: 'https://example.test/spec',
+        title: '',
+        label: null,
+        source: 'user',
+        revision: null,
+        commit: null,
+        version: null,
+        cached_state: null,
+        cached_synced_at: null,
+        created_by_id: ownerId,
+        created_at: instant,
+      },
+    ];
+
+    const v1 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+    )) as ProjectExport;
+    expect(v1.schema_version).toBe(1);
+    expect(v1.external_links.map((link) => link.id)).toEqual([
+      '00000000-0000-4000-8000-000000000060',
+    ]);
+    expect('artifact_references' in v1).toBe(false);
+
+    const v2 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v2',
+    )) as ProjectExportV2;
+    expect(v2.schema_version).toBe(2);
+    expect(v2.external_links.map((link) => link.id)).toEqual([
+      '00000000-0000-4000-8000-000000000060',
+    ]);
+    expect('artifact_references' in v2).toBe(false);
+
+    const v3 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v3',
+    )) as ProjectExportV3;
+    expect(v3.schema_version).toBe(3);
+    expect(v3.artifact_references.map((reference) => reference.id)).toEqual([
+      '00000000-0000-4000-8000-000000000060',
+      '00000000-0000-4000-8000-000000000061',
+    ]);
+    expect('external_links' in v3).toBe(false);
+    expect(v3.decisions).toEqual([]);
+    expect(v3.decision_revisions).toEqual([]);
+    expect(v3.decision_revision_links).toEqual([]);
+    expect(v3.decision_events).toEqual([]);
   });
 });

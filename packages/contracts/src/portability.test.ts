@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   exportCommentSchema,
   projectExportSchema,
+  projectExportV3Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportV2,
+  type ProjectExportV3,
 } from './index.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -26,6 +28,46 @@ const participantId = '00000000-0000-4000-8000-00000000000d';
 const linkId = '00000000-0000-4000-8000-00000000000f';
 const generation = '00000000-0000-4000-8000-00000000000e';
 const unknownId = '00000000-0000-4000-8000-0000000000aa';
+
+function makeArtifactReference(
+  taskId: string,
+): ProjectExportV3['artifact_references'][number] {
+  return {
+    id: linkId,
+    task_id: taskId,
+    progress_id: null,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: '99',
+    url: 'https://github.com/abbottis/ArkeBraid/actions/runs/99',
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: participantId,
+    created_at: instant,
+  };
+}
+
+function makeV3Bundle(): ProjectExportV3 {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  delete base.external_links;
+  return {
+    ...base,
+    schema_version: 3,
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+    artifact_references: [makeArtifactReference(childTaskId)],
+  } as unknown as ProjectExportV3;
+}
 
 function makeBundle(): ProjectExport {
   return {
@@ -291,6 +333,30 @@ describe('project export schema', () => {
     expect(parsed.dry_run).toBe(false);
   });
 
+  it('parses an explicit V3 bundle with exactly one artifact collection', () => {
+    const parsed = projectExportV3Schema.parse(makeV3Bundle());
+    expect(parsed.schema_version).toBe(3);
+    expect(parsed).not.toHaveProperty('external_links');
+    expect(parsed.artifact_references).toHaveLength(1);
+  });
+
+  it('keeps the V3 schema free of the legacy link collection', () => {
+    expect(
+      projectExportV3Schema.safeParse({
+        ...makeV3Bundle(),
+        external_links: [],
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts a V3 bundle through the import request contract', () => {
+    const parsed = projectImportCreateRequestSchema.parse({
+      restore_decisions: true,
+      bundle: makeV3Bundle(),
+    });
+    expect(parsed.bundle.schema_version).toBe(3);
+  });
+
   it('rejects a mismatched import strategy', () => {
     expect(
       projectImportCreateRequestSchema.safeParse({
@@ -310,6 +376,37 @@ describe('project export schema', () => {
 describe('validateProjectExportBundle', () => {
   it('accepts a referentially sound, acyclic bundle', () => {
     expect(validateProjectExportBundle(makeBundle())).toEqual({ ok: true });
+  });
+
+  it('accepts a V3 bundle whose artifact references resolve', () => {
+    expect(validateProjectExportBundle(makeV3Bundle())).toEqual({ ok: true });
+  });
+
+  it('rejects duplicate artifact reference ids in a V3 bundle', () => {
+    const first = makeArtifactReference(childTaskId);
+    expect(
+      validateProjectExportBundle({
+        ...makeV3Bundle(),
+        artifact_references: [first, { ...first }],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate artifact_reference id'),
+    });
+  });
+
+  it('rejects an artifact reference pointing outside the project', () => {
+    expect(
+      validateProjectExportBundle({
+        ...makeV3Bundle(),
+        artifact_references: [
+          makeArtifactReference('00000000-0000-4000-8000-0000000000ff'),
+        ],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown task'),
+    });
   });
 
   it('rejects duplicate ids within a collection', () => {

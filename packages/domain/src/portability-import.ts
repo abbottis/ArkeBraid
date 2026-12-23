@@ -1,19 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
+  githubRepoNameSchema,
+  githubRepoOwnerSchema,
   idempotencyKeySchema,
+  normalizeGitHubArtifactLinkInput,
+  normalizeHttpsArtifactUrl,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
   projectImportV2ResponseSchema,
+  projectImportV3ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportBundle,
+  type ProjectExportV3,
   type ProjectImportCounts,
   type ProjectImportCreateRequest,
   type ProjectImportMergeRequest,
-  type ProjectImportResponse,
+  type ProjectImportResponseVersioned,
   type ProjectImportV2Counts,
+  type ProjectImportV3Counts,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -34,12 +41,19 @@ import {
   type WriteResult,
 } from './core.js';
 import {
+  canonicalInstant,
   loadExistingDecisions,
   writeImportedDecisions,
   type DecisionImportTargets,
 } from './portability-decisions.js';
 
 const WARNING_LIMIT = 200;
+
+const ARTIFACT_INSERT = `INSERT INTO public.task_external_links
+ (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+  repo_owner, repo_name, external_ref, url, title, label, source, revision,
+  commit, version, cached_state, cached_synced_at, created_by_id, created_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`;
 
 /**
  * Deterministic UUIDv4-shaped identifier derived from a stable seed. The same
@@ -119,6 +133,10 @@ function emptyImportV2Counts(): ProjectImportV2Counts {
   };
 }
 
+function emptyImportV3Counts(): ProjectImportV3Counts {
+  return { ...emptyImportV2Counts(), artifact_references: 0 };
+}
+
 function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
   return {
     labels: counts.labels,
@@ -133,6 +151,27 @@ function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
     task_progress: counts.task_progress,
     comments: counts.comments,
     external_links: counts.external_links,
+  };
+}
+
+function v2Counts(counts: ProjectImportV3Counts): ProjectImportV2Counts {
+  return {
+    labels: counts.labels,
+    ideas: counts.ideas,
+    tasks: counts.tasks,
+    dependencies: counts.dependencies,
+    manual_blockers: counts.manual_blockers,
+    task_completions: counts.task_completions,
+    questions: counts.questions,
+    answer_revisions: counts.answer_revisions,
+    question_events: counts.question_events,
+    task_progress: counts.task_progress,
+    comments: counts.comments,
+    external_links: counts.external_links,
+    decisions: counts.decisions,
+    decision_revisions: counts.decision_revisions,
+    decision_revision_links: counts.decision_revision_links,
+    decision_events: counts.decision_events,
   };
 }
 
@@ -183,8 +222,8 @@ const exactId = (map: Map<string, string>) => {
   };
 };
 
-function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
-  return {
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV3Counts {
+  const counts: ProjectImportV3Counts = {
     ...emptyImportV2Counts(),
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
@@ -197,12 +236,281 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
     question_events: bundle.question_events.length,
     task_progress: bundle.task_progress.length,
     comments: bundle.comments.length,
-    external_links: bundle.external_links.length,
+    external_links: 0,
+    artifact_references: 0,
   };
+  if (bundle.schema_version === 3) {
+    counts.artifact_references = bundle.artifact_references.length;
+  } else {
+    counts.external_links = bundle.external_links.length;
+  }
+  return counts;
+}
+
+/**
+ * Canonical artifact identity used for exact-id and deterministic-key
+ * matching. V3 keys include the URL so HTTPS references with distinct targets
+ * never collapse into one another.
+ */
+function artifactReferenceKey(
+  taskId: string,
+  link: {
+    provider: string;
+    kind: string;
+    repo_owner: string | null;
+    repo_name: string | null;
+    external_ref: string | null;
+    url: string;
+  },
+): string {
+  /**
+   * Storage identity, not URL identity: GitHub uniqueness is
+   * (task, provider, kind, repo, ref) and HTTPS uniqueness is
+   * (task, kind, url). A JSON tuple avoids delimiter collisions between
+   * fields that may themselves contain a separator.
+   */
+  if (link.provider === 'github') {
+    return JSON.stringify([
+      'github',
+      taskId,
+      link.kind,
+      link.repo_owner ?? '',
+      link.repo_name ?? '',
+      link.external_ref ?? '',
+    ]);
+  }
+  return JSON.stringify(['https', taskId, link.kind, link.url]);
 }
 
 function warn(warnings: Set<string>, message: string): void {
   if (warnings.size < WARNING_LIMIT) warnings.add(message);
+}
+
+interface ProgressMapping {
+  id: string;
+  task_id: string;
+}
+
+interface NormalizedReference {
+  provider: 'github' | 'https';
+  kind: string;
+  repo_owner: string | null;
+  repo_name: string | null;
+  external_ref: string | null;
+  url: string;
+}
+
+/**
+ * V3 references are normalized and validated before persistence. New typed
+ * references (CI runs and every HTTPS kind) must already be in canonical
+ * form. Legacy pull requests and commits keep the exact URL stored under the
+ * legacy rules, including ordinary query formatting, so a same-project self
+ * merge of the repo's own export does not drift. Legacy V1/V2 rows keep their
+ * historical shapes and are never passed through these checks.
+ */
+function normalizeImportedV3Reference(
+  reference: ProjectExportV3['artifact_references'][number],
+  projectRepoUrl: string | null,
+): NormalizedReference {
+  if (reference.provider === 'github') {
+    if (reference.kind === 'ci_run') {
+      const normalized = normalizeGitHubArtifactLinkInput(
+        reference.url,
+        projectRepoUrl,
+      );
+      if (normalized === null) throw new DomainError('validation_failed');
+      if (
+        normalized.kind !== reference.kind ||
+        normalized.repo_owner !== reference.repo_owner ||
+        normalized.repo_name !== reference.repo_name ||
+        normalized.external_ref !== reference.external_ref
+      ) {
+        throw new DomainError('validation_failed');
+      }
+      return {
+        provider: 'github',
+        kind: reference.kind,
+        repo_owner: reference.repo_owner,
+        repo_name: reference.repo_name,
+        external_ref: reference.external_ref,
+        url: normalized.url,
+      };
+    }
+    const legacy = preserveLegacyGitHubReference(reference);
+    if (legacy === null) throw new DomainError('validation_failed');
+    return legacy;
+  }
+  const normalized = normalizeHttpsArtifactUrl(reference.url);
+  if (normalized === null || normalized !== reference.url) {
+    throw new DomainError('validation_failed');
+  }
+  return {
+    provider: 'https',
+    kind: reference.kind,
+    repo_owner: null,
+    repo_name: null,
+    external_ref: null,
+    url: reference.url,
+  };
+}
+
+/**
+ * Validate a legacy GitHub pull request or commit URL without re-normalizing
+ * it. The stored URL is preserved exactly (including query formatting) while
+ * the safe scheme/provider and the repository/ref identity are still checked.
+ */
+function preserveLegacyGitHubReference(
+  reference: ProjectExportV3['artifact_references'][number],
+): NormalizedReference | null {
+  if (reference.kind !== 'pull_request' && reference.kind !== 'commit') {
+    return null;
+  }
+  if (
+    reference.repo_owner === null ||
+    reference.repo_name === null ||
+    reference.external_ref === null
+  ) {
+    return null;
+  }
+  const url = reference.url;
+  if (url === '' || url.trim() !== url) return null;
+  if (/\s/u.test(url) || /\p{Cc}/u.test(url)) return null;
+  /**
+   * The persisted `task_external_links_url_valid` CHECK requires the literal
+   * lower-case `https://github.com/` prefix for GitHub rows. URL parsing would
+   * silently lower-case an upper-case host, so accept only the exact prefix
+   * here to keep create preview and write in parity.
+   */
+  if (!url.startsWith('https://github.com/')) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol.toLowerCase() !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '') return null;
+  if (parsed.hostname.toLowerCase() !== 'github.com') return null;
+  const segments = parsed.pathname.split('/').filter((part) => part !== '');
+  if (segments.length < 2) return null;
+  if (segments.some((part) => part === '.' || part === '..')) return null;
+  const owner = segments[0]!;
+  const rawName = segments[1]!;
+  const name = rawName.endsWith('.git')
+    ? rawName.slice(0, -'.git'.length)
+    : rawName;
+  if (!githubRepoOwnerSchema.safeParse(owner).success) return null;
+  if (!githubRepoNameSchema.safeParse(name).success) return null;
+  if (name === '.' || name === '..') return null;
+  /**
+   * GitHub repository owner and name are case-insensitive, but legacy stored
+   * URLs keep their original capitalization. Compare case-insensitively while
+   * returning the literal typed values unchanged, so a self-merge of a
+   * historical export round-trips without drift.
+   */
+  if (
+    owner.toLowerCase() !== reference.repo_owner.toLowerCase() ||
+    name.toLowerCase() !== reference.repo_name.toLowerCase()
+  ) {
+    return null;
+  }
+  if (reference.kind === 'pull_request') {
+    if (segments.length < 4 || segments[2] !== 'pull') return null;
+    const number = segments[3]!;
+    if (
+      !/^\d+$/u.test(number) ||
+      Number(number) <= 0 ||
+      number !== reference.external_ref
+    ) {
+      return null;
+    }
+  } else {
+    if (segments.length !== 4 || segments[2] !== 'commit') return null;
+    const sha = segments[3]!;
+    if (
+      !/^[0-9a-f]{7,40}$/iu.test(sha) ||
+      sha.toLowerCase() !== reference.external_ref
+    ) {
+      return null;
+    }
+  }
+  return {
+    provider: 'github',
+    kind: reference.kind,
+    repo_owner: reference.repo_owner,
+    repo_name: reference.repo_name,
+    external_ref: reference.external_ref,
+    url,
+  };
+}
+
+/**
+ * A linked progress must resolve to a native or planned id for the same
+ * mapped task. An unresolved or cross-task progress is a validation failure.
+ */
+function resolveImportedProgressId(
+  progressTaskOf: Map<string, ProgressMapping>,
+  sourceProgressId: string | null,
+  taskId: string,
+  existingProgressTaskOf?: Map<string, string>,
+): string | null {
+  if (sourceProgressId === null) return null;
+  const mapping = progressTaskOf.get(sourceProgressId);
+  if (mapping === undefined || mapping.task_id !== taskId) {
+    throw new DomainError('validation_failed');
+  }
+  /**
+   * A resolved target that already exists natively must belong to the mapped
+   * task; the bundle's own entry.task_id alone does not establish that
+   * relation. Check the resolved target (native or deterministic), not the
+   * source id.
+   */
+  if (existingProgressTaskOf?.has(mapping.id) === true) {
+    if (existingProgressTaskOf.get(mapping.id) !== taskId) {
+      throw new DomainError('validation_failed');
+    }
+  }
+  return mapping.id;
+}
+
+/**
+ * Immutable reference meaning used to distinguish a true duplicate from a
+ * semantic drift. Mutable sync-cache fields are deliberately excluded.
+ */
+function immutableReferenceKey(parts: {
+  provider: string;
+  kind: string;
+  repo_owner: string | null;
+  repo_name: string | null;
+  external_ref: string | null;
+  url: string;
+  title: string;
+  label: string | null;
+  source: string | null;
+  revision: string | null;
+  commit: string | null;
+  version: string | null;
+  progress_source: string | null;
+  created_by: string | null;
+  created_at: string;
+}): string {
+  return JSON.stringify([
+    parts.provider,
+    parts.kind,
+    parts.repo_owner ?? '',
+    parts.repo_name ?? '',
+    parts.external_ref ?? '',
+    parts.url,
+    parts.title,
+    parts.label ?? '',
+    parts.source ?? '',
+    parts.revision ?? '',
+    parts.commit ?? '',
+    parts.version ?? '',
+    parts.progress_source ?? '',
+    parts.created_by ?? '',
+    canonicalInstant(parts.created_at),
+  ]);
 }
 
 function boundedWarnings(warnings: Set<string>): string[] {
@@ -290,10 +598,16 @@ function previewPrincipalWarnings(
   for (const comment of bundle.comments) {
     map.required(comment.author_id);
   }
-  for (const link of bundle.external_links) {
-    map.required(link.created_by_id);
+  if (bundle.schema_version === 3) {
+    for (const reference of bundle.artifact_references) {
+      map.required(reference.created_by_id);
+    }
+  } else {
+    for (const link of bundle.external_links) {
+      map.required(link.created_by_id);
+    }
   }
-  if (bundle.schema_version === 2) {
+  if (bundle.schema_version !== 1) {
     for (const decision of bundle.decisions)
       map.required(decision.created_by_id);
     for (const revision of bundle.decision_revisions)
@@ -314,7 +628,7 @@ async function createImport(
   current: Actor,
   input: ProjectImportCreateRequest,
   write: boolean,
-): Promise<ProjectImportResponse> {
+): Promise<ProjectImportResponseVersioned> {
   const bundle = input.bundle;
   const newProjectId = randomUUID();
   const warnings = new Set<string>();
@@ -322,9 +636,10 @@ async function createImport(
   previewPrincipalWarnings(bundle, map, warnings);
 
   const created = bundleCounts(bundle);
-  const skipped = emptyImportV2Counts();
+  const skipped = emptyImportV3Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
+  const isV3 = bundle.schema_version === 3;
 
   if (write) {
     const nextTaskNumber =
@@ -630,9 +945,14 @@ async function createImport(
     );
   }
 
+  const progressTaskOf = new Map<string, ProgressMapping>();
   for (const progress of bundle.task_progress) {
     const taskId = taskIdOf.get(progress.task_id);
     if (taskId === undefined) throw new DomainError('service_unavailable');
+    progressTaskOf.set(progress.id, {
+      id: idOf('progress', progress.id),
+      task_id: taskId,
+    });
     if (!write) continue;
     await client.query(
       `INSERT INTO public.task_progress
@@ -681,35 +1001,117 @@ async function createImport(
     );
   }
 
-  for (const link of bundle.external_links) {
-    const taskId = taskIdOf.get(link.task_id);
-    if (taskId === undefined) throw new DomainError('service_unavailable');
-    if (!write) continue;
-    await client.query(
-      `INSERT INTO public.task_external_links
-      (id, workspace_id, project_id, task_id, progress_id, provider, kind,
-       repo_owner, repo_name, external_ref, url, title, cached_state,
-       cached_synced_at, created_by_id, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-      [
-        idOf('externalLink', link.id),
+  if (bundle.schema_version === 3) {
+    const plannedMeanings = new Map<string, string>();
+    for (const reference of bundle.artifact_references) {
+      const taskId = taskIdOf.get(reference.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      const normalized = normalizeImportedV3Reference(
+        reference,
+        bundle.project.repo_url,
+      );
+      const progressId = resolveImportedProgressId(
+        progressTaskOf,
+        reference.progress_id,
+        taskId,
+      );
+      const candidate = idOf('artifactReference', reference.id);
+      /**
+       * Two distinct source ids can share one storage identity. Detect the
+       * collision before any write so preview and apply agree: identical
+       * meaning keeps a single record, conflicting meaning is rejected.
+       */
+      const key = artifactReferenceKey(taskId, normalized);
+      const meaning = immutableReferenceKey({
+        provider: normalized.provider,
+        kind: normalized.kind,
+        repo_owner: normalized.repo_owner,
+        repo_name: normalized.repo_name,
+        external_ref: normalized.external_ref,
+        url: normalized.url,
+        title: reference.title,
+        label: reference.label,
+        source: reference.source,
+        revision: reference.revision,
+        commit: reference.commit,
+        version: reference.version,
+        progress_source: progressId,
+        created_by: map.required(reference.created_by_id),
+        created_at: reference.created_at,
+      });
+      const previousMeaning = plannedMeanings.get(key);
+      if (previousMeaning !== undefined) {
+        if (previousMeaning !== meaning) {
+          throw new DomainError('validation_failed');
+        }
+        created.artifact_references -= 1;
+        skipped.artifact_references++;
+        warn(warnings, 'Duplicate artifact reference identity');
+        continue;
+      }
+      plannedMeanings.set(key, meaning);
+      if (!write) continue;
+      const clash = await client.query<{ id: string }>(
+        'SELECT id FROM public.task_external_links WHERE workspace_id=$1 AND id=$2',
+        [current.workspaceId, candidate],
+      );
+      if (clash.rows[0] !== undefined)
+        throw new DomainError('conflict_link_exists');
+      await client.query(ARTIFACT_INSERT, [
+        candidate,
         current.workspaceId,
         newProjectId,
         taskId,
-        link.progress_id === null ? null : idOf('progress', link.progress_id),
-        link.provider,
-        link.kind,
-        link.repo_owner,
-        link.repo_name,
-        link.external_ref,
-        link.url,
-        link.title,
-        link.cached_state,
-        link.cached_synced_at,
-        map.required(link.created_by_id),
-        link.created_at,
-      ],
-    );
+        progressId,
+        normalized.provider,
+        normalized.kind,
+        normalized.repo_owner,
+        normalized.repo_name,
+        normalized.external_ref,
+        normalized.url,
+        reference.title,
+        reference.label,
+        reference.source,
+        reference.revision,
+        reference.commit,
+        reference.version,
+        reference.cached_state,
+        reference.cached_synced_at,
+        map.required(reference.created_by_id),
+        reference.created_at,
+      ]);
+    }
+  } else {
+    for (const link of bundle.external_links) {
+      const taskId = taskIdOf.get(link.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      if (!write) continue;
+      await client.query(
+        `INSERT INTO public.task_external_links
+        (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+         repo_owner, repo_name, external_ref, url, title, cached_state,
+         cached_synced_at, created_by_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          idOf('externalLink', link.id),
+          current.workspaceId,
+          newProjectId,
+          taskId,
+          link.progress_id === null ? null : idOf('progress', link.progress_id),
+          link.provider,
+          link.kind,
+          link.repo_owner,
+          link.repo_name,
+          link.external_ref,
+          link.url,
+          link.title,
+          link.cached_state,
+          link.cached_synced_at,
+          map.required(link.created_by_id),
+          link.created_at,
+        ],
+      );
+    }
   }
 
   if (write) await currentProof(client, current);
@@ -753,7 +1155,7 @@ async function createImport(
       current,
       'project_imported',
       newProjectId,
-      isV2
+      isV3
         ? {
             strategy: 'create_new',
             created,
@@ -761,12 +1163,20 @@ async function createImport(
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : {
-            strategy: 'create_new',
-            created: v1Counts(created),
-            skipped: v1Counts(skipped),
-            warning_count: warnings.size,
-          },
+        : isV2
+          ? {
+              strategy: 'create_new',
+              created: v2Counts(created),
+              skipped: v2Counts(skipped),
+              appended_history: appended,
+              warning_count: warnings.size,
+            }
+          : {
+              strategy: 'create_new',
+              created: v1Counts(created),
+              skipped: v1Counts(skipped),
+              warning_count: warnings.size,
+            },
     );
   }
 
@@ -779,12 +1189,23 @@ async function createImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV3) {
+    return projectImportV3ResponseSchema.parse({
+      ...report,
+      schema_version: 3 as const,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   return isV2
     ? projectImportV2ResponseSchema.parse({
         ...report,
         schema_version: 2 as const,
-        created: { ...created, decisions: created.decisions },
-        skipped: { ...skipped, decisions: skipped.decisions },
+        created: v2Counts(created),
+        skipped: v2Counts(skipped),
         appended_history: {
           ...appended,
           decision_revisions: appended.decision_revisions,
@@ -806,19 +1227,21 @@ async function mergeImport(
   projectId: string,
   bundle: ProjectExportBundle,
   write: boolean,
-): Promise<ProjectImportResponse> {
+): Promise<ProjectImportResponseVersioned> {
   const workspaceId = current.workspaceId;
   const warnings = new Set<string>();
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportV2Counts();
-  const skipped = emptyImportV2Counts();
+  const created = emptyImportV3Counts();
+  const skipped = emptyImportV3Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
-  const existingDecisions = isV2
-    ? await loadExistingDecisions(client, workspaceId, projectId)
-    : undefined;
+  const isV3 = bundle.schema_version === 3;
+  const existingDecisions =
+    isV2 || isV3
+      ? await loadExistingDecisions(client, workspaceId, projectId)
+      : undefined;
 
   const existingLabels = await client.query<{ id: string; name_key: string }>(
     `SELECT id, lower(name) AS name_key FROM public.project_labels
@@ -876,8 +1299,8 @@ async function mergeImport(
      WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
-  const existingProgress = await client.query<{ id: string }>(
-    'SELECT id FROM public.task_progress WHERE workspace_id=$1 AND project_id=$2',
+  const existingProgress = await client.query<{ id: string; task_id: string }>(
+    'SELECT id, task_id FROM public.task_progress WHERE workspace_id=$1 AND project_id=$2',
     [workspaceId, projectId],
   );
   const existingComments = await client.query<{ id: string }>(
@@ -894,9 +1317,42 @@ async function mergeImport(
     external_ref: string;
   }>(
     `SELECT id, task_id, provider, kind, repo_owner, repo_name, external_ref
+     FROM public.task_external_links
+     WHERE workspace_id=$1 AND project_id=$2
+       AND provider='github' AND kind IN ('pull_request','commit')`,
+    [workspaceId, projectId],
+  );
+  const existingArtifactReferences = await client.query<{
+    id: string;
+    task_id: string;
+    provider: string;
+    kind: string;
+    repo_owner: string | null;
+    repo_name: string | null;
+    external_ref: string | null;
+    url: string;
+    title: string;
+    label: string | null;
+    source: string | null;
+    revision: string | null;
+    commit: string | null;
+    version: string | null;
+    progress_id: string | null;
+    created_by_id: string;
+    created_at: string;
+  }>(
+    `SELECT id, task_id, provider, kind, repo_owner, repo_name, external_ref, url,
+            title, label, source, revision, commit, version, progress_id,
+            created_by_id,
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
      FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
+  const targetRepoRow = await client.query<{ repo_url: string | null }>(
+    'SELECT repo_url FROM public.projects WHERE workspace_id=$1 AND id=$2',
+    [workspaceId, projectId],
+  );
+  const targetRepoUrl = targetRepoRow.rows[0]?.repo_url ?? null;
   const nextRow = await client.query<{ next_task_number: number }>(
     'SELECT next_task_number FROM public.projects WHERE workspace_id=$1 AND id=$2',
     [workspaceId, projectId],
@@ -936,6 +1392,9 @@ async function mergeImport(
     ),
   );
   const progressIds = new Set(existingProgress.rows.map((row) => row.id));
+  const existingProgressTaskOf = new Map(
+    existingProgress.rows.map((row) => [row.id, row.task_id]),
+  );
   const commentIds = new Set(existingComments.rows.map((row) => row.id));
   const externalLinkIds = new Set(
     existingExternalLinks.rows.map((row) => row.id),
@@ -946,6 +1405,33 @@ async function mergeImport(
         `${row.task_id}:${row.provider}:${row.kind}:${row.repo_owner}:${row.repo_name}:${row.external_ref}`,
     ),
   );
+  const progressTaskOf = new Map<string, ProgressMapping>();
+  const referenceKeyById = new Map<string, string>();
+  const referenceMeaningById = new Map<string, string>();
+  const referenceMeaningByKey = new Map<string, string>();
+  for (const row of existingArtifactReferences.rows) {
+    const key = artifactReferenceKey(row.task_id, row);
+    const meaning = immutableReferenceKey({
+      provider: row.provider,
+      kind: row.kind,
+      repo_owner: row.repo_owner,
+      repo_name: row.repo_name,
+      external_ref: row.external_ref,
+      url: row.url,
+      title: row.title,
+      label: row.label,
+      source: row.source,
+      revision: row.revision,
+      commit: row.commit,
+      version: row.version,
+      progress_source: row.progress_id,
+      created_by: row.created_by_id,
+      created_at: row.created_at,
+    });
+    referenceKeyById.set(row.id, key);
+    referenceMeaningById.set(row.id, meaning);
+    referenceMeaningByKey.set(key, meaning);
+  }
 
   const labelIdOf = new Map<string, string>();
   const ideaIdOf = new Map<string, string>();
@@ -1351,6 +1837,8 @@ async function mergeImport(
       : progressIds.has(candidate)
         ? candidate
         : null;
+    const resolvedProgressId = matched ?? candidate;
+    progressTaskOf.set(entry.id, { id: resolvedProgressId, task_id: taskId });
     if (matched !== null) {
       skipped.task_progress++;
       continue;
@@ -1440,50 +1928,192 @@ async function mergeImport(
     }
   }
 
-  for (const link of bundle.external_links) {
-    const taskId = taskIdOf.get(link.task_id);
-    if (taskId === undefined) throw new DomainError('service_unavailable');
-    const candidate = detId('externalLink', link.id);
-    const key = `${taskId}:${link.provider}:${link.kind}:${link.repo_owner}:${link.repo_name}:${link.external_ref}`;
-    const matched =
-      externalLinkIds.has(link.id) ||
-      externalLinkIds.has(candidate) ||
-      externalLinkKeys.has(key);
-    if (matched) {
-      skipped.external_links++;
-      continue;
+  /**
+   * Unified duplicate identity: exact/deterministic id first, then the
+   * canonical artifact key. A match is only a duplicate when the immutable
+   * meaning (including resolved progress and metadata) is unchanged.
+   */
+  const matchOrPlanReference = (args: {
+    sourceId: string;
+    candidate: string;
+    taskId: string;
+    progressTarget: string | null;
+    compareMeaning: boolean;
+    incoming: {
+      provider: string;
+      kind: string;
+      repo_owner: string | null;
+      repo_name: string | null;
+      external_ref: string | null;
+      url: string;
+      title: string;
+      label: string | null;
+      source: string | null;
+      revision: string | null;
+      commit: string | null;
+      version: string | null;
+      progress_id: string | null;
+      created_by_id: string;
+      created_at: string;
+    };
+  }): 'duplicate' | 'create' => {
+    const key = artifactReferenceKey(args.taskId, args.incoming);
+    const incomingMeaning = immutableReferenceKey({
+      provider: args.incoming.provider,
+      kind: args.incoming.kind,
+      repo_owner: args.incoming.repo_owner,
+      repo_name: args.incoming.repo_name,
+      external_ref: args.incoming.external_ref,
+      url: args.incoming.url,
+      title: args.incoming.title,
+      label: args.incoming.label,
+      source: args.incoming.source,
+      revision: args.incoming.revision,
+      commit: args.incoming.commit,
+      version: args.incoming.version,
+      progress_source: args.progressTarget,
+      created_by: map.required(args.incoming.created_by_id),
+      created_at: args.incoming.created_at,
+    });
+    const exactKey =
+      referenceKeyById.get(args.sourceId) ??
+      referenceKeyById.get(args.candidate);
+    if (exactKey !== undefined && exactKey !== key) {
+      throw new DomainError('validation_failed');
     }
-    externalLinkIds.add(candidate);
-    externalLinkKeys.add(key);
-    created.external_links++;
-    if (write) {
-      await client.query(
-        `INSERT INTO public.task_external_links
-        (id, workspace_id, project_id, task_id, progress_id, provider, kind,
-         repo_owner, repo_name, external_ref, url, title, cached_state,
-         cached_synced_at, created_by_id, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
+    const exactMeaning =
+      referenceMeaningById.get(args.sourceId) ??
+      referenceMeaningById.get(args.candidate);
+    const canonicalMeaning = referenceMeaningByKey.get(key);
+    const existingMeaning = exactMeaning ?? canonicalMeaning;
+    if (existingMeaning !== undefined) {
+      if (args.compareMeaning && existingMeaning !== incomingMeaning) {
+        throw new DomainError('validation_failed');
+      }
+      return 'duplicate';
+    }
+    referenceKeyById.set(args.candidate, key);
+    referenceMeaningById.set(args.candidate, incomingMeaning);
+    referenceMeaningByKey.set(key, incomingMeaning);
+    return 'create';
+  };
+
+  if (bundle.schema_version === 3) {
+    for (const reference of bundle.artifact_references) {
+      if (numberMappedTaskIds.has(reference.task_id)) {
+        throw new DomainError('validation_failed');
+      }
+      const taskId = taskIdOf.get(reference.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      const normalized = normalizeImportedV3Reference(reference, targetRepoUrl);
+      const progressId = resolveImportedProgressId(
+        progressTaskOf,
+        reference.progress_id,
+        taskId,
+        existingProgressTaskOf,
+      );
+      const candidate = detId('artifactReference', reference.id);
+      const outcome = matchOrPlanReference({
+        sourceId: reference.id,
+        candidate,
+        taskId,
+        progressTarget: progressId,
+        compareMeaning: true,
+        incoming: {
+          provider: normalized.provider,
+          kind: normalized.kind,
+          repo_owner: normalized.repo_owner,
+          repo_name: normalized.repo_name,
+          external_ref: normalized.external_ref,
+          url: normalized.url,
+          title: reference.title,
+          label: reference.label,
+          source: reference.source,
+          revision: reference.revision,
+          commit: reference.commit,
+          version: reference.version,
+          progress_id: reference.progress_id,
+          created_by_id: reference.created_by_id,
+          created_at: reference.created_at,
+        },
+      });
+      if (outcome === 'duplicate') {
+        skipped.artifact_references++;
+        continue;
+      }
+      created.artifact_references++;
+      if (write) {
+        await client.query(ARTIFACT_INSERT, [
           candidate,
           workspaceId,
           projectId,
           taskId,
-          link.progress_id === null
-            ? null
-            : detId('progress', link.progress_id),
-          link.provider,
-          link.kind,
-          link.repo_owner,
-          link.repo_name,
-          link.external_ref,
-          link.url,
-          link.title,
-          link.cached_state,
-          link.cached_synced_at,
-          map.required(link.created_by_id),
-          link.created_at,
-        ],
-      );
+          progressId,
+          normalized.provider,
+          normalized.kind,
+          normalized.repo_owner,
+          normalized.repo_name,
+          normalized.external_ref,
+          normalized.url,
+          reference.title,
+          reference.label,
+          reference.source,
+          reference.revision,
+          reference.commit,
+          reference.version,
+          reference.cached_state,
+          reference.cached_synced_at,
+          map.required(reference.created_by_id),
+          reference.created_at,
+        ]);
+      }
+    }
+  } else {
+    for (const link of bundle.external_links) {
+      const taskId = taskIdOf.get(link.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      const candidate = detId('externalLink', link.id);
+      const key = `${taskId}:${link.provider}:${link.kind}:${link.repo_owner}:${link.repo_name}:${link.external_ref}`;
+      const matched =
+        externalLinkIds.has(link.id) ||
+        externalLinkIds.has(candidate) ||
+        externalLinkKeys.has(key);
+      if (matched) {
+        skipped.external_links++;
+        continue;
+      }
+      externalLinkIds.add(candidate);
+      externalLinkKeys.add(key);
+      created.external_links++;
+      if (write) {
+        await client.query(
+          `INSERT INTO public.task_external_links
+          (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+           repo_owner, repo_name, external_ref, url, title, cached_state,
+           cached_synced_at, created_by_id, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+          [
+            candidate,
+            workspaceId,
+            projectId,
+            taskId,
+            link.progress_id === null
+              ? null
+              : detId('progress', link.progress_id),
+            link.provider,
+            link.kind,
+            link.repo_owner,
+            link.repo_name,
+            link.external_ref,
+            link.url,
+            link.title,
+            link.cached_state,
+            link.cached_synced_at,
+            map.required(link.created_by_id),
+            link.created_at,
+          ],
+        );
+      }
     }
   }
 
@@ -1523,7 +2153,7 @@ async function mergeImport(
   const hasEffects =
     Object.values(created).some((value) => value > 0) ||
     Object.values(appended).some((value) => value > 0);
-  if (write && (!isV2 || hasEffects)) {
+  if (write && (!isV2 && !isV3 ? true : hasEffects)) {
     let maxUsed = 0;
     for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
     const newNext = Math.max(currentNext, maxUsed + 1);
@@ -1538,7 +2168,7 @@ async function mergeImport(
       current,
       'project_imported',
       projectId,
-      isV2
+      isV3
         ? {
             strategy: 'merge_append_only',
             created,
@@ -1546,13 +2176,21 @@ async function mergeImport(
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : {
-            strategy: 'merge_append_only',
-            created: v1Counts(created),
-            skipped: v1Counts(skipped),
-            appended_history: v1Appended(appended),
-            warning_count: warnings.size,
-          },
+        : isV2
+          ? {
+              strategy: 'merge_append_only',
+              created: v2Counts(created),
+              skipped: v2Counts(skipped),
+              appended_history: appended,
+              warning_count: warnings.size,
+            }
+          : {
+              strategy: 'merge_append_only',
+              created: v1Counts(created),
+              skipped: v1Counts(skipped),
+              appended_history: v1Appended(appended),
+              warning_count: warnings.size,
+            },
     );
   }
 
@@ -1565,10 +2203,23 @@ async function mergeImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV3) {
+    return projectImportV3ResponseSchema.parse({
+      ...report,
+      schema_version: 3 as const,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   return isV2
     ? projectImportV2ResponseSchema.parse({
         ...report,
         schema_version: 2 as const,
+        created: v2Counts(created),
+        skipped: v2Counts(skipped),
         appended_history: {
           ...appended,
           decision_revisions: appended.decision_revisions,
@@ -1588,23 +2239,26 @@ export async function importProjectCreate(
   suppliedActor: Actor,
   suppliedKey: string,
   suppliedInput: ProjectImportCreateRequest,
-): Promise<WriteResult<ProjectImportResponse>> {
+): Promise<WriteResult<ProjectImportResponseVersioned>> {
   const actor = actorInput(suppliedActor);
   const key = parsed(idempotencyKeySchema, suppliedKey);
   const input = parsed(projectImportCreateRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
   const isV2 = input.bundle.schema_version === 2;
-  if (isV2 && !input.restore_decisions)
+  const isV3 = input.bundle.schema_version === 3;
+  if ((isV2 || isV3) && !input.restore_decisions)
     throw new DomainError('validation_failed');
-  const responseSchema = isV2
-    ? projectImportV2ResponseSchema
-    : projectImportResponseSchema;
+  const responseSchema = isV3
+    ? projectImportV3ResponseSchema
+    : isV2
+      ? projectImportV2ResponseSchema
+      : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
-      if (isV2 && current.proof.kind !== 'session')
+      if ((isV2 || isV3) && current.proof.kind !== 'session')
         throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
@@ -1614,7 +2268,7 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if (isV2 && current.proof.kind !== 'session')
+    if ((isV2 || isV3) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     return idempotent(
       client,
@@ -1637,24 +2291,27 @@ export async function importProjectMerge(
   suppliedProjectId: string,
   suppliedKey: string,
   suppliedInput: ProjectImportMergeRequest,
-): Promise<WriteResult<ProjectImportResponse>> {
+): Promise<WriteResult<ProjectImportResponseVersioned>> {
   const actor = actorInput(suppliedActor);
   const key = parsed(idempotencyKeySchema, suppliedKey);
   const input = parsed(projectImportMergeRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
   const isV2 = input.bundle.schema_version === 2;
-  if (isV2 && !input.restore_decisions)
+  const isV3 = input.bundle.schema_version === 3;
+  if ((isV2 || isV3) && !input.restore_decisions)
     throw new DomainError('validation_failed');
-  const responseSchema = isV2
-    ? projectImportV2ResponseSchema
-    : projectImportResponseSchema;
+  const responseSchema = isV3
+    ? projectImportV3ResponseSchema
+    : isV2
+      ? projectImportV2ResponseSchema
+      : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if (isV2 && current.proof.kind !== 'session')
+    if ((isV2 || isV3) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,

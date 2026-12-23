@@ -12,6 +12,7 @@ import {
   decisionStateSchema,
 } from './decisions.js';
 import { exportExternalLinkSchema } from './links.js';
+import { exportArtifactReferenceSchema } from './artifacts.js';
 import {
   labelColorSchema,
   labelDescriptionSchema,
@@ -196,9 +197,10 @@ export const portabilityExportRequestSchema = z.strictObject({
   /**
    * `v1` (default) keeps the frozen V1 export, including its participant
    * projection. `v2` additionally carries the project decision graph and the
-   * participants derived from it. No other export shape exists.
+   * participants derived from it. `v3` replaces the legacy link collection with
+   * one full-fidelity artifact reference collection.
    */
-  format: z.literal('v1').or(z.literal('v2')).default('v1'),
+  format: z.literal('v1').or(z.literal('v2')).or(z.literal('v3')).default('v1'),
 });
 
 export const projectExportSchema = z.strictObject({
@@ -293,10 +295,25 @@ export const projectExportV2Schema = projectExportSchema.extend({
   decision_events: z.array(exportDecisionEventSchema).max(5_000),
 });
 
-export const projectExportBundleSchema = z.union([
-  projectExportSchema,
-  projectExportV2Schema,
-]);
+/**
+ * Full-fidelity artifact export (`schema_version: 3`). V3 carries exactly one
+ * artifact collection: the new `artifact_references` projection replaces the
+ * legacy `external_links` collection instead of duplicating it. The V1/V2
+ * export shapes stay frozen.
+ */
+export const projectExportV3Schema = projectExportV2Schema
+  .omit({ external_links: true })
+  .extend({
+    schema_version: z.literal(3),
+    artifact_references: z.array(exportArtifactReferenceSchema).max(2_000),
+  });
+
+export type ProjectExportV3 = z.infer<typeof projectExportV3Schema>;
+
+export const projectExportBundleSchema = z.discriminatedUnion(
+  'schema_version',
+  [projectExportSchema, projectExportV2Schema, projectExportV3Schema],
+);
 
 export const projectImportCreateRequestSchema = z.strictObject({
   strategy: z.literal('create_new').default('create_new'),
@@ -356,6 +373,10 @@ export const projectImportV2CountsSchema = projectImportCountsSchema.extend({
   decision_events: nonNegInt,
 });
 
+export const projectImportV3CountsSchema = projectImportV2CountsSchema.extend({
+  artifact_references: nonNegInt.default(0),
+});
+
 /**
  * V2 import report. The V1 report shape is preserved exactly for V1 bundles.
  */
@@ -374,6 +395,13 @@ export const projectImportV2ResponseSchema = projectImportResponseSchema.extend(
     }),
   },
 );
+
+export const projectImportV3ResponseSchema =
+  projectImportV2ResponseSchema.extend({
+    schema_version: z.literal(3),
+    created: projectImportV3CountsSchema,
+    skipped: projectImportV3CountsSchema,
+  });
 
 type VisitState = 0 | 1 | 2;
 
@@ -421,9 +449,7 @@ const findCycle = (
 export function validateProjectExportBundle(
   bundle: ProjectExportBundle,
 ): { ok: true } | { ok: false; reason: string } {
-  const uniqueIdChecks: ReadonlyArray<
-    readonly [string, ReadonlyArray<string>]
-  > = [
+  const uniqueIdChecks: Array<readonly [string, ReadonlyArray<string>]> = [
     ['label', bundle.labels.map((item) => item.id)],
     ['idea', bundle.ideas.map((item) => item.id)],
     ['task', bundle.tasks.map((item) => item.id)],
@@ -434,8 +460,18 @@ export function validateProjectExportBundle(
     ['question_event', bundle.question_events.map((item) => item.id)],
     ['task_progress', bundle.task_progress.map((item) => item.id)],
     ['comment', bundle.comments.map((item) => item.id)],
-    ['external_link', bundle.external_links.map((item) => item.id)],
   ];
+  if (bundle.schema_version !== 3) {
+    uniqueIdChecks.push([
+      'external_link',
+      bundle.external_links.map((item) => item.id),
+    ]);
+  } else {
+    uniqueIdChecks.push([
+      'artifact_reference',
+      bundle.artifact_references.map((item) => item.id),
+    ]);
+  }
   for (const [collection, ids] of uniqueIdChecks) {
     const seen = new Set<string>();
     for (const id of ids) {
@@ -624,18 +660,38 @@ export function validateProjectExportBundle(
     }
   }
 
-  for (const link of bundle.external_links) {
-    if (!taskIds.has(link.task_id)) {
-      return {
-        ok: false,
-        reason: `external_link ${link.id} references unknown task ${link.task_id}`,
-      };
+  if (bundle.schema_version !== 3) {
+    for (const link of bundle.external_links) {
+      if (!taskIds.has(link.task_id)) {
+        return {
+          ok: false,
+          reason: `external_link ${link.id} references unknown task ${link.task_id}`,
+        };
+      }
+      if (link.progress_id !== null && !progressIds.has(link.progress_id)) {
+        return {
+          ok: false,
+          reason: `external_link ${link.id} references unknown progress ${link.progress_id}`,
+        };
+      }
     }
-    if (link.progress_id !== null && !progressIds.has(link.progress_id)) {
-      return {
-        ok: false,
-        reason: `external_link ${link.id} references unknown progress ${link.progress_id}`,
-      };
+  } else {
+    for (const reference of bundle.artifact_references) {
+      if (!taskIds.has(reference.task_id)) {
+        return {
+          ok: false,
+          reason: `artifact_reference ${reference.id} references unknown task ${reference.task_id}`,
+        };
+      }
+      if (
+        reference.progress_id !== null &&
+        !progressIds.has(reference.progress_id)
+      ) {
+        return {
+          ok: false,
+          reason: `artifact_reference ${reference.id} references unknown progress ${reference.progress_id}`,
+        };
+      }
     }
   }
 
@@ -672,7 +728,7 @@ export function validateProjectExportBundle(
     };
   }
 
-  if (bundle.schema_version !== 2) return { ok: true };
+  if (bundle.schema_version === 1) return { ok: true };
 
   const decisionIds = new Set<string>();
   for (const decision of bundle.decisions) {
@@ -983,4 +1039,9 @@ export type ProjectImportMergeRequest = z.infer<
 >;
 export type ProjectImportCounts = z.infer<typeof projectImportCountsSchema>;
 export type ProjectImportV2Counts = z.infer<typeof projectImportV2CountsSchema>;
+export type ProjectImportV3Counts = z.infer<typeof projectImportV3CountsSchema>;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;
+export type ProjectImportResponseVersioned =
+  | ProjectImportResponse
+  | z.infer<typeof projectImportV2ResponseSchema>
+  | z.infer<typeof projectImportV3ResponseSchema>;

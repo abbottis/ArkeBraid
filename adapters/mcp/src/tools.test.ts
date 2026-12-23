@@ -172,6 +172,30 @@ const link = {
   created_by_id: actorId,
   created_at: instant,
 } as const;
+const artifactReferenceId = '10000000-0000-4000-8000-000000000010';
+const artifactReference = {
+  id: artifactReferenceId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  task_id: taskId,
+  progress_id: generation,
+  provider: 'github',
+  kind: 'ci_run',
+  repo_owner: 'acme',
+  repo_name: 'api',
+  external_ref: '99',
+  url: 'https://github.com/acme/api/actions/runs/99',
+  title: '',
+  label: null,
+  source: 'user',
+  revision: null,
+  commit: null,
+  version: null,
+  cached_state: null,
+  cached_synced_at: null,
+  created_by_id: actorId,
+  created_at: instant,
+} as const;
 const decision = {
   id: decisionId,
   workspace_id: workspaceId,
@@ -627,11 +651,89 @@ describe('P2.5 MCP tool mapping', () => {
     });
   });
 
+  it('forwards a progress-bearing artifact reference add', async () => {
+    const route: Handler = (path, options) => {
+      if (path.split('?')[0] === `/tasks/${taskId}/references`)
+        return artifactReference;
+      return defaultRoute(path, options);
+    };
+    const { client, seen } = await testPair(route);
+    const result = await client.callTool({
+      name: 'manage_task_reference',
+      arguments: {
+        task_id: taskId,
+        action: 'add',
+        expected_version: version,
+        idempotency_key: key,
+        kind: 'ci_run',
+        ref: 'acme/api#99',
+        progress_id: generation,
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/tasks/${taskId}/references`,
+      {
+        method: 'POST',
+        version,
+        idempotencyKey: key,
+        body: {
+          kind: 'ci_run',
+          ref: 'acme/api#99',
+          progress_id: generation,
+        },
+      },
+    ]);
+  });
+
+  it('forwards a minimal artifact reference remove', async () => {
+    const route: Handler = (path, options) => {
+      if (
+        path.split('?')[0] ===
+        `/tasks/${taskId}/references/${artifactReferenceId}`
+      )
+        return artifactReference;
+      return defaultRoute(path, options);
+    };
+    const { client, seen } = await testPair(route);
+    const result = await client.callTool({
+      name: 'manage_task_reference',
+      arguments: {
+        task_id: taskId,
+        action: 'remove',
+        expected_version: version,
+        idempotency_key: key,
+        reference_id: artifactReferenceId,
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/tasks/${taskId}/references/${artifactReferenceId}`,
+      { method: 'DELETE', version, idempotencyKey: key },
+    ]);
+  });
+
   it('advertises strict tool schemas and distinguishes reads, keyed commands and PATCH', async () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(62);
+    expect(tools).toHaveLength(65);
+    expect(byName.get('list_task_references')?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('manage_task_reference')?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('list_project_references')?.annotations).toMatchObject({
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);

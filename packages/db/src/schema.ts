@@ -2062,15 +2062,31 @@ export const taskExternalLinks = pgTable(
     projectId: uuid('project_id').notNull(),
     taskId: uuid('task_id').notNull(),
     progressId: uuid('progress_id'),
-    provider: text('provider', { enum: ['github'] })
+    provider: text('provider', { enum: ['github', 'https'] })
       .default('github')
       .notNull(),
-    kind: text('kind', { enum: ['pull_request', 'commit'] }).notNull(),
-    repoOwner: text('repo_owner').notNull(),
-    repoName: text('repo_name').notNull(),
-    externalRef: text('external_ref').notNull(),
+    kind: text('kind', {
+      enum: [
+        'pull_request',
+        'commit',
+        'ci_run',
+        'document_url',
+        'report_url',
+        'generic_reference',
+      ],
+    }).notNull(),
+    // GitHub references keep the legacy non-null repository identity. The
+    // generic HTTPS projections store no repository columns.
+    repoOwner: text('repo_owner'),
+    repoName: text('repo_name'),
+    externalRef: text('external_ref'),
     url: text('url').notNull(),
     title: text('title').default('').notNull(),
+    label: text('label'),
+    source: text('source').default('user').notNull(),
+    revision: text('revision'),
+    commit: text('commit'),
+    version: text('version'),
     cachedState: text('cached_state', {
       enum: ['open', 'draft', 'merged', 'closed'],
     }),
@@ -2106,6 +2122,17 @@ export const taskExternalLinks = pgTable(
       table.repoName,
       table.externalRef,
     ),
+    // Nullable repository columns make the legacy unique index unusable for
+    // HTTPS references; a narrow partial index guards those duplicates by URL.
+    uniqueIndex('task_external_links_https_unique_ref')
+      .on(
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.kind,
+        table.url,
+      )
+      .where(sql`${table.provider} = 'https'`),
     index('task_external_links_task_order_idx').on(
       table.workspaceId,
       table.projectId,
@@ -2115,27 +2142,77 @@ export const taskExternalLinks = pgTable(
     ),
     check(
       'task_external_links_provider_valid',
-      sql`${table.provider} = 'github'`,
+      sql`${table.provider} in ('github', 'https')`,
     ),
     check(
       'task_external_links_kind_valid',
-      sql`${table.kind} in ('pull_request', 'commit')`,
+      sql`${table.kind} in ('pull_request', 'commit', 'ci_run', 'document_url', 'report_url', 'generic_reference')`,
     ),
+    // Legacy GitHub rows keep their original non-null repository identity;
+    // only the GitHub projection requires it.
     check(
       'task_external_links_repo_nonblank',
-      sql`char_length(${table.repoOwner}) between 1 and 100 and char_length(${table.repoName}) between 1 and 100`,
+      sql`(${table.provider} <> 'github') or (char_length(${table.repoOwner}) between 1 and 100 and char_length(${table.repoName}) between 1 and 100)`,
     ),
     check(
       'task_external_links_ref_nonblank',
-      sql`char_length(${table.externalRef}) between 1 and 64`,
+      sql`(${table.provider} <> 'github') or char_length(${table.externalRef}) between 1 and 64`,
     ),
     check(
       'task_external_links_url_valid',
-      sql`char_length(${table.url}) between 18 and 2048 and ${table.url} ~ '^https://github\\.com/'`,
+      sql`char_length(${table.url}) between 18 and 2048 and ((${table.provider} <> 'github') or ${table.url} ~ '^https://github\\.com/')`,
+    ),
+    check(
+      'task_external_links_url_https',
+      sql`${table.provider} = 'github' or ${table.url} ~ '^https://'`,
+    ),
+    check(
+      'task_external_links_url_no_credentials',
+      sql`${table.provider} = 'github' or ${table.url} !~ '://[^/]*@'`,
+    ),
+    check(
+      'task_external_links_url_generic_plain',
+      sql`${table.provider} = 'github' or ${table.url} !~ '[?#]'`,
+    ),
+    // Provider and kind must describe the same physical representation.
+    check(
+      'task_external_links_provider_kind_valid',
+      sql`(${table.provider} = 'github' and ${table.kind} in ('pull_request', 'commit', 'ci_run')) or (${table.provider} = 'https' and ${table.kind} in ('document_url', 'report_url', 'generic_reference'))`,
+    ),
+    // HTTPS projections carry no repository subtype; GitHub rows keep it.
+    check(
+      'task_external_links_https_subtype_plain',
+      sql`${table.provider} <> 'https' or (${table.repoOwner} is null and ${table.repoName} is null and ${table.externalRef} is null)`,
+    ),
+    // CI-run references are canonical positive decimal text; reject zero or
+    // leading-zero aliases. Legacy GitHub PR/commit ref text is untouched.
+    check(
+      'task_external_links_ci_run_ref_digits',
+      sql`${table.provider} <> 'github' or ${table.kind} <> 'ci_run' or (${table.externalRef} ~ '^[1-9][0-9]{0,63}$')`,
     ),
     check(
       'task_external_links_title_bounded',
       sql`char_length(${table.title}) <= 300`,
+    ),
+    check(
+      'task_external_links_label_bounded',
+      sql`${table.label} is null or char_length(${table.label}) between 1 and 120`,
+    ),
+    check(
+      'task_external_links_source_bounded',
+      sql`char_length(${table.source}) between 1 and 64`,
+    ),
+    check(
+      'task_external_links_revision_bounded',
+      sql`${table.revision} is null or char_length(${table.revision}) between 1 and 64`,
+    ),
+    check(
+      'task_external_links_commit_shape',
+      sql`${table.commit} is null or ${table.commit} ~ '^[0-9a-f]{7,40}$'`,
+    ),
+    check(
+      'task_external_links_version_bounded',
+      sql`${table.version} is null or char_length(${table.version}) between 1 and 64`,
     ),
     check(
       'task_external_links_cached_state_valid',

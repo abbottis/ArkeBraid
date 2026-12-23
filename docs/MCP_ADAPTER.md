@@ -21,7 +21,7 @@ Supply these variables to the client from its protected local configuration.
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ARKEBRAID_API_URL`     | API origin, for example `https://planner.example.com`. Use HTTP only on loopback for local development.                                                          |
 | `ARKEBRAID_API_TOKEN`   | The token issued to the named agent.                                                                                                                             |
-| `ARKEBRAID_MCP_PROFILE` | Optional profile: core (19 worker tools, recommended default in client setups), planning (53 tools), or full (all 59 tools; fallback default in 0.x when unset). |
+| `ARKEBRAID_MCP_PROFILE` | Optional profile: core (23 worker tools, recommended default in client setups), planning (59 tools), or full (all 65 tools; fallback default in 0.x when unset). |
 
 ## Run from Pi
 
@@ -67,6 +67,7 @@ exposed as tools that would always be denied.
 | Ideas                          | `list_ideas`, `create_idea`, `get_idea`, `update_idea`, `delete_idea`, `restore_idea`, `convert_idea`                                                                                                                                                        |
 | Labels                         | `list_project_labels`, `manage_project_label`, `set_task_labels`                                                                                                                                                                                             |
 | GitHub links                   | `list_task_links`, `manage_task_link`                                                                                                                                                                                                                        |
+| Artifact references            | `list_task_references`, `manage_task_reference`, `list_project_references`                                                                                                                                                                                   |
 | Preferences                    | `get_preferences`, `update_preferences`, `get_project_view_preferences`, `update_project_view_preferences`                                                                                                                                                   |
 
 Resource templates expose the same scoped reads.
@@ -81,11 +82,11 @@ Resource templates expose the same scoped reads.
 optional; when it is unset the adapter keeps the 0.x behavior and registers
 `full`.
 
-| Profile    | Tools | Contents                                                                                                                                                                                                                                                                                                                                                     |
-| ---------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `core`     | 19    | Worker execution: `get_me`, `get_project`, `get_project_context`, `list_assigned_tasks`, `list_ready_tasks`, `get_task`, `start_task`, `release_task`, `complete_task`, `save_result`, `handoff`, `list_task_progress`, `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `list_task_links`, `manage_task_link`. |
-| `planning` | 53    | Includes `core` plus workspace/project discovery, task creation/editing/lifecycle/hierarchy/dependencies/blockers, question triage, comments, activity, ideas, and labels.                                                                                                                                                                                   |
-| `full`     | 59    | Includes `planning` plus project settings/lifecycle (`update_project`, `transition_project`) and user/project view preferences.                                                                                                                                                                                                                              |
+| Profile    | Tools | Contents                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ---------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `core`     | 23    | Worker execution: `get_me`, `get_project`, `get_project_context`, `list_assigned_tasks`, `list_ready_tasks`, `get_task`, `start_task`, `release_task`, `complete_task`, `save_result`, `handoff`, `list_task_progress`, `list_questions`, `get_question`, `list_question_answers`, `ask_question`, `answer_question`, `list_task_links`, `manage_task_link`, `list_task_references`, `list_project_references`, `list_decisions`, `get_decision`. |
+| `planning` | 59    | Includes `core` plus workspace/project discovery, task creation/editing/lifecycle/hierarchy/dependencies/blockers, question triage, comments, activity, ideas, labels, decisions, and `manage_task_reference`.                                                                                                                                                                                                                                    |
+| `full`     | 65    | Includes `planning` plus project settings/lifecycle (`update_project`, `transition_project`) and user/project view preferences.                                                                                                                                                                                                                                                                                                                   |
 
 `core` is the recommended default in client setups because it keeps the worker
 context small. `planning` and `full` are optional for triage and project
@@ -208,6 +209,10 @@ are absent from discovery rather than denied at call time.
 | `POST /api/v1/tasks/:task_id/links`                                  | `manage_task_link` (`action: "add"`)                            |
 | `DELETE /api/v1/tasks/:task_id/links/:link_id`                       | `manage_task_link` (`action: "remove"`)                         |
 | `POST /api/v1/tasks/:task_id/links/:link_id/sync`                    | Excluded: explicit on-demand external GitHub status check       |
+| `GET /api/v1/tasks/:task_id/references`                              | `list_task_references`                                          |
+| `POST /api/v1/tasks/:task_id/references`                             | `manage_task_reference` (`action: "add"`)                       |
+| `DELETE /api/v1/tasks/:task_id/references/:reference_id`             | `manage_task_reference` (`action: "remove"`)                    |
+| `GET /api/v1/projects/:project_id/references`                        | `list_project_references`                                       |
 | `GET /api/v1/projects/:project_id/export`                            | Excluded: owner-only bulk portability operation                 |
 | `POST /api/v1/projects/import`                                       | Excluded: owner-only bulk portability operation                 |
 | `POST /api/v1/projects/:project_id/import`                           | Excluded: owner-only bulk portability operation                 |

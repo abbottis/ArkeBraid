@@ -180,6 +180,7 @@ export * from './project-view-preferences.js';
 export * from './saved-views.js';
 export * from './core.js';
 export * from './links.js';
+export * from './artifacts.js';
 export * from './projects.js';
 export * from './roles.js';
 export * from './context.js';

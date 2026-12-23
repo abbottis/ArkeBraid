@@ -6,17 +6,20 @@ client and an older export can still be imported by a newer one.
 
 ## Routes
 
-| Method | Path                                   | Auth                | Success                     |
-| ------ | -------------------------------------- | ------------------- | --------------------------- |
-| `GET`  | `/api/v1/projects/{project_id}/export` | `project:read`      | `200 ProjectExportBundle`   |
-| `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponse` |
-| `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponse` |
+| Method | Path                                   | Auth                | Success                              |
+| ------ | -------------------------------------- | ------------------- | ------------------------------------ |
+| `GET`  | `/api/v1/projects/{project_id}/export` | `project:read`      | `200 ProjectExportVersioned`         |
+| `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponseVersioned` |
+| `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
-`GET …/export` accepts `format` (`v1` default, `v2`). The **default export is
+`GET …/export` accepts `format` (`v1` default, `v2`, `v3`). The **default export is
 the frozen V1 shape** — adding a new collection never changes a V1 response, so
 existing consumers and recorded fixtures keep their exact bytes. Only an
 explicit `format=v2` adds the newer collections (currently decisions, decision
-revisions, revision links and decision events).
+revisions, revision links and decision events). Explicit `format=v3` adds one
+full-fidelity `artifact_references` collection instead of the legacy
+`external_links` collection; there is no duplicate legacy link collection in a
+V3 bundle.
 
 `POST …/import` creates a new project; `POST /projects/{id}/import` merges into
 an existing writable project. Both require the current human workspace owner as
@@ -30,9 +33,15 @@ plus the `Idempotency-Replayed` header. `project_imported` is recorded outside
 the response JSON on qualifying writes; an unchanged V2 merge makes no project
 or audit change (V1 merges keep their historical update and audit behaviour).
 
-A V2 bundle additionally requires `restore_decisions: true`. Owner authority is
-re-checked inside the import transaction on preview, write and replay, so a
+A V2 or V3 bundle additionally requires `restore_decisions: true`. Owner authority
+is re-checked inside the import transaction on preview, write and replay, so a
 replayed key cannot restore decisions without a currently valid owner session.
+There is no separate `restore_references` flag: a V3 import remaps its artifact
+references under the same target lock as every other row. Import failures
+return `validation_failed` for malformed bundles, unmapped progress or
+cross-task progress relations, and conflicting immutable reference meaning, and
+`conflict_link_exists` when an incoming row collides with an existing primary
+key; a dry run reports the same failures without writing.
 
 ## Identity, remapping and history
 
@@ -42,6 +51,14 @@ replayed key cannot restore decisions without a currently valid owner session.
   existing target row keeps that row's id rather than creating a duplicate, and
   distinct projects never share primary keys. A create-new import uses a fresh
   project id, so its rows differ from any other import.
+- Artifact references are matched by exact destination row id first, then by a
+  deterministic project mapping. Two source rows that map to the same target row
+  but carry different meaning are rejected instead of silently rebased; the
+  immutable metadata is preserved and validated against the remapped task and
+  progress relations. Legacy GitHub `pull_request`/`commit` URLs are preserved
+  verbatim, including an ordinary query string, so a project's own V3 export
+  merges back without re-normalizing the lookup; the strict canonical URL rules
+  apply only to new typed references and CI runs.
 - Participant references are resolved by principal id against the target
   workspace's memberships; display names are never used for matching. An
   unknown required actor is attributed to the importing principal and an unknown
@@ -67,7 +84,7 @@ replayed key cannot restore decisions without a currently valid owner session.
 ## Validation and atomicity
 
 The bundle is validated before anything is written: unique ids per collection,
-referential integrity, acyclic dependencies, and — for V2 — the decision
+referential integrity, acyclic dependencies, and — for V2/V3 — the decision
 supersession shape (a `superseded` decision must have exactly one successor, a
 predecessor may only exist on `accepted`/`superseded`, no self references,
 reciprocal pointers, and a current revision whose content matches the current

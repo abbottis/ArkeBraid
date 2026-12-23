@@ -19,6 +19,11 @@ import {
   agentTokenIssueSchema,
   agentTokenMetadataSchema,
   agentTokenRevokeResponseSchema,
+  artifactReferenceCreateSchema,
+  artifactReferenceIdSchema,
+  artifactReferenceListQuerySchema,
+  artifactReferenceListResponseSchema,
+  artifactReferenceSchema,
   availableWorkspaceHumanSchema,
   activityListQuerySchema,
   contextHttpQuerySchema,
@@ -71,11 +76,17 @@ import {
   preferencePatchSchema,
   preferencesResponseSchema,
   projectContextResponseSchema,
+  projectArtifactReferenceListQuerySchema,
+  projectArtifactReferencePageSchema,
   projectCreateSchema,
   projectExportSchema,
+  projectExportV2Schema,
+  projectExportV3Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
+  projectImportV2ResponseSchema,
+  projectImportV3ResponseSchema,
   portabilityExportRequestSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
@@ -400,6 +411,15 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectListResponse: jsonSchema(projectListResponseSchema),
     ProjectContextResponse: jsonSchema(projectContextResponseSchema),
     ProjectExport: jsonSchema(projectExportSchema),
+    ProjectExportV2: jsonSchema(projectExportV2Schema),
+    ProjectExportV3: jsonSchema(projectExportV3Schema),
+    ProjectExportVersioned: {
+      anyOf: [
+        ref('ProjectExport'),
+        ref('ProjectExportV2'),
+        ref('ProjectExportV3'),
+      ],
+    },
     ProjectImportCreateRequest: jsonSchema(
       projectImportCreateRequestSchema,
       'input',
@@ -409,6 +429,15 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       'input',
     ),
     ProjectImportResponse: jsonSchema(projectImportResponseSchema),
+    ProjectImportResponseV2: jsonSchema(projectImportV2ResponseSchema),
+    ProjectImportResponseV3: jsonSchema(projectImportV3ResponseSchema),
+    ProjectImportResponseVersioned: {
+      anyOf: [
+        ref('ProjectImportResponse'),
+        ref('ProjectImportResponseV2'),
+        ref('ProjectImportResponseV3'),
+      ],
+    },
     ProjectLabel: jsonSchema(projectLabelSchema),
     ProjectLabelCreate: jsonSchema(projectLabelCreateSchema, 'input'),
     ProjectLabelPatch: {
@@ -454,6 +483,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskExternalLinkCreate: jsonSchema(taskExternalLinkCreateSchema, 'input'),
     TaskExternalLinkListResponse: jsonSchema(
       taskExternalLinkListResponseSchema,
+    ),
+    ArtifactReference: jsonSchema(artifactReferenceSchema),
+    ArtifactReferenceCreate: jsonSchema(artifactReferenceCreateSchema, 'input'),
+    ArtifactReferenceListResponse: jsonSchema(
+      artifactReferenceListResponseSchema,
+    ),
+    ProjectArtifactReferencePage: jsonSchema(
+      projectArtifactReferencePageSchema,
     ),
     Decision: jsonSchema(decisionDetailSchema),
     DecisionCreate: jsonSchema(decisionCreateSchema, 'input'),
@@ -905,6 +942,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           in: 'path',
           required: true,
           schema: jsonSchema(taskExternalLinkIdSchema),
+        },
+        ReferenceId: {
+          name: 'reference_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(artifactReferenceIdSchema),
+          description:
+            'Selector only; foreign or inaccessible references are indistinguishable from missing records.',
         },
         QuestionId: {
           name: 'question_id',
@@ -2091,8 +2136,8 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           'Export one project as a versioned JSON snapshot',
           {
             200: response(
-              'ProjectExport',
-              'Versioned project export bundle (V1 by default, V2 with format=v2).',
+              'ProjectExportVersioned',
+              'Versioned project export bundle: V1 (default), V2 with format=v2, or V3 with format=v3.',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',
@@ -2107,7 +2152,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               ...queryParameters(portabilityExportRequestSchema, '1'),
             ],
             description:
-              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection; `format=v2` additionally carries the project decision graph and the participants derived from it.',
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays. Export never writes or acknowledges anything.',
           },
         ),
       },
@@ -2117,8 +2162,8 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           'Import a versioned JSON export bundle as a new project',
           {
             200: response(
-              'ProjectImportResponse',
-              'Import result or dry-run preview.',
+              'ProjectImportResponseVersioned',
+              'Import result or dry-run preview. The report version matches the bundle schema_version (V1, V2 or V3).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2130,7 +2175,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             requestBody: jsonBody('ProjectImportCreateRequest'),
             ...mutation,
-            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. Body limit: 10485760 bytes.`,
+            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. V2/V3 bundles require the restore_decisions consent flag and reject malformed reference identity/progress links with validation_failed; an exact or canonical duplicate whose immutable meaning changed is rejected with conflict_link_exists. Body limit: 10485760 bytes.`,
           },
           true,
           true,
@@ -2142,8 +2187,8 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           'Merge a versioned JSON export bundle into an existing project conservatively',
           {
             200: response(
-              'ProjectImportResponse',
-              'Conservative merge result or dry-run preview.',
+              'ProjectImportResponseVersioned',
+              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1, V2 or V3).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2156,7 +2201,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             requestBody: jsonBody('ProjectImportMergeRequest'),
             ...mutation,
-            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Body limit: 10485760 bytes.`,
+            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Existing references are matched by exact id, deterministic id, then canonical key; a matched row with changed immutable meaning (including linked progress) is rejected with validation_failed rather than rewritten. Body limit: 10485760 bytes.`,
           },
           true,
           true,
@@ -2529,6 +2574,97 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
           true,
           true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/references': {
+        get: operation(
+          'listTaskArtifactReferences',
+          'List structured artifact references attached to a task',
+          {
+            200: response(
+              'ArtifactReferenceListResponse',
+              'Bounded artifact reference page ordered newest first.',
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              ...queryParameters(artifactReferenceListQuerySchema, '10'),
+            ],
+            description:
+              'Task read ACL required. References are informational and never affect execution, claims or readiness. Pages are keyset-bounded and deduplicated by reference identity before the limit is applied.',
+          },
+        ),
+        post: operation(
+          'addTaskArtifactReference',
+          'Attach a structured artifact reference to a task',
+          {
+            201: response(
+              'ArtifactReference',
+              'Stored reference, or the identical stored result on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the reference resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('ArtifactReferenceCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Supports GitHub PR/commit/CI-run references (normalized from URL, owner/name#number or SHA against project.repo_url) and HTTPS document/report/generic references (validated offline, never fetched or uploaded). Generic references reject credentials, query strings and fragments. Duplicates return 409 conflict_link_exists. Increments task.version atomically while preserving active claims. Body limit: 8192 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/references/{reference_id}': {
+        delete: operation(
+          'removeTaskArtifactReference',
+          'Remove a structured artifact reference from a task',
+          {
+            200: response(
+              'ArtifactReference',
+              'Removed reference, or the stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              parameter('ReferenceId'),
+              parameter('IfMatch'),
+              ...keyed,
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Removes any reference kind and increments task.version atomically. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/references': {
+        get: operation(
+          'listProjectArtifactReferences',
+          'List and summarize project artifact references',
+          {
+            200: response(
+              'ProjectArtifactReferencePage',
+              'Bounded project reference page with a project-wide summary.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(projectArtifactReferenceListQuerySchema, '10'),
+            ],
+            description:
+              'Project read ACL required. The optional kind and q selectors filter the same keyset listing used by scoped search; q matches title, label, source and URL case-insensitively. Cursors are bound to caller, project and the exact selector combination. The summary counts every stored reference in the project.',
+          },
         ),
       },
       '/api/v1/ideas/{idea_id}': {

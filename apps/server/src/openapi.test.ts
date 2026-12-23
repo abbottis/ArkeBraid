@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(136);
+    expect(operations()).toHaveLength(140);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -1585,11 +1585,31 @@ describe('released OpenAPI transport contract', () => {
       },
       content: {
         'application/json': {
-          schema: { $ref: '#/components/schemas/ProjectExport' },
+          schema: { $ref: '#/components/schemas/ProjectExportVersioned' },
         },
       },
     });
     expect(exportOperation.description).toMatch(/repeatable-read snapshot/);
+    expect(exportOperation.description).toMatch(/format=v3/);
+    expect(document.components!.schemas!.ProjectExportVersioned).toMatchObject({
+      anyOf: [
+        { $ref: '#/components/schemas/ProjectExport' },
+        { $ref: '#/components/schemas/ProjectExportV2' },
+        { $ref: '#/components/schemas/ProjectExportV3' },
+      ],
+    });
+    for (const name of ['ProjectExportV2', 'ProjectExportV3']) {
+      expect(document.components!.schemas![name]).toMatchObject({
+        type: 'object',
+        additionalProperties: false,
+      });
+    }
+    expect(document.components!.schemas!.ProjectExportV3).toHaveProperty(
+      'properties.artifact_references',
+    );
+    expect(document.components!.schemas!.ProjectExportV3).not.toHaveProperty(
+      'properties.external_links',
+    );
 
     for (const [path, operationId, schema] of [
       [
@@ -1622,14 +1642,32 @@ describe('released OpenAPI transport contract', () => {
         headers: { 'Idempotency-Replayed': expect.any(Object) },
         content: {
           'application/json': {
-            schema: { $ref: '#/components/schemas/ProjectImportResponse' },
+            schema: {
+              $ref: '#/components/schemas/ProjectImportResponseVersioned',
+            },
           },
         },
       });
+      expect(operation.description).toMatch(/validation_failed/);
       expect(operation.responses).toHaveProperty('409');
       expect(operation.responses).toHaveProperty('413');
       expect(operation.description).toMatch(/10485760 bytes/);
     }
+    expect(
+      document.components!.schemas!.ProjectImportResponseVersioned,
+    ).toMatchObject({
+      anyOf: [
+        { $ref: '#/components/schemas/ProjectImportResponse' },
+        { $ref: '#/components/schemas/ProjectImportResponseV2' },
+        { $ref: '#/components/schemas/ProjectImportResponseV3' },
+      ],
+    });
+    expect(
+      document.components!.schemas!.ProjectImportResponseV2,
+    ).toHaveProperty('properties.created.properties.decisions');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV3,
+    ).toHaveProperty('properties.created.properties.artifact_references');
   });
 });
 
@@ -1895,6 +1933,7 @@ describe('automated OpenAPI contract matrix', () => {
       'createIdea',
       'createTask',
       'addTaskLink',
+      'addTaskArtifactReference',
       'convertIdea',
       'createSavedView',
       'createProjectQuestion',

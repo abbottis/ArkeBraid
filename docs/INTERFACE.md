@@ -134,7 +134,12 @@ selections.
 Task detail provides title-first subtask entry, links to parent and child tasks,
 prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.
-Existing task version and execution protections apply to each edit.
+Existing task version and execution protections apply to each edit. A compact
+**Artifact references** panel records typed external pointers (GitHub pull request,
+commit or CI run; document/report HTTPS link; generic reference) with their own
+add/remove, version and replay semantics; URLs open only when activated, with
+`target="_blank"` and `rel="noopener noreferrer"`. The legacy GitHub links panel
+is unchanged.
 
 Saved handoffs render a structured receipt with a summary, open items and
 blockers. Prerequisites and dependents label cross-project edges; a related

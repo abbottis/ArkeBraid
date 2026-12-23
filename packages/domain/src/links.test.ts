@@ -267,10 +267,15 @@ function route(
 
   if (
     sql.includes(
-      'FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 ORDER BY',
-    )
-  )
-    return state.link === null ? empty : { rows: [state.link], rowCount: 1 };
+      'FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3',
+    ) &&
+    sql.includes('ORDER BY')
+  ) {
+    const row = state.link;
+    if (row !== null && (row.kind === 'pull_request' || row.kind === 'commit'))
+      return { rows: [row], rowCount: 1 };
+    return empty;
+  }
 
   if (sql.startsWith('UPDATE public.task_external_links')) {
     const row = state.link;
@@ -483,6 +488,10 @@ describe('removeTaskLink', () => {
     expect(result.value.id).toBe(linkId);
     expect(state.link).toBeNull();
     expect(state.task.version).toBe(2);
+    const deleteQuery = state.queries.find((query) =>
+      query.sql.startsWith('DELETE FROM public.task_external_links'),
+    );
+    expect(deleteQuery?.sql).toContain("kind IN ('pull_request','commit')");
     expect(
       state.queries.some((query) =>
         query.sql.startsWith('UPDATE public.tasks SET version=version+1'),
@@ -515,6 +524,16 @@ describe('syncTaskLinkStatus', () => {
     );
 
     expect(result.cached_state).toBe('draft');
+    const select = state.queries.find((query) =>
+      query.sql.includes(
+        'FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4',
+      ),
+    );
+    expect(select?.sql).toContain("kind IN ('pull_request','commit')");
+    const update = state.queries.find((query) =>
+      query.sql.startsWith('UPDATE public.task_external_links'),
+    );
+    expect(update?.sql).toContain("kind IN ('pull_request','commit')");
     expect(calls).toHaveLength(1);
     expect(calls[0]?.url).toBe(
       'https://api.github.com/repos/abbottis/ArkeBraid/pulls/42',
@@ -631,5 +650,34 @@ describe('listTaskLinks', () => {
 
     expect(result.returned).toBe(1);
     expect(result.links[0]?.id).toBe(linkId);
+  });
+
+  it('never returns CI-run or HTTPS artifact rows from the legacy projection', async () => {
+    const state = seedState(
+      makeLinkRow({
+        kind: 'ci_run',
+        external_ref: '99',
+        url: 'https://github.com/abbottis/ArkeBraid/actions/runs/99',
+      }),
+    );
+
+    const result = await listTaskLinks(linkPool(state), owner, taskId);
+
+    expect(result.returned).toBe(0);
+    expect(result.links).toEqual([]);
+  });
+
+  it('scopes the legacy read to pull requests and commits', async () => {
+    const state = seedState(makeLinkRow());
+
+    await listTaskLinks(linkPool(state), owner, taskId);
+
+    const select = state.queries.find(
+      (query) =>
+        query.sql.includes(
+          'FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3',
+        ) && query.sql.includes('ORDER BY'),
+    );
+    expect(select?.sql).toContain("kind IN ('pull_request','commit')");
   });
 });

@@ -60,6 +60,12 @@ import {
   taskExternalLinkIdSchema,
   taskExternalLinkListResponseSchema,
   taskExternalLinkSchema,
+  artifactReferenceCreateSchema,
+  artifactReferenceListResponseSchema,
+  artifactReferenceSchema,
+  artifactReferenceListQuerySchema,
+  projectArtifactReferenceListQuerySchema,
+  projectArtifactReferencePageSchema,
   taskHandoffResponseSchema,
   taskHandoffSchema,
   taskIdSchema,
@@ -291,6 +297,88 @@ const manageLinkInput = z
           title === undefined,
     'Add requires ref; remove requires link_id.',
   );
+
+const taskReferenceSelector = taskSelector.extend({
+  limit: artifactReferenceListQuerySchema.shape.limit.optional(),
+  cursor: artifactReferenceListQuerySchema.shape.cursor,
+});
+
+const projectReferenceQuery = projectSelector.extend({
+  limit: projectArtifactReferenceListQuerySchema.shape.limit.optional(),
+  cursor: projectArtifactReferenceListQuerySchema.shape.cursor,
+  kind: projectArtifactReferenceListQuerySchema.shape.kind,
+  q: projectArtifactReferenceListQuerySchema.shape.q,
+});
+
+const manageReferenceInput = z
+  .strictObject({
+    task_id: taskIdSchema,
+    action: z.enum(['add', 'remove']),
+    expected_version: expectedVersion,
+    idempotency_key: idempotencyKeySchema,
+    kind: artifactReferenceCreateSchema.shape.kind.optional(),
+    ref: artifactReferenceCreateSchema.shape.ref,
+    url: artifactReferenceCreateSchema.shape.url,
+    progress_id: artifactReferenceCreateSchema.shape.progress_id
+      .unwrap()
+      .optional(),
+    title: artifactReferenceCreateSchema.shape.title.unwrap().optional(),
+    label: artifactReferenceCreateSchema.shape.label.unwrap().optional(),
+    source: artifactReferenceCreateSchema.shape.source.unwrap().optional(),
+    revision: artifactReferenceCreateSchema.shape.revision.unwrap().optional(),
+    commit: artifactReferenceCreateSchema.shape.commit.unwrap().optional(),
+    version: artifactReferenceCreateSchema.shape.version.unwrap().optional(),
+    reference_id: z.uuid().optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.action === 'add') {
+      if (value.reference_id !== undefined)
+        context.addIssue({
+          code: 'custom',
+          message: 'Add does not accept reference_id.',
+          path: ['reference_id'],
+        });
+      if (value.kind === undefined)
+        context.addIssue({
+          code: 'custom',
+          message: 'Add requires kind.',
+          path: ['kind'],
+        });
+      if (value.ref === undefined && value.url === undefined)
+        context.addIssue({
+          code: 'custom',
+          message: 'Add requires ref or url.',
+          path: ['ref'],
+        });
+      return;
+    }
+    if (value.reference_id === undefined) {
+      context.addIssue({
+        code: 'custom',
+        message: 'Remove requires reference_id.',
+        path: ['reference_id'],
+      });
+    }
+    for (const name of [
+      'kind',
+      'ref',
+      'url',
+      'progress_id',
+      'title',
+      'label',
+      'source',
+      'revision',
+      'commit',
+      'version',
+    ] as const) {
+      if (value[name] !== undefined)
+        context.addIssue({
+          code: 'custom',
+          message: `Remove does not accept ${name}.`,
+          path: [name],
+        });
+    }
+  });
 
 const contextualTextLimit = 600;
 const mimeType = 'application/json';
@@ -1458,6 +1546,90 @@ export function registerArkeBraidTools(
         { method: 'DELETE', version, idempotencyKey },
       );
     },
+  );
+
+  register(
+    'list_task_references',
+    'List the structured artifact references recorded on a task, newest first. Follow next_cursor for the next page.',
+    taskReferenceSelector,
+    'read',
+    ({ task_id, limit, cursor }) =>
+      client.request(
+        queryPath(`/tasks/${task_id}/references`, {
+          ...(limit === undefined ? {} : { limit }),
+          ...(cursor === undefined ? {} : { cursor }),
+        }),
+        artifactReferenceListResponseSchema,
+      ),
+  );
+
+  register(
+    'manage_task_reference',
+    'Add or remove a structured artifact reference on a task using its current version.',
+    manageReferenceInput,
+    'keyed-write',
+    ({
+      task_id,
+      action,
+      expected_version: version,
+      idempotency_key: idempotencyKey,
+      kind,
+      ref,
+      url,
+      progress_id,
+      title,
+      label,
+      source,
+      revision,
+      commit,
+      version: referenceVersion,
+      reference_id,
+    }) => {
+      if (action === 'add')
+        return client.request(
+          `/tasks/${task_id}/references`,
+          artifactReferenceSchema,
+          {
+            method: 'POST',
+            body: {
+              kind,
+              ...(ref !== undefined ? { ref } : {}),
+              ...(url !== undefined ? { url } : {}),
+              progress_id,
+              title,
+              label,
+              source,
+              revision,
+              commit,
+              version: referenceVersion,
+            },
+            version,
+            idempotencyKey,
+          },
+        );
+      return client.request(
+        `/tasks/${task_id}/references/${reference_id}`,
+        artifactReferenceSchema,
+        { method: 'DELETE', version, idempotencyKey },
+      );
+    },
+  );
+
+  register(
+    'list_project_references',
+    'List and summarize project artifact references with optional kind and q filters. Follow next_cursor for the next page.',
+    projectReferenceQuery,
+    'read',
+    ({ project_id, limit, cursor, kind, q }) =>
+      client.request(
+        queryPath(`/projects/${project_id}/references`, {
+          ...(limit === undefined ? {} : { limit }),
+          ...(cursor === undefined ? {} : { cursor }),
+          ...(kind === undefined ? {} : { kind }),
+          ...(q === undefined ? {} : { q }),
+        }),
+        projectArtifactReferencePageSchema,
+      ),
   );
 
   register(
