@@ -4341,42 +4341,105 @@ try {
   await check(
     'task-linked decisions stay inside the project page scope and navigate to the existing task detail',
     async () => {
-      const decisions = [];
-      for (let index = 0; index < 11; index += 1) {
-        const response = await coreApi(
-          'POST',
-          `/projects/${responsiveProject.id}/decisions`,
-          {
-            title: `Scoped task-link fixture decision ${index + 1}`,
-            body: 'Fixture decision for the task-linked projection.',
-            // The list is newest first, so the linked record is seeded first
-            // and is therefore the oldest record; it belongs after Load More.
-            ...(index === 0
-              ? { links: [{ task_id: responsiveAnchor.id }] }
-              : {}),
-          },
-        );
-        decisions.push(response.decision);
-      }
-      const linked = decisions[0];
-      // `filter({ hasText })` matches substrings, so "decision 1" would also
-      // match "decision 10"/"decision 11". Anchor the pattern to the exact
-      // title carried by the single linked record.
-      const linkedTitle = new RegExp(
-        `^${linked.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      const decisionsUrl = `${fixture.origin}/#projects/${responsiveProject.id}/decisions`;
+      const exactTitle = (title) =>
+        new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+      await page.goto(decisionsUrl);
+      // Create the only linked record through the real decision form so the
+      // create envelope, link validation and proposal path are exercised.
+      await page.getByTestId('decision-new').click();
+      const form = page.getByTestId('decision-form');
+      const proposedTitle = 'Scoped task-link fixture decision 1';
+      await form.getByTestId('decision-title').fill(proposedTitle);
+      await form
+        .getByTestId('decision-body')
+        .fill('Fixture decision for the task-linked projection.');
+      await form.getByTestId('decision-link-input').fill('not-a-task');
+      await form.getByRole('button', { name: 'Add task link' }).click();
+      await expect(
+        form.getByTestId('decision-link-tasks').locator('a'),
+      ).toHaveCount(0);
+      await expect(
+        form.getByText('Please check the entered values.'),
+      ).toBeVisible();
+      await expect(
+        page.locator(
+          `a[href="#projects/${responsiveProject.id}/tasks/not-a-task"]`,
+        ),
+      ).toHaveCount(0);
+      await form.getByTestId('decision-link-input').fill(responsiveAnchor.id);
+      await form.getByRole('button', { name: 'Add task link' }).click();
+      await expect(
+        form.getByText('Please check the entered values.'),
+      ).toHaveCount(0);
+      await expect(
+        form.getByTestId('decision-link-tasks').locator('a'),
+      ).toHaveCount(1);
+      await expect(
+        form.getByTestId('decision-link-tasks').getByRole('link'),
+      ).toHaveAttribute(
+        'href',
+        `#projects/${responsiveProject.id}/tasks/${responsiveAnchor.id}`,
       );
+      await form.getByRole('button', { name: 'Propose decision' }).click();
+      await expect(form).toBeHidden();
+      const card = () =>
+        page
+          .getByTestId('decision-detail')
+          .filter({ hasText: exactTitle(proposedTitle) })
+          .locator('..');
+      await expect(card()).toHaveCount(1);
+      await expect(
+        page
+          .getByTestId('decision-links')
+          .filter({ hasText: responsiveAnchor.id })
+          .getByRole('link'),
+      ).toHaveAttribute(
+        'href',
+        `#projects/${responsiveProject.id}/tasks/${responsiveAnchor.id}`,
+      );
+
+      // The signed-in owner accepts the proposal through the UI control.
+      await card().getByTestId('decision-accept').click();
+      await form
+        .getByTestId('decision-reason')
+        .fill('Accepted by the project owner through the interface.');
+      await form.getByRole('button', { name: 'Accept' }).click();
+      await expect(form).toBeHidden();
+      await expect(card().getByTestId('decision-notice')).toHaveText(
+        'This decision is binding.',
+      );
+
+      // Seed ten newer records through the API. The browser-created record was
+      // written first, so it stays the oldest and belongs after Load More.
+      for (let index = 0; index < 10; index += 1) {
+        await coreApi('POST', `/projects/${responsiveProject.id}/decisions`, {
+          title: `Scoped task-link fixture decision ${index + 2}`,
+          body: 'Fixture decision for the task-linked projection.',
+        });
+      }
+      const stored = await coreApi(
+        'GET',
+        `/projects/${responsiveProject.id}/decisions?limit=100`,
+      );
+      const linked = stored.decisions.find(
+        (item) => item.title === proposedTitle,
+      );
+      assert.ok(linked, 'the browser-created decision is stored');
       assert.equal(linked.links.length, 1);
       assert.equal(linked.links[0].task_id, responsiveAnchor.id);
-      await page.goto(
-        `${fixture.origin}/#projects/${responsiveProject.id}/decisions`,
-      );
+      // Reload so the paginated first page is stable before asserting order.
+      await page.reload();
       await expect
         .poll(() => page.locator('[data-testid="decision-detail"]').count())
         .toBe(10);
-      // The list is newest first, so the record seeded first is the oldest and
-      // must not appear on the first page.
+      // `filter({ hasText })` matches substrings, so "decision 1" would also
+      // match "decision 10"/"decision 11". Anchor the pattern to the exact
+      // title carried by the single linked record.
       await expect(
-        page.getByTestId('decision-detail').filter({ hasText: linkedTitle }),
+        page.getByTestId('decision-detail').filter({
+          hasText: exactTitle(proposedTitle),
+        }),
       ).toHaveCount(0);
       // The existing visible load-more control continues the same
       // project-scoped page.
@@ -4385,7 +4448,9 @@ try {
         .poll(() => page.locator('[data-testid="decision-detail"]').count())
         .toBe(11);
       await expect(
-        page.getByTestId('decision-detail').filter({ hasText: linkedTitle }),
+        page.getByTestId('decision-detail').filter({
+          hasText: exactTitle(proposedTitle),
+        }),
       ).toHaveCount(1);
       const link = page
         .getByTestId('decision-links')
@@ -4403,7 +4468,7 @@ try {
       await expect(
         page
           .getByTestId('task-decision-title')
-          .filter({ hasText: linkedTitle }),
+          .filter({ hasText: exactTitle(proposedTitle) }),
       ).toHaveCount(1);
       await noOverflow();
       // Isolate the case: restore the narrow Kanban board the downstream touch

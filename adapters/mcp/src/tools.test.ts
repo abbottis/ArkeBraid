@@ -467,7 +467,7 @@ const defaultRoute: Handler = (path, options) => {
       : questionPage;
   if (endpoint === `/projects/${projectId}/decisions`)
     return options?.method === 'POST'
-      ? decision
+      ? { decision }
       : { decisions: [decision], returned: 1, next_cursor: null };
   if (endpoint === `/projects/${projectId}/decisions/${decisionId}`)
     return decision;
@@ -619,6 +619,7 @@ describe('P2.5 MCP tool mapping', () => {
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toMatchObject({
       data: { id: decisionId, state: 'proposed' },
+      replayed: true,
     });
     expect(seen.mock.calls[0]![1]).toMatchObject({
       method: 'POST',

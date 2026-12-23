@@ -12,6 +12,7 @@ import {
   decisionIdSchema,
   decisionListResponseSchema,
   decisionStateSchema,
+  decisionWriteResponseSchema,
   ideaConvertSchema,
   ideaCreateSchema,
   ideaIdSchema,
@@ -1502,16 +1503,18 @@ export function registerArkeBraidTools(
       idempotency_key: idempotencyKeySchema,
     }),
     'keyed-write',
-    ({ project_id, idempotency_key, ...body }) =>
-      client.request(
+    async ({ project_id, idempotency_key, ...body }) => {
+      const result = await client.request(
         `/projects/${project_id}/decisions`,
-        decisionDetailSchema,
+        decisionWriteResponseSchema,
         {
           method: 'POST',
           body,
           idempotencyKey: idempotency_key,
         },
-      ),
+      );
+      return { data: result.data.decision, replayed: result.replayed };
+    },
   );
 }
 

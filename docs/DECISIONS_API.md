@@ -75,19 +75,19 @@ SQLSTATE `55000`, and the migration's updated privileges grant the runtime role
 
 ## Routes
 
-| Method  | Path                                                       | Auth            | Success                            |
-| ------- | ---------------------------------------------------------- | --------------- | ---------------------------------- |
-| `GET`   | `/projects/{project_id}/decisions`                         | `project:read`  | `200 DecisionListResponse`         |
-| `POST`  | `/projects/{project_id}/decisions`                         | `project:write` | `201 DecisionDetail` + `Location`  |
-| `GET`   | `/projects/{project_id}/decisions/{decision_id}`           | `project:read`  | `200 DecisionDetail`               |
-| `PATCH` | `/projects/{project_id}/decisions/{decision_id}`           | `project:write` | `200 DecisionDetail`               |
-| `POST`  | `/projects/{project_id}/decisions/{decision_id}/accept`    | human maintain  | `200 DecisionDetail`               |
-| `POST`  | `/projects/{project_id}/decisions/{decision_id}/reject`    | human maintain  | `200 DecisionDetail`               |
-| `POST`  | `/projects/{project_id}/decisions/{decision_id}/supersede` | human maintain  | `200 DecisionDetail`               |
-| `GET`   | `…/decisions/{decision_id}/history`                        | `project:read`  | `200 DecisionHistoryResponse`      |
-| `GET`   | `…/decisions/{decision_id}/revisions`                      | `project:read`  | `200 DecisionRevisionListResponse` |
-| `GET`   | `…/decision-activity`                                      | `project:read`  | `200 DecisionActivityResponse`     |
-| `GET`   | `/projects/{project_id}/decision-search`                   | `project:read`  | `200 DecisionSearchResponse`       |
+| Method  | Path                                                       | Auth            | Success                                  |
+| ------- | ---------------------------------------------------------- | --------------- | ---------------------------------------- |
+| `GET`   | `/projects/{project_id}/decisions`                         | `project:read`  | `200 DecisionListResponse`               |
+| `POST`  | `/projects/{project_id}/decisions`                         | `project:write` | `201 DecisionWriteResponse` + `Location` |
+| `GET`   | `/projects/{project_id}/decisions/{decision_id}`           | `project:read`  | `200 DecisionDetail`                     |
+| `PATCH` | `/projects/{project_id}/decisions/{decision_id}`           | `project:write` | `200 DecisionWriteResponse`              |
+| `POST`  | `/projects/{project_id}/decisions/{decision_id}/accept`    | human maintain  | `200 DecisionWriteResponse`              |
+| `POST`  | `/projects/{project_id}/decisions/{decision_id}/reject`    | human maintain  | `200 DecisionWriteResponse`              |
+| `POST`  | `/projects/{project_id}/decisions/{decision_id}/supersede` | human maintain  | `200 DecisionWriteResponse`              |
+| `GET`   | `…/decisions/{decision_id}/history`                        | `project:read`  | `200 DecisionHistoryResponse`            |
+| `GET`   | `…/decisions/{decision_id}/revisions`                      | `project:read`  | `200 DecisionRevisionListResponse`       |
+| `GET`   | `…/decision-activity`                                      | `project:read`  | `200 DecisionActivityResponse`           |
+| `GET`   | `/projects/{project_id}/decision-search`                   | `project:read`  | `200 DecisionSearchResponse`             |
 
 ### Query and body shapes
 

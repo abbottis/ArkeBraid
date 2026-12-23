@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   decisionCreateSchema,
-  decisionDetailSchema,
+  decisionLinkInputSchema,
   decisionListResponseSchema,
+  decisionWriteResponseSchema,
   projectSchema,
   type Decision,
   type DecisionState,
@@ -47,7 +48,7 @@ function originSummary(decision: Decision, t: (key: string) => string): string {
 }
 
 function taskLinkLabel(projectId: string, taskId: string): string {
-  return `#projects/${projectId}/tasks/${taskId}`;
+  return `#projects/${encodeURIComponent(projectId)}/tasks/${encodeURIComponent(taskId)}`;
 }
 
 interface DecisionFormProps {
@@ -132,7 +133,7 @@ function DecisionForm({
       const result = decision
         ? await api.request(
             `/projects/${projectId}/decisions/${decision.id}`,
-            decisionDetailSchema,
+            decisionWriteResponseSchema,
             {
               method: 'PATCH',
               body: parsed.data,
@@ -143,7 +144,7 @@ function DecisionForm({
           )
         : await api.request(
             `/projects/${projectId}/decisions`,
-            decisionDetailSchema,
+            decisionWriteResponseSchema,
             {
               method: 'POST',
               body: parsed.data,
@@ -152,7 +153,7 @@ function DecisionForm({
             },
           );
       if (controller.signal.aborted) return;
-      onDone(result);
+      onDone(result.decision);
     } catch (error) {
       if (aborted(error) || controller.signal.aborted) return;
       setFailure(
@@ -255,8 +256,18 @@ function DecisionForm({
             onClick={() => {
               const value = linkDraft.trim();
               if (value === '') return;
+              const parsed = decisionLinkInputSchema.safeParse({
+                task_id: value,
+              });
+              if (!parsed.success) {
+                setFailure('validation_failed');
+                return;
+              }
+              setFailure(null);
               setLinks((current) =>
-                current.includes(value) ? current : [...current, value],
+                current.includes(parsed.data.task_id)
+                  ? current
+                  : [...current, parsed.data.task_id],
               );
               setLinkDraft('');
             }}
@@ -328,7 +339,7 @@ function BindingActions({
         mode === 'supersede'
           ? await api.request(
               `/projects/${projectId}/decisions/${decision.id}/supersede`,
-              decisionDetailSchema,
+              decisionWriteResponseSchema,
               {
                 method: 'POST',
                 body: { title, body, reason },
@@ -339,7 +350,7 @@ function BindingActions({
             )
           : await api.request(
               `/projects/${projectId}/decisions/${decision.id}/${mode}`,
-              decisionDetailSchema,
+              decisionWriteResponseSchema,
               {
                 method: 'POST',
                 body: { reason },
@@ -349,7 +360,7 @@ function BindingActions({
               },
             );
       if (controller.signal.aborted) return;
-      onDone(result);
+      onDone(result.decision);
     } catch (error) {
       if (aborted(error) || controller.signal.aborted) return;
       setFailure(
@@ -747,7 +758,7 @@ export function PromoteAnswerButton({
     try {
       await api.request(
         `/projects/${projectId}/decisions`,
-        decisionDetailSchema,
+        decisionWriteResponseSchema,
         {
           method: 'POST',
           body: {
