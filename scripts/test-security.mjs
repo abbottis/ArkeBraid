@@ -493,6 +493,7 @@ const PARAMS = {
   token_id: null,
   webhook_id: null,
   link_id: null,
+  decision_id: null,
   channel: 'email',
 };
 
@@ -801,6 +802,45 @@ async function main() {
       `[security] server ready at ${base}; ${OPERATIONS.length} operations (${PUBLIC_OPERATIONS.length} public, ${PROTECTED_OPERATIONS.length} protected)\n`,
     );
 
+    // Decision fixtures are created through the ordinary authorized HTTP surface
+    // so the route matrix resolves real decision ids in both the probe project
+    // (broad sweeps) and the scoped project (foreign / no-access denial).
+    const probeDecisionResponse = await fetchJson(
+      base,
+      'POST',
+      `/api/v1/projects/${projectProbe.id}/decisions`,
+      {
+        token: matrixAgent.token,
+        headers: { 'idempotency-key': uuid() },
+        body: {
+          title: 'Security probe decision',
+          body: 'Security probe decision body',
+        },
+      },
+    );
+    check('matrix agent creates a probe decision', () => {
+      assert.equal(probeDecisionResponse.status, 201);
+      assert.ok(probeDecisionResponse.body?.decision?.id);
+    });
+    const scopeDecisionResponse = await fetchJson(
+      base,
+      'POST',
+      `/api/v1/projects/${projectA.id}/decisions`,
+      {
+        token: writer.token,
+        headers: { 'idempotency-key': uuid() },
+        body: {
+          title: 'Security scoped decision',
+          body: 'Security scoped decision body',
+        },
+      },
+    );
+    check('writer creates a scoped decision', () => {
+      assert.equal(scopeDecisionResponse.status, 201);
+      assert.ok(scopeDecisionResponse.body?.decision?.id);
+    });
+    PARAMS.decision_id = probeDecisionResponse.body.decision.id;
+
     // -----------------------------------------------------------------------
     // Phase 1: credential state x route matrix
     // -----------------------------------------------------------------------
@@ -927,6 +967,7 @@ async function main() {
     PARAMS.view_id = viewA.id;
     PARAMS.label_id = labelA.id;
     PARAMS.link_id = uuid();
+    PARAMS.decision_id = scopeDecisionResponse.body.decision.id;
 
     const isDomainResourceScope = (operation) =>
       /^(project|task|idea|question):/.test(operation.policy) &&
