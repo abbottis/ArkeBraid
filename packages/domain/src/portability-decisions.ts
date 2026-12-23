@@ -22,7 +22,7 @@ const ISO_INSTANT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/;
  * instant and is zero-padded; more than six digits is unsupported precision and
  * is rejected rather than truncated.
  */
-function canonicalInstant(value: string): string {
+export function canonicalInstant(value: string): string {
   const match = ISO_INSTANT.exec(value);
   if (match === null) throw new DomainError('validation_failed');
   const fraction = match[2];

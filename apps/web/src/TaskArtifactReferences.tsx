@@ -101,8 +101,13 @@ export function TaskArtifactReferences({
   const request = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    // A task/version reload supersedes any in-flight continuation or mutation.
+    request.current?.abort();
+    request.current = null;
     const controller = new AbortController();
     setLoading(true);
+    setLoadingMore(false);
+    setBusy(false);
     setError(null);
     void api
       .request(
@@ -137,7 +142,7 @@ export function TaskArtifactReferences({
   async function addReference(event: FormEvent) {
     event.preventDefault();
     const target = value.trim();
-    if (busy || target === '') return;
+    if (busy || loadingMore || target === '') return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -178,13 +183,13 @@ export function TaskArtifactReferences({
       )
         onTaskChanged();
     } finally {
-      request.current = null;
+      if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
 
   async function loadOlderReferences() {
-    if (loadingMore || nextCursor === null) return;
+    if (busy || loadingMore || nextCursor === null) return;
     const controller = new AbortController();
     request.current = controller;
     setLoadingMore(true);
@@ -203,13 +208,13 @@ export function TaskArtifactReferences({
       if (aborted(failure) || controller.signal.aborted) return;
       setError(errorCode(failure));
     } finally {
-      request.current = null;
+      if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setLoadingMore(false);
     }
   }
 
   async function removeReference(reference: ArtifactReference) {
-    if (busy) return;
+    if (busy || loadingMore) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -238,7 +243,7 @@ export function TaskArtifactReferences({
       )
         onTaskChanged();
     } finally {
-      request.current = null;
+      if (request.current === controller) request.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -270,7 +275,7 @@ export function TaskArtifactReferences({
                   type="button"
                   className="button button-secondary"
                   data-testid="task-artifact-references-load-more"
-                  disabled={loadingMore}
+                  disabled={loadingMore || busy}
                   onClick={() => void loadOlderReferences()}
                 >
                   {t('artifactReferencesLoadMore')}
@@ -337,7 +342,7 @@ export function TaskArtifactReferences({
                 type="submit"
                 className="button button-secondary"
                 data-testid="task-artifact-reference-submit"
-                disabled={busy || value.trim() === ''}
+                disabled={busy || loadingMore || value.trim() === ''}
               >
                 {t('artifactReferenceAdd')}
               </button>

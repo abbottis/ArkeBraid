@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
+  githubRepoNameSchema,
+  githubRepoOwnerSchema,
   idempotencyKeySchema,
   normalizeGitHubArtifactLinkInput,
   normalizeHttpsArtifactUrl,
@@ -39,6 +41,7 @@ import {
   type WriteResult,
 } from './core.js';
 import {
+  canonicalInstant,
   loadExistingDecisions,
   writeImportedDecisions,
   type DecisionImportTargets,
@@ -260,15 +263,23 @@ function artifactReferenceKey(
     url: string;
   },
 ): string {
-  return [
-    taskId,
-    link.provider,
-    link.kind,
-    link.repo_owner ?? '',
-    link.repo_name ?? '',
-    link.external_ref ?? '',
-    link.url,
-  ].join(':');
+  /**
+   * Storage identity, not URL identity: GitHub uniqueness is
+   * (task, provider, kind, repo, ref) and HTTPS uniqueness is
+   * (task, kind, url). A JSON tuple avoids delimiter collisions between
+   * fields that may themselves contain a separator.
+   */
+  if (link.provider === 'github') {
+    return JSON.stringify([
+      'github',
+      taskId,
+      link.kind,
+      link.repo_owner ?? '',
+      link.repo_name ?? '',
+      link.external_ref ?? '',
+    ]);
+  }
+  return JSON.stringify(['https', taskId, link.kind, link.url]);
 }
 
 function warn(warnings: Set<string>, message: string): void {
@@ -290,38 +301,44 @@ interface NormalizedReference {
 }
 
 /**
- * V3 references are normalized and validated before persistence. GitHub
- * identity is re-derived from the canonical URL (using the target project's
- * default repository when the URL is relative), and HTTPS references must
- * already be in canonical form. Legacy V1/V2 rows keep their historical
- * shapes and are never passed through these checks.
+ * V3 references are normalized and validated before persistence. New typed
+ * references (CI runs and every HTTPS kind) must already be in canonical
+ * form. Legacy pull requests and commits keep the exact URL stored under the
+ * legacy rules, including ordinary query formatting, so a same-project self
+ * merge of the repo's own export does not drift. Legacy V1/V2 rows keep their
+ * historical shapes and are never passed through these checks.
  */
 function normalizeImportedV3Reference(
   reference: ProjectExportV3['artifact_references'][number],
   projectRepoUrl: string | null,
 ): NormalizedReference {
   if (reference.provider === 'github') {
-    const normalized = normalizeGitHubArtifactLinkInput(
-      reference.url,
-      projectRepoUrl,
-    );
-    if (normalized === null) throw new DomainError('validation_failed');
-    if (
-      normalized.kind !== reference.kind ||
-      normalized.repo_owner !== reference.repo_owner ||
-      normalized.repo_name !== reference.repo_name ||
-      normalized.external_ref !== reference.external_ref
-    ) {
-      throw new DomainError('validation_failed');
+    if (reference.kind === 'ci_run') {
+      const normalized = normalizeGitHubArtifactLinkInput(
+        reference.url,
+        projectRepoUrl,
+      );
+      if (normalized === null) throw new DomainError('validation_failed');
+      if (
+        normalized.kind !== reference.kind ||
+        normalized.repo_owner !== reference.repo_owner ||
+        normalized.repo_name !== reference.repo_name ||
+        normalized.external_ref !== reference.external_ref
+      ) {
+        throw new DomainError('validation_failed');
+      }
+      return {
+        provider: 'github',
+        kind: reference.kind,
+        repo_owner: reference.repo_owner,
+        repo_name: reference.repo_name,
+        external_ref: reference.external_ref,
+        url: normalized.url,
+      };
     }
-    return {
-      provider: 'github',
-      kind: reference.kind,
-      repo_owner: reference.repo_owner,
-      repo_name: reference.repo_name,
-      external_ref: reference.external_ref,
-      url: normalized.url,
-    };
+    const legacy = preserveLegacyGitHubReference(reference);
+    if (legacy === null) throw new DomainError('validation_failed');
+    return legacy;
   }
   const normalized = normalizeHttpsArtifactUrl(reference.url);
   if (normalized === null || normalized !== reference.url) {
@@ -334,6 +351,80 @@ function normalizeImportedV3Reference(
     repo_name: null,
     external_ref: null,
     url: reference.url,
+  };
+}
+
+/**
+ * Validate a legacy GitHub pull request or commit URL without re-normalizing
+ * it. The stored URL is preserved exactly (including query formatting) while
+ * the safe scheme/provider and the repository/ref identity are still checked.
+ */
+function preserveLegacyGitHubReference(
+  reference: ProjectExportV3['artifact_references'][number],
+): NormalizedReference | null {
+  if (reference.kind !== 'pull_request' && reference.kind !== 'commit') {
+    return null;
+  }
+  if (
+    reference.repo_owner === null ||
+    reference.repo_name === null ||
+    reference.external_ref === null
+  ) {
+    return null;
+  }
+  const url = reference.url;
+  if (url === '' || url.trim() !== url) return null;
+  if (/\s/u.test(url) || /\p{Cc}/u.test(url)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol.toLowerCase() !== 'https:') return null;
+  if (parsed.username !== '' || parsed.password !== '') return null;
+  if (parsed.hostname.toLowerCase() !== 'github.com') return null;
+  const segments = parsed.pathname.split('/').filter((part) => part !== '');
+  if (segments.length < 2) return null;
+  if (segments.some((part) => part === '.' || part === '..')) return null;
+  const owner = segments[0]!;
+  const rawName = segments[1]!;
+  const name = rawName.endsWith('.git')
+    ? rawName.slice(0, -'.git'.length)
+    : rawName;
+  if (!githubRepoOwnerSchema.safeParse(owner).success) return null;
+  if (!githubRepoNameSchema.safeParse(name).success) return null;
+  if (name === '.' || name === '..') return null;
+  if (owner !== reference.repo_owner || name !== reference.repo_name) {
+    return null;
+  }
+  if (reference.kind === 'pull_request') {
+    if (segments.length < 4 || segments[2] !== 'pull') return null;
+    const number = segments[3]!;
+    if (
+      !/^\d+$/u.test(number) ||
+      Number(number) <= 0 ||
+      number !== reference.external_ref
+    ) {
+      return null;
+    }
+  } else {
+    if (segments.length !== 4 || segments[2] !== 'commit') return null;
+    const sha = segments[3]!;
+    if (
+      !/^[0-9a-f]{7,40}$/iu.test(sha) ||
+      sha.toLowerCase() !== reference.external_ref
+    ) {
+      return null;
+    }
+  }
+  return {
+    provider: 'github',
+    kind: reference.kind,
+    repo_owner: reference.repo_owner,
+    repo_name: reference.repo_name,
+    external_ref: reference.external_ref,
+    url,
   };
 }
 
@@ -385,8 +476,9 @@ function immutableReferenceKey(parts: {
   version: string | null;
   progress_source: string | null;
   created_by: string | null;
+  created_at: string;
 }): string {
-  return [
+  return JSON.stringify([
     parts.provider,
     parts.kind,
     parts.repo_owner ?? '',
@@ -401,7 +493,8 @@ function immutableReferenceKey(parts: {
     parts.version ?? '',
     parts.progress_source ?? '',
     parts.created_by ?? '',
-  ].join('\u001f');
+    canonicalInstant(parts.created_at),
+  ]);
 }
 
 function boundedWarnings(warnings: Set<string>): string[] {
@@ -893,6 +986,7 @@ async function createImport(
   }
 
   if (bundle.schema_version === 3) {
+    const plannedMeanings = new Map<string, string>();
     for (const reference of bundle.artifact_references) {
       const taskId = taskIdOf.get(reference.task_id);
       if (taskId === undefined) throw new DomainError('service_unavailable');
@@ -906,6 +1000,39 @@ async function createImport(
         taskId,
       );
       const candidate = idOf('artifactReference', reference.id);
+      /**
+       * Two distinct source ids can share one storage identity. Detect the
+       * collision before any write so preview and apply agree: identical
+       * meaning keeps a single record, conflicting meaning is rejected.
+       */
+      const key = artifactReferenceKey(taskId, normalized);
+      const meaning = immutableReferenceKey({
+        provider: normalized.provider,
+        kind: normalized.kind,
+        repo_owner: normalized.repo_owner,
+        repo_name: normalized.repo_name,
+        external_ref: normalized.external_ref,
+        url: normalized.url,
+        title: reference.title,
+        label: reference.label,
+        source: reference.source,
+        revision: reference.revision,
+        commit: reference.commit,
+        version: reference.version,
+        progress_source: progressId,
+        created_by: map.required(reference.created_by_id),
+        created_at: reference.created_at,
+      });
+      const previousMeaning = plannedMeanings.get(key);
+      if (previousMeaning !== undefined) {
+        if (previousMeaning !== meaning) {
+          throw new DomainError('validation_failed');
+        }
+        created.artifact_references -= 1;
+        warn(warnings, 'Duplicate artifact reference identity');
+        continue;
+      }
+      plannedMeanings.set(key, meaning);
       if (!write) continue;
       const clash = await client.query<{ id: string }>(
         'SELECT id FROM public.task_external_links WHERE workspace_id=$1 AND id=$2',
@@ -1022,8 +1149,8 @@ async function createImport(
         : isV2
           ? {
               strategy: 'create_new',
-              created,
-              skipped,
+              created: v2Counts(created),
+              skipped: v2Counts(skipped),
               appended_history: appended,
               warning_count: warnings.size,
             }
@@ -1195,11 +1322,12 @@ async function mergeImport(
     version: string | null;
     progress_id: string | null;
     created_by_id: string;
-    created_at: Date | string;
+    created_at: string;
   }>(
     `SELECT id, task_id, provider, kind, repo_owner, repo_name, external_ref, url,
             title, label, source, revision, commit, version, progress_id,
-            created_by_id, created_at
+            created_by_id,
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
      FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
@@ -1281,6 +1409,7 @@ async function mergeImport(
       version: row.version,
       progress_source: row.progress_id,
       created_by: row.created_by_id,
+      created_at: row.created_at,
     });
     referenceKeyById.set(row.id, key);
     referenceMeaningById.set(row.id, meaning);
@@ -1808,6 +1937,7 @@ async function mergeImport(
       version: string | null;
       progress_id: string | null;
       created_by_id: string;
+      created_at: string;
     };
   }): 'duplicate' | 'create' => {
     const key = artifactReferenceKey(args.taskId, args.incoming);
@@ -1826,6 +1956,7 @@ async function mergeImport(
       version: args.incoming.version,
       progress_source: args.progressTarget,
       created_by: map.required(args.incoming.created_by_id),
+      created_at: args.incoming.created_at,
     });
     const exactKey =
       referenceKeyById.get(args.sourceId) ??
@@ -1886,6 +2017,7 @@ async function mergeImport(
           version: reference.version,
           progress_id: reference.progress_id,
           created_by_id: reference.created_by_id,
+          created_at: reference.created_at,
         },
       });
       if (outcome === 'duplicate') {
@@ -2030,8 +2162,8 @@ async function mergeImport(
         : isV2
           ? {
               strategy: 'merge_append_only',
-              created,
-              skipped,
+              created: v2Counts(created),
+              skipped: v2Counts(skipped),
               appended_history: appended,
               warning_count: warnings.size,
             }

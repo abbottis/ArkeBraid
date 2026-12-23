@@ -42,9 +42,9 @@ server.
 `POST` requires a strong `If-Match` with the current task version and an
 `Idempotency-Key`; it accepts `{ kind, ref? | url?, progress_id?, title?,
 label?, source?, revision?, commit?, version? }` and returns `201` with
-`Location` and `Idempotency-Replayed`. An unknown progress relation is
-`400 validation_failed`; a conflicting row is `409 conflict_link_exists`; a
-stale version is `409 conflict_stale_version`. Add and remove bump
+`Location` and `Idempotency-Replayed`. An unknown progress relation, or one
+that belongs to another task, is `404 not_found`; a conflicting row is
+`409 conflict_link_exists`; a stale version is `409 conflict_stale_version`. Add and remove bump
 `task.version`. `DELETE` requires an empty body.
 
 Task and project listings are bounded by `limit` (default 10) and keyset
@@ -53,7 +53,8 @@ limit is applied, and cursors are bound to the workspace, principal, scope and
 selector so a cursor from another filter or project is rejected. The project
 listing additionally accepts `kind` and `q` (title/label/source/url substring)
 and returns `{ references, returned, next_cursor, summary }` where `summary`
-counts by kind and provider.
+is a nested `summary.summary` object carrying `total` plus `by_kind` and
+`by_provider` count maps.
 
 Legacy `/links` routes are unchanged strict projections over
 `pull_request`/`commit` rows only; a CI run or HTTPS reference is invisible to

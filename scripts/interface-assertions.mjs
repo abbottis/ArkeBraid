@@ -1777,99 +1777,6 @@ try {
     },
   );
   await check(
-    'artifact references create, page older rows and delete through the task panel',
-    async () => {
-      const task = await coreApi('POST', '/tasks', {
-        project_id: fixture.projectId,
-        title: 'Artifact reference browser fixture',
-      });
-      const taskId = task.id;
-      const referenceUrl = (suffix) =>
-        `https://example.test/references/${suffix}`;
-      const legacyPullRequestUrl =
-        'https://github.com/abbottis/ArkeBraid/pull/123';
-      const taskVersion = async () =>
-        (await coreApi('GET', `/tasks/${taskId}`)).version;
-      const createReference = async (body) => {
-        const version = await taskVersion();
-        return coreApi('POST', `/tasks/${taskId}/references`, body, version);
-      };
-      const referenceBody = (kind, target) => ({
-        kind,
-        url: target,
-        progress_id: null,
-        title: '',
-        label: null,
-        source: 'user',
-        revision: null,
-        commit: null,
-        version: null,
-      });
-      for (let index = 0; index < 10; index += 1) {
-        await createReference(
-          referenceBody('document_url', referenceUrl(`seeded-${index}`)),
-        );
-      }
-      await createReference(
-        referenceBody('pull_request', legacyPullRequestUrl),
-      );
-      try {
-        await navigate(`#projects/${fixture.projectId}`);
-        await taskDetail(taskId);
-        const artifactPanel = page.locator('details.task-planning').filter({
-          has: page.getByTestId('task-artifact-references-open'),
-        });
-        await artifactPanel
-          .getByTestId('task-artifact-references-open')
-          .click();
-        await expect(
-          artifactPanel.getByTestId('task-artifact-reference-form'),
-        ).toBeVisible();
-        const items = artifactPanel.locator('.task-link-list > li');
-        await expect(items).toHaveCount(10);
-        await expect(
-          artifactPanel.getByTestId('task-artifact-references-load-more'),
-        ).toBeVisible();
-        await expect(
-          artifactPanel.getByText('abbottis/ArkeBraid#123'),
-        ).toBeVisible();
-        await expect(artifactPanel.getByText('Pull request')).toBeVisible();
-        await artifactPanel
-          .getByTestId('task-artifact-reference-input')
-          .fill(referenceUrl('ui-created'));
-        await artifactPanel
-          .getByTestId('task-artifact-reference-submit')
-          .click();
-        await expect(
-          artifactPanel.getByText(referenceUrl('ui-created')),
-        ).toBeVisible();
-        await expect(
-          artifactPanel.getByText(referenceUrl('seeded-0')),
-        ).toHaveCount(0);
-        await artifactPanel
-          .getByTestId('task-artifact-references-load-more')
-          .click();
-        await expect(items).toHaveCount(12);
-        await expect(
-          artifactPanel.getByText(referenceUrl('seeded-0')),
-        ).toBeVisible();
-        const createdItem = items.filter({
-          hasText: referenceUrl('ui-created'),
-        });
-        await createdItem.getByTestId('task-artifact-reference-remove').click();
-        await expect(
-          artifactPanel.getByText(referenceUrl('ui-created')),
-        ).toHaveCount(0);
-      } finally {
-        const version = await taskVersion();
-        await coreApi('DELETE', `/tasks/${taskId}`, undefined, version);
-      }
-      await navigate(`#projects/${fixture.projectId}`);
-      await scanCurrent('core-artifact-references');
-    },
-    { responsive: true },
-  );
-  await check(
     'ordinary task edits retain local intent across a real stale-version conflict',
     async () => {
       await navigate(`#projects/${coreProject.id}`);
@@ -4280,6 +4187,121 @@ try {
           element.style.fontSize = '';
         });
       }
+    },
+    { responsive: true },
+  );
+  await check(
+    'artifact references create, page older rows and delete through the responsive task route',
+    async () => {
+      const task = await coreApi('POST', '/tasks', {
+        project_id: fixture.projectId,
+        title: 'Artifact reference browser fixture',
+      });
+      const taskId = task.id;
+      const referenceUrl = (suffix) =>
+        `https://example.test/references/${suffix}`;
+      const legacyPullRequestUrl =
+        'https://github.com/abbottis/ArkeBraid/pull/123';
+      const taskVersion = async () =>
+        (await coreApi('GET', `/tasks/${taskId}`)).version;
+      const createReference = async (body) => {
+        const version = await taskVersion();
+        return coreApi('POST', `/tasks/${taskId}/references`, body, version);
+      };
+      const referenceBody = (kind, target) => ({
+        kind,
+        url: target,
+        progress_id: null,
+        title: '',
+        label: null,
+        source: 'user',
+        revision: null,
+        commit: null,
+        version: null,
+      });
+      for (let index = 0; index < 10; index += 1) {
+        await createReference(
+          referenceBody('document_url', referenceUrl(`seeded-${index}`)),
+        );
+      }
+      await createReference(
+        referenceBody('pull_request', legacyPullRequestUrl),
+      );
+      try {
+        await navigate(`#projects/${fixture.projectId}/tasks/${taskId}`);
+        const artifactPanel = page.locator('details.task-planning').filter({
+          has: page.getByTestId('task-artifact-references-open'),
+        });
+        const artifactSummary = artifactPanel.getByTestId(
+          'task-artifact-references-open',
+        );
+        await expect(artifactSummary).toBeVisible();
+        await artifactSummary.click();
+        await expect(artifactPanel).toHaveJSProperty('open', true);
+        await expect(
+          artifactPanel.getByTestId('task-artifact-reference-form'),
+        ).toBeVisible();
+        const items = artifactPanel.locator('.task-link-list > li');
+        await expect(items).toHaveCount(10);
+        await expect(
+          artifactPanel.getByTestId('task-artifact-references-load-more'),
+        ).toBeVisible();
+        await display('en', 'dark');
+        const legacyItem = items.filter({
+          hasText: 'abbottis/ArkeBraid#123',
+        });
+        await expect(legacyItem).toHaveCount(1);
+        await expect(legacyItem.getByRole('link')).toHaveAttribute(
+          'href',
+          legacyPullRequestUrl,
+        );
+        await expect(
+          legacyItem.getByText('Pull request', { exact: true }),
+        ).toBeVisible();
+        await display('de', 'dark');
+        const linksPanel = page.locator('details.task-planning').filter({
+          has: page.getByTestId('task-links-open'),
+        });
+        await linksPanel.getByTestId('task-links-open').click();
+        await expect(
+          linksPanel.getByText('abbottis/ArkeBraid#123'),
+        ).toBeVisible();
+        await artifactPanel
+          .getByTestId('task-artifact-reference-input')
+          .fill(referenceUrl('ui-created'));
+        await artifactPanel
+          .getByTestId('task-artifact-reference-submit')
+          .click();
+        await expect(
+          artifactPanel.getByText(referenceUrl('ui-created')),
+        ).toBeVisible();
+        await expect(
+          artifactPanel.getByText(referenceUrl('seeded-0')),
+        ).toHaveCount(0);
+        await artifactPanel
+          .getByTestId('task-artifact-references-load-more')
+          .click();
+        await expect(items).toHaveCount(12);
+        await expect(
+          artifactPanel.getByText(referenceUrl('seeded-0')),
+        ).toBeVisible();
+        const createdItem = items.filter({
+          hasText: referenceUrl('ui-created'),
+        });
+        await createdItem.getByTestId('task-artifact-reference-remove').click();
+        await expect(
+          artifactPanel.getByText(referenceUrl('ui-created')),
+        ).toHaveCount(0);
+        // Both the artifact and legacy panels are open for the accessibility scan.
+        await scanCurrent('core-artifact-reference-panel');
+      } finally {
+        const version = await taskVersion();
+        await coreApi('DELETE', `/tasks/${taskId}`, undefined, version);
+      }
+      // Restore de/dark and the narrow Kanban context the touch case relies on.
+      await display('de', 'dark');
+      await page.setViewportSize({ width: 540, height: 820 });
+      await openKanban(responsiveProject.id);
     },
     { responsive: true },
   );

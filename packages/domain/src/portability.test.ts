@@ -349,6 +349,18 @@ function makeV3MergeBundle(
   } as unknown as ProjectExportV3;
 }
 
+function makeV2Bundle(): ProjectExportV2 {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 2,
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+  } as unknown as ProjectExportV2;
+}
+
 interface FakeState {
   members: string[];
   principals: { id: string; kind: 'human' | 'agent'; status: string }[];
@@ -400,6 +412,7 @@ interface FakeState {
     created_at?: string;
   }[];
   nextTaskNumber: number;
+  audits: { event: string; metadata: Record<string, unknown> }[];
   queries: string[];
 }
 
@@ -475,6 +488,7 @@ function seedState(): FakeState {
     comments: [],
     externalLinks: [],
     nextTaskNumber: 100,
+    audits: [],
     queries: [],
   };
 }
@@ -502,6 +516,13 @@ function route(
   )
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
+  if (sql.includes('INSERT INTO public.activity_log')) {
+    state.audits.push({
+      event: String(params[2]),
+      metadata: JSON.parse(String(params[4])) as Record<string, unknown>,
+    });
+    return empty;
+  }
   if (sql.includes('public.idempotency_records')) return empty;
   if (sql.includes('SELECT now()') || sql.includes('clock_timestamp() AS now'))
     return result([{ now: new Date(instant).toISOString() }]);
@@ -802,6 +823,66 @@ describe('importProjectCreate', () => {
     expect(writes(state)).toEqual([]);
   });
 
+  it('keeps one record when two V3 create references share one canonical identity', async () => {
+    const state = seedState();
+    const bundle = makeV3Bundle();
+    (
+      bundle as unknown as { artifact_references: unknown[] }
+    ).artifact_references = [
+      makeArtifactReferenceRow(rootTaskId),
+      makeLinkedArtifactReference(
+        linkedArtifactReferenceId,
+        rootTaskId,
+        null,
+        ciRunUrl,
+      ),
+    ];
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      restore_decisions: true,
+      bundle,
+    });
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.created.artifact_references).toBe(1);
+    expect(value.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Duplicate artifact reference identity'),
+      ]),
+    );
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('rejects a V3 create bundle whose references share an identity with different meaning', async () => {
+    const state = seedState();
+    const bundle = makeV3Bundle();
+    (
+      bundle as unknown as { artifact_references: unknown[] }
+    ).artifact_references = [
+      makeArtifactReferenceRow(rootTaskId),
+      {
+        ...makeLinkedArtifactReference(
+          linkedArtifactReferenceId,
+          rootTaskId,
+          null,
+          ciRunUrl,
+        ),
+        title: 'conflicting meaning',
+      },
+    ];
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
   it('requires restore_decisions for a V3 bundle', async () => {
     const state = seedState();
     await expect(
@@ -904,6 +985,59 @@ describe('importProjectMerge', () => {
     expect(writes(state)).toEqual([]);
   });
 
+  it('preserves a legacy pull request URL with query formatting through a V3 self-merge', async () => {
+    const legacyUrl =
+      'https://github.com/abbottis/ArkeBraid/pull/123?diff=split';
+    const state = seedState();
+    state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
+    state.externalLinks = [
+      {
+        ...makeExistingReferenceRow(
+          linkedArtifactReferenceId,
+          existingTaskId,
+          nativeProgressId,
+          legacyUrl,
+          ownerId,
+        ),
+        kind: 'pull_request',
+        external_ref: '123',
+      },
+    ];
+    const bundle = makeV3MergeBundle(existingTaskId, [
+      {
+        ...makeLinkedArtifactReference(
+          linkedArtifactReferenceId,
+          existingTaskId,
+          nativeProgressId,
+          legacyUrl,
+          '123',
+          ownerId,
+        ),
+        kind: 'pull_request' as const,
+        created_at: '2026-11-16T17:00:00Z',
+      },
+    ]);
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.created.artifact_references).toBe(0);
+    expect(value.skipped.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
   it('previews and applies a new V3 reference linked to existing native progress', async () => {
     const state = seedState();
     state.progress = [{ id: nativeProgressId, task_id: existingTaskId }];
@@ -958,6 +1092,26 @@ describe('importProjectMerge', () => {
         sql.includes('INSERT INTO public.task_external_links'),
       ),
     ).toBe(true);
+  });
+
+  it('records V2 merge audit counters without the V3 artifact reference shape', async () => {
+    const state = seedState();
+    await importProjectMerge(fakePool(state), owner, projectId, key, {
+      strategy: 'merge_append_only',
+      dry_run: false,
+      restore_decisions: true,
+      bundle: makeV2Bundle(),
+    });
+    const record = state.audits.find(
+      (entry) => entry.event === 'project_imported',
+    );
+    expect(record).toBeDefined();
+    expect(record?.metadata['created']).not.toHaveProperty(
+      'artifact_references',
+    );
+    expect(record?.metadata['skipped']).not.toHaveProperty(
+      'artifact_references',
+    );
   });
 
   it('rejects a V3 reference whose deterministic progress target belongs to another task', async () => {

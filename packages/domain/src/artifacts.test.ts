@@ -1,10 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it } from 'vitest';
-import {
-  artifactReferenceListResponseSchema,
-  type ArtifactReference,
-} from '@arkebraid/contracts';
-import { DomainError, type Actor } from './context.js';
+import type { Actor } from './context.js';
 import {
   addTaskArtifactReference,
   listProjectArtifactReferences,
@@ -18,7 +14,6 @@ const workspaceId = '00000000-0000-4000-8000-000000000001';
 const ownerId = '00000000-0000-4000-8000-000000000002';
 const projectId = '00000000-0000-4000-8000-000000000003';
 const taskId = '00000000-0000-4000-8000-000000000004';
-const otherTaskId = '00000000-0000-4000-8000-000000000005';
 const referenceId = '00000000-0000-4000-8000-000000000006';
 const progressId = '00000000-0000-4000-8000-000000000007';
 const sessionHash = 'a'.repeat(64);

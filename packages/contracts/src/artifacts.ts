@@ -259,7 +259,7 @@ export function normalizeHttpsArtifactUrl(value: string): string | null {
   return canonical;
 }
 
-const metadataText = (limit: number) => text(limit).nullable();
+const metadataText = (limit: number) => text(limit).min(1).nullable();
 
 export const artifactReferenceSchema = z
   .strictObject({

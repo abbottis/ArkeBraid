@@ -316,8 +316,9 @@ GitHub failure returns `503 service_unavailable` without changing stored links.
 (GitHub pull request, commit or CI run; document/report HTTPS link; generic
 external reference) with optional immutable revision/commit/version metadata.
 They are informational, perform no URL network request and store no secret.
-Listings are bounded by keyset pagination with selector-bound cursors and
-return a project-scoped summary. See [`ARTIFACTS_API.md`](ARTIFACTS_API.md).
+Listings are bounded by keyset pagination with selector-bound cursors and the
+project listing returns a project-scoped summary nested as `summary.summary`.
+See [`ARTIFACTS_API.md`](ARTIFACTS_API.md).
 
 ## Transactions and the browser
 

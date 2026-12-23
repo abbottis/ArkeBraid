@@ -55,7 +55,10 @@ key; a dry run reports the same failures without writing.
   deterministic project mapping. Two source rows that map to the same target row
   but carry different meaning are rejected instead of silently rebased; the
   immutable metadata is preserved and validated against the remapped task and
-  progress relations.
+  progress relations. Legacy GitHub `pull_request`/`commit` URLs are preserved
+  verbatim, including an ordinary query string, so a project's own V3 export
+  merges back without re-normalizing the lookup; the strict canonical URL rules
+  apply only to new typed references and CI runs.
 - Participant references are resolved by principal id against the target
   workspace's memberships; display names are never used for matching. An
   unknown required actor is attributed to the importing principal and an unknown

@@ -61,8 +61,6 @@ import {
   taskExternalLinkListResponseSchema,
   taskExternalLinkSchema,
   artifactReferenceCreateSchema,
-  artifactReferenceCursorSchema,
-  artifactReferenceKindSchema,
   artifactReferenceListResponseSchema,
   artifactReferenceSchema,
   artifactReferenceListQuerySchema,

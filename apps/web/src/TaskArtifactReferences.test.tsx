@@ -2,7 +2,6 @@ import { createI18n } from '@arkebraid/i18n';
 import {
   artifactReferenceListResponseSchema,
   artifactReferenceSchema,
-  type ArtifactReference,
   type Task,
 } from '@arkebraid/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
