@@ -1,6 +1,7 @@
 import {
   projectContextResponseSchema,
   type ContextBlocker,
+  type ContextArtifactReference,
   type ContextDecision,
   type ContextHandoff,
   type ContextQuestion,
@@ -25,6 +26,7 @@ import {
 } from './context.js';
 import { taskListIn } from './core.js';
 import { listAcceptedDecisionsForContext } from './decisions.js';
+import { listProjectArtifactReferencesForContext } from './artifacts.js';
 import { listQuestionsIn } from './questions.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 
@@ -32,6 +34,7 @@ const PREVIEW_LIMIT = 600;
 
 export type {
   ContextBlocker,
+  ContextArtifactReference,
   ContextHandoff,
   ContextQuestion,
   ContextReadyTask,
@@ -692,6 +695,71 @@ export async function getProjectContext(
       );
     }
 
+    const references =
+      query.references === true
+        ? await listProjectArtifactReferencesForContext(
+            client,
+            actor,
+            projectId,
+            { limit, cursor: query.references_cursor },
+          )
+        : null;
+    let referenceItems: ContextArtifactReference[] = [];
+    let referenceMeta: SectionMeta | undefined;
+    if (references !== null) {
+      const taskIds = [
+        ...new Set(references.references.map((reference) => reference.task_id)),
+      ];
+      const tasks = new Map<string, { number: number; title: string }>();
+      if (taskIds.length > 0) {
+        const rows = await client.query<{
+          id: string;
+          number: number;
+          title: string;
+        }>(
+          `SELECT id, number, title FROM public.tasks
+           WHERE workspace_id=$1 AND project_id=$2 AND id = ANY($3::uuid[])`,
+          [actor.workspaceId, projectId, taskIds],
+        );
+        for (const row of rows.rows)
+          tasks.set(row.id, { number: row.number, title: row.title });
+      }
+      referenceItems = references.references.flatMap((reference) => {
+        const task = tasks.get(reference.task_id);
+        return task === undefined
+          ? []
+          : [
+              {
+                id: reference.id,
+                kind: reference.kind,
+                label: reference.label,
+                url: reference.url,
+                title: reference.title,
+                task: {
+                  id: reference.task_id,
+                  number: task.number,
+                  title: task.title,
+                  detail: `/api/v1/tasks/${reference.task_id}`,
+                },
+                created_at: reference.created_at,
+                detail: `/api/v1/tasks/${reference.task_id}/references`,
+              },
+            ];
+      });
+      referenceMeta = sectionMeta(
+        limit,
+        references.returned,
+        undefined,
+        references.next_cursor,
+        references.next_cursor
+          ? {
+              path: `/api/v1/projects/${projectId}/references`,
+              query: { limit: String(limit), cursor: references.next_cursor },
+            }
+          : null,
+      );
+    }
+
     const response = {
       identity: {
         principal: {
@@ -757,6 +825,16 @@ export async function getProjectContext(
               items: decisionItems,
             },
           }),
+      ...(referenceMeta === undefined
+        ? {}
+        : {
+            references: {
+              status: 'available' as const,
+              scope: 'project_artifact_references' as const,
+              ...referenceMeta,
+              items: referenceItems,
+            },
+          }),
       truncation: {
         sections: [
           {
@@ -819,6 +897,17 @@ export async function getProjectContext(
                   total: decisionMeta.total,
                   truncated: decisionMeta.truncated,
                   next_cursor: decisionMeta.next_cursor,
+                },
+              ]),
+          ...(referenceMeta === undefined
+            ? []
+            : [
+                {
+                  section: 'references' as const,
+                  limit,
+                  returned: referenceMeta.returned,
+                  truncated: referenceMeta.truncated,
+                  next_cursor: referenceMeta.next_cursor,
                 },
               ]),
         ],

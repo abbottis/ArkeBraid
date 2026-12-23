@@ -19,6 +19,11 @@ import {
   agentTokenIssueSchema,
   agentTokenMetadataSchema,
   agentTokenRevokeResponseSchema,
+  artifactReferenceCreateSchema,
+  artifactReferenceIdSchema,
+  artifactReferenceListQuerySchema,
+  artifactReferenceListResponseSchema,
+  artifactReferenceSchema,
   availableWorkspaceHumanSchema,
   activityListQuerySchema,
   contextHttpQuerySchema,
@@ -71,6 +76,8 @@ import {
   preferencePatchSchema,
   preferencesResponseSchema,
   projectContextResponseSchema,
+  projectArtifactReferenceListQuerySchema,
+  projectArtifactReferencePageSchema,
   projectCreateSchema,
   projectExportSchema,
   projectImportCreateRequestSchema,
@@ -455,6 +462,12 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskExternalLinkListResponse: jsonSchema(
       taskExternalLinkListResponseSchema,
     ),
+    ArtifactReference: jsonSchema(artifactReferenceSchema),
+    ArtifactReferenceCreate: jsonSchema(artifactReferenceCreateSchema, 'input'),
+    ArtifactReferenceListResponse: jsonSchema(
+      artifactReferenceListResponseSchema,
+    ),
+    ProjectArtifactReferencePage: jsonSchema(projectArtifactReferencePageSchema),
     Decision: jsonSchema(decisionDetailSchema),
     DecisionCreate: jsonSchema(decisionCreateSchema, 'input'),
     DecisionEdit: jsonSchema(decisionEditSchema, 'input'),
@@ -905,6 +918,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           in: 'path',
           required: true,
           schema: jsonSchema(taskExternalLinkIdSchema),
+        },
+        ReferenceId: {
+          name: 'reference_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(artifactReferenceIdSchema),
+          description:
+            'Selector only; foreign or inaccessible references are indistinguishable from missing records.',
         },
         QuestionId: {
           name: 'question_id',
@@ -2529,6 +2550,97 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
           true,
           true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/references': {
+        get: operation(
+          'listTaskArtifactReferences',
+          'List structured artifact references attached to a task',
+          {
+            200: response(
+              'ArtifactReferenceListResponse',
+              'Bounded artifact reference page ordered newest first.',
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              ...queryParameters(artifactReferenceListQuerySchema, '10'),
+            ],
+            description:
+              'Task read ACL required. References are informational and never affect execution, claims or readiness. Pages are keyset-bounded and deduplicated by reference identity before the limit is applied.',
+          },
+        ),
+        post: operation(
+          'addTaskArtifactReference',
+          'Attach a structured artifact reference to a task',
+          {
+            201: response(
+              'ArtifactReference',
+              'Stored reference, or the identical stored result on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the reference resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('ArtifactReferenceCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Supports GitHub PR/commit/CI-run references (normalized from URL, owner/name#number or SHA against project.repo_url) and HTTPS document/report/generic references (validated offline, never fetched or uploaded). Generic references reject credentials, query strings and fragments. Duplicates return 409 conflict_link_exists. Increments task.version atomically while preserving active claims. Body limit: 8192 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/references/{reference_id}': {
+        delete: operation(
+          'removeTaskArtifactReference',
+          'Remove a structured artifact reference from a task',
+          {
+            200: response(
+              'ArtifactReference',
+              'Removed reference, or the stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              parameter('ReferenceId'),
+              parameter('IfMatch'),
+              ...keyed,
+            ],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} Task write ACL and current task version required. Removes any reference kind and increments task.version atomically. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/references': {
+        get: operation(
+          'listProjectArtifactReferences',
+          'List and summarize project artifact references',
+          {
+            200: response(
+              'ProjectArtifactReferencePage',
+              'Bounded project reference page with a project-wide summary.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(projectArtifactReferenceListQuerySchema, '10'),
+            ],
+            description:
+              'Project read ACL required. The optional kind and q selectors filter the same keyset listing used by scoped search; q matches title, label, source and URL case-insensitively. Cursors are bound to caller, project and the exact selector combination. The summary counts every stored reference in the project.',
+          },
         ),
       },
       '/api/v1/ideas/{idea_id}': {

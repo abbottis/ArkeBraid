@@ -6,14 +6,16 @@ import {
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
   projectImportV2ResponseSchema,
+  projectImportV3ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportBundle,
   type ProjectImportCounts,
   type ProjectImportCreateRequest,
   type ProjectImportMergeRequest,
-  type ProjectImportResponse,
+  type ProjectImportResponseVersioned,
   type ProjectImportV2Counts,
+  type ProjectImportV3Counts,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -40,6 +42,12 @@ import {
 } from './portability-decisions.js';
 
 const WARNING_LIMIT = 200;
+
+const ARTIFACT_INSERT = `INSERT INTO public.task_external_links
+ (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+  repo_owner, repo_name, external_ref, url, title, label, source, revision,
+  commit, version, cached_state, cached_synced_at, created_by_id, created_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`;
 
 /**
  * Deterministic UUIDv4-shaped identifier derived from a stable seed. The same
@@ -119,6 +127,10 @@ function emptyImportV2Counts(): ProjectImportV2Counts {
   };
 }
 
+function emptyImportV3Counts(): ProjectImportV3Counts {
+  return { ...emptyImportV2Counts(), artifact_references: 0 };
+}
+
 function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
   return {
     labels: counts.labels,
@@ -183,8 +195,8 @@ const exactId = (map: Map<string, string>) => {
   };
 };
 
-function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
-  return {
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV3Counts {
+  const counts: ProjectImportV3Counts = {
     ...emptyImportV2Counts(),
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
@@ -197,8 +209,42 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV2Counts {
     question_events: bundle.question_events.length,
     task_progress: bundle.task_progress.length,
     comments: bundle.comments.length,
-    external_links: bundle.external_links.length,
+    external_links: 0,
+    artifact_references: 0,
   };
+  if (bundle.schema_version === 3) {
+    counts.artifact_references = bundle.artifact_references.length;
+  } else {
+    counts.external_links = bundle.external_links.length;
+  }
+  return counts;
+}
+
+/**
+ * Canonical artifact identity used for exact-id and deterministic-key
+ * matching. V3 keys include the URL so HTTPS references with distinct targets
+ * never collapse into one another.
+ */
+function artifactReferenceKey(
+  taskId: string,
+  link: {
+    provider: string;
+    kind: string;
+    repo_owner: string | null;
+    repo_name: string | null;
+    external_ref: string | null;
+    url: string;
+  },
+): string {
+  return [
+    taskId,
+    link.provider,
+    link.kind,
+    link.repo_owner ?? '',
+    link.repo_name ?? '',
+    link.external_ref ?? '',
+    link.url,
+  ].join(':');
 }
 
 function warn(warnings: Set<string>, message: string): void {
@@ -290,10 +336,16 @@ function previewPrincipalWarnings(
   for (const comment of bundle.comments) {
     map.required(comment.author_id);
   }
-  for (const link of bundle.external_links) {
-    map.required(link.created_by_id);
+  if (bundle.schema_version === 3) {
+    for (const reference of bundle.artifact_references) {
+      map.required(reference.created_by_id);
+    }
+  } else {
+    for (const link of bundle.external_links) {
+      map.required(link.created_by_id);
+    }
   }
-  if (bundle.schema_version === 2) {
+  if (bundle.schema_version !== 1) {
     for (const decision of bundle.decisions)
       map.required(decision.created_by_id);
     for (const revision of bundle.decision_revisions)
@@ -314,7 +366,7 @@ async function createImport(
   current: Actor,
   input: ProjectImportCreateRequest,
   write: boolean,
-): Promise<ProjectImportResponse> {
+): Promise<ProjectImportResponseVersioned> {
   const bundle = input.bundle;
   const newProjectId = randomUUID();
   const warnings = new Set<string>();
@@ -322,9 +374,10 @@ async function createImport(
   previewPrincipalWarnings(bundle, map, warnings);
 
   const created = bundleCounts(bundle);
-  const skipped = emptyImportV2Counts();
+  const skipped = emptyImportV3Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
+  const isV3 = bundle.schema_version === 3;
 
   if (write) {
     const nextTaskNumber =
@@ -681,35 +734,75 @@ async function createImport(
     );
   }
 
-  for (const link of bundle.external_links) {
-    const taskId = taskIdOf.get(link.task_id);
-    if (taskId === undefined) throw new DomainError('service_unavailable');
-    if (!write) continue;
-    await client.query(
-      `INSERT INTO public.task_external_links
-      (id, workspace_id, project_id, task_id, progress_id, provider, kind,
-       repo_owner, repo_name, external_ref, url, title, cached_state,
-       cached_synced_at, created_by_id, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-      [
-        idOf('externalLink', link.id),
+  if (bundle.schema_version === 3) {
+    for (const reference of bundle.artifact_references) {
+      const taskId = taskIdOf.get(reference.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      const candidate = idOf('artifactReference', reference.id);
+      if (!write) continue;
+      const clash = await client.query<{ id: string }>(
+        'SELECT id FROM public.task_external_links WHERE workspace_id=$1 AND id=$2',
+        [current.workspaceId, candidate],
+      );
+      if (clash.rows[0] !== undefined)
+        throw new DomainError('conflict_link_exists');
+      await client.query(ARTIFACT_INSERT, [
+        candidate,
         current.workspaceId,
         newProjectId,
         taskId,
-        link.progress_id === null ? null : idOf('progress', link.progress_id),
-        link.provider,
-        link.kind,
-        link.repo_owner,
-        link.repo_name,
-        link.external_ref,
-        link.url,
-        link.title,
-        link.cached_state,
-        link.cached_synced_at,
-        map.required(link.created_by_id),
-        link.created_at,
-      ],
-    );
+        reference.progress_id === null
+          ? null
+          : idOf('progress', reference.progress_id),
+        reference.provider,
+        reference.kind,
+        reference.repo_owner,
+        reference.repo_name,
+        reference.external_ref,
+        reference.url,
+        reference.title,
+        reference.label,
+        reference.source,
+        reference.revision,
+        reference.commit,
+        reference.version,
+        reference.cached_state,
+        reference.cached_synced_at,
+        map.required(reference.created_by_id),
+        reference.created_at,
+      ]);
+    }
+  } else {
+    for (const link of bundle.external_links) {
+      const taskId = taskIdOf.get(link.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      if (!write) continue;
+      await client.query(
+        `INSERT INTO public.task_external_links
+        (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+         repo_owner, repo_name, external_ref, url, title, cached_state,
+         cached_synced_at, created_by_id, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          idOf('externalLink', link.id),
+          current.workspaceId,
+          newProjectId,
+          taskId,
+          link.progress_id === null ? null : idOf('progress', link.progress_id),
+          link.provider,
+          link.kind,
+          link.repo_owner,
+          link.repo_name,
+          link.external_ref,
+          link.url,
+          link.title,
+          link.cached_state,
+          link.cached_synced_at,
+          map.required(link.created_by_id),
+          link.created_at,
+        ],
+      );
+    }
   }
 
   if (write) await currentProof(client, current);
@@ -753,7 +846,7 @@ async function createImport(
       current,
       'project_imported',
       newProjectId,
-      isV2
+      isV3
         ? {
             strategy: 'create_new',
             created,
@@ -761,12 +854,20 @@ async function createImport(
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : {
-            strategy: 'create_new',
-            created: v1Counts(created),
-            skipped: v1Counts(skipped),
-            warning_count: warnings.size,
-          },
+        : isV2
+          ? {
+              strategy: 'create_new',
+              created,
+              skipped,
+              appended_history: appended,
+              warning_count: warnings.size,
+            }
+          : {
+              strategy: 'create_new',
+              created: v1Counts(created),
+              skipped: v1Counts(skipped),
+              warning_count: warnings.size,
+            },
     );
   }
 
@@ -779,6 +880,17 @@ async function createImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV3) {
+    return projectImportV3ResponseSchema.parse({
+      ...report,
+      schema_version: 3 as const,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   return isV2
     ? projectImportV2ResponseSchema.parse({
         ...report,
@@ -806,19 +918,21 @@ async function mergeImport(
   projectId: string,
   bundle: ProjectExportBundle,
   write: boolean,
-): Promise<ProjectImportResponse> {
+): Promise<ProjectImportResponseVersioned> {
   const workspaceId = current.workspaceId;
   const warnings = new Set<string>();
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportV2Counts();
-  const skipped = emptyImportV2Counts();
+  const created = emptyImportV3Counts();
+  const skipped = emptyImportV3Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
-  const existingDecisions = isV2
-    ? await loadExistingDecisions(client, workspaceId, projectId)
-    : undefined;
+  const isV3 = bundle.schema_version === 3;
+  const existingDecisions =
+    isV2 || isV3
+      ? await loadExistingDecisions(client, workspaceId, projectId)
+      : undefined;
 
   const existingLabels = await client.query<{ id: string; name_key: string }>(
     `SELECT id, lower(name) AS name_key FROM public.project_labels
@@ -889,11 +1003,12 @@ async function mergeImport(
     task_id: string;
     provider: string;
     kind: string;
-    repo_owner: string;
-    repo_name: string;
-    external_ref: string;
+    repo_owner: string | null;
+    repo_name: string | null;
+    external_ref: string | null;
+    url: string;
   }>(
-    `SELECT id, task_id, provider, kind, repo_owner, repo_name, external_ref
+    `SELECT id, task_id, provider, kind, repo_owner, repo_name, external_ref, url
      FROM public.task_external_links WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
@@ -945,6 +1060,12 @@ async function mergeImport(
       (row) =>
         `${row.task_id}:${row.provider}:${row.kind}:${row.repo_owner}:${row.repo_name}:${row.external_ref}`,
     ),
+  );
+  const externalLinkKeyById = new Map(
+    existingExternalLinks.rows.map((row) => [
+      row.id,
+      artifactReferenceKey(row.task_id, row),
+    ]),
   );
 
   const labelIdOf = new Map<string, string>();
@@ -1440,50 +1561,106 @@ async function mergeImport(
     }
   }
 
-  for (const link of bundle.external_links) {
-    const taskId = taskIdOf.get(link.task_id);
-    if (taskId === undefined) throw new DomainError('service_unavailable');
-    const candidate = detId('externalLink', link.id);
-    const key = `${taskId}:${link.provider}:${link.kind}:${link.repo_owner}:${link.repo_name}:${link.external_ref}`;
-    const matched =
-      externalLinkIds.has(link.id) ||
-      externalLinkIds.has(candidate) ||
-      externalLinkKeys.has(key);
-    if (matched) {
-      skipped.external_links++;
-      continue;
-    }
-    externalLinkIds.add(candidate);
-    externalLinkKeys.add(key);
-    created.external_links++;
-    if (write) {
-      await client.query(
-        `INSERT INTO public.task_external_links
-        (id, workspace_id, project_id, task_id, progress_id, provider, kind,
-         repo_owner, repo_name, external_ref, url, title, cached_state,
-         cached_synced_at, created_by_id, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
+  if (bundle.schema_version === 3) {
+    for (const reference of bundle.artifact_references) {
+      const taskId = taskIdOf.get(reference.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      const candidate = detId('artifactReference', reference.id);
+      const key = artifactReferenceKey(taskId, reference);
+      const exact =
+        externalLinkIds.has(reference.id) ||
+        externalLinkIds.has(candidate);
+      if (exact) {
+        const existingKey =
+          externalLinkKeyById.get(candidate) ??
+          externalLinkKeyById.get(reference.id);
+        if (existingKey !== undefined && existingKey !== key)
+          throw new DomainError('validation_failed');
+        skipped.artifact_references++;
+        continue;
+      }
+      if (externalLinkKeys.has(key)) {
+        skipped.artifact_references++;
+        continue;
+      }
+      externalLinkIds.add(candidate);
+      externalLinkKeys.add(key);
+      externalLinkKeyById.set(candidate, key);
+      created.artifact_references++;
+      if (write) {
+        await client.query(ARTIFACT_INSERT, [
           candidate,
           workspaceId,
           projectId,
           taskId,
-          link.progress_id === null
+          reference.progress_id === null
             ? null
-            : detId('progress', link.progress_id),
-          link.provider,
-          link.kind,
-          link.repo_owner,
-          link.repo_name,
-          link.external_ref,
-          link.url,
-          link.title,
-          link.cached_state,
-          link.cached_synced_at,
-          map.required(link.created_by_id),
-          link.created_at,
-        ],
-      );
+            : detId('progress', reference.progress_id),
+          reference.provider,
+          reference.kind,
+          reference.repo_owner,
+          reference.repo_name,
+          reference.external_ref,
+          reference.url,
+          reference.title,
+          reference.label,
+          reference.source,
+          reference.revision,
+          reference.commit,
+          reference.version,
+          reference.cached_state,
+          reference.cached_synced_at,
+          map.required(reference.created_by_id),
+          reference.created_at,
+        ]);
+      }
+    }
+  } else {
+    for (const link of bundle.external_links) {
+      const taskId = taskIdOf.get(link.task_id);
+      if (taskId === undefined) throw new DomainError('service_unavailable');
+      const candidate = detId('externalLink', link.id);
+      const key = `${taskId}:${link.provider}:${link.kind}:${link.repo_owner}:${link.repo_name}:${link.external_ref}`;
+      const matched =
+        externalLinkIds.has(link.id) ||
+        externalLinkIds.has(candidate) ||
+        externalLinkKeys.has(key);
+      if (matched) {
+        skipped.external_links++;
+        continue;
+      }
+      externalLinkIds.add(candidate);
+      externalLinkKeys.add(key);
+      created.external_links++;
+      if (write) {
+        await client.query(
+          `INSERT INTO public.task_external_links
+          (id, workspace_id, project_id, task_id, progress_id, provider, kind,
+           repo_owner, repo_name, external_ref, url, title, cached_state,
+           cached_synced_at, created_by_id, created_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+          [
+            candidate,
+            workspaceId,
+            projectId,
+            taskId,
+            link.progress_id === null
+              ? null
+              : detId('progress', link.progress_id),
+            link.provider,
+            link.kind,
+            link.repo_owner,
+            link.repo_name,
+            link.external_ref,
+            link.url,
+            link.title,
+            link.cached_state,
+            link.cached_synced_at,
+            map.required(link.created_by_id),
+            link.created_at,
+          ],
+        );
+      }
     }
   }
 
@@ -1523,7 +1700,7 @@ async function mergeImport(
   const hasEffects =
     Object.values(created).some((value) => value > 0) ||
     Object.values(appended).some((value) => value > 0);
-  if (write && (!isV2 || hasEffects)) {
+  if (write && (!isV2 && !isV3 ? true : hasEffects)) {
     let maxUsed = 0;
     for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
     const newNext = Math.max(currentNext, maxUsed + 1);
@@ -1538,7 +1715,7 @@ async function mergeImport(
       current,
       'project_imported',
       projectId,
-      isV2
+      isV3
         ? {
             strategy: 'merge_append_only',
             created,
@@ -1546,13 +1723,21 @@ async function mergeImport(
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : {
-            strategy: 'merge_append_only',
-            created: v1Counts(created),
-            skipped: v1Counts(skipped),
-            appended_history: v1Appended(appended),
-            warning_count: warnings.size,
-          },
+        : isV2
+          ? {
+              strategy: 'merge_append_only',
+              created,
+              skipped,
+              appended_history: appended,
+              warning_count: warnings.size,
+            }
+          : {
+              strategy: 'merge_append_only',
+              created: v1Counts(created),
+              skipped: v1Counts(skipped),
+              appended_history: v1Appended(appended),
+              warning_count: warnings.size,
+            },
     );
   }
 
@@ -1565,6 +1750,17 @@ async function mergeImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV3) {
+    return projectImportV3ResponseSchema.parse({
+      ...report,
+      schema_version: 3 as const,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   return isV2
     ? projectImportV2ResponseSchema.parse({
         ...report,
@@ -1588,23 +1784,26 @@ export async function importProjectCreate(
   suppliedActor: Actor,
   suppliedKey: string,
   suppliedInput: ProjectImportCreateRequest,
-): Promise<WriteResult<ProjectImportResponse>> {
+): Promise<WriteResult<ProjectImportResponseVersioned>> {
   const actor = actorInput(suppliedActor);
   const key = parsed(idempotencyKeySchema, suppliedKey);
   const input = parsed(projectImportCreateRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
   const isV2 = input.bundle.schema_version === 2;
-  if (isV2 && !input.restore_decisions)
+  const isV3 = input.bundle.schema_version === 3;
+  if ((isV2 || isV3) && !input.restore_decisions)
     throw new DomainError('validation_failed');
-  const responseSchema = isV2
-    ? projectImportV2ResponseSchema
-    : projectImportResponseSchema;
+  const responseSchema = isV3
+    ? projectImportV3ResponseSchema
+    : isV2
+      ? projectImportV2ResponseSchema
+      : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
-      if (isV2 && current.proof.kind !== 'session')
+      if ((isV2 || isV3) && current.proof.kind !== 'session')
         throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
@@ -1614,7 +1813,7 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if (isV2 && current.proof.kind !== 'session')
+    if ((isV2 || isV3) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     return idempotent(
       client,
@@ -1637,24 +1836,27 @@ export async function importProjectMerge(
   suppliedProjectId: string,
   suppliedKey: string,
   suppliedInput: ProjectImportMergeRequest,
-): Promise<WriteResult<ProjectImportResponse>> {
+): Promise<WriteResult<ProjectImportResponseVersioned>> {
   const actor = actorInput(suppliedActor);
   const key = parsed(idempotencyKeySchema, suppliedKey);
   const input = parsed(projectImportMergeRequestSchema, suppliedInput);
   const valid = validateProjectExportBundle(input.bundle);
   if (!valid.ok) throw new DomainError('validation_failed');
   const isV2 = input.bundle.schema_version === 2;
-  if (isV2 && !input.restore_decisions)
+  const isV3 = input.bundle.schema_version === 3;
+  if ((isV2 || isV3) && !input.restore_decisions)
     throw new DomainError('validation_failed');
-  const responseSchema = isV2
-    ? projectImportV2ResponseSchema
-    : projectImportResponseSchema;
+  const responseSchema = isV3
+    ? projectImportV3ResponseSchema
+    : isV2
+      ? projectImportV2ResponseSchema
+      : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if (isV2 && current.proof.kind !== 'session')
+    if ((isV2 || isV3) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,

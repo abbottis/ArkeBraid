@@ -226,6 +226,7 @@ describe('loadMigrationManifest', () => {
       '0023_stronger_signin',
       '0024_cross_project_dependencies',
       '0025_decision_records',
+      '0026_artifact_references',
     ]);
   });
 

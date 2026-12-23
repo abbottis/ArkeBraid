@@ -47,6 +47,7 @@ import {
 } from './TaskHierarchy.js';
 import { TaskPlanning } from './TaskPlanning.js';
 import { TaskLinks } from './TaskLinks.js';
+import { TaskArtifactReferences } from './TaskArtifactReferences.js';
 import { TaskAssignee } from './TaskAssignee.js';
 import { TaskLabelChips, TaskLabelPicker } from './TaskLabelPicker.js';
 import { TaskExecutionPanel } from './TaskExecutionPanel.js';
@@ -1149,6 +1150,12 @@ export function TaskDetail({
         onChanged={() => void refreshRelations()}
       />
       <TaskLinks
+        api={api}
+        task={item}
+        canWrite={writing && !isTrashed}
+        onTaskChanged={() => void refreshRelations()}
+      />
+      <TaskArtifactReferences
         api={api}
         task={item}
         canWrite={writing && !isTrashed}

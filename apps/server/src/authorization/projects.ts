@@ -187,6 +187,8 @@ export const projectRoutes: FastifyPluginAsync<{
           handoff_cursor: query.data.handoff_cursor,
           decisions: query.data.decisions ?? false,
           decisions_cursor: query.data.decisions_cursor,
+          references: query.data.references ?? false,
+          references_cursor: query.data.references_cursor,
         },
       );
       reply.header('ETag', JSON.stringify(context.freshness.as_of));

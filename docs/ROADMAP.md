@@ -95,6 +95,7 @@ reclassified.
 | Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
 | External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
 | Decision records (WP04)                           | Later candidate       | Implemented on main | Implemented on main after 0.2.1                    |
+| Structured artifact references (WP05)             | Later candidate       | Candidate on branch | Implemented on `feat/artifact-references`, pending review |
 | Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                            |
 
 ## Proposed work
@@ -107,9 +108,10 @@ release and publication remain owner-approved.
 
 ### Work Record
 
-- **Structured artifact references (WP05).** Proposed. First-class references
+- **Structured artifact references (WP05).** Candidate implementation on
+  `feat/artifact-references`, pending independent review. First-class references
   to external artifacts, rather than free-text links, with their own recorded
-  metadata.
+  metadata. See [`ARTIFACTS_API.md`](ARTIFACTS_API.md).
 - **Evidence and provenance (WP08).** Proposed. Recorded evidence with explicit
   provenance for claims made about external systems.
 - **Review and approval policies (WP09).** Proposed. Optional human review and

@@ -68,6 +68,7 @@ export async function listTaskLinks(
       const result = await client.query<LinkRow>(
         `SELECT ${LINK_COLUMNS} FROM public.task_external_links
       WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3
+      AND kind IN ('pull_request','commit')
       ORDER BY created_at DESC, id DESC`,
         [current.workspaceId, project.id, previous.id],
       );
@@ -215,6 +216,7 @@ export async function removeTaskLink(
           const removed = await client.query<LinkRow>(
             `DELETE FROM public.task_external_links
             WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4
+            AND kind IN ('pull_request','commit')
             RETURNING ${LINK_COLUMNS}`,
             [current.workspaceId, project.id, previous.id, linkId],
           );
@@ -317,7 +319,8 @@ export async function syncTaskLinkStatus(
       writable(project);
       const found = await client.query<LinkRow>(
         `SELECT ${LINK_COLUMNS} FROM public.task_external_links
-        WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4`,
+        WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4
+        AND kind IN ('pull_request','commit')`,
         [current.workspaceId, project.id, previous.id, linkId],
       );
       const row = found.rows[0];
@@ -340,6 +343,7 @@ export async function syncTaskLinkStatus(
         cached_synced_at=clock_timestamp(),
         title=CASE WHEN title='' THEN $5 ELSE title END
         WHERE workspace_id=$1 AND project_id=$2 AND id=$3
+        AND kind IN ('pull_request','commit')
         RETURNING ${LINK_COLUMNS}`,
         [current.workspaceId, project.id, linkId, status.state, status.title],
       );

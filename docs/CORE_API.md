@@ -286,6 +286,10 @@ selections; they never mutate project records.
 
 ## Lightweight GitHub links
 
+The `/links` routes are the frozen legacy projection over `pull_request` and
+`commit` rows only. New artifact kinds never appear in them, and explicit
+`/sync` remains the only automatic GitHub status refresh.
+
 `GET /api/v1/tasks/{task_id}/links` requires `task:read` and returns
 `{ links, returned }`. Each link carries `kind` (`pull_request` or `commit`),
 `repo_owner`, `repo_name`, `external_ref`, `url`, `title`, `cached_state`
@@ -304,6 +308,16 @@ changes only the link's cached metadata. All links are informational: they do
 not affect lifecycle, claims or readiness. Status refreshes use an optional
 read-only `GITHUB_READONLY_TOKEN`; without one, GitHub rate limits apply, and a
 GitHub failure returns `503 service_unavailable` without changing stored links.
+
+## Structured artifact references
+
+`GET/POST/DELETE /api/v1/tasks/{task_id}/references[...]` and
+`GET /api/v1/projects/{project_id}/references` provide typed artifact pointers
+(GitHub pull request, commit or CI run; document/report HTTPS link; generic
+external reference) with optional immutable revision/commit/version metadata.
+They are informational, perform no URL network request and store no secret.
+Listings are bounded by keyset pagination with selector-bound cursors and
+return a project-scoped summary. See [`ARTIFACTS_API.md`](ARTIFACTS_API.md).
 
 ## Transactions and the browser
 

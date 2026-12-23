@@ -526,7 +526,7 @@ export async function writeImportedDecisions(
     appendedEvents: 0,
     appendedLinks: 0,
   };
-  if (bundle.schema_version !== 2) return empty;
+  if (bundle.schema_version === 1) return empty;
 
   const seenSourceIds = new Set<string>();
   for (const decision of bundle.decisions) {

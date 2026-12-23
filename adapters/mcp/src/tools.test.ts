@@ -631,7 +631,23 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(62);
+    expect(tools).toHaveLength(65);
+    expect(byName.get('list_task_references')?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('manage_task_reference')?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('list_project_references')?.annotations).toMatchObject({
+      readOnlyHint: true,
+      destructiveHint: false,
+    });
     expect(byName.has('recover_task')).toBe(false);
     expect(byName.has('create_project')).toBe(false);
     expect(byName.has('list_notifications')).toBe(false);

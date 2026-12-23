@@ -27,6 +27,7 @@ const existingTaskId = '00000000-0000-4000-8000-00000000000d';
 const mergeTaskId = '00000000-0000-4000-8000-00000000000e';
 const mergeQuestionId = '00000000-0000-4000-8000-00000000000f';
 const mergeCommentId = '00000000-0000-4000-8000-000000000010';
+const artifactReferenceId = '00000000-0000-4000-8000-000000000030';
 const topoRootId = '00000000-0000-4000-8000-000000000020';
 const topoChildId = '00000000-0000-4000-8000-000000000021';
 const topoSiblingId = '00000000-0000-4000-8000-000000000022';
@@ -200,6 +201,46 @@ function cyclicBundle(): ProjectExport {
   };
 }
 
+function makeArtifactReferenceRow(
+  taskId: string,
+): Record<string, unknown> {
+  return {
+    id: artifactReferenceId,
+    task_id: taskId,
+    progress_id: null,
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: '99',
+    url: 'https://github.com/abbottis/ArkeBraid/actions/runs/99',
+    title: '',
+    label: null,
+    source: 'user',
+    revision: null,
+    commit: null,
+    version: null,
+    cached_state: null,
+    cached_synced_at: null,
+    created_by_id: participantId,
+    created_at: instant,
+  };
+}
+
+function makeV3Bundle(): ProjectExport {
+  const base = makeBundle() as unknown as Record<string, unknown>;
+  delete base.external_links;
+  return {
+    ...base,
+    schema_version: 3,
+    decisions: [],
+    decision_revisions: [],
+    decision_revision_links: [],
+    decision_events: [],
+    artifact_references: [makeArtifactReferenceRow(rootTaskId)],
+  } as unknown as ProjectExport;
+}
+
 interface FakeState {
   members: string[];
   principals: { id: string; kind: 'human' | 'agent'; status: string }[];
@@ -237,6 +278,7 @@ interface FakeState {
     repo_owner: string;
     repo_name: string;
     external_ref: string;
+    url?: string;
   }[];
   nextTaskNumber: number;
   queries: string[];
@@ -334,13 +376,15 @@ function route(
   state.queries.push(sql);
   const empty: QueryResult = { rows: [], rowCount: 0 };
   if (
-    sql === 'BEGIN' ||
+    sql.startsWith('BEGIN') ||
     sql === 'COMMIT' ||
     sql === 'ROLLBACK' ||
     sql.startsWith('SET LOCAL')
   )
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
+  if (sql.includes('SELECT now()') || sql.includes('clock_timestamp() AS now'))
+    return result([{ now: new Date(instant).toISOString() }]);
 
   if (
     sql.includes(
@@ -401,6 +445,7 @@ function route(
       ? empty
       : result([{ kind: row.kind, status: row.status }]);
   }
+  if (sql.includes('FROM public.principals')) return empty;
   if (sql.includes('SELECT role FROM public.memberships')) {
     const row = state.memberships.find(
       (entry) => entry.principalId === params[1],
@@ -438,7 +483,11 @@ function route(
   if (sql.includes('FROM public.comments')) return result(state.comments);
   if (sql.includes('FROM public.task_external_links'))
     return result(state.externalLinks);
-  if (sql.includes('FROM public.tasks WHERE workspace_id=$1 AND project_id=$2'))
+  if (sql.includes('FROM public.decisions')) return empty;
+  if (sql.includes('FROM public.decision_revisions')) return empty;
+  if (sql.includes('FROM public.decision_revision_links')) return empty;
+  if (sql.includes('FROM public.decision_events')) return empty;
+  if (sql.includes('FROM public.tasks'))
     return result(state.tasks);
   throw new Error(`Unrouted SQL: ${sql}`);
 }
@@ -600,7 +649,50 @@ describe('importProjectCreate', () => {
     );
     expect(writes(state)).toEqual([]);
   });
+
+  it('imports a V3 bundle with artifact references only, no legacy link collection', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      restore_decisions: true,
+      bundle: makeV3Bundle(),
+    });
+
+    const value = outcome.value as Extract<
+      typeof outcome.value,
+      { schema_version: 3 }
+    >;
+    expect(value.schema_version).toBe(3);
+    expect(value.created.external_links).toBe(0);
+    expect(value.created.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('requires restore_decisions for a V3 bundle', async () => {
+    const state = seedState();
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        bundle: makeV3Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('rejects a non-owner agent API-token actor for V3 with forbidden', async () => {
+    const state = seedState();
+    await expect(
+      importProjectCreate(fakePool(state), agent, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: makeV3Bundle(),
+      }),
+    ).rejects.toMatchObject({ name: 'DomainError', code: 'forbidden' });
+  });
 });
+
 
 describe('importProjectMerge', () => {
   it('previews merge_append_only without writes, skipping matches and appending the new comment', async () => {

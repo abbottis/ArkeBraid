@@ -1,6 +1,7 @@
 import {
   projectExportSchema,
   projectExportV2Schema,
+  projectExportV3Schema,
   type HandoffReceipt,
   type ProjectExportBundle,
 } from '@arkebraid/contracts';
@@ -173,6 +174,34 @@ interface ExportExternalLinkRow {
   external_ref: string;
   url: string;
   title: string;
+  cached_state: 'open' | 'draft' | 'merged' | 'closed' | null;
+  cached_synced_at: Date | string | null;
+  created_by_id: string;
+  created_at: Date | string;
+}
+
+interface ExportArtifactReferenceRow {
+  id: string;
+  task_id: string;
+  progress_id: string | null;
+  provider: 'github' | 'https';
+  kind:
+    | 'pull_request'
+    | 'commit'
+    | 'ci_run'
+    | 'document_url'
+    | 'report_url'
+    | 'generic_reference';
+  repo_owner: string | null;
+  repo_name: string | null;
+  external_ref: string | null;
+  url: string;
+  title: string;
+  label: string | null;
+  source: string;
+  revision: string | null;
+  commit: string | null;
+  version: string | null;
   cached_state: 'open' | 'draft' | 'merged' | 'closed' | null;
   cached_synced_at: Date | string | null;
   created_by_id: string;
@@ -357,6 +386,30 @@ function exportExternalLink(row: ExportExternalLinkRow) {
   };
 }
 
+function exportArtifactReference(row: ExportArtifactReferenceRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    progress_id: row.progress_id,
+    provider: row.provider,
+    kind: row.kind,
+    repo_owner: row.repo_owner,
+    repo_name: row.repo_name,
+    external_ref: row.external_ref,
+    url: row.url,
+    title: row.title,
+    label: row.label,
+    source: row.source,
+    revision: row.revision,
+    commit: row.commit,
+    version: row.version,
+    cached_state: row.cached_state,
+    cached_synced_at: instantOrNull(row.cached_synced_at),
+    created_by_id: row.created_by_id,
+    created_at: instant(row.created_at),
+  };
+}
+
 function exportParticipant(row: ExportParticipantRow) {
   return {
     id: row.id,
@@ -374,7 +427,7 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-  format: 'v1' | 'v2' = 'v1',
+  format: 'v1' | 'v2' | 'v3' = 'v1',
 ): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
@@ -514,10 +567,20 @@ export async function exportProject(
       [actor.workspaceId, projectId],
     );
 
+    const artifactReferences = await client.query<ExportArtifactReferenceRow>(
+      `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
+          external_ref, url, title, label, source, revision, commit, version,
+          cached_state, cached_synced_at, created_by_id, created_at
+       FROM public.task_external_links
+       WHERE workspace_id=$1 AND project_id=$2
+       ORDER BY created_at ASC, id ASC`,
+      [actor.workspaceId, projectId],
+    );
+
     const decisionBundle =
-      format === 'v2'
-        ? await collectProjectDecisions(client, actor.workspaceId, projectId)
-        : null;
+      format === 'v1'
+        ? null
+        : await collectProjectDecisions(client, actor.workspaceId, projectId);
 
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
@@ -551,6 +614,7 @@ export async function exportProject(
     for (const row of taskProgress.rows) reference(row.author_id);
     for (const row of comments.rows) reference(row.author_id);
     for (const row of externalLinks.rows) reference(row.created_by_id);
+    for (const row of artifactReferences.rows) reference(row.created_by_id);
     if (decisionBundle !== null) {
       for (const decision of decisionBundle.decisions) {
         reference(decision.created_by_id);
@@ -612,20 +676,36 @@ export async function exportProject(
       question_events: questionEvents.rows.map(exportQuestionEvent),
       task_progress: taskProgress.rows.map(exportTaskProgress),
       comments: comments.rows.map(exportComment),
-      external_links: externalLinks.rows.map(exportExternalLink),
     };
 
-    if (decisionBundle === null) {
-      return projectExportSchema.parse({ ...base, schema_version: 1 as const });
+    const legacyLinks = externalLinks.rows.map(exportExternalLink);
+    if (format === 'v1') {
+      return projectExportSchema.parse({
+        ...base,
+        schema_version: 1 as const,
+        external_links: legacyLinks,
+      });
+    }
+
+    if (format === 'v3') {
+      return projectExportV3Schema.parse({
+        ...base,
+        schema_version: 3 as const,
+        artifact_references: artifactReferences.rows.map(exportArtifactReference),
+      });
     }
 
     return projectExportV2Schema.parse({
       ...base,
       schema_version: 2 as const,
-      decisions: decisionBundle.decisions,
-      decision_revisions: decisionBundle.decision_revisions,
-      decision_revision_links: decisionBundle.decision_revision_links,
-      decision_events: decisionBundle.decision_events,
+      external_links: legacyLinks,
+      decisions: decisionBundle === null ? [] : decisionBundle.decisions,
+      decision_revisions:
+        decisionBundle === null ? [] : decisionBundle.decision_revisions,
+      decision_revision_links:
+        decisionBundle === null ? [] : decisionBundle.decision_revision_links,
+      decision_events:
+        decisionBundle === null ? [] : decisionBundle.decision_events,
     });
   });
 }
