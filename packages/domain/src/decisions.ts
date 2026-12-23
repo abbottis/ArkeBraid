@@ -1274,10 +1274,17 @@ export async function searchProjectDecisions(
 ) {
   const projectId = uuid(suppliedProjectId);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
-    await authorizedProject(client, current, owner, projectId, 'read');
+    const project = await authorizedProject(
+      client,
+      current,
+      owner,
+      projectId,
+      'read',
+    );
     const input = pageInput(searchDecisionQuerySchema, supplied);
     const bound = fingerprint(current, projectId, 'decision-search', [
       input.state ?? null,
+      input.q,
     ]);
     const selected = decodeCursor(input.cursor, bound, 'id');
     if (selected !== null && 'at' in selected)
@@ -1292,10 +1299,10 @@ export async function searchProjectDecisions(
       revision: number;
       created_at: string;
     }>(
-      `SELECT d.id,$2::text AS project_id,d.title,d.state,d.revision,
+      `SELECT d.id,d.project_id,d.title,d.state,d.revision,
           to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
         FROM public.decisions AS d
-        WHERE d.workspace_id=$1 AND d.project_id=$2
+        WHERE d.workspace_id=$1 AND d.project_id=$2::uuid
           AND ($3::text IS NULL OR d.state=$3::text)
           AND strpos(lower(concat_ws(E'\n',d.title,d.body)),lower($4))>0
           AND ($5::uuid IS NULL OR d.id>$5)
@@ -1316,11 +1323,11 @@ export async function searchProjectDecisions(
         kind: 'decision',
         id: row.id,
         project_id: row.project_id,
-        project_title: '',
+        project_title: project.name,
         title: row.title,
         state: row.state,
         revision: row.revision,
-        detail: `/decisions/${row.id}`,
+        detail: `/api/v1/projects/${projectId}/decisions/${row.id}`,
       })),
       returned: page.length,
       next_cursor:
