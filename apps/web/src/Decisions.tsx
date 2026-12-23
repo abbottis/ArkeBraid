@@ -136,6 +136,7 @@ function DecisionForm({
             decisionWriteResponseSchema,
             {
               method: 'PATCH',
+              csrf: true,
               body: parsed.data,
               version: decision.version,
               idempotencyKey: newIdempotencyKey(),
@@ -147,6 +148,7 @@ function DecisionForm({
             decisionWriteResponseSchema,
             {
               method: 'POST',
+              csrf: true,
               body: parsed.data,
               idempotencyKey: newIdempotencyKey(),
               signal: controller.signal,
@@ -342,6 +344,7 @@ function BindingActions({
               decisionWriteResponseSchema,
               {
                 method: 'POST',
+                csrf: true,
                 body: { title, body, reason },
                 version: decision.version,
                 idempotencyKey: newIdempotencyKey(),
@@ -353,6 +356,7 @@ function BindingActions({
               decisionWriteResponseSchema,
               {
                 method: 'POST',
+                csrf: true,
                 body: { reason },
                 version: decision.version,
                 idempotencyKey: newIdempotencyKey(),
@@ -761,6 +765,7 @@ export function PromoteAnswerButton({
         decisionWriteResponseSchema,
         {
           method: 'POST',
+          csrf: true,
           body: {
             title,
             body,

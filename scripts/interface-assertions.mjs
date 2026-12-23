@@ -4381,7 +4381,16 @@ try {
         'href',
         `#projects/${responsiveProject.id}/tasks/${responsiveAnchor.id}`,
       );
-      await form.getByRole('button', { name: 'Propose decision' }).click();
+      const [proposal] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${responsiveProject.id}/decisions` &&
+            response.request().method() === 'POST',
+        ),
+        form.getByRole('button', { name: 'Propose decision' }).click(),
+      ]);
+      assert.equal(proposal.status(), 201);
       await expect(form).toBeHidden();
       const card = () =>
         page
@@ -4404,7 +4413,15 @@ try {
       await form
         .getByTestId('decision-reason')
         .fill('Accepted by the project owner through the interface.');
-      await form.getByRole('button', { name: 'Accept' }).click();
+      const [acceptance] = await Promise.all([
+        page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname.endsWith('/accept') &&
+            response.request().method() === 'POST',
+        ),
+        form.getByRole('button', { name: 'Accept' }).click(),
+      ]);
+      assert.equal(acceptance.status(), 200);
       await expect(form).toBeHidden();
       await expect(card().getByTestId('decision-notice')).toHaveText(
         'This decision is binding.',
