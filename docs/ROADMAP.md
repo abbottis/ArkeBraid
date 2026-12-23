@@ -55,6 +55,7 @@ published release includes them.
 | Task-view extraction with component tests (WP03) | The task detail component is extracted into its own module behind the same props, component identity and render order, with focused component regression coverage. No behavioural change.                                                                                                                                                                                                        | [PR 32](https://github.com/abbottis/ArkeBraid/pull/32), merge `70a7feba710e3c2af5ffc6fc81a105ec653baa10` |
 | Relative claim and saved-progress timing (WP03A) | Board cards and task detail show the age of an active claim and the age of the last recorded progress, with an accessible exact local time and timezone. A single shared, visibility-aware clock updates at minute boundaries. No extra requests, no liveness inference, no polling.                                                                                                             | [PR 33](https://github.com/abbottis/ArkeBraid/pull/33), merge `47c9df8fbd31b189226574fcf1d8b8fe3e976f47` |
 | Decision records (WP04)                          | A project-scoped decision carries an immutable revision and event history, an explicit origin (prose, a question or an answer revision), links to tasks in the same project, and one atomic supersession with a single successor. Human workspace owners and human project maintainers can accept, reject or supersede; project writers, including named agents with a write grant, can propose. | [PR 35](https://github.com/abbottis/ArkeBraid/pull/35), merge `d270853feccf1d1ec282697a516a38ca4c4f51a0` |
+| Structured artifact references (WP05)            | A single typed reference records an external artifact's provider, kind, repository identity, external ref and bounded optional metadata instead of a free-text link. Legacy GitHub pull-request and commit URLs keep their exact stored form, and the structured shape is opt-in through export/import schema version 3. See [`ARTIFACTS_API.md`](ARTIFACTS_API.md).                             | [commit](https://github.com/abbottis/ArkeBraid/commit/8be26d3006b136d8c19b66766061f31f13dd8a6c)          |
 
 The relative-timing change is UI-only: it reuses the existing
 `active_claim.acquired_at` and `last_progress_at` values with no migration, REST,
@@ -71,32 +72,32 @@ that followed it is accounted for below. An item is either implemented, still a
 candidate, or an engineering follow-up. No item is dropped or silently
 reclassified.
 
-| Roadmap item                                      | Origin                | Status              | Where it lives                                                    |
-| ------------------------------------------------- | --------------------- | ------------------- | ----------------------------------------------------------------- |
-| Task labels and triage                            | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Workspace export and import                       | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Outgoing webhooks                                 | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| GitHub links                                      | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released            | `0.2.0` table; relative timing implemented on main                |
-| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Cross-project task dependencies                   | `0.2.0` outcome       | Released            | `0.2.0` table                                                     |
-| Strict readiness alignment (WP02)                 | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                                   |
-| Task-view extraction with component tests (WP03)  | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                                   |
-| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Implemented on main | Implemented on main after 0.2.1                                   |
-| Opt-in execution leases with heartbeats           | Later candidate       | Proposed            | Governance, below                                                 |
-| Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                                |
-| Reminders                                         | Later candidate       | Proposed            | Management, below                                                 |
-| Calendar views                                    | Later candidate       | Proposed            | Management, below                                                 |
-| Timeline views                                    | Later candidate       | Proposed            | Management, below                                                 |
-| Milestones                                        | Later candidate       | Proposed            | Work Record, below                                                |
-| Estimates                                         | Later candidate       | Proposed            | Work Record, below                                                |
-| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                                |
-| External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                                           |
-| Decision records (WP04)                           | Later candidate       | Implemented on main | Implemented on main after 0.2.1                                   |
-| Structured artifact references (WP05)             | Later candidate       | In progress         | Implemented on `feat/artifact-references`, pending merge evidence |
-| Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                                           |
+| Roadmap item                                      | Origin                | Status              | Where it lives                                     |
+| ------------------------------------------------- | --------------------- | ------------------- | -------------------------------------------------- |
+| Task labels and triage                            | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Workspace export and import                       | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Outgoing webhooks                                 | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| GitHub links                                      | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released            | `0.2.0` table; relative timing implemented on main |
+| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Cross-project task dependencies                   | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Strict readiness alignment (WP02)                 | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                    |
+| Task-view extraction with component tests (WP03)  | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                    |
+| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Implemented on main | Implemented on main after 0.2.1                    |
+| Opt-in execution leases with heartbeats           | Later candidate       | Proposed            | Governance, below                                  |
+| Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                 |
+| Reminders                                         | Later candidate       | Proposed            | Management, below                                  |
+| Calendar views                                    | Later candidate       | Proposed            | Management, below                                  |
+| Timeline views                                    | Later candidate       | Proposed            | Management, below                                  |
+| Milestones                                        | Later candidate       | Proposed            | Work Record, below                                 |
+| Estimates                                         | Later candidate       | Proposed            | Work Record, below                                 |
+| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
+| External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
+| Decision records (WP04)                           | Later candidate       | Implemented on main | Implemented on main after 0.2.1                    |
+| Structured artifact references (WP05)             | Later candidate       | Implemented on main | Implemented on main after 0.2.1                    |
+| Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                            |
 
 ## Proposed work
 
@@ -108,10 +109,6 @@ release and publication remain owner-approved.
 
 ### Work Record
 
-- **Structured artifact references (WP05).** In progress on
-  `feat/artifact-references`, pending merge evidence. First-class references
-  to external artifacts, rather than free-text links, with their own recorded
-  metadata. See [`ARTIFACTS_API.md`](ARTIFACTS_API.md).
 - **Evidence and provenance (WP08).** Proposed. Recorded evidence with explicit
   provenance for claims made about external systems.
 - **Review and approval policies (WP09).** Proposed. Optional human review and
