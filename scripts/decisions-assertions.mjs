@@ -798,7 +798,7 @@ export async function runDecisionAssertions({
           .success,
       );
       const restoredEvents = events.value.activity.filter(
-        (item) => item.event === 'restored',
+        (item) => item.event === 'decision_restored',
       );
       assert.ok(restoredEvents.length > 0);
 

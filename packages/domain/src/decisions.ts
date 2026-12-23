@@ -1225,6 +1225,7 @@ export async function listDecisionActivity(
     const selected = decodeCursor(input.cursor, bound, 'time');
     if (selected !== null && !('at' in selected))
       throw new DomainError('validation_failed');
+    const storedEvent = input.event?.replace(/^decision_/, '') ?? null;
     const result = await client.query<ActivityRow>(
       `SELECT ${ACTIVITY_COLUMNS} FROM ${ACTIVITY_FROM}
         WHERE e.workspace_id=$1 AND e.project_id=$2
@@ -1236,7 +1237,7 @@ export async function listDecisionActivity(
         current.workspaceId,
         projectId,
         input.state ?? null,
-        input.event ?? null,
+        storedEvent,
         selected?.at ?? null,
         selected?.id ?? null,
         input.limit + 1,
@@ -1249,7 +1250,7 @@ export async function listDecisionActivity(
         id: row.id,
         project_id: row.project_id,
         decision_id: row.decision_id,
-        event: row.event,
+        event: `decision_${row.event}`,
         revision: row.revision,
         state: row.state,
         actor: actorOf(row.actor_id, row.actor_kind, row.actor_display_name),
