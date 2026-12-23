@@ -4359,6 +4359,12 @@ try {
         decisions.push(response.decision);
       }
       const linked = decisions[0];
+      // `filter({ hasText })` matches substrings, so "decision 1" would also
+      // match "decision 10"/"decision 11". Anchor the pattern to the exact
+      // title carried by the single linked record.
+      const linkedTitle = new RegExp(
+        `^${linked.title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`,
+      );
       assert.equal(linked.links.length, 1);
       assert.equal(linked.links[0].task_id, responsiveAnchor.id);
       await page.goto(
@@ -4370,7 +4376,7 @@ try {
       // The list is newest first, so the record seeded first is the oldest and
       // must not appear on the first page.
       await expect(
-        page.getByTestId('decision-detail').filter({ hasText: linked.title }),
+        page.getByTestId('decision-detail').filter({ hasText: linkedTitle }),
       ).toHaveCount(0);
       // The existing visible load-more control continues the same
       // project-scoped page.
@@ -4379,7 +4385,7 @@ try {
         .poll(() => page.locator('[data-testid="decision-detail"]').count())
         .toBe(11);
       await expect(
-        page.getByTestId('decision-detail').filter({ hasText: linked.title }),
+        page.getByTestId('decision-detail').filter({ hasText: linkedTitle }),
       ).toHaveCount(1);
       const link = page
         .getByTestId('decision-links')
@@ -4397,7 +4403,7 @@ try {
       await expect(
         page
           .getByTestId('task-decision-title')
-          .filter({ hasText: linked.title }),
+          .filter({ hasText: linkedTitle }),
       ).toHaveCount(1);
       await noOverflow();
       // Isolate the case: restore the narrow Kanban board the downstream touch

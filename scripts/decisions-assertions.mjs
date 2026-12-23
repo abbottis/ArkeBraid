@@ -157,14 +157,24 @@ export async function runDecisionAssertions({
 
   function decision(response, expected = 200) {
     status(response, expected);
-    const value = response.value?.decision ?? response.value;
     assert.ok(
-      contracts.decisionDetailSchema.safeParse(value).success,
-      'Decision DTO must match the exact shared contract',
+      contracts.decisionWriteResponseSchema.safeParse(response.value).success,
+      'Decision write response must match the exact shared envelope',
     );
+    const value = response.value.decision;
     assert.equal(response.headers.get('etag'), `"${value.version}"`);
     assert.equal(response.headers.get('cache-control'), 'no-store');
     return value;
+  }
+  function decisionRead(response, expected = 200) {
+    status(response, expected);
+    assert.ok(
+      contracts.decisionDetailSchema.safeParse(response.value).success,
+      'Decision DTO must match the exact shared contract',
+    );
+    assert.equal(response.headers.get('etag'), `"${response.value.version}"`);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    return response.value;
   }
   function decisionList(response, expected = 200) {
     status(response, expected);
@@ -230,8 +240,10 @@ export async function runDecisionAssertions({
       },
     );
     status(response, 201);
-    assert.ok(contracts.questionSchema.safeParse(response.value).success);
-    return response.value;
+    assert.ok(
+      contracts.questionWriteResponseSchema.safeParse(response.value).success,
+    );
+    return response.value.question;
   };
   const answerQuestion = async (question, body) => {
     const input = {
@@ -374,7 +386,7 @@ export async function runDecisionAssertions({
       );
       status(search, 200);
       assert.ok(
-        contracts.decisionSearchResponseSchema.safeParse(search.value).success,
+        contracts.searchDecisionResponseSchema.safeParse(search.value).success,
       );
       assert.ok(search.value.items.some((item) => item.id === created.id));
     },
@@ -412,14 +424,14 @@ export async function runDecisionAssertions({
         contracts.decisionHistoryResponseSchema.safeParse(history.value)
           .success,
       );
-      assert.ok(history.value.items.some((item) => item.event === 'revised'));
+      assert.ok(history.value.history.some((item) => item.event === 'revised'));
       const revisions = await request(
         owner,
         'GET',
         `${decisionPath(project.id, created.id)}/revisions`,
       );
       status(revisions, 200);
-      assert.equal(revisions.value.items.length, 2);
+      assert.equal(revisions.value.revisions.length, 2);
     },
   );
 
@@ -463,7 +475,9 @@ export async function runDecisionAssertions({
         `${decisionPath(project.id, accepted.id)}/history`,
       );
       status(history, 200);
-      assert.ok(history.value.items.some((item) => item.event === 'accepted'));
+      assert.ok(
+        history.value.history.some((item) => item.event === 'accepted'),
+      );
 
       const rejected = decision(
         await bindDecision(
@@ -511,7 +525,9 @@ export async function runDecisionAssertions({
       );
       assert.equal(successor.state, 'accepted');
       assert.equal(successor.predecessor_id, accepted.id);
-      const old = decision(await readDecision(owner, project.id, accepted.id));
+      const old = decisionRead(
+        await readDecision(owner, project.id, accepted.id),
+      );
       assert.equal(old.state, 'superseded');
       assert.equal(old.successor_id, successor.id);
       const revisions = await request(
@@ -520,28 +536,43 @@ export async function runDecisionAssertions({
         `${decisionPath(project.id, successor.id)}/revisions`,
       );
       status(revisions, 200);
-      assert.equal(revisions.value.items.length, 1);
+      assert.equal(revisions.value.revisions.length, 1);
       const oldRevisions = await request(
         owner,
         'GET',
         `${decisionPath(project.id, accepted.id)}/revisions`,
       );
       status(oldRevisions, 200);
-      assert.equal(oldRevisions.value.items.length, 1);
+      assert.equal(oldRevisions.value.revisions.length, 1);
       // A terminal state refuses a second binding transition.
       const terminal = await bindDecision(owner, project.id, old, 'accept', {
         reason: 'terminal',
       });
       error(terminal, 409, 'invalid_transition');
-      // A stale version is refused independently of the state check.
+      // A stale version is refused on a still-proposed decision whose newer
+      // version follows an actual revision.
+      const staleProposed = decision(
+        await writeDecision(owner, project.id, {
+          title: 'Stale version decision',
+          body: 'First body.',
+        }),
+        201,
+      );
+      const revised = decision(
+        await reviseDecision(owner, project.id, staleProposed, {
+          body: 'Second body.',
+        }),
+        200,
+      );
+      assert.equal(revised.version, 2);
       const stale = await bindDecision(
         owner,
         project.id,
-        accepted,
+        revised,
         'accept',
         { reason: 'stale' },
         key(),
-        accepted.version - 1,
+        revised.version - 1,
       );
       error(stale, 409, 'conflict_stale_version');
     },
@@ -550,13 +581,18 @@ export async function runDecisionAssertions({
   await check(
     'task_id filtering applies before pagination and keeps the cursor bound',
     async () => {
+      // A dedicated task isolates the filtered result: other decisions in this
+      // project also link the shared fixture task.
+      const filterTask = await createTask(project.id, {
+        description: 'Dedicated decision filter target',
+      });
       // The linked record is seeded first, so it is the oldest and belongs to the
       // second page of the newest-first list.
       const linked = decision(
         await writeDecision(owner, project.id, {
           title: 'Linked decision oldest',
           body: 'Body',
-          links: [{ task_id: task.id }],
+          links: [{ task_id: filterTask.id }],
         }),
         201,
       );
@@ -585,14 +621,24 @@ export async function runDecisionAssertions({
       );
       assert.ok(secondPage.decisions.some((item) => item.id === linked.id));
       const filtered = decisionList(
-        await listDecisions(owner, project.id, { task_id: task.id, limit: 10 }),
+        await listDecisions(owner, project.id, {
+          task_id: filterTask.id,
+          limit: 10,
+        }),
       );
       assert.deepEqual(
         filtered.decisions.map((item) => item.id),
         [linked.id],
       );
+      // An unfiltered cursor is bound to its own task filter and cannot be
+      // replayed against a different one.
+      const mixed = await listDecisions(owner, project.id, {
+        task_id: filterTask.id,
+        cursor: firstPage.next_cursor ?? '',
+      });
+      error(mixed, 400, 'validation_failed');
       const outside = await listDecisions(outsider, project.id);
-      error(outside, 403, 'forbidden');
+      error(outside, 404, 'not_found');
     },
   );
 
@@ -625,7 +671,7 @@ export async function runDecisionAssertions({
       const withDecisions = await request(
         owner,
         'GET',
-        contextPath(project.id, { decisions: 'true' }),
+        contextPath(project.id, { decisions: 'true', limit: '1' }),
       );
       status(withDecisions, 200);
       assert.ok(
@@ -641,14 +687,22 @@ export async function runDecisionAssertions({
           (item) => item.id === accepted.id,
         ),
       );
-      assert.ok(
-        withDecisions.value.decisions.continuation.path.endsWith('/decisions'),
-      );
+      const continuation = withDecisions.value.decisions.continuation;
+      assert.ok(continuation.path.endsWith('/decisions'));
       assert.equal(
         withDecisions.value.truncation.sections.some(
-          (item) => item.scope === 'current_accepted_decisions',
+          (item) => item.section === 'decisions',
         ),
         true,
+      );
+      const continued = decisionList(
+        await listDecisions(owner, project.id, continuation.query),
+      );
+      assert.ok(continued.decisions.length >= 1);
+      assert.ok(continued.decisions.every((item) => item.state === 'accepted'));
+      assert.ok(
+        !continued.decisions.some((item) => item.id === accepted.id),
+        'the continuation must not repeat the first accepted decision',
       );
     },
   );
@@ -692,7 +746,7 @@ export async function runDecisionAssertions({
         );
         status(response, 200);
         assert.ok(
-          contracts.decisionSearchResponseSchema.safeParse(response.value)
+          contracts.searchDecisionResponseSchema.safeParse(response.value)
             .success,
         );
         return response.value.items;
@@ -724,7 +778,9 @@ export async function runDecisionAssertions({
       assert.equal(imported.value.schema_version, 2);
       assert.ok(imported.value.created.decisions > 0);
       assert.ok(imported.value.appended_history.decision_events > 0);
-      const restored = await listDecisions(owner, imported.value.project_id);
+      const restored = decisionList(
+        await listDecisions(owner, imported.value.project_id),
+      );
       assert.ok(
         restored.decisions.some(
           (item) =>
@@ -821,7 +877,9 @@ export async function runDecisionAssertions({
       );
       status(historyAfter, 200);
       assert.deepEqual(historyAfter.value.history, historyBefore.value.history);
-      const nativeList = await listDecisions(owner, project.id, { limit: 100 });
+      const nativeList = decisionList(
+        await listDecisions(owner, project.id, { limit: 100 }),
+      );
       assert.equal(nativeList.decisions.length, v2.value.decisions.length);
 
       // A dry run reports the same decision counters without writing.
@@ -979,31 +1037,7 @@ export async function runDecisionAssertions({
       );
       assert.equal(accepted.state, 'accepted');
 
-      // A real revocation removes the grant and closes writes immediately.
-      const revoked = await request(
-        owner,
-        'DELETE',
-        `/projects/${project.id}/members/${contributorFixture.principalId}`,
-        { idem: key() },
-      );
-      status(revoked, 200);
-      assert.equal(revoked.value.revoked, true);
-      const afterRevocation = await writeDecision(contributor, project.id, {
-        title: 'After revocation',
-        body: 'Body',
-      });
-      error(afterRevocation, 403, 'forbidden');
-
-      // Re-granting restores the write, and a repeated key replays the same
-      // record instead of creating a second one.
-      const regrant = await request(
-        owner,
-        'PUT',
-        `/projects/${project.id}/members/${contributorFixture.principalId}`,
-        { body: { role: 'contributor' }, idem: key() },
-      );
-      status(regrant, 200);
-      assert.equal(regrant.value.role, 'contributor');
+      // A known key that already succeeded keeps its record across revocation.
       const knownKey = key();
       const first = decision(
         await writeDecision(
@@ -1014,15 +1048,44 @@ export async function runDecisionAssertions({
         ),
         201,
       );
-      const replay = decision(
-        await writeDecision(
-          contributor,
-          project.id,
-          { title: 'Replayed proposal', body: 'Body' },
-          knownKey,
-        ),
-        201,
+
+      // A real revocation removes the grant and closes writes immediately: a
+      // revoked session is an unknown project member, so the replayed key is
+      // refused before idempotency can answer.
+      const revoked = await request(
+        owner,
+        'DELETE',
+        `/projects/${project.id}/members/${contributorFixture.principalId}`,
+        { idem: key() },
       );
+      status(revoked, 200);
+      assert.equal(revoked.value.revoked, true);
+      const afterRevocation = await writeDecision(
+        contributor,
+        project.id,
+        { title: 'Replayed proposal', body: 'Body' },
+        knownKey,
+      );
+      error(afterRevocation, 404, 'not_found');
+
+      // Re-granting restores the write, and the same key replays the original
+      // record instead of creating a second one.
+      const regrant = await request(
+        owner,
+        'PUT',
+        `/projects/${project.id}/members/${contributorFixture.principalId}`,
+        { body: { role: 'contributor' }, idem: key() },
+      );
+      status(regrant, 200);
+      assert.equal(regrant.value.role, 'contributor');
+      const replayResponse = await writeDecision(
+        contributor,
+        project.id,
+        { title: 'Replayed proposal', body: 'Body' },
+        knownKey,
+      );
+      assert.equal(replayResponse.headers.get('idempotency-replayed'), 'true');
+      const replay = decision(replayResponse, 201);
       assert.equal(replay.id, first.id);
     },
   );
@@ -1055,7 +1118,9 @@ export async function runDecisionAssertions({
         { version: pause.value.version, idem: key() },
       );
       status(archive, 200);
-      const read = decision(await readDecision(owner, archived.id, created.id));
+      const read = decisionRead(
+        await readDecision(owner, archived.id, created.id),
+      );
       assert.equal(read.id, created.id);
       const write = await writeDecision(owner, archived.id, {
         title: 'Closed decision',

@@ -12,7 +12,28 @@ import {
 import type { PoolClient } from 'pg';
 import { DomainError, type Actor } from './context.js';
 
-const instant = (value: Date | string): string => new Date(value).toISOString();
+const instant = (value: Date | string): string =>
+  typeof value === 'string' ? value : new Date(value).toISOString();
+
+const ISO_INSTANT = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/;
+
+/**
+ * Canonical microsecond form. A shorter fractional part represents the same
+ * instant and is zero-padded; more than six digits is unsupported precision and
+ * is rejected rather than truncated.
+ */
+function canonicalInstant(value: string): string {
+  const match = ISO_INSTANT.exec(value);
+  if (match === null) throw new DomainError('validation_failed');
+  const fraction = match[2];
+  if (fraction !== undefined && fraction.length > 6) {
+    throw new DomainError('validation_failed');
+  }
+  return `${match[1]}.${(fraction ?? '').padEnd(6, '0')}Z`;
+}
+
+const sameInstant = (left: string, right: string): boolean =>
+  canonicalInstant(left) === canonicalInstant(right);
 
 /** Raw `decisions` row. `decisions` is the mutable current projection. */
 export interface ExportDecisionRow {
@@ -154,7 +175,9 @@ export async function collectProjectDecisions(
   const decisions = await client.query<ExportDecisionRow>(
     `SELECT id, revision, state, title, body, origin_kind, origin_question_id,
        origin_answer_revision, predecessor_id, successor_id, version,
-       created_by_id, created_at, updated_at
+       created_by_id,
+       to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+       to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at
      FROM public.decisions
      WHERE workspace_id=$1 AND project_id=$2
      ORDER BY created_at ASC, id ASC`,
@@ -166,7 +189,8 @@ export async function collectProjectDecisions(
       ? { rows: [] as ExportDecisionRevisionRow[] }
       : await client.query<ExportDecisionRevisionRow>(
           `SELECT id, decision_id, revision, title, body, origin_kind,
-             origin_question_id, origin_answer_revision, author_id, created_at
+             origin_question_id, origin_answer_revision, author_id,
+             to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
            FROM public.decision_revisions
            WHERE workspace_id=$1 AND project_id=$2
            ORDER BY decision_id ASC, revision ASC`,
@@ -187,7 +211,8 @@ export async function collectProjectDecisions(
       ? { rows: [] as ExportDecisionEventRow[] }
       : await client.query<ExportDecisionEventRow>(
           `SELECT id, decision_id, event, revision, state, actor_id, reason,
-             metadata, created_at
+             metadata,
+             to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
            FROM public.decision_events
            WHERE workspace_id=$1 AND project_id=$2
            ORDER BY decision_id ASC, created_at ASC, id ASC`,
@@ -332,7 +357,8 @@ export async function loadExistingDecisions(
   }>(
     `SELECT id, revision, state, title, body, origin_kind, origin_question_id,
        origin_answer_revision, predecessor_id, successor_id, created_by_id,
-       created_at, updated_at
+       to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+       to_char(updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS updated_at
      FROM public.decisions WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
@@ -348,7 +374,8 @@ export async function loadExistingDecisions(
     created_at: Date | string;
   }>(
     `SELECT decision_id, revision, title, body, origin_kind, origin_question_id,
-       origin_answer_revision, author_id, created_at
+       origin_answer_revision, author_id,
+       to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
      FROM public.decision_revisions WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
@@ -364,7 +391,7 @@ export async function loadExistingDecisions(
     created_at: Date | string;
   }>(
     `SELECT id, decision_id, revision, event, state, actor_id, reason, metadata,
-       created_at
+       to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
      FROM public.decision_events WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
@@ -631,6 +658,8 @@ export async function writeImportedDecisions(
   for (const decision of ordered) {
     const id = decisionIdOf(decision.id);
     bundleDecisionIds.add(id);
+    canonicalInstant(decision.created_at);
+    canonicalInstant(decision.updated_at);
     const predecessor =
       decision.predecessor_id === null
         ? null
@@ -656,8 +685,8 @@ export async function writeImportedDecisions(
         stored.predecessor_id === predecessor &&
         stored.successor_id === successor &&
         stored.created_by_id === ids.actorOf(decision.created_by_id) &&
-        stored.created_at === decision.created_at &&
-        stored.updated_at === decision.updated_at;
+        sameInstant(stored.created_at, decision.created_at) &&
+        sameInstant(stored.updated_at, decision.updated_at);
       if (!same) throw new DomainError('validation_failed');
       // Reciprocal supersession pointers must agree on both sides.
       if (successor !== null) {
@@ -737,6 +766,7 @@ export async function writeImportedDecisions(
   for (const revision of bundle.decision_revisions) {
     const decisionId = decisionIdOf(revision.decision_id);
     const key = `${decisionId}:${revision.revision}`;
+    canonicalInstant(revision.created_at);
     const group = bundleRevisionKeys.get(decisionId) ?? new Set<string>();
     group.add(key);
     bundleRevisionKeys.set(decisionId, group);
@@ -761,7 +791,7 @@ export async function writeImportedDecisions(
         stored.origin_question_id === mapped.origin_question_id &&
         stored.origin_answer_revision === mapped.origin_answer_revision &&
         stored.author_id === mapped.author_id &&
-        stored.created_at === mapped.created_at;
+        sameInstant(stored.created_at, mapped.created_at);
       if (!same) throw new DomainError('validation_failed');
       continue;
     }
@@ -886,6 +916,7 @@ export async function writeImportedDecisions(
   for (const event of bundle.decision_events) {
     const decisionId = decisionIdOf(event.decision_id);
     const revisionKey = `${decisionId}:${event.revision}`;
+    canonicalInstant(event.created_at);
     if (event.event === 'restored') {
       const metadata = event.metadata as Record<string, unknown>;
       const provenance: SourceProvenance = sourceProvenance.get(
@@ -928,7 +959,7 @@ export async function writeImportedDecisions(
         stored.actor_id === mapped.actor_id &&
         stored.reason === mapped.reason &&
         canonicalJson(stored.metadata) === mapped.metadata &&
-        stored.created_at === mapped.created_at;
+        sameInstant(stored.created_at, mapped.created_at);
       if (!same) throw new DomainError('validation_failed');
       continue;
     }
