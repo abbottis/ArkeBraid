@@ -49,11 +49,12 @@ These changes are merged and independently verified on `main` and are **not**
 part of the published `v0.2.1` release. They become `Released` only when a
 published release includes them.
 
-| Proposal                                         | Outcome                                                                                                                                                                                                                                                                              | Evidence                                                                                                 |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| Strict readiness alignment (WP02)                | A `strict` readiness policy filters a task that is missing a required description or acceptance criteria out of the executable ready queue before pagination and ordering, using the same rule as the claim check. The advisory default and claim-time authority are unchanged.      | [PR 31](https://github.com/abbottis/ArkeBraid/pull/31), merge `91a9b4444d79d868bb5bf427857290906b18bfbe` |
-| Task-view extraction with component tests (WP03) | The task detail component is extracted into its own module behind the same props, component identity and render order, with focused component regression coverage. No behavioural change.                                                                                            | [PR 32](https://github.com/abbottis/ArkeBraid/pull/32), merge `70a7feba710e3c2af5ffc6fc81a105ec653baa10` |
-| Relative claim and saved-progress timing (WP03A) | Board cards and task detail show the age of an active claim and the age of the last recorded progress, with an accessible exact local time and timezone. A single shared, visibility-aware clock updates at minute boundaries. No extra requests, no liveness inference, no polling. | [PR 33](https://github.com/abbottis/ArkeBraid/pull/33), merge `47c9df8fbd31b189226574fcf1d8b8fe3e976f47` |
+| Proposal                                         | Outcome                                                                                                                                                                                                                                                                                                                                                                                          | Evidence                                                                                                 |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| Strict readiness alignment (WP02)                | A `strict` readiness policy filters a task that is missing a required description or acceptance criteria out of the executable ready queue before pagination and ordering, using the same rule as the claim check. The advisory default and claim-time authority are unchanged.                                                                                                                  | [PR 31](https://github.com/abbottis/ArkeBraid/pull/31), merge `91a9b4444d79d868bb5bf427857290906b18bfbe` |
+| Task-view extraction with component tests (WP03) | The task detail component is extracted into its own module behind the same props, component identity and render order, with focused component regression coverage. No behavioural change.                                                                                                                                                                                                        | [PR 32](https://github.com/abbottis/ArkeBraid/pull/32), merge `70a7feba710e3c2af5ffc6fc81a105ec653baa10` |
+| Relative claim and saved-progress timing (WP03A) | Board cards and task detail show the age of an active claim and the age of the last recorded progress, with an accessible exact local time and timezone. A single shared, visibility-aware clock updates at minute boundaries. No extra requests, no liveness inference, no polling.                                                                                                             | [PR 33](https://github.com/abbottis/ArkeBraid/pull/33), merge `47c9df8fbd31b189226574fcf1d8b8fe3e976f47` |
+| Decision records (WP04)                          | A project-scoped decision carries an immutable revision and event history, an explicit origin (prose, a question or an answer revision), links to tasks in the same project, and one atomic supersession with a single successor. Human workspace owners and human project maintainers can accept, reject or supersede; project writers, including named agents with a write grant, can propose. | [PR 35](https://github.com/abbottis/ArkeBraid/pull/35), merge `d270853feccf1d1ec282697a516a38ca4c4f51a0` |
 
 The relative-timing change is UI-only: it reuses the existing
 `active_claim.acquired_at` and `last_progress_at` values with no migration, REST,
@@ -93,7 +94,7 @@ reclassified.
 | Estimates                                         | Later candidate       | Proposed            | Work Record, below                                 |
 | Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
 | External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
-| Decision records (WP04)                           | Later candidate       | In progress         | Work Record, below                                 |
+| Decision records (WP04)                           | Later candidate       | Implemented on main | Implemented on main after 0.2.1                    |
 | Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                            |
 
 ## Proposed work
@@ -106,16 +107,6 @@ release and publication remain owner-approved.
 
 ### Work Record
 
-- **Decision records (WP04).** In progress. Implementation and acceptance are
-  pending. A project-scoped decision would have an immutable revision and event
-  history, an explicit origin (prose, a question, or an answer revision), links
-  to tasks in the same project, and one atomic supersession with a single
-  successor. Human workspace owners and human project maintainers would be able
-  to accept, reject or supersede; project writers, including named agents with a
-  write grant, would be able to propose. This is active work, not a shipped
-  capability: no merged implementation or release is claimed. An ordinary task
-  answer or handoff can already preserve a decision as work context; that is
-  distinct from these structured records.
 - **Structured artifact references (WP05).** Proposed. First-class references
   to external artifacts, rather than free-text links, with their own recorded
   metadata.
