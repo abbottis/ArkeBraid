@@ -375,6 +375,13 @@ function preserveLegacyGitHubReference(
   const url = reference.url;
   if (url === '' || url.trim() !== url) return null;
   if (/\s/u.test(url) || /\p{Cc}/u.test(url)) return null;
+  /**
+   * The persisted `task_external_links_url_valid` CHECK requires the literal
+   * lower-case `https://github.com/` prefix for GitHub rows. URL parsing would
+   * silently lower-case an upper-case host, so accept only the exact prefix
+   * here to keep create preview and write in parity.
+   */
+  if (!url.startsWith('https://github.com/')) return null;
   let parsed: URL;
   try {
     parsed = new URL(url);

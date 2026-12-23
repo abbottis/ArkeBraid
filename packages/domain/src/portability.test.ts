@@ -911,7 +911,7 @@ describe('importProjectCreate', () => {
 
   it('round-trips a legacy GitHub URL whose repository case differs from the typed identity', async () => {
     const legacyUrl =
-      'https://GitHub.com/Abbottis/ArkeBraid/pull/123?diff=split';
+      'https://github.com/Abbottis/ArkeBraid/pull/123?diff=split';
     const bundle = makeV3Bundle();
     (
       bundle as unknown as {
@@ -953,6 +953,47 @@ describe('importProjectCreate', () => {
     expect(insert?.params[7]).toBe('abbottis');
     expect(insert?.params[8]).toBe('ArkeBraid');
     expect(insert?.params[10]).toBe(legacyUrl);
+  });
+
+  it('rejects a legacy GitHub URL with an upper-case host in preview and write', async () => {
+    /**
+     * URL parsing lower-cases the host, so without the exact persisted prefix
+     * check this would pass preview and only fail the database CHECK on write.
+     */
+    const uppercaseHostUrl = 'https://GitHub.com/Abbottis/ArkeBraid/pull/123';
+    const bundle = makeV3Bundle();
+    (
+      bundle as unknown as {
+        artifact_references: ProjectExportV3['artifact_references'];
+      }
+    ).artifact_references = [
+      {
+        ...makeLinkedArtifactReference(
+          artifactReferenceId,
+          rootTaskId,
+          null,
+          uppercaseHostUrl,
+          '123',
+        ),
+        kind: 'pull_request' as const,
+      },
+    ];
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ name: 'DomainError', code: 'validation_failed' });
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
   });
 
   it('rejects a V3 create bundle whose references share an identity with different meaning', async () => {
