@@ -413,6 +413,7 @@ interface FakeState {
   }[];
   nextTaskNumber: number;
   audits: { event: string; metadata: Record<string, unknown> }[];
+  inserts: { sql: string; params: readonly unknown[] }[];
   queries: string[];
 }
 
@@ -489,6 +490,7 @@ function seedState(): FakeState {
     externalLinks: [],
     nextTaskNumber: 100,
     audits: [],
+    inserts: [],
     queries: [],
   };
 }
@@ -641,8 +643,11 @@ function route(
   if (sql.includes('FROM public.decision_revision_links')) return empty;
   if (sql.includes('FROM public.decision_events')) return empty;
   if (sql.includes('FROM public.tasks')) return result(state.tasks);
-  if (/^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\./iu.test(sql))
+  if (/^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\./iu.test(sql)) {
+    if (/^\s*INSERT\s+INTO\s+public\./iu.test(sql))
+      state.inserts.push({ sql, params });
     return empty;
+  }
   throw new Error(`Unrouted SQL: ${sql}`);
 }
 
@@ -823,23 +828,111 @@ describe('importProjectCreate', () => {
     expect(writes(state)).toEqual([]);
   });
 
-  it('keeps one record when two V3 create references share one canonical identity', async () => {
-    const state = seedState();
+  it('counts an identical duplicate V3 create reference as skipped on preview and write', async () => {
+    const duplicateBundle = (): ProjectExportV3 => {
+      const bundle = makeV3Bundle();
+      (
+        bundle as unknown as { artifact_references: unknown[] }
+      ).artifact_references = [
+        makeArtifactReferenceRow(rootTaskId),
+        makeLinkedArtifactReference(
+          linkedArtifactReferenceId,
+          rootTaskId,
+          null,
+          ciRunUrl,
+        ),
+      ];
+      return bundle as unknown as ProjectExportV3;
+    };
+
+    const previewState = seedState();
+    const preview = await importProjectCreate(
+      fakePool(previewState),
+      owner,
+      key,
+      {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: duplicateBundle(),
+      },
+    );
+    const previewValue = preview.value as Extract<
+      typeof preview.value,
+      { schema_version: 3 }
+    >;
+    expect(previewValue.created.artifact_references).toBe(1);
+    expect(previewValue.skipped.artifact_references).toBe(1);
+    expect(previewValue.warnings).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Duplicate artifact reference identity'),
+      ]),
+    );
+    expect(writes(previewState)).toEqual([]);
+
+    const appliedState = seedState();
+    const applied = await importProjectCreate(
+      fakePool(appliedState),
+      owner,
+      key,
+      {
+        strategy: 'create_new',
+        dry_run: false,
+        restore_decisions: true,
+        bundle: duplicateBundle(),
+      },
+    );
+    const appliedValue = applied.value as Extract<
+      typeof applied.value,
+      { schema_version: 3 }
+    >;
+    expect(appliedValue.created.artifact_references).toBe(
+      previewValue.created.artifact_references,
+    );
+    expect(appliedValue.skipped.artifact_references).toBe(
+      previewValue.skipped.artifact_references,
+    );
+    expect(
+      writes(appliedState).some((sql) =>
+        sql.includes('INSERT INTO public.task_external_links'),
+      ),
+    ).toBe(true);
+    const record = appliedState.audits.find(
+      (entry) => entry.event === 'project_imported',
+    );
+    expect(record).toBeDefined();
+    expect(record?.metadata['created']).toMatchObject({
+      artifact_references: previewValue.created.artifact_references,
+    });
+    expect(record?.metadata['skipped']).toMatchObject({
+      artifact_references: previewValue.skipped.artifact_references,
+    });
+  });
+
+  it('round-trips a legacy GitHub URL whose repository case differs from the typed identity', async () => {
+    const legacyUrl =
+      'https://GitHub.com/Abbottis/ArkeBraid/pull/123?diff=split';
     const bundle = makeV3Bundle();
     (
-      bundle as unknown as { artifact_references: unknown[] }
+      bundle as unknown as {
+        artifact_references: ProjectExportV3['artifact_references'];
+      }
     ).artifact_references = [
-      makeArtifactReferenceRow(rootTaskId),
-      makeLinkedArtifactReference(
-        linkedArtifactReferenceId,
-        rootTaskId,
-        null,
-        ciRunUrl,
-      ),
+      {
+        ...makeLinkedArtifactReference(
+          artifactReferenceId,
+          rootTaskId,
+          null,
+          legacyUrl,
+          '123',
+        ),
+        kind: 'pull_request' as const,
+      },
     ];
+    const state = seedState();
     const outcome = await importProjectCreate(fakePool(state), owner, key, {
       strategy: 'create_new',
-      dry_run: true,
+      dry_run: false,
       restore_decisions: true,
       bundle,
     });
@@ -848,12 +941,18 @@ describe('importProjectCreate', () => {
       { schema_version: 3 }
     >;
     expect(value.created.artifact_references).toBe(1);
-    expect(value.warnings).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('Duplicate artifact reference identity'),
-      ]),
+    expect(value.skipped.artifact_references).toBe(0);
+    /**
+     * The typed repository identity is compared case-insensitively but the
+     * historical URL and the literal typed values are stored unchanged.
+     */
+    const insert = state.inserts.find((entry) =>
+      entry.sql.includes('INSERT INTO public.task_external_links'),
     );
-    expect(writes(state)).toEqual([]);
+    expect(insert).toBeDefined();
+    expect(insert?.params[7]).toBe('abbottis');
+    expect(insert?.params[8]).toBe('ArkeBraid');
+    expect(insert?.params[10]).toBe(legacyUrl);
   });
 
   it('rejects a V3 create bundle whose references share an identity with different meaning', async () => {

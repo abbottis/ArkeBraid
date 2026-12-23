@@ -395,7 +395,16 @@ function preserveLegacyGitHubReference(
   if (!githubRepoOwnerSchema.safeParse(owner).success) return null;
   if (!githubRepoNameSchema.safeParse(name).success) return null;
   if (name === '.' || name === '..') return null;
-  if (owner !== reference.repo_owner || name !== reference.repo_name) {
+  /**
+   * GitHub repository owner and name are case-insensitive, but legacy stored
+   * URLs keep their original capitalization. Compare case-insensitively while
+   * returning the literal typed values unchanged, so a self-merge of a
+   * historical export round-trips without drift.
+   */
+  if (
+    owner.toLowerCase() !== reference.repo_owner.toLowerCase() ||
+    name.toLowerCase() !== reference.repo_name.toLowerCase()
+  ) {
     return null;
   }
   if (reference.kind === 'pull_request') {
@@ -1029,6 +1038,7 @@ async function createImport(
           throw new DomainError('validation_failed');
         }
         created.artifact_references -= 1;
+        skipped.artifact_references++;
         warn(warnings, 'Duplicate artifact reference identity');
         continue;
       }
