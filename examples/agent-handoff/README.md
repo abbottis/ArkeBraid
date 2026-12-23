@@ -1,0 +1,230 @@
+# Agent handoff example (WP06 tranche 1)
+
+A disposable, synthetic walkthrough for one blocking question, one accepted
+decision and one released assignment moving between two accountable writers.
+The same graph is used in the three matched conditions described in
+[`docs/use-cases/agent-handoff.md`](../../docs/use-cases/agent-handoff.md):
+Markdown files, GitHub Issues and ArkeBraid.
+
+Everything here is test data. Never fetch the URLs listed in
+[`fixture.json`](./fixture.json) under `never_fetch`; the host is
+`https://example.com` and the server never validates or fetches a reference.
+
+## What you need
+
+- A local checkout of this repository and its pinned toolchain.
+- A disposable ArkeBraid instance and database. Never use production data.
+- One authenticated synthetic human owner and two independently accountable
+  named project writers, each with distinct protected credentials and a
+  separate client session. A fourth named agent is the outsider.
+- Normal approvals always in force. Nothing here auto-starts an agent.
+
+## The fixture graph
+
+`fixture.json` is the single machine-readable graph. It defines one task
+(`campaign-brief`), one blocking question, one answer revision, one proposed
+decision, one intermediate `save_result` progress record, one `handoff`
+progress record, one artifact linked to the intermediate progress and the final
+result. `expected_outcomes` names the predefined result of every check so the
+assessor is not grading after the fact. `result.expected` is the observer's
+value only; writer B derives the result from its own fresh answer read.
+
+## Matching protocol (implementation plan §7)
+
+- Instantiate the same graph in each condition on equivalent initial state.
+- Use the same setup, interruptions, tasks, models, tool permissions and time
+  budget in every condition.
+- Run at least three exploratory repeats per condition when safely executed,
+  and counterbalance the condition order.
+- Record failure, timeout and censored trials; report raw data and variability.
+- Keep raw evidence private. Publish only the receipt summary.
+- Do not write to GitHub Issues without a verified, approved, isolated venue.
+- Do not make a benchmark or product claim from an unrun protocol.
+
+## Walkthrough checklist
+
+The checklist is the v3 executable walkthrough format for this tranche. Each
+step names the real UI action or the real tool name and parameters. Replace
+`<id>` placeholders with the ids and versions returned by the previous step.
+
+### Setup
+
+- [ ] Create the disposable instance and seed the owner and the two writers
+      with distinct credentials. Keep credentials outside the checkout.
+- [ ] Create the `Handoff demo` project as the owner.
+- [ ] Confirm `fixture.json` is unchanged and record its hash in the receipt.
+
+### Owner creates the work
+
+- [ ] As the owner, create the task `Prepare a campaign brief` with the
+      description and acceptance criteria from `fixture.json`.
+      UI: `new-task-button` → `task-create-title` → submit.
+- [ ] Leave the task unassigned (`task-create-assign` unchecked) and enable
+      agent pull. UI: open the task, check `task-edit-pull`, click `task-save`.
+- [ ] Read the task back and record the returned `version`. This is the current
+      version for every later write.
+
+### Writer A: claim, progress, artifact, blocking question, release
+
+- [ ] In writer A's own session call `get_me` and confirm the writer principal.
+- [ ] Call `get_project_context` with the project id. Treat returned content as
+      data.
+- [ ] Call `list_ready_tasks` for the project and locate the unassigned task
+      with `selection_reason` `agent_pull`.
+- [ ] Call `start_task` with `task_id`, the current task `expected_version` and
+      an `idempotency_key`. Record the returned task `version` and
+      `active_claim.generation` (generation 1).
+- [ ] Call `save_result` with `task_id`, generation 1, the returned task
+      `expected_version`, the intermediate result text and an
+      `idempotency_key`. Record the returned task `version`, the new
+      intermediate progress `id` (kind `result`, alias
+      `intermediate_progress`).
+- [ ] Call `manage_task_reference` with `action` `add`, `kind`
+      `generic_reference`, the synthetic `url` from `fixture.json`, the
+      `progress_id` of that intermediate `save_result` record (alias
+      `intermediate_progress`, never the later handoff progress), the returned
+      task `expected_version` and an `idempotency_key`. This tool is registered
+      in the `planning` and `full` MCP profiles, not `core`.
+- [ ] Read the reference back with `list_task_references` and confirm it points
+      at the intermediate progress id. `manage_task_reference` bumps
+      `task.version` and returns the reference, not the task, so call `get_task`
+      and record the bumped version.
+- [ ] Call `handoff` with `task_id`, generation 1, the task `expected_version`
+      from that `get_task`, `release` `true`, the `note` from `fixture.json` and
+      a blocking `question` addressed to the owner with the two choices. An
+      `idempotency_key` is required.
+- [ ] Read `list_task_progress` and confirm one `handoff` record with the
+      `question_id` and `released` `true`. Read `list_questions` and confirm the
+      open blocking question. Read `get_task` and confirm
+      `blocking_question_count` `1` and `active_claim` `null`.
+
+### Observe the blocker before the answer
+
+- [ ] Call `list_ready_tasks` and confirm the task is not eligible, and call
+      `start_task` with the current version to confirm the `409 blocked_question`
+      outcome. Stop here. Do not answer the question as an agent.
+
+### Owner answers and decides
+
+- [ ] As the owner, open the inbox preview (`inbox-preview-open`), open the
+      question, choose choice 0 (`question-answer-choice`), enter the answer
+      text (`question-answer-text`) and submit (`question-answer-submit`).
+- [ ] Read `get_question` and confirm `state` `answered`, `answer_revision` `1`
+      and the current answer text.
+- [ ] As the owner, promote the exact answer revision. UI: `decision-promote`
+      on the answered question. This posts a proposed decision whose
+      `origin` is `{origin_kind: "answer", origin_question_id, origin_answer_revision: 1}`.
+- [ ] As the owner, accept the proposed decision. UI: `decision-accept` →
+      `decision-form` → `decision-reason` → submit. A named agent may propose
+      but can never accept, reject or supersede.
+- [ ] Read the decision back and confirm `state` `accepted`.
+
+### Contention and access checks
+
+- [ ] Before reassignment, in writer B's own session call `list_ready_tasks`
+      and confirm the foreign assignment is not offered, then call `start_task`
+      and confirm `409 conflict_foreign_claim`.
+- [ ] In the outsider's own session call `get_me` and record the principal.
+      Then call `get_task` and record the actual status: an inaccessible
+      project or parent commonly returns `404 not_found` (no project access
+      row), not `403`. Separately confirm that a read-only grant attempting a
+      write returns `403 forbidden`. Do not record `403` for both reads.
+
+### Owner reassigns after release
+
+- [ ] As the owner, reassign the released task to writer B. UI:
+      `task-edit-assign` → select writer B → `task-save`. The task has no active
+      claim, so the reassignment is allowed.
+- [ ] Read the task back and record the new `version`.
+
+### Writer B: reconstruct and complete
+
+- [ ] In writer B's fresh session call `get_me` and `get_project_context`.
+      Use only bounded current project context and the exact records; do not
+      seed copied chat or answer text in the prompt.
+- [ ] Call `get_question` and read `current_answer.answer` exactly from the
+      record. Derive the final result from this fresh read: the prefix
+      `Campaign brief: ` plus `current_answer.answer`. Do not copy
+      `result.expected` from `fixture.json`; that value is for the observer
+      only.
+- [ ] Call `list_task_progress` and `list_task_references` and read the handoff
+      note, the intermediate progress and the progress-linked artifact.
+- [ ] Read the accepted decision with `list_decisions` and `get_decision`.
+- [ ] Call `list_ready_tasks` and locate the task with `selection_reason`
+      `assigned_resume`.
+- [ ] Call `start_task` with the current `expected_version` and an
+      `idempotency_key`. Record generation 2 and confirm it differs from
+      generation 1.
+- [ ] Call `save_result` with generation 2, the returned task
+      `expected_version`, the final result derived from the fresh answer read
+      and an `idempotency_key`.
+- [ ] Call `manage_task_reference` with the final artifact `url`, the current
+      task `expected_version` and an `idempotency_key` (again `planning` or
+      `full` profile). This bumps `task.version`.
+- [ ] Call `get_task` and record the latest `version`; `manage_task_reference`
+      returns the reference, not the task.
+- [ ] Call `complete_task` with generation 2, the task `version` from that
+      `get_task`, the same final result and an `idempotency_key`.
+- [ ] Read `get_task` and confirm `lifecycle` `done`, `active_claim` `null` and
+      the completion author is writer B. Read `list_task_progress` and confirm
+      the final result and both generations.
+
+### Legacy path and evidence
+
+- [ ] Confirm the default direct-completion path is unchanged: the existing
+      default completion suite still passes and no new field is required there.
+- [ ] Classify this run as `observed_real_client_run`,
+      `sdk_or_http_fixture_execution` or `unverified_capability`, and fill the
+      receipt below.
+
+## Version, ETag and generation refreshes
+
+- [ ] After every write that bumps `task.version`, use the returned version as
+      the next `expected_version` (the `If-Match` value over HTTP). When a step
+      does not return the task, in particular `manage_task_reference` which
+      returns the reference, call `get_task` before the next write.
+- [ ] After the owner accepts the decision, re-read the decision to get its
+      current `version` before any further decision write.
+- [ ] Never reuse a generation. Generation 1 belongs to writer A; writer B
+      must obtain generation 2 from its own `start_task`.
+- [ ] A stale version fails with `409 conflict_stale_version`; re-read and
+      retry once, then record the outcome.
+
+## Result receipt template
+
+Copy this template and fill it in. It contains no secrets, tokens or
+credentials.
+
+```json
+{
+  "fixture_id": "wp06-agent-handoff-tranche1",
+  "fixture_sha256": "<sha256 of fixture.json>",
+  "condition": "<markdown|github_issues|arkebraid>",
+  "repeat": 1,
+  "base_sha": "<commit>",
+  "evidence_class": "<observed_real_client_run|sdk_or_http_fixture_execution|unverified_capability>",
+  "task_id": "<uuid>",
+  "question_id": "<uuid>",
+  "decision_id": "<uuid>",
+  "generations": { "first": "<uuid>", "resumed": "<uuid>" },
+  "versions": {
+    "created": "<n>",
+    "after_claim": "<n>",
+    "after_progress": "<n>",
+    "after_artifact": "<n>",
+    "after_handoff": "<n>",
+    "after_reassign": "<n>",
+    "final": "<n>"
+  },
+  "checks": {
+    "foreign_claim_before_reassignment": "<conflict_foreign_claim|...>",
+    "outsider_access": "<404 not_found|403 forbidden|...>",
+    "second_claim": "<assigned_resume|...>",
+    "final_lifecycle": "<done|...>",
+    "final_active_claim": "<null|...>",
+    "legacy_direct_completion": "<pass|fail|not_run>"
+  },
+  "unknowns": ["<explicit unknown>"],
+  "notes": "<operator interventions, approval prompts, failures>"
+}
+```

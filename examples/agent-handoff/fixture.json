@@ -1,0 +1,174 @@
+{
+  "fixture_version": 1,
+  "fixture_id": "wp06-agent-handoff-tranche1",
+  "synthetic": true,
+  "description": "One small synthetic task graph for the WP06 cross-condition handoff walkthrough. The same graph is instantiated in three matched conditions: Markdown files, GitHub Issues and ArkeBraid. Every value here is disposable test data; no field names a real person, project or credential.",
+  "never_fetch": [
+    "https://example.com/handoff/campaign-outline.md",
+    "https://example.com/handoff/final-brief.md",
+    "https://example.com/handoff/answer-note.md"
+  ],
+  "conditions": ["markdown", "github_issues", "arkebraid"],
+  "project": {
+    "name": "Handoff demo",
+    "objective": "Show one blocking question, one accepted decision and one released assignment moving between two accountable writers.",
+    "working_rules": "Disposable synthetic data only. Never fetch the never_fetch URLs."
+  },
+  "actors": [
+    {
+      "role": "owner",
+      "kind": "human",
+      "display_name": "Synthetic owner",
+      "accountable_for": [
+        "answering the blocking question",
+        "promoting the answer to a decision",
+        "accepting the decision",
+        "reassigning the task after release"
+      ]
+    },
+    {
+      "role": "writer_primary",
+      "kind": "agent",
+      "display_name": "Synthetic writer A",
+      "accountable_for": [
+        "first claim",
+        "intermediate progress",
+        "same-task artifact",
+        "blocking question",
+        "explicit release"
+      ]
+    },
+    {
+      "role": "writer_second",
+      "kind": "agent",
+      "display_name": "Synthetic writer B",
+      "accountable_for": [
+        "reconstruction from current records",
+        "resumed claim",
+        "final result",
+        "final artifact",
+        "completion"
+      ]
+    },
+    {
+      "role": "outsider",
+      "kind": "agent",
+      "display_name": "Synthetic outsider",
+      "accountable_for": ["negative access check"]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "campaign-brief",
+      "title": "Prepare a campaign brief",
+      "description": "Draft a short campaign brief for one audience.",
+      "acceptance_criteria": "The brief names the accepted audience and is recorded as the final result.",
+      "assignee": null,
+      "pull_enabled": true,
+      "lifecycle": "open",
+      "depends_on": []
+    }
+  ],
+  "records": {
+    "question": {
+      "id": "audience-question",
+      "addressee": "owner",
+      "text": "Which audience should the campaign brief use?",
+      "choices": ["Existing customers", "New subscribers"],
+      "blocking": true,
+      "state": "open"
+    },
+    "answer": {
+      "id": "audience-answer",
+      "question_id": "audience-question",
+      "author": "owner",
+      "choice": 0,
+      "choice_text": "Existing customers",
+      "answer": "Existing customers",
+      "revision": 1,
+      "state": "answered"
+    },
+    "decision": {
+      "id": "audience-decision",
+      "title": "Campaign audience: existing customers",
+      "origin_kind": "answer",
+      "origin_question_id": "audience-question",
+      "origin_answer_revision": 1,
+      "proposed_by": "owner",
+      "state_after_accept": "accepted"
+    },
+    "intermediate_progress": {
+      "id": "draft-progress",
+      "alias": "intermediate_progress",
+      "kind": "result",
+      "author": "writer_primary",
+      "note": "Campaign outline draft saved before the blocking question.",
+      "linked_artifact_id": "outline-reference"
+    },
+    "handoff_progress": {
+      "id": "audience-handoff-progress",
+      "alias": "handoff_progress",
+      "kind": "handoff",
+      "author": "writer_primary",
+      "note": "Campaign outline saved. Waiting for an audience decision.",
+      "question_id": "audience-question",
+      "released": true
+    },
+    "artifact": {
+      "id": "outline-reference",
+      "kind": "generic_reference",
+      "url": "https://example.com/handoff/campaign-outline.md",
+      "label": "Campaign outline (synthetic)",
+      "progress_id": "draft-progress",
+      "progress_alias": "intermediate_progress",
+      "linked_to_progress": true,
+      "fetch": false
+    }
+  },
+  "handoff": {
+    "from": "writer_primary",
+    "to": "writer_second",
+    "reassign_after_release": true,
+    "claim_mode": "assigned_resume",
+    "generation": "new"
+  },
+  "result": {
+    "observer_only": true,
+    "derivation": "Writer B composes this from its own fresh get_question read: the prefix plus current_answer.answer. The fixture value is the observer's expected value, never a prompt seed for B.",
+    "prefix": "Campaign brief: ",
+    "expected": "Campaign brief: Existing customers",
+    "artifact": {
+      "id": "brief-reference",
+      "kind": "generic_reference",
+      "url": "https://example.com/handoff/final-brief.md",
+      "label": "Final campaign brief (synthetic)",
+      "fetch": false
+    }
+  },
+  "expected_outcomes": {
+    "foreign_claim_before_reassignment": "conflict_foreign_claim",
+    "outsider_access": "verify actual status: 404 not_found for get_task with no project access row; 403 forbidden for a read-only grant attempting a write",
+    "second_claim": "assigned_resume",
+    "second_generation": "different from first generation",
+    "final_lifecycle": "done",
+    "final_active_claim": null,
+    "final_completion_author": "writer_second"
+  },
+  "legacy_direct_completion": {
+    "description": "The pre-existing default path that completes a task without the claim and handoff sequence. It is preserved and is not part of the handoff walkthrough.",
+    "checks": [
+      "the existing default completion suite still passes",
+      "no new required field is introduced for the default path"
+    ]
+  },
+  "evidence_classification": {
+    "observed_real_client_run": "A real client (owner browser and named writer client) executed the ordered steps against a disposable instance; approval prompts and operator interventions are recorded.",
+    "sdk_or_http_fixture_execution": "The same records were exercised through the SDK or HTTP surface without a real client; labelled as fixture execution, not harness evidence.",
+    "unverified_capability": "A capability described by the contracts but not executed in this tranche; recorded as unknown."
+  },
+  "unknowns": [
+    "Whether the GitHub Issues condition can be executed in an approved isolated venue.",
+    "Whether a non-Pi harness can complete the full write sequence under its own approval rules.",
+    "Whether reconstruction input tokens are observable in each condition."
+  ]
+}
