@@ -8,8 +8,11 @@ describes the minimal disposable handoff fixture,
 its walkthrough and the evidence status. Controlled partial record-store trials
 exist for the Markdown files and GitHub Issues conditions, and a local
 disposable PostgreSQL exercise of the ArkeBraid condition exists through
-`scripts/test-work-record-demo.mjs`. Nothing here is a released version,
-externally published evidence, or a matched benchmark or product claim.
+`scripts/test-work-record-demo.mjs`. The fixture and walkthrough are included
+in the published
+[`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) release;
+the handoff evidence here remains one isolated controlled run and is not
+externally published evidence, a matched benchmark or a product claim.
 
 The executable walkthrough, the ordered steps and the result receipt template
 live in
@@ -105,9 +108,13 @@ Carried-forward limitations:
   run. An earlier limited Codex run and an earlier non-controlled run remain
   separate and do not extend it. It is not a matched series and does not prove
   universal client support.
-- A private clean, upgrade and restore rehearsal ran against the current
-  development schema. The separate exact verification against the 0.3.0
-  candidate remains pending, and the preserved v0.2.1 baseline is
+- A private controlled clean install and upgrade/backup-restore rehearsal ran
+  against candidate migration inputs identical to those of the published
+  `v0.3.0`; the upgrade started from the published `v0.2.1` schema and applied
+  migrations `0025` and `0026`. It is scoped equivalent-input evidence for the
+  direct upgrade path, not a complete matched comparison and not an additional
+  exact private trial on `v0.3.0`. The exact release verification is the
+  separate hosted release smoke. The preserved `v0.2.1` baseline remains
   `3c00093261ce68c657ac8153b93e1ba33ae56d64`.
 - The GitHub Issues condition has a controlled partial record-store trial only.
   The complete matched real-client comparison remains pending, and the condition
@@ -115,9 +122,11 @@ Carried-forward limitations:
 - WP06 evidence is partial, not complete. The local disposable PostgreSQL
   exercise and the default direct-completion path are preserved, and the checks
   that apply to the default path are listed in the example README.
-- No v0.3.0 candidate is released and no externally published evidence is
-  claimed. The v0.3.0 reference remains a candidate plan only, not a release
-  decision.
+- The `v0.3.0` release is published at
+  [GitHub](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0), but this
+  use case remains one isolated controlled run: the complete matched comparison
+  and broader client support are not released claims. No matched benchmark or
+  product claim is made here.
 
 ## Explicit unknowns
 
