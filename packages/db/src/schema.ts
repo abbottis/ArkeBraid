@@ -193,6 +193,9 @@ export const projectAccess = pgTable(
       .default('viewer')
       .notNull(),
     pullEnabled: boolean('pull_enabled').default(false).notNull(),
+    preset: text('preset', { enum: ['planner', 'worker', 'reviewer'] }).default(
+      sql`null`,
+    ),
   },
   (table) => [
     primaryKey({ columns: [table.projectId, table.principalId] }),
@@ -221,6 +224,10 @@ export const projectAccess = pgTable(
     check(
       'project_access_pull_requires_write',
       sql`not ${table.pullEnabled} or ${table.level} = 'write'`,
+    ),
+    check(
+      'project_access_preset_valid',
+      sql`${table.preset} is null or ${table.preset} in ('planner', 'worker', 'reviewer')`,
     ),
   ],
 );

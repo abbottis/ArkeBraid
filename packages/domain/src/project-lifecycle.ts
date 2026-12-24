@@ -1,5 +1,6 @@
 import {
   projectLifecycleCommandSchema,
+  type AgentAction,
   type ProjectLifecycleCommand,
 } from '@arkebraid/contracts';
 import {
@@ -32,6 +33,15 @@ const transitions = {
   { from: Project['status'][]; to: Project['status'] | null; event: string }
 >;
 
+/** Each lifecycle command fixes its own authorizing action. */
+const LIFECYCLE_ACTION: Record<ProjectLifecycleCommand['action'], AgentAction> =
+  {
+    pause: 'project.pause',
+    resume: 'project.resume',
+    archive: 'project.archive',
+    unarchive: 'project.unarchive',
+  };
+
 export async function transitionProject(
   pool: Pool,
   actor: Actor,
@@ -56,6 +66,7 @@ export async function transitionProject(
       id,
       'maintain',
       true,
+      LIFECYCLE_ACTION[command.action],
     );
     if (previous.version !== expectedVersion)
       throw new DomainError('conflict_stale_version');

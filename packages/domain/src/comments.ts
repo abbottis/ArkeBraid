@@ -5,6 +5,7 @@ import {
   commentSchema,
   commentTargetSchema,
   idempotencyKeySchema,
+  type AgentAction,
   type Comment,
   type CommentListResponse,
   type CommentTarget,
@@ -73,12 +74,21 @@ function asCommentTarget<T>(
   ) => Promise<T>,
 ): Promise<T> {
   const target = parsed(commentTargetSchema, supplied);
+  // A comment is a collaboration action; the target kind fixes which one. A
+  // read-level listing is a plain read.
+  const action: AgentAction =
+    level === 'read'
+      ? 'read'
+      : target.kind === 'task'
+        ? 'comment.create'
+        : 'question.comment';
   if (target.kind === 'task')
     return asTask(
       pool,
       actor,
       target.id,
       level,
+      action,
       (client, current, project, task) =>
         execute(client, current, project, {
           kind: 'task',
@@ -91,6 +101,7 @@ function asCommentTarget<T>(
     actor,
     target.id,
     level,
+    action,
     (client, current, project, question) =>
       execute(client, current, project, {
         kind: 'question',

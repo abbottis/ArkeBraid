@@ -71,6 +71,7 @@ interface Grant {
   level: 'read' | 'write';
   role: 'viewer' | 'contributor' | 'maintainer';
   pullEnabled: boolean;
+  preset: 'planner' | 'worker' | 'reviewer' | null;
 }
 
 interface AuditEntry {
@@ -499,7 +500,8 @@ function route(
   }
 
   if (
-    sql.includes('SELECT level, pull_enabled FROM public.project_access') &&
+    sql.includes('SELECT level') &&
+    sql.includes('FROM public.project_access') &&
     sql.includes('FOR UPDATE')
   ) {
     const row = state.grants.find(
@@ -511,7 +513,13 @@ function route(
     return row === undefined
       ? empty
       : {
-          rows: [{ level: row.level, pull_enabled: row.pullEnabled }],
+          rows: [
+            {
+              level: row.level,
+              pull_enabled: row.pullEnabled,
+              preset: row.preset,
+            },
+          ],
           rowCount: 1,
         };
   }
@@ -529,11 +537,14 @@ function route(
         level: params[3] as 'read' | 'write',
         role: params[4] as 'viewer' | 'contributor' | 'maintainer',
         pullEnabled: params[5] as boolean,
+        preset: (params[6] as 'planner' | 'worker' | 'reviewer' | null) ?? null,
       });
     } else {
       existing.level = params[3] as 'read' | 'write';
       existing.role = params[4] as 'viewer' | 'contributor' | 'maintainer';
       existing.pullEnabled = params[5] as boolean;
+      existing.preset =
+        (params[6] as 'planner' | 'worker' | 'reviewer' | null) ?? null;
     }
     return empty;
   }
@@ -746,6 +757,82 @@ describe('owner agent administration', () => {
       }),
     ).rejects.toMatchObject({ code: 'validation_failed' });
     expect(state.grants).toHaveLength(0);
+  });
+
+  it('preserves a stored preset when an older caller omits it', async () => {
+    const state = seedState();
+    const granted = await setProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      {
+        projectId,
+        agentId,
+        level: 'write',
+        pullEnabled: false,
+        preset: 'worker',
+      },
+    );
+    expect(granted.changed).toBe(true);
+    expect(state.grants[0]?.preset).toBe('worker');
+
+    // An older owner client or CLI submits the pre-preset shape: omitted.
+    const omitted = await setProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      { projectId, agentId, level: 'write', pullEnabled: true },
+    );
+    expect(omitted.changed).toBe(true);
+    expect(state.grants[0]?.preset).toBe('worker');
+
+    // A dormant restricted preset survives a read downgrade.
+    const downgraded = await setProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      { projectId, agentId, level: 'read', pullEnabled: false },
+    );
+    expect(downgraded.changed).toBe(true);
+    expect(state.grants[0]).toMatchObject({ level: 'read', preset: 'worker' });
+  });
+
+  it('clears a preset only when the owner explicitly sends null', async () => {
+    const state = seedState();
+    await setProjectGrantForOwner(fakePool(state), ownerSession, {
+      projectId,
+      agentId,
+      level: 'write',
+      pullEnabled: false,
+      preset: 'planner',
+    });
+    const cleared = await setProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      { projectId, agentId, level: 'write', pullEnabled: false, preset: null },
+    );
+    expect(cleared.changed).toBe(true);
+    expect(state.grants[0]?.preset).toBeNull();
+  });
+
+  it('defaults a new grant to the legacy NULL preset and rejects an unknown one', async () => {
+    const fresh = seedState();
+    await setProjectGrantForOwner(fakePool(fresh), ownerSession, {
+      projectId,
+      agentId,
+      level: 'read',
+      pullEnabled: false,
+    });
+    expect(fresh.grants[0]?.preset).toBeNull();
+
+    const bad = seedState();
+    await expect(
+      setProjectGrantForOwner(fakePool(bad), ownerSession, {
+        projectId,
+        agentId,
+        level: 'write',
+        pullEnabled: false,
+        preset: 'owner' as never,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(bad.grants).toHaveLength(0);
   });
 
   it('revokes a grant and keeps an absent grant idempotent', async () => {

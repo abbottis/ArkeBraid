@@ -64,6 +64,7 @@ export async function listTaskLinks(
     actor,
     taskId,
     'read',
+    'read',
     async (client, current, project, previous) => {
       const result = await client.query<LinkRow>(
         `SELECT ${LINK_COLUMNS} FROM public.task_external_links
@@ -98,6 +99,7 @@ export async function addTaskLink(
     actor,
     taskId,
     'write',
+    'link.create',
     async (client, current, project, previous) =>
       idempotent(
         client,
@@ -196,6 +198,7 @@ export async function removeTaskLink(
     actor,
     taskId,
     'write',
+    'link.delete',
     async (client, current, project, previous) =>
       idempotent(
         client,
@@ -315,6 +318,7 @@ export async function syncTaskLinkStatus(
     actor,
     taskId,
     'write',
+    'link.create',
     async (client, current, project, previous) => {
       writable(project);
       const found = await client.query<LinkRow>(
@@ -334,6 +338,7 @@ export async function syncTaskLinkStatus(
     actor,
     taskId,
     'write',
+    'link.create',
     async (client, current, project) => {
       writable(project);
       await currentProof(client, current);

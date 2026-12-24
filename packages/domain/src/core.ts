@@ -10,6 +10,7 @@ import {
   taskListQuerySchema,
   taskPatchSchema,
   taskSchema,
+  type AgentAction,
   type ProjectCreate,
   type ReadyTaskQuery,
   type Task,
@@ -464,6 +465,7 @@ export async function asTask<T>(
   supplied: Actor,
   suppliedId: string,
   level: AccessLevel,
+  action: AgentAction,
   operation: (
     client: PoolClient,
     actor: Actor,
@@ -494,6 +496,8 @@ export async function asTask<T>(
       owner,
       projectId,
       level,
+      false,
+      action,
     );
     const previous = await taskRow(
       client,
@@ -734,6 +738,8 @@ export async function createTask(
         owner,
         input.project_id,
         'write',
+        false,
+        'task.create',
       );
       return idempotent(
         client,
@@ -763,6 +769,7 @@ export async function getTask(
     actor,
     id,
     level,
+    'read',
     async (_client, _actor, _project, previous) => previous,
   );
 }
@@ -783,6 +790,7 @@ export async function updateTask(
     actor,
     id,
     'write',
+    'task.update',
     async (client, current, selected, previous) => {
       writable(selected);
       if (previous.trashed_at !== null) throw new DomainError('task_trashed');
@@ -866,6 +874,7 @@ async function trashState(
     actor,
     id,
     'write',
+    restore ? 'task.restore' : 'task.trash',
     async (client, current, selected, previous) =>
       idempotent(
         client,
@@ -1084,6 +1093,8 @@ export async function taskListIn(
     owner,
     projectId,
     ready ? 'write' : 'read',
+    false,
+    'read',
   );
   if (ready && selected.status !== 'active')
     return { tasks: [], returned: 0, next_cursor: null };

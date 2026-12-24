@@ -1,8 +1,10 @@
 import { INITIAL_OWNER_ID, INITIAL_WORKSPACE_ID } from '@arkebraid/db';
 import type { PoolClient } from 'pg';
 import {
+  isAgentPreset,
   projectPatchSchema,
   canonicalTimezone,
+  type AgentPreset,
   preferencePatchSchema,
   type PreferencePatch,
   type Preferences,
@@ -293,7 +295,9 @@ export async function authorizeProject(
   if (level !== 'read' && level !== 'write' && level !== 'maintain')
     throw new DomainError('validation_failed');
   return asActor(pool, actor, id, async (client, current, owner) =>
-    project(await authorizedProject(client, current, owner, id, level)),
+    project(
+      await authorizedProject(client, current, owner, id, level, false, 'read'),
+    ),
   );
 }
 
@@ -330,6 +334,7 @@ export async function updateProject(
       id,
       'maintain',
       true,
+      'project.update',
     );
     if (previous.status === 'archived')
       throw new DomainError('project_archived');
@@ -450,14 +455,28 @@ export async function setProjectAccess(
     principalId: string;
     level: AccessLevel;
     pullEnabled: boolean;
+    /**
+     * Omitted preserves the stored preset (legacy when the grant has none);
+     * an explicit null is the owner's authorized clear.
+     */
+    preset?: AgentPreset | null;
   },
 ): Promise<{ changed: boolean }> {
   if (
     !record(input) ||
-    !exactKeys(input, ['projectId', 'principalId', 'level', 'pullEnabled']) ||
+    !exactKeys(input, [
+      'projectId',
+      'principalId',
+      'level',
+      'pullEnabled',
+      'preset',
+    ]) ||
     (input.level !== 'read' && input.level !== 'write') ||
     typeof input.pullEnabled !== 'boolean' ||
-    (input.pullEnabled && input.level !== 'write')
+    (input.pullEnabled && input.level !== 'write') ||
+    (input.preset !== undefined &&
+      input.preset !== null &&
+      !isAgentPreset(input.preset))
   )
     throw new DomainError('validation_failed');
   const projectId = uuid(input.projectId);
@@ -465,26 +484,46 @@ export async function setProjectAccess(
   const level = input.level;
   const role: ProjectRole = level === 'write' ? 'contributor' : 'viewer';
   const pullEnabled = input.pullEnabled;
+  const requestedPreset = input.preset;
   return transaction(pool, async (client) => {
     await lockProject(client, projectId);
     await initialOwner(client);
     await accessTarget(client, projectId, principalId);
     const current = await client.query<AccessRow>(
-      'SELECT level, pull_enabled FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR UPDATE',
+      'SELECT level, role, pull_enabled, preset FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR UPDATE',
       [INITIAL_WORKSPACE_ID, projectId, principalId],
     );
     const before = current.rows[0] ?? null;
-    if (before?.level === level && before.pull_enabled === pullEnabled)
+    // Omitted keeps the stored preset; an explicit null clears it. A new
+    // grant with no preset stays legacy-equivalent.
+    const preset =
+      requestedPreset === undefined
+        ? (before?.preset ?? null)
+        : requestedPreset;
+    if (
+      before?.level === level &&
+      before.pull_enabled === pullEnabled &&
+      (before.preset ?? null) === preset
+    )
       return { changed: false };
     await client.query(
-      `INSERT INTO public.project_access (workspace_id, project_id, principal_id, level, role, pull_enabled)
-      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (project_id, principal_id) DO UPDATE
-      SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled`,
-      [INITIAL_WORKSPACE_ID, projectId, principalId, level, role, pullEnabled],
+      `INSERT INTO public.project_access (workspace_id, project_id, principal_id, level, role, pull_enabled, preset)
+      VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (project_id, principal_id) DO UPDATE
+      SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled, preset = EXCLUDED.preset`,
+      [
+        INITIAL_WORKSPACE_ID,
+        projectId,
+        principalId,
+        level,
+        role,
+        pullEnabled,
+        preset,
+      ],
     );
     await accessAudit(client, projectId, principalId, before, {
       level,
       pull_enabled: pullEnabled,
+      preset,
     });
     return { changed: true };
   });
@@ -503,7 +542,7 @@ export async function revokeProjectAccess(
     await initialOwner(client);
     await accessTarget(client, projectId, principalId, false);
     const current = await client.query<AccessRow>(
-      'SELECT level, pull_enabled FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR UPDATE',
+      'SELECT level, pull_enabled, preset FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR UPDATE',
       [INITIAL_WORKSPACE_ID, projectId, principalId],
     );
     const before = current.rows[0];

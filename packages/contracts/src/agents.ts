@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { agentPresetSchema } from './agent-capabilities.js';
 import { authoredNameSchema, authoredTextSchema } from './core.js';
 import { projectIdSchema } from './projects.js';
 
@@ -70,6 +71,10 @@ export const agentGrantSchema = z
   .strictObject({
     level: agentGrantLevelSchema,
     pull_enabled: z.boolean(),
+    // Omitted keeps the stored preset (legacy for a new grant); an explicit
+    // null is the owner's authorized clear. Null is allowed on a read grant
+    // so a dormant preset survives a downgrade.
+    preset: agentPresetSchema.nullish(),
   })
   .refine((value) => value.level === 'write' || !value.pull_enabled, {
     message: 'Pull access requires write.',

@@ -1,6 +1,10 @@
 import type { Database } from '@arkebraid/db';
 import {
+  isAgentPreset,
+  presetAllows,
   projectSchema,
+  type AgentAction,
+  type AgentPreset,
   type EffectiveProjectRole,
   type ProjectReadinessPolicy,
   type ProjectRole,
@@ -131,6 +135,8 @@ export interface AccessRow {
   level: 'read' | 'write';
   role?: ProjectRole;
   pull_enabled: boolean;
+  /** `null` is the legacy grant; a preset restricts an agent credential. */
+  preset: AgentPreset | null;
 }
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -452,6 +458,7 @@ export async function authorizedProject(
   id: string,
   level: AccessLevel,
   forUpdate = false,
+  action?: AgentAction,
 ): Promise<ProjectRow> {
   const found = await client.query<ProjectRow>(
     `SELECT ${COLUMNS} FROM public.projects AS p
@@ -465,7 +472,7 @@ export async function authorizedProject(
     return row;
   }
   const acl = await client.query<AccessRow>(
-    `SELECT level, role, pull_enabled FROM public.project_access
+    `SELECT level, role, pull_enabled, preset FROM public.project_access
     WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR SHARE`,
     [actor.workspaceId, id, actor.principalId],
   );
@@ -481,6 +488,17 @@ export async function authorizedProject(
         ? role !== 'maintainer'
         : access.level !== 'write'
     )
+      throw new DomainError('forbidden');
+  }
+  // Agent credentials are additionally gated by the locked capability grant.
+  // The check runs under the same project lock and FOR SHARE row as the level
+  // and role checks, so a concurrent grant change cannot race it. An
+  // unclassified action fails closed; a NULL preset is the legacy grant. A
+  // read-level call is never gated: a read grant cannot write at all.
+  if (level !== 'read' && actor.proof.kind === 'api_token') {
+    if (access.preset !== null && !isAgentPreset(access.preset))
+      throw new DomainError('forbidden');
+    if (action === undefined || !presetAllows(access.preset, action))
       throw new DomainError('forbidden');
   }
   row.current_role = role;

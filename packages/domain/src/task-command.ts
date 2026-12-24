@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg';
 import {
   idempotencyKeySchema,
   taskSchema,
+  type AgentAction,
   type Task,
 } from '@arkebraid/contracts';
 import {
@@ -37,6 +38,27 @@ type Command =
   | 'links.add'
   | 'links.remove';
 
+/**
+ * Each command fixes its own authorizing action. The mapped type keeps this
+ * exhaustive: a new command without an action is a compile error.
+ */
+const COMMAND_ACTION: Record<Command, AgentAction> = {
+  claim: 'claim',
+  release: 'release',
+  complete: 'complete',
+  recover: 'recover',
+  move: 'task.move',
+  cancel: 'task.cancel',
+  reopen: 'task.reopen',
+  'dependency.add': 'dependency.add',
+  'dependency.remove': 'dependency.remove',
+  'blocker.set': 'dependency.add',
+  'blocker.clear': 'dependency.remove',
+  'labels.set': 'task.label.set',
+  'links.add': 'link.create',
+  'links.remove': 'link.delete',
+};
+
 /** The shared fence precedes replay; only a new intent rechecks mutable execution state. */
 export async function taskCommand(
   pool: Pool,
@@ -64,6 +86,7 @@ export async function taskCommand(
     actor,
     id,
     'write',
+    COMMAND_ACTION[operation],
     async (client, current, project, previous, owner) => {
       if (
         (permission === 'owner' && !owner) ||

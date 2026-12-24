@@ -84,6 +84,7 @@ export async function listTaskActivity(
     actor,
     taskId,
     'read',
+    'read',
     async (client, current, project, task) => {
       const bound = fingerprint(current, project.id, 'task-activity', task.id);
       const selected = cursor(input.cursor, bound, 'time');

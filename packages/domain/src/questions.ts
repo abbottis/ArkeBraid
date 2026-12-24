@@ -19,6 +19,7 @@ import {
   taskProgressSchema,
   taskQuestionCreateSchema,
   taskResultSchema,
+  type AgentAction,
   type AnswerRevision,
   type HandoffReceipt,
   type InboxPreviewItem,
@@ -161,6 +162,7 @@ export async function asQuestion<T>(
   supplied: Actor,
   suppliedId: string,
   level: AccessLevel,
+  action: AgentAction,
   execute: (
     client: PoolClient,
     actor: Actor,
@@ -191,6 +193,8 @@ export async function asQuestion<T>(
       owner,
       projectId,
       level,
+      false,
+      action,
     );
     const previous = await questionRow(
       client,
@@ -215,6 +219,7 @@ export async function getQuestion(
     actor,
     id,
     level,
+    'read',
     async (_client, _current, _project, previous) => previous,
   );
 }
@@ -385,6 +390,8 @@ export async function createProjectQuestion(
       owner,
       projectId,
       'write',
+      false,
+      'question.create',
     );
     return idempotent(
       client,
@@ -423,6 +430,7 @@ export async function createTaskQuestion(
     actor,
     id,
     'write',
+    'question.create',
     async (client, current, project, previous) =>
       idempotent(
         client,
@@ -479,11 +487,21 @@ async function changeQuestion(
         : parsed(questionReasonSchema, supplied);
   if ('addressee_id' in input) input.addressee_id = uuid(input.addressee_id);
   await purgeExpired(pool);
+  // The question operation fixes the authorizing action.
+  const capabilityAction: AgentAction =
+    action === 'answer'
+      ? 'question.answer'
+      : action === 'withdraw'
+        ? 'question.withdraw'
+        : action === 'reopen'
+          ? 'question.reopen'
+          : 'question.reassign';
   return asQuestion(
     pool,
     actor,
     id,
     'write',
+    capabilityAction,
     async (client, current, project, previous, owner) => {
       // These permissions are deliberately checked before a cached historical response.
       const participant =
@@ -781,6 +799,7 @@ export async function saveTaskResult(
     actor,
     id,
     'write',
+    'result',
     async (client, current, project, previous) =>
       idempotent(
         client,
@@ -856,6 +875,7 @@ export async function handoffTask(
     actor,
     id,
     'write',
+    'handoff',
     async (client, current, project, previous) =>
       idempotent(
         client,
@@ -963,7 +983,7 @@ export async function listQuestionRecipients(
   const id = uuid(suppliedId);
   const input = pageInput(questionHistoryQuerySchema, supplied);
   return asActor(pool, actor, id, async (client, current, owner) => {
-    await authorizedProject(client, current, owner, id, 'write');
+    await authorizedProject(client, current, owner, id, 'write', false, 'read');
     const bound = fingerprint(current, id, 'question-recipients', null);
     const selected = cursor(input.cursor, bound, 'id');
     if (selected && !('id' in selected))
@@ -1127,6 +1147,7 @@ export async function listTaskQuestions(
     actor,
     id,
     'read',
+    'read',
     async (client, current, project, task) =>
       listQuestionsIn(client, current, project.id, task.id, supplied),
   );
@@ -1143,6 +1164,7 @@ async function questionRecords(
     pool,
     actor,
     id,
+    'read',
     'read',
     async (client, current, project, q) => {
       const bound = fingerprint(current, project.id, kind, q.id);
@@ -1226,6 +1248,7 @@ export async function listTaskProgress(
     pool,
     actor,
     id,
+    'read',
     'read',
     async (client, current, project, task) => {
       const bound = fingerprint(current, project.id, 'progress', task.id);
