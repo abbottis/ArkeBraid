@@ -228,7 +228,7 @@ async function main() {
   outcomes.migrations_applied = migration.applied;
   outcomes.migrations_total = migration.total;
 
-  const bootstrap = await phase('bootstrap', () =>
+  await phase('bootstrap', () =>
     bootstrapOwner(runtime.pool, {
       workspaceName: 'WP06 handoff demo',
       ownerDisplayName: 'Synthetic owner',
