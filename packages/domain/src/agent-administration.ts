@@ -25,6 +25,7 @@ import {
   asActor,
   authorizedProject,
   exactKeys,
+  grantAuditState,
   uuid,
   type Actor,
   type Pool,
@@ -402,8 +403,8 @@ export async function setProjectGrantForOwner(
     );
     await audit(client, current, 'project_access_granted', projectId, {
       target_principal_id: agentId,
-      before,
-      after,
+      before: grantAuditState(before),
+      after: grantAuditState(after),
     });
     return { grant, changed: true };
   });
@@ -424,8 +425,9 @@ export async function revokeProjectGrantForOwner(
     const existing = await client.query<{
       level: string;
       pull_enabled: boolean;
+      preset: string | null;
     }>(
-      `SELECT level, pull_enabled
+      `SELECT level, pull_enabled, preset
          FROM public.project_access
         WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3
         FOR UPDATE`,
@@ -443,7 +445,7 @@ export async function revokeProjectGrantForOwner(
     );
     await audit(client, current, 'project_access_revoked', projectUuid, {
       target_principal_id: agent,
-      before,
+      before: grantAuditState(before),
       after: null,
     });
     return { projectId: projectUuid, agentId: agent, revoked: true };

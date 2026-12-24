@@ -93,7 +93,9 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
 
     // project:write.
     'POST /api/v1/projects/:project_id/ideas': 'idea.create',
-    'POST /api/v1/projects/:project_id/import': 'import',
+    // The coarse project:write policy is only a precheck; the import command
+    // re-checks owner authority and a session proof, so agents never reach it.
+    'POST /api/v1/projects/:project_id/import': 'owner-only',
     'PATCH /api/v1/ideas/:idea_id': 'idea.update',
     'DELETE /api/v1/ideas/:idea_id': 'idea.trash',
     'POST /api/v1/ideas/:idea_id/convert': 'idea.convert',

@@ -18,6 +18,7 @@ import {
   type ProjectRow,
   type AccessLevel,
   type AccessRow,
+  type GrantAuditState,
   type ProjectPatch,
   type ProjectRole,
   DomainError,
@@ -33,6 +34,7 @@ import {
   asActor,
   currentProof,
   lockProject,
+  grantAuditState,
   authorizedProject,
 } from './context.js';
 export { DomainError, lockProjects, projectLockKey } from './context.js';
@@ -432,8 +434,8 @@ async function accessAudit(
   client: PoolClient,
   projectId: string,
   principalId: string,
-  before: AccessRow | null,
-  after: AccessRow | null,
+  before: GrantAuditState | null,
+  after: GrantAuditState | null,
 ): Promise<void> {
   await client.query(
     `INSERT INTO public.activity_log (workspace_id, actor_id, event, subject_id, metadata)
@@ -490,7 +492,7 @@ export async function setProjectAccess(
     await initialOwner(client);
     await accessTarget(client, projectId, principalId);
     const current = await client.query<AccessRow>(
-      'SELECT level, role, pull_enabled, preset FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR UPDATE',
+      'SELECT level, pull_enabled, preset FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3 FOR UPDATE',
       [INITIAL_WORKSPACE_ID, projectId, principalId],
     );
     const before = current.rows[0] ?? null;
@@ -520,11 +522,13 @@ export async function setProjectAccess(
         preset,
       ],
     );
-    await accessAudit(client, projectId, principalId, before, {
-      level,
-      pull_enabled: pullEnabled,
-      preset,
-    });
+    await accessAudit(
+      client,
+      projectId,
+      principalId,
+      grantAuditState(before),
+      grantAuditState({ level, pull_enabled: pullEnabled, preset }),
+    );
     return { changed: true };
   });
 }
@@ -551,7 +555,13 @@ export async function revokeProjectAccess(
       'DELETE FROM public.project_access WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3',
       [INITIAL_WORKSPACE_ID, projectId, principalId],
     );
-    await accessAudit(client, projectId, principalId, before, null);
+    await accessAudit(
+      client,
+      projectId,
+      principalId,
+      grantAuditState(before),
+      null,
+    );
     return { changed: true };
   });
 }

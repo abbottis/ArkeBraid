@@ -36,6 +36,8 @@ interface GrantDraft {
   preset: AgentPreset | null;
   /** Only a touched preset is sent, so an older client never overwrites one. */
   presetTouched: boolean;
+  /** True once the owner edits this project's draft; blocks re-seeding. */
+  dirty: boolean;
 }
 
 /** The explicit owner read for one agent/project pair. */
@@ -65,6 +67,36 @@ const CAPABILITIES: readonly AgentCapability[] = [
 
 function grantKey(agentId: string, projectId: string): string {
   return `${agentId}\u0000${projectId}`;
+}
+
+/**
+ * Seed a freshly selected project's draft from the authoritative read (or the
+ * safe new-grant defaults once confirmed absent), but never clobber an edit
+ * the owner already made for that same project.
+ */
+function seedGrantDraft(
+  previous: Record<string, GrantDraft>,
+  agentId: string,
+  projectId: string,
+  seed: {
+    level: 'read' | 'write';
+    pullEnabled: boolean;
+    preset: AgentPreset | null;
+  },
+): Record<string, GrantDraft> {
+  const draft = previous[agentId];
+  if (draft === undefined || draft.projectId !== projectId || draft.dirty)
+    return previous;
+  return {
+    ...previous,
+    [agentId]: {
+      ...draft,
+      level: seed.level,
+      pullEnabled: seed.pullEnabled,
+      preset: seed.preset,
+      presetTouched: false,
+    },
+  };
 }
 
 /**
@@ -558,30 +590,35 @@ export function Agents({
             },
           };
         });
-        // Seed the draft from the stored preset unless the owner already
-        // touched it, so the select shows the real state without guessing.
-        setGrantDrafts((previous) => {
-          const draft = previous[agentId];
-          if (
-            draft === undefined ||
-            draft.projectId !== projectId ||
-            draft.presetTouched
-          )
-            return previous;
-          return {
-            ...previous,
-            [agentId]: { ...draft, preset: result.grant.preset },
-          };
-        });
+        // Seed the whole draft from the authoritative read unless the owner
+        // already edited this project, so a preset-only save keeps the real
+        // level and pull instead of read/false.
+        setGrantDrafts((previous) =>
+          seedGrantDraft(previous, agentId, projectId, {
+            level: result.grant.level,
+            pullEnabled: result.grant.pull_enabled,
+            preset: result.grant.preset,
+          }),
+        );
       } catch (failure) {
-        if (aborted(failure)) return;
-        setGrantCapabilities((previous) => ({
-          ...previous,
-          [key]:
-            failure instanceof ApiFailure && failure.code === 'not_found'
-              ? { status: 'missing' }
-              : { status: 'error' },
-        }));
+        if (!aborted(failure)) {
+          const missing =
+            failure instanceof ApiFailure && failure.code === 'not_found';
+          setGrantCapabilities((previous) => ({
+            ...previous,
+            [key]: missing ? { status: 'missing' } : { status: 'error' },
+          }));
+          if (missing)
+            // Confirmed absent: seed the safe new-grant defaults, still
+            // guarded by any edit the owner already made for this project.
+            setGrantDrafts((previous) =>
+              seedGrantDraft(previous, agentId, projectId, {
+                level: 'read',
+                pullEnabled: false,
+                preset: null,
+              }),
+            );
+        }
       }
     })();
   }
@@ -662,6 +699,31 @@ export function Agents({
           },
         };
       });
+      // Invalidate this project's cached read and draft so a stale grant
+      // cannot silently recreate the revoked grant.
+      setGrantCapabilities((previous) => {
+        const cacheKey = grantKey(agentId, projectId);
+        if (!(cacheKey in previous)) return previous;
+        const next = { ...previous };
+        delete next[cacheKey];
+        return next;
+      });
+      setGrantDrafts((previous) => {
+        const draft = previous[agentId];
+        if (draft === undefined || draft.projectId !== projectId)
+          return previous;
+        return {
+          ...previous,
+          [agentId]: {
+            projectId,
+            level: 'read',
+            pullEnabled: false,
+            preset: null,
+            presetTouched: false,
+            dirty: false,
+          },
+        };
+      });
       setStatus(t('statusGrantRevoked'));
     } catch (failure) {
       if (!aborted(failure)) setError(errorCode(failure));
@@ -696,6 +758,7 @@ export function Agents({
       pullEnabled: false,
       preset: null,
       presetTouched: false,
+      dirty: false,
     };
 
   const grantCapabilitiesFor = (agentId: string): GrantCapabilities =>
@@ -1071,10 +1134,12 @@ export function Agents({
                                       setGrantDrafts((previous) => ({
                                         ...previous,
                                         [agent.id]: {
-                                          ...grantDraft(agent.id),
                                           projectId,
+                                          level: 'read',
+                                          pullEnabled: false,
                                           preset: null,
                                           presetTouched: false,
+                                          dirty: false,
                                         },
                                       }));
                                       loadGrantCapabilities(
@@ -1113,6 +1178,7 @@ export function Agents({
                                           pullEnabled:
                                             grantDraft(agent.id).pullEnabled &&
                                             event.target.value === 'write',
+                                          dirty: true,
                                         },
                                       }))
                                     }
@@ -1150,6 +1216,7 @@ export function Agents({
                                               ? null
                                               : (value as AgentPreset),
                                           presetTouched: true,
+                                          dirty: true,
                                         },
                                       }));
                                     }}
@@ -1227,6 +1294,7 @@ export function Agents({
                                           [agent.id]: {
                                             ...grantDraft(agent.id),
                                             pullEnabled: event.target.checked,
+                                            dirty: true,
                                           },
                                         }))
                                       }

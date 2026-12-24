@@ -74,7 +74,9 @@ describe('agent route capability classification', () => {
     expect(classes['GET /api/v1/projects/:project_id/grants/:agent_id']).toBe(
       'owner-only',
     );
-    expect(classes['POST /api/v1/projects/:project_id/import']).toBe('import');
+    expect(classes['POST /api/v1/projects/:project_id/import']).toBe(
+      'owner-only',
+    );
     expect(classes['POST /api/v1/projects/import']).toBe('owner-only');
     expect(classes['GET /api/v1/projects/:project_id/inbox-preview']).toBe(
       'human-only',

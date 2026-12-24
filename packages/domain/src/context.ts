@@ -138,6 +138,39 @@ export interface AccessRow {
   /** `null` is the legacy grant; a preset restricts an agent credential. */
   preset: AgentPreset | null;
 }
+
+/** The audit representation of one project grant. */
+export interface GrantAuditState {
+  readonly level: 'read' | 'write';
+  readonly pull_enabled: boolean;
+  readonly preset?: AgentPreset;
+}
+
+/**
+ * Shape one stored project grant for the audit payload. Legacy grants (no
+ * preset) keep the historical exact `{level, pull_enabled}` shape; only an
+ * opted-in grant carries a validated non-null `preset`. The derived `role` is
+ * never audited, and an unknown persisted preset fails closed.
+ */
+export function grantAuditState(
+  row: {
+    readonly level: string;
+    readonly pull_enabled: boolean;
+    readonly preset: string | null;
+  } | null,
+): GrantAuditState | null {
+  if (row === null) return null;
+  if (row.level !== 'read' && row.level !== 'write')
+    throw new DomainError('service_unavailable');
+  if (row.preset === null)
+    return { level: row.level, pull_enabled: row.pull_enabled };
+  if (!isAgentPreset(row.preset)) throw new DomainError('service_unavailable');
+  return {
+    level: row.level,
+    pull_enabled: row.pull_enabled,
+    preset: row.preset,
+  };
+}
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{64}$/;
