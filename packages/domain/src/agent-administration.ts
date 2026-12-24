@@ -12,10 +12,12 @@ import {
   type AuthAdminScope,
 } from '@arkebraid/db';
 import {
+  agentCapabilitiesForPreset,
   agentGrantLevelSchema,
   agentNameSchema,
   agentTokenLabelSchema,
   isAgentPreset,
+  type AgentCapability,
   type AgentPreset,
 } from '@arkebraid/contracts';
 import {
@@ -50,6 +52,20 @@ export interface ProjectGrantForOwnerInput {
    * read grant so a dormant preset survives a downgrade.
    */
   readonly preset?: AgentPreset | null;
+}
+
+/**
+ * Explicit owner read of one agent's grant including its stored preset and
+ * the capability set it currently grants. Distinct from the legacy grant
+ * metadata shape, which never carries a preset.
+ */
+export interface AgentGrantCapabilities {
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly level: 'read' | 'write';
+  readonly pullEnabled: boolean;
+  readonly preset: AgentPreset | null;
+  readonly capabilities: AgentCapability[];
 }
 
 function ownerScope(actor: Actor): AuthAdminScope {
@@ -216,6 +232,74 @@ export async function revokeAgentTokenForOwner(
       revokeAgentTokenInTransaction(client, ownerScope(current), token),
     );
     return { tokenId: token, revoked };
+  });
+}
+
+/**
+ * Explicit owner-session read of one agent's grant. Returns `not_found` when
+ * the agent holds no grant on the project, so an owner client can tell a new
+ * grant from an existing one without guessing. A persisted preset that is not
+ * a known preset fails closed (`service_unavailable`) instead of being
+ * displayed as legacy.
+ */
+export async function getProjectGrantForOwner(
+  pool: Pool,
+  actor: Actor,
+  projectId: string,
+  agentId: string,
+): Promise<{ grant: AgentGrantCapabilities }> {
+  const projectUuid = uuid(projectId);
+  const agent = uuid(agentId);
+  return asActor(pool, actor, projectUuid, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    const project = await authorizedProject(
+      client,
+      current,
+      owner,
+      projectUuid,
+      'read',
+    );
+    const detail = await call(() =>
+      getAgentDetailInTransaction(client, ownerScope(current), agent),
+    );
+    if (detail === null) throw new DomainError('not_found');
+    const existing = await client.query<{
+      level: string;
+      pull_enabled: boolean;
+      preset: string | null;
+    }>(
+      `SELECT level, pull_enabled, preset
+         FROM public.project_access
+        WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3`,
+      [current.workspaceId, projectUuid, agent],
+    );
+    const row = existing.rows[0];
+    if (row === undefined) throw new DomainError('not_found');
+    const level = parsed(agentGrantLevelSchema, row.level);
+    const preset: AgentPreset | null =
+      row.preset === null
+        ? null
+        : isAgentPreset(row.preset)
+          ? row.preset
+          : (() => {
+              throw new DomainError('service_unavailable');
+            })();
+    // A read grant leaves a stored preset dormant: only the read capability is
+    // currently reachable, and the preset is retained so an owner can restore
+    // it with a later write upgrade. The preset never overrides the existing
+    // pull, task, human or lifecycle checks.
+    const capabilities: AgentCapability[] =
+      level === 'read' ? ['read'] : agentCapabilitiesForPreset(preset);
+    return {
+      grant: {
+        projectId: projectUuid,
+        projectName: project.name,
+        level,
+        pullEnabled: row.pull_enabled,
+        preset,
+        capabilities,
+      },
+    };
   });
 }
 

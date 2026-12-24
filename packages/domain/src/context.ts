@@ -494,7 +494,9 @@ export async function authorizedProject(
   // The check runs under the same project lock and FOR SHARE row as the level
   // and role checks, so a concurrent grant change cannot race it. An
   // unclassified action fails closed; a NULL preset is the legacy grant. A
-  // read-level call is never gated: a read grant cannot write at all.
+  // read-level call is never gated: a read grant cannot perform shared writes
+  // at all, and the read-level entry points expose either shared reads or
+  // caller-scoped personal data, never shared writes.
   if (level !== 'read' && actor.proof.kind === 'api_token') {
     if (access.preset !== null && !isAgentPreset(access.preset))
       throw new DomainError('forbidden');

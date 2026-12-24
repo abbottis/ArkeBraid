@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { agentPresetSchema } from './agent-capabilities.js';
+import {
+  agentCapabilitySchema,
+  agentPresetSchema,
+} from './agent-capabilities.js';
 import { authoredNameSchema, authoredTextSchema } from './core.js';
 import { projectIdSchema } from './projects.js';
 
@@ -83,6 +86,25 @@ export const agentGrantSchema = z
 export const agentGrantResponseSchema = z.strictObject({
   grant: agentGrantMetadataSchema,
   changed: z.boolean(),
+});
+
+/**
+ * Explicit owner-session read of one agent's grant, including the stored
+ * preset (`null` is legacy) and the capability set it currently grants.
+ * Distinct from the legacy grant metadata shape, which never carries a
+ * preset.
+ */
+export const agentGrantCapabilitiesSchema = z.strictObject({
+  project_id: projectIdSchema,
+  project_name: authoredNameSchema,
+  level: agentGrantLevelSchema,
+  pull_enabled: z.boolean(),
+  preset: agentPresetSchema.nullable(),
+  capabilities: z.array(agentCapabilitySchema),
+});
+
+export const agentGrantCapabilitiesResponseSchema = z.strictObject({
+  grant: agentGrantCapabilitiesSchema,
 });
 
 export const agentGrantRevokeResponseSchema = z.strictObject({

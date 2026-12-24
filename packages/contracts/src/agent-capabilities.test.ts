@@ -28,6 +28,7 @@ describe('agent capability contract', () => {
     const legacy = new Set<AgentCapability>([
       'read',
       'plan',
+      'reference',
       'collaborate',
       'execute',
       'propose',
@@ -35,33 +36,43 @@ describe('agent capability contract', () => {
     ]);
     expect([...LEGACY_AGENT_CAPABILITIES].sort()).toEqual([...legacy].sort());
     // Legacy grants exactly the capabilities the current code grants an agent
-    // credential: every classified action except the human-only review ones.
+    // credential: every classified action except the human-only and review
+    // ones, which no agent credential can reach.
     for (const action of AGENT_ACTIONS)
       expect(presetAllows(null, action)).toBe(
         legacy.has(AGENT_ACTION_CAPABILITY[action]),
       );
     expect(
       AGENT_ACTIONS.filter((action) => !presetAllows(null, action)).sort(),
-    ).toEqual(['decision.accept', 'decision.reject', 'decision.supersede']);
+    ).toEqual([
+      'decision.accept',
+      'decision.reject',
+      'decision.supersede',
+      'recover',
+      'task.quick-complete',
+    ]);
   });
 
-  it('never lets a preset reach the review capability', () => {
+  it('never lets a preset reach the review or human capability', () => {
     for (const preset of Object.keys(
       AGENT_PRESET_CAPABILITIES,
     ) as AgentPreset[]) {
       expect(AGENT_PRESET_CAPABILITIES[preset].has('review')).toBe(false);
+      expect(AGENT_PRESET_CAPABILITIES[preset].has('human')).toBe(false);
       expect(presetAllows(preset, 'decision.accept')).toBe(false);
       expect(presetAllows(preset, 'decision.reject')).toBe(false);
       expect(presetAllows(preset, 'decision.supersede')).toBe(false);
+      expect(presetAllows(preset, 'recover')).toBe(false);
+      expect(presetAllows(preset, 'task.quick-complete')).toBe(false);
     }
   });
 
   it('grants each preset exactly its declared capabilities', () => {
     expect([...AGENT_PRESET_CAPABILITIES.planner].sort()).toEqual(
-      ['collaborate', 'plan', 'propose', 'read'].sort(),
+      ['collaborate', 'plan', 'propose', 'read', 'reference'].sort(),
     );
     expect([...AGENT_PRESET_CAPABILITIES.worker].sort()).toEqual(
-      ['collaborate', 'execute', 'read'].sort(),
+      ['collaborate', 'execute', 'read', 'reference'].sort(),
     );
     expect([...AGENT_PRESET_CAPABILITIES.reviewer].sort()).toEqual(
       ['collaborate', 'read'].sort(),
@@ -88,6 +99,11 @@ describe('agent capability contract', () => {
       ['member.grant', 'maintain'],
       ['import', 'maintain'],
       ['decision.accept', 'review'],
+      ['link.sync', 'plan'],
+      ['reference.add', 'reference'],
+      ['reference.remove', 'plan'],
+      ['recover', 'human'],
+      ['task.quick-complete', 'human'],
     ];
     for (const [action, capability] of expected)
       expect(AGENT_ACTION_CAPABILITY[action]).toBe(capability);
@@ -100,6 +116,11 @@ describe('agent capability contract', () => {
     expect(agentPresetSchema.safeParse('worker').success).toBe(true);
     expect(agentPresetSchema.safeParse('owner').success).toBe(false);
     expect(presetAllows('worker', 'not-an-action' as AgentAction)).toBe(false);
+    // Inherited object keys must not resolve through the classification map.
+    for (const inherited of ['constructor', 'toString', 'hasOwnProperty'])
+      expect(presetAllows('worker', inherited as AgentAction)).toBe(false);
+    // An unknown runtime preset fails closed instead of indexing a missing key.
+    expect(presetAllows('owner' as AgentPreset, 'claim')).toBe(false);
   });
 
   it('applies the per-preset boundaries', () => {
@@ -111,6 +132,11 @@ describe('agent capability contract', () => {
     expect(presetAllows('worker', 'result')).toBe(true);
     expect(presetAllows('worker', 'task.create')).toBe(false);
     expect(presetAllows('worker', 'comment.create')).toBe(true);
+    // Reference attachment is the one narrow shared planning-adjacent grant.
+    expect(presetAllows('worker', 'reference.add')).toBe(true);
+    expect(presetAllows('worker', 'reference.remove')).toBe(false);
+    expect(presetAllows('planner', 'reference.add')).toBe(true);
+    expect(presetAllows('reviewer', 'reference.add')).toBe(false);
 
     expect(presetAllows('reviewer', 'read')).toBe(true);
     expect(presetAllows('reviewer', 'question.answer')).toBe(true);

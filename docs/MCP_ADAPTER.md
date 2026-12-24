@@ -117,6 +117,7 @@ are absent from discovery rather than denied at call time.
 | `POST /api/v1/agents/:agent_id/tokens`                               | Excluded: owner-only one-time token disclosure                  |
 | `POST /api/v1/agents/:agent_id/tokens/:token_id/revoke`              | Excluded: owner-only token revocation                           |
 | `PUT /api/v1/projects/:project_id/grants/:agent_id`                  | Excluded: owner-only project grant administration               |
+| `GET /api/v1/projects/:project_id/grants/:agent_id`                  | Excluded: owner-only project grant administration               |
 | `DELETE /api/v1/projects/:project_id/grants/:agent_id`               | Excluded: owner-only project grant administration               |
 | `GET /api/v1/projects/:project_id/members`                           | Excluded: human session project-maintainer/owner administration |
 | `PUT /api/v1/projects/:project_id/members/:principal_id`             | Excluded: human session project-maintainer/owner administration |

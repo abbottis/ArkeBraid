@@ -1,5 +1,6 @@
 import {
   agentDetailResponseSchema,
+  agentGrantCapabilitiesResponseSchema,
   agentGrantResponseSchema,
   agentGrantRevokeResponseSchema,
   agentListResponseSchema,
@@ -7,6 +8,7 @@ import {
   agentTokenIssueResponseSchema,
   agentTokenRevokeResponseSchema,
 } from '@arkebraid/contracts';
+import type { AgentPreset } from '@arkebraid/contracts';
 
 interface Schema<T> {
   parse(value: unknown): T;
@@ -233,12 +235,30 @@ export class ApiClient {
   setProjectGrant(
     projectId: string,
     agentId: string,
-    input: { level: 'read' | 'write'; pull_enabled: boolean },
+    input: {
+      level: 'read' | 'write';
+      pull_enabled: boolean;
+      /** Omit to preserve the stored preset; null clears it to legacy. */
+      preset?: AgentPreset | null;
+    },
   ) {
     return this.request(
       `/projects/${projectId}/grants/${agentId}`,
       agentGrantResponseSchema,
       { method: 'PUT', body: input, csrf: true },
+    );
+  }
+
+  /** Explicit owner read of one grant, including its stored preset. */
+  getProjectGrant(
+    projectId: string,
+    agentId: string,
+    options: { signal?: AbortSignal } = {},
+  ) {
+    return this.request(
+      `/projects/${projectId}/grants/${agentId}`,
+      agentGrantCapabilitiesResponseSchema,
+      options,
     );
   }
 

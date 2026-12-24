@@ -76,6 +76,10 @@ export async function taskCommand(
     previous: Task,
     owner: boolean,
   ) => Promise<Task>,
+  // Overrides the authorizing action for one call (quick completion uses the
+  // human-only `task.quick-complete` action while keeping the `complete`
+  // idempotency namespace and replay behavior).
+  action: AgentAction = COMMAND_ACTION[operation],
 ): Promise<WriteResult<Task>> {
   if (!positiveVersion(expectedVersion))
     throw new DomainError('validation_failed');
@@ -86,7 +90,7 @@ export async function taskCommand(
     actor,
     id,
     'write',
-    COMMAND_ACTION[operation],
+    action,
     async (client, current, project, previous, owner) => {
       if (
         (permission === 'owner' && !owner) ||

@@ -138,3 +138,29 @@ describe('browser session request boundary', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('explicit agent grant read', () => {
+  it('reads the stored preset and capabilities without a CSRF token', async () => {
+    const client = new ApiClient();
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(
+      response({
+        grant: {
+          project_id: '00000000-0000-4000-8000-000000000001',
+          project_name: 'Apollo',
+          level: 'read',
+          pull_enabled: false,
+          preset: 'worker',
+          capabilities: ['read'],
+        },
+      }),
+    );
+    vi.stubGlobal('fetch', fetch);
+    await expect(client.getProjectGrant('p1', 'a1')).resolves.toMatchObject({
+      grant: { preset: 'worker', capabilities: ['read'] },
+    });
+    const [url, init] = fetch.mock.calls[0]!;
+    expect(url).toBe('/api/v1/projects/p1/grants/a1');
+    expect(init?.method).toBe('GET');
+    expect(init?.headers).not.toHaveProperty('X-CSRF-Token');
+  });
+});

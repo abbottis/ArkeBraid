@@ -30,6 +30,31 @@ correctly scoped credential. Do not share or inherit a parent's writer
 credential. Workers without write access do not claim, report progress or
 complete on the parent's behalf.
 
+## Capability presets
+
+An agent project grant may carry an optional capability preset beside its
+read/write level and pull flag. **Legacy agent** (`NULL`) keeps the current agent
+reach. **Planner**, **Worker** and **Reviewer** narrow it: a preset can never
+widen the legacy reach, and none of them grants review decisions, owner recovery,
+quick completion, project settings, labels, member administration or lifecycle
+state. `reviewer` is deliberately nonbinding: it only reaches read and
+collaboration, so a Reviewer can read, comment and answer permitted questions but
+never binds or recovers work. Human-only and owner-only actions are re-checked
+inside the locked transaction, so a preset cannot turn a coarse write grant into
+one of them.
+
+The preset is enforced by the locked domain grant, not by the coarse route
+precheck. A route policy such as `project:write` only decides whether a caller
+reaches the handler; the domain action gate then decides whether the agent's
+preset permits that specific action. That is also why an owner-only route such as
+project import stays closed to an agent even though its coarse precheck is a
+project-level policy: the import command re-checks owner authority and a session
+proof inside its transaction.
+
+A read-level grant keeps a stored preset dormant. The grant read reports the
+stored preset but only the `read` capability, and no shared write is possible
+until the level is raised again.
+
 ## Client setup and evidence
 
 | Client       | Skill discovery root                                                      | Local MCP registration                                                                                                                                              | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

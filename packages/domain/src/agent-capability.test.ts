@@ -107,6 +107,8 @@ describe('locked domain capability enforcement', () => {
       'project.update',
       'member.grant',
       'import',
+      'link.sync',
+      'reference.add',
     ] as AgentAction[])
       await expect(run(acl, 'write', action)).resolves.toBeDefined();
   });
@@ -131,6 +133,46 @@ describe('locked domain capability enforcement', () => {
     await expect(run(acl, 'write', 'project.update')).rejects.toMatchObject({
       code: 'forbidden',
     });
+  });
+
+  it('gives a worker the narrow reference.add grant but not reference.remove', async () => {
+    const worker: Acl = { level: 'write', preset: 'worker' };
+    await expect(run(worker, 'write', 'reference.add')).resolves.toBeDefined();
+    await expect(
+      run(worker, 'write', 'reference.remove'),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    const reviewer: Acl = { level: 'write', preset: 'reviewer' };
+    await expect(run(reviewer, 'write', 'reference.add')).rejects.toMatchObject(
+      { code: 'forbidden' },
+    );
+  });
+
+  it('classifies link.sync as its own action, allowed with creation', async () => {
+    await expect(
+      run({ level: 'write', preset: null }, 'write', 'link.sync'),
+    ).resolves.toBeDefined();
+    await expect(
+      run({ level: 'write', preset: 'planner' }, 'write', 'link.sync'),
+    ).resolves.toBeDefined();
+    // link.sync shares link.create's `plan` category, so an execute-only
+    // worker preset cannot reach it either.
+    await expect(
+      run({ level: 'write', preset: 'worker' }, 'write', 'link.sync'),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(
+      run({ level: 'write', preset: 'reviewer' }, 'write', 'link.sync'),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('never lets a preset or a legacy grant reach recovery or quick completion', async () => {
+    for (const preset of [null, 'planner', 'worker', 'reviewer'] as const) {
+      await expect(
+        run({ level: 'write', preset }, 'write', 'recover'),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+      await expect(
+        run({ level: 'write', preset }, 'write', 'task.quick-complete'),
+      ).rejects.toMatchObject({ code: 'forbidden' });
+    }
   });
 
   it('restricts a planner preset to plan and collaborate', async () => {

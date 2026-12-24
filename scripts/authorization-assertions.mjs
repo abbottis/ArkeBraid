@@ -246,12 +246,14 @@ async function grant(
   principalId,
   level = 'write',
   pullEnabled = false,
+  preset,
 ) {
   return domain.setProjectAccess(pool, {
     projectId,
     principalId,
     level,
     pullEnabled,
+    ...(preset === undefined ? {} : { preset }),
   });
 }
 async function freshProject(name) {
@@ -1167,6 +1169,133 @@ try {
       );
       error(await get(outsider, id, { app: appB }), 404, 'not_found');
       assert.equal((await auditRows(id)).length, initial + 4);
+    },
+  );
+  await check(
+    'owner session grant read exposes the stored preset and fail-closed capabilities',
+    async () => {
+      const id = await freshProject('Owner grant capabilities');
+      const name = 'Owner grant capabilities';
+      const agentId = outsider.principalId;
+      const url = `/api/v1/projects/${id}/grants/${agentId}`;
+      // A missing grant is an explicit not_found, never a guessed grant.
+      error(await request(owner, 'GET', url), 404, 'not_found');
+      // A legacy NULL preset reports the legacy reach and a null preset.
+      await grant(id, agentId, 'write', false);
+      let response = await request(owner, 'GET', url);
+      status(response, 200);
+      assert.equal(response.headers['cache-control'], 'no-store');
+      assert.deepEqual(response.json(), {
+        grant: {
+          project_id: id,
+          project_name: name,
+          level: 'write',
+          pull_enabled: false,
+          preset: null,
+          capabilities: [
+            'read',
+            'plan',
+            'reference',
+            'collaborate',
+            'execute',
+            'propose',
+            'maintain',
+          ],
+        },
+      });
+      // The owner selects a worker preset over real HTTP. The legacy PUT
+      // response keeps its exact schema and never grows a preset key.
+      response = await request(owner, 'PUT', url, {
+        body: { level: 'write', pull_enabled: false, preset: 'worker' },
+        headers: { origin: config.origin },
+      });
+      status(response, 200);
+      assert.deepEqual(Object.keys(response.json()).sort(), [
+        'changed',
+        'grant',
+      ]);
+      assert.deepEqual(Object.keys(response.json().grant).sort(), [
+        'level',
+        'project_id',
+        'project_name',
+        'pull_enabled',
+      ]);
+      // The explicit read reports the stored preset and its capabilities.
+      response = await request(owner, 'GET', url);
+      assert.equal(response.json().grant.preset, 'worker');
+      assert.deepEqual(response.json().grant.capabilities, [
+        'read',
+        'reference',
+        'collaborate',
+        'execute',
+      ]);
+      // A read downgrade keeps the stored preset dormant; only read is live.
+      response = await request(owner, 'PUT', url, {
+        body: { level: 'read', pull_enabled: false },
+        headers: { origin: config.origin },
+      });
+      status(response, 200);
+      response = await request(owner, 'GET', url);
+      assert.deepEqual(response.json().grant, {
+        project_id: id,
+        project_name: name,
+        level: 'read',
+        pull_enabled: false,
+        preset: 'worker',
+        capabilities: ['read'],
+      });
+      // An explicit null clears the preset back to legacy.
+      response = await request(owner, 'PUT', url, {
+        body: { level: 'read', pull_enabled: false, preset: null },
+        headers: { origin: config.origin },
+      });
+      status(response, 200);
+      response = await request(owner, 'GET', url);
+      assert.equal(response.json().grant.preset, null);
+      // A read grant keeps only read live even with a cleared preset; the
+      // broad legacy reach only returns once the level is raised again.
+      assert.deepEqual(response.json().grant.capabilities, ['read']);
+      response = await request(owner, 'PUT', url, {
+        body: { level: 'write', pull_enabled: false, preset: null },
+        headers: { origin: config.origin },
+      });
+      status(response, 200);
+      response = await request(owner, 'GET', url);
+      assert.deepEqual(response.json().grant, {
+        project_id: id,
+        project_name: name,
+        level: 'write',
+        pull_enabled: false,
+        preset: null,
+        capabilities: [
+          'read',
+          'plan',
+          'reference',
+          'collaborate',
+          'execute',
+          'propose',
+          'maintain',
+        ],
+      });
+      // Unknown presets and pull without write stay rejected by the contract.
+      error(
+        await request(owner, 'PUT', url, {
+          body: { level: 'write', pull_enabled: false, preset: 'owner' },
+          headers: { origin: config.origin },
+        }),
+        400,
+        'validation_failed',
+      );
+      error(
+        await request(owner, 'PUT', url, {
+          body: { level: 'read', pull_enabled: true },
+          headers: { origin: config.origin },
+        }),
+        400,
+        'validation_failed',
+      );
+      // The owner-only route is closed to the agent token itself.
+      error(await request(outsider, 'GET', url), 403, 'forbidden');
     },
   );
   await check(

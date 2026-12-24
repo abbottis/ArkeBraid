@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from 'pg';
 import {
   createAgentForOwner,
   getAgentForOwner,
+  getProjectGrantForOwner,
   issueAgentTokenForOwner,
   listAgentsForOwner,
   revokeAgentTokenForOwner,
@@ -499,10 +500,42 @@ function route(
     return row === undefined ? empty : { rows: [projectRow(row)], rowCount: 1 };
   }
 
+  if (sql.includes('FROM public.projects AS p')) {
+    const row = state.projects.find(
+      (project) =>
+        project.workspaceId === params[0] && project.id === params[1],
+    );
+    return row === undefined ? empty : { rows: [projectRow(row)], rowCount: 1 };
+  }
+
   if (
     sql.includes('SELECT level') &&
     sql.includes('FROM public.project_access') &&
     sql.includes('FOR UPDATE')
+  ) {
+    const row = state.grants.find(
+      (grant) =>
+        grant.workspaceId === params[0] &&
+        grant.projectId === params[1] &&
+        grant.principalId === params[2],
+    );
+    return row === undefined
+      ? empty
+      : {
+          rows: [
+            {
+              level: row.level,
+              pull_enabled: row.pullEnabled,
+              preset: row.preset,
+            },
+          ],
+          rowCount: 1,
+        };
+  }
+
+  if (
+    sql.includes('SELECT level, pull_enabled, preset') &&
+    sql.includes('FROM public.project_access')
   ) {
     const row = state.grants.find(
       (grant) =>
@@ -792,6 +825,20 @@ describe('owner agent administration', () => {
     );
     expect(downgraded.changed).toBe(true);
     expect(state.grants[0]).toMatchObject({ level: 'read', preset: 'worker' });
+
+    // A dormant preset is retained for restoration, but only the read
+    // capability is currently reachable while the grant is read-level.
+    const dormant = await getProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      projectId,
+      agentId,
+    );
+    expect(dormant.grant).toMatchObject({
+      level: 'read',
+      preset: 'worker',
+      capabilities: ['read'],
+    });
   });
 
   it('clears a preset only when the owner explicitly sends null', async () => {
@@ -881,5 +928,106 @@ describe('owner agent administration', () => {
         pullEnabled: false,
       }),
     ).rejects.toBeInstanceOf(DomainError);
+  });
+
+  it('reads an explicit grant preset and its capability set for the owner', async () => {
+    const state = seedState();
+    await setProjectGrantForOwner(fakePool(state), ownerSession, {
+      projectId,
+      agentId,
+      level: 'write',
+      pullEnabled: false,
+      preset: 'worker',
+    });
+    const read = await getProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      projectId,
+      agentId,
+    );
+    expect(read.grant).toMatchObject({
+      projectId,
+      projectName: 'Fixture project',
+      level: 'write',
+      pullEnabled: false,
+      preset: 'worker',
+    });
+    expect(read.grant.capabilities).toEqual([
+      'read',
+      'reference',
+      'collaborate',
+      'execute',
+    ]);
+  });
+
+  it('reports a legacy NULL grant with the full legacy capability set', async () => {
+    const state = seedState();
+    await setProjectGrantForOwner(fakePool(state), ownerSession, {
+      projectId,
+      agentId,
+      level: 'write',
+      pullEnabled: false,
+    });
+    const read = await getProjectGrantForOwner(
+      fakePool(state),
+      ownerSession,
+      projectId,
+      agentId,
+    );
+    expect(read.grant.preset).toBeNull();
+    expect(read.grant.capabilities).toEqual([
+      'read',
+      'plan',
+      'reference',
+      'collaborate',
+      'execute',
+      'propose',
+      'maintain',
+    ]);
+  });
+
+  it('returns not_found for an agent without a grant and fails closed on an unknown preset', async () => {
+    const absent = seedState();
+    await expect(
+      getProjectGrantForOwner(
+        fakePool(absent),
+        ownerSession,
+        projectId,
+        agentId,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+
+    const corrupt = seedState();
+    corrupt.grants.push({
+      workspaceId,
+      projectId,
+      principalId: agentId,
+      level: 'write',
+      role: 'contributor',
+      pullEnabled: false,
+      preset: 'bogus' as never,
+    });
+    await expect(
+      getProjectGrantForOwner(
+        fakePool(corrupt),
+        ownerSession,
+        projectId,
+        agentId,
+      ),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
+  });
+
+  it('refuses to expose a grant to an API-token principal', async () => {
+    const state = seedState();
+    await setProjectGrantForOwner(fakePool(state), ownerSession, {
+      projectId,
+      agentId,
+      level: 'write',
+      pullEnabled: false,
+      preset: 'worker',
+    });
+    await expect(
+      getProjectGrantForOwner(fakePool(state), agentBearer, projectId, agentId),
+    ).rejects.toMatchObject({ code: 'forbidden' });
   });
 });

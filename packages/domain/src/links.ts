@@ -318,7 +318,7 @@ export async function syncTaskLinkStatus(
     actor,
     taskId,
     'write',
-    'link.create',
+    'link.sync',
     async (client, current, project, previous) => {
       writable(project);
       const found = await client.query<LinkRow>(
@@ -338,7 +338,7 @@ export async function syncTaskLinkStatus(
     actor,
     taskId,
     'write',
-    'link.create',
+    'link.sync',
     async (client, current, project) => {
       writable(project);
       await currentProof(client, current);
