@@ -14,7 +14,7 @@ published release is
 [v0.2.1](https://github.com/abbottis/ArkeBraid/releases/tag/v0.2.1) at commit
 `3c00093261ce68c657ac8153b93e1ba33ae56d64`, published on 2026-12-18, contained the
 `0.2.0` outcomes; the `0.3.0` release adds the accepted slices listed in
-[Implemented on main after 02.1](#implemented-on-main-after-021). A single
+[Implemented on main after 0.2.1](#implemented-on-main-after-021). A single
 instance owner can coordinate work with external agents and with project-scoped
 human subusers (`viewer`, `contributor` and `maintainer` roles) that carry
 their own notification ownership.
