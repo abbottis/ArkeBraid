@@ -265,10 +265,12 @@ export async function claimTask(
       let acknowledgedHandoffId: string | null = null;
       if (input.acknowledged_handoff_id !== undefined) {
         acknowledgedHandoffId = uuid(input.acknowledged_handoff_id);
+        // task_progress is append-only and this command already holds the canonical
+        // project lock, so a plain read suffices; FOR SHARE would require UPDATE
+        // privilege the sanctioned runtime role deliberately does not hold.
         const receipt = await client.query(
           `SELECT id FROM public.task_progress
-          WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4 AND kind='handoff'
-          FOR SHARE`,
+          WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4 AND kind='handoff'`,
           [current.workspaceId, project.id, previous.id, acknowledgedHandoffId],
         );
         if (receipt.rowCount !== 1) throw new DomainError('validation_failed');

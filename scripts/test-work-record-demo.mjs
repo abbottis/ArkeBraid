@@ -385,6 +385,7 @@ async function main() {
   });
 
   let draftProgressId;
+  let handoffProgressId;
   let finalProgressId;
 
   await phase('writer_a_claim_progress_artifact_handoff', async () => {
@@ -476,8 +477,9 @@ async function main() {
       handoff.statusCode === 200,
       `writer A handoff returned ${handoff.statusCode}`,
     );
+    handoffProgressId = handoff.json().progress.id;
     questionId = handoff.json().question.id;
-    outcomes.handoff_progress_id = handoff.json().progress.id;
+    outcomes.handoff_progress_id = handoffProgressId;
   });
 
   await phase('blocked_observation', async () => {
@@ -698,6 +700,25 @@ async function main() {
     );
 
     const before = await readTask(writerBHeaders);
+
+    // A real progress row that is not a handoff cannot be acknowledged as one.
+    const invalidAck = await app.inject({
+      method: 'POST',
+      url: `/api/v1/tasks/${taskId}/claim`,
+      headers: {
+        ...writerBHeaders,
+        'if-match': etag(before.body.version),
+        'idempotency-key': randomUUID(),
+      },
+      payload: { acknowledged_handoff_id: draftProgressId },
+    });
+    check(
+      'non_handoff_acknowledgement_rejected',
+      invalidAck.statusCode === 400 &&
+        invalidAck.json().error.code === 'validation_failed',
+      `status=${invalidAck.statusCode}`,
+    );
+
     const claim = await app.inject({
       method: 'POST',
       url: `/api/v1/tasks/${taskId}/claim`,
@@ -706,7 +727,7 @@ async function main() {
         'if-match': etag(before.body.version),
         'idempotency-key': randomUUID(),
       },
-      payload: {},
+      payload: { acknowledged_handoff_id: handoffProgressId },
     });
     expect(
       claim.statusCode === 200,
@@ -714,6 +735,10 @@ async function main() {
     );
     generationB = claim.json().active_claim.generation;
     check('new_generation', generationB !== generationA);
+    check(
+      'acknowledged_handoff_echoed',
+      claim.json().active_claim.acknowledged_handoff_id === handoffProgressId,
+    );
 
     const staleGeneration = await app.inject({
       method: 'POST',
@@ -910,7 +935,7 @@ async function main() {
 
   await phase('stored_state_assertions', async () => {
     const claims = await sql(
-      'SELECT generation, principal_id, state FROM claims WHERE task_id=$1 ORDER BY acquired_at',
+      'SELECT generation, principal_id, state, acknowledged_handoff_id FROM claims WHERE task_id=$1 ORDER BY acquired_at',
       [taskId],
     );
     check(
@@ -920,7 +945,8 @@ async function main() {
         claims.rows[0].principal_id === writerA.principalId &&
         claims.rows[1].state === 'completed' &&
         claims.rows[1].principal_id === writerB.principalId &&
-        claims.rows[1].generation === generationB,
+        claims.rows[1].generation === generationB &&
+        claims.rows[1].acknowledged_handoff_id === handoffProgressId,
     );
 
     const completions = await sql(
