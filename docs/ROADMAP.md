@@ -6,18 +6,21 @@ does not start or manage external agent runs. This document is the sole product
 roadmap: it owns shipped outcomes, candidate scope and proposed sequencing.
 Other documents link here instead of maintaining a competing candidate list.
 
-The `0.2.0` milestone is feature-complete. The latest published release is
+The `0.2.0` outcomes and the accepted `0.3.0` slices are released. The latest
+published release is
+[`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) at commit
+`96084a2cebba82901d7e505b30958ea7292db044`, verified and published on
+2026-12-24. The prior published release,
 [v0.2.1](https://github.com/abbottis/ArkeBraid/releases/tag/v0.2.1) at commit
-`3c00093261ce68c657ac8153b93e1ba33ae56d64`, published 2026-12-18, and it
-contains those `0.2.0` outcomes. `main` also carries later work that is not in
-that release; see [Implemented on main after 0.2.1](#implemented-on-main-after-021).
-A single instance owner can coordinate work with external agents and with
-project-scoped human subusers (`viewer`, `contributor` and `maintainer` roles)
-that carry their own notification ownership.
+`3c00093261ce68c657ac8153b93e1ba33ae56d64`, published on 2026-12-18, contained the
+`0.2.0` outcomes; the `0.3.0` release adds the accepted slices listed in
+[Implemented on main after 02.1](#implemented-on-main-after-021). A single
+instance owner can coordinate work with external agents and with project-scoped
+human subusers (`viewer`, `contributor` and `maintainer` roles) that carry
+their own notification ownership.
 
-A `v0.3.0` release candidate is in preparation. Its version alignment is
-planned until the candidate change merges, and it becomes `Released` only after
-a published release with actual publication evidence.
+Any later release candidate becomes `Released` only after a published release
+with actual publication evidence.
 
 ## Status legend
 
@@ -49,9 +52,11 @@ These nine outcomes shipped in the published `v0.2.1` release.
 
 ## Implemented on main after 0.2.1
 
-These changes are merged and independently verified on `main` and are **not**
-part of the published `v0.2.1` release. They become `Released` only when a
-published release includes them.
+These changes were merged and independently verified on `main` after the
+`v0.2.1` release and are included in the published
+[`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) release at
+commit `96084a2cebba82901d7e505b30958ea7292db044`. Their pull-request evidence
+is preserved below.
 
 | Proposal                                         | Outcome                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Evidence                                                                                                 |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -77,35 +82,35 @@ that followed it is accounted for below. An item is either implemented, still a
 candidate, or an engineering follow-up. No item is dropped or silently
 reclassified.
 
-| Roadmap item                                      | Origin                | Status              | Where it lives                                                      |
-| ------------------------------------------------- | --------------------- | ------------------- | ------------------------------------------------------------------- |
-| Task labels and triage                            | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Workspace export and import                       | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Outgoing webhooks                                 | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| GitHub links                                      | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released            | `0.2.0` table; relative timing implemented on main                  |
-| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Cross-project task dependencies                   | `0.2.0` outcome       | Released            | `0.2.0` table                                                       |
-| Strict readiness alignment (WP02)                 | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                                     |
-| Task-view extraction with component tests (WP03)  | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                                     |
-| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Implemented on main | Implemented on main after 0.2.1                                     |
-| Opt-in execution leases with heartbeats           | Later candidate       | Proposed            | Governance, below                                                   |
-| Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                                  |
-| Reminders                                         | Later candidate       | Proposed            | Management, below                                                   |
-| Calendar views                                    | Later candidate       | Proposed            | Management, below                                                   |
-| Timeline views                                    | Later candidate       | Proposed            | Management, below                                                   |
-| Milestones                                        | Later candidate       | Proposed            | Work Record, below                                                  |
-| Estimates                                         | Later candidate       | Proposed            | Work Record, below                                                  |
-| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                                  |
-| External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                                             |
-| Decision records (WP04)                           | Later candidate       | Implemented on main | Implemented on main after 0.2.1                                     |
-| Structured artifact references (WP05)             | Later candidate       | Implemented on main | Implemented on main after 0.2.1                                     |
-| Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                                             |
-| Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Implemented on main | Implemented on main after 0.2.1                                     |
-| Matched cross-harness comparison (WP06)           | Later candidate       | Proposed            | Cross-cutting QA, below                                             |
-| `v0.3.0` version alignment                        | Release follow-up     | In progress         | Planned until the candidate merges; released only after publication |
+| Roadmap item                                      | Origin                | Status   | Where it lives                                     |
+| ------------------------------------------------- | --------------------- | -------- | -------------------------------------------------- |
+| Task labels and triage                            | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Workspace export and import                       | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Outgoing webhooks                                 | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| GitHub links                                      | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released | `0.2.0` table; relative timing implemented on main |
+| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Cross-project task dependencies                   | `0.2.0` outcome       | Released | `0.2.0` table                                      |
+| Strict readiness alignment (WP02)                 | Engineering follow-up | Released | Implemented on main after 0.2.1                    |
+| Task-view extraction with component tests (WP03)  | Engineering follow-up | Released | Implemented on main after 0.2.1                    |
+| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released | Implemented on main after 0.2.1                    |
+| Opt-in execution leases with heartbeats           | Later candidate       | Proposed | Governance, below                                  |
+| Recurring work                                    | Later candidate       | Proposed | Work Record, below                                 |
+| Reminders                                         | Later candidate       | Proposed | Management, below                                  |
+| Calendar views                                    | Later candidate       | Proposed | Management, below                                  |
+| Timeline views                                    | Later candidate       | Proposed | Management, below                                  |
+| Milestones                                        | Later candidate       | Proposed | Work Record, below                                 |
+| Estimates                                         | Later candidate       | Proposed | Work Record, below                                 |
+| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed | Work Record, below                                 |
+| External termination reporting (WP09B)            | Later candidate       | Proposed | Interoperability, below                            |
+| Decision records (WP04)                           | Later candidate       | Released | Implemented on main after 0.2.1                    |
+| Structured artifact references (WP05)             | Later candidate       | Released | Implemented on main after 0.2.1                    |
+| Automated OpenAPI contract matrix                 | Engineering follow-up | Released | Cross-cutting QA, below                            |
+| Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released | Implemented on main after 0.2.1                    |
+| Matched cross-harness comparison (WP06)           | Later candidate       | Proposed | Cross-cutting QA, below                            |
+| `v0.3.0` version alignment                        | Release follow-up     | Released | Top of this roadmap                                |
 
 ## Proposed work
 
@@ -186,12 +191,13 @@ release and publication remain owner-approved.
   status codes (including `409` and `413`), `$ref` integrity and error-code
   parity across the domain, contract and OpenAPI surfaces, and remains the CI
   standard.
-- **Bounded cross-harness handoff and matched comparison (WP06).** The minimal
-  isolated handoff completion between two distinct named writers is implemented
-  on `main`; see the implemented table. The complete matched comparison across
-  Markdown, GitHub Issues and ArkeBraid, the `v0.3.0` publication and any
-  universal client-support claim remain proposed, evaluation only, with client
-  versions, measured interventions and known limits.
+- **Bounded cross-harness handoff completion and matched comparison (WP06).**
+  The minimal isolated handoff completion between two distinct named writers
+  is implemented on `main` and included in the published `v0.3.0` release; see
+  the implemented table. The complete matched comparison across Markdown,
+  GitHub Issues and ArkeBraid and any universal client-support claim remain
+  open, evaluation only, with client versions, measured interventions and known
+  limits.
 - **Empirical workflow benchmarks.** Proposed, evaluation only. The benchmark
   compares Markdown, GitHub Issues and ArkeBraid with reproducible data. No
   unmeasured benefit or exclusivity claim is made.
