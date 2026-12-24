@@ -609,6 +609,25 @@ export function Agents({
         );
         return { ...previous, [agentId]: { ...current, grants } };
       });
+      // A successful save owns the preset it sent. Clear the touched flag so
+      // the next level/pull-only edit omits the field and never re-sends a
+      // stale preset over another owner's newer choice. Clear only when the
+      // same selection still carries the same preset; a newer local change is
+      // preserved and stays explicit.
+      setGrantDrafts((previous) => {
+        const current = previous[agentId];
+        if (
+          current === undefined ||
+          current.projectId !== draft.projectId ||
+          current.preset !== draft.preset ||
+          !current.presetTouched
+        )
+          return previous;
+        return {
+          ...previous,
+          [agentId]: { ...current, presetTouched: false },
+        };
+      });
       // Re-read the explicit grant so the shown preset and capabilities are
       // the stored ones, never a client-side guess.
       loadGrantCapabilities(agentId, draft.projectId);

@@ -5230,8 +5230,22 @@ try {
       await expect(capability('plan')).toHaveCount(0);
       // A read downgrade keeps the stored preset but leaves only read live.
       await expect(preset).toHaveValue('worker');
+      // The successful Worker save owns its preset, so this level-only edit
+      // must omit preset and let the server preserve the stored choice.
+      const downgrade = page.waitForRequest(
+        (request) =>
+          request.method() === 'PUT' &&
+          request
+            .url()
+            .endsWith(`/api/v1/projects/${projectId}/grants/${agentId}`),
+      );
       await page.locator(`#grant-level-${agentId}`).selectOption('read');
       await save.click();
+      assert.deepEqual(
+        JSON.parse((await downgrade).postData() ?? '{}'),
+        { level: 'read', pull_enabled: false },
+        'a level-only edit must not re-send the saved preset',
+      );
       await expect.poll(async () => capability('execute').count()).toBe(0);
       await expect(capability('read')).toBeVisible();
       await expect(
