@@ -1,9 +1,13 @@
 # Agent handoff use case
 
-Status: WP06 tranche 1. This document describes the minimal disposable handoff
-fixture, its walkthrough and the evidence plan. The evidence is planned, not
-complete. No benchmark or product claim may be based on the protocol until the
-matched runs have actually been executed and assessed.
+Status: WP06 tranche 1, pending. This document describes the minimal disposable
+handoff fixture, its walkthrough and the evidence status. Controlled partial
+record-store trials exist for the Markdown files and GitHub Issues conditions,
+and a local disposable PostgreSQL exercise of the ArkeBraid condition exists
+through `scripts/test-work-record-demo.mjs`. The complete matched real-client
+comparison and the independent cross-harness acceptance remain pending. Nothing
+here is a released 0.3.0 candidate, externally published evidence, or a
+benchmark or product claim.
 
 The executable walkthrough, the ordered steps and the result receipt template
 live in
@@ -80,19 +84,25 @@ Carried-forward limitations:
 - The existing two-Pi-session recovery test uses one writer. It is not
   cross-harness proof. Two real Pi sessions with different identities still
   exercise the same harness.
-- The v0.2.1 baseline `3c00093261ce68c657ac8153b93e1ba33ae56d64` is preserved.
-  The separate exact clean, upgrade and restore test is future work and was not
-  executed here.
-- The GitHub Issues isolated venue is approved, but this assignment makes no
-  external writes, so the condition remains unmeasured. It is never simulated.
-- WP06 evidence is planned, not complete. The default direct-completion path is
-  preserved, and the checks that apply to it are listed in the example README.
-- The v0.3.0 reference is a candidate plan only, not a release decision.
+- A private clean, upgrade and restore rehearsal ran against the current
+  development schema. The separate exact verification against the 0.3.0
+  candidate remains pending, and the preserved v0.2.1 baseline is
+  `3c00093261ce68c657ac8153b93e1ba33ae56d64`.
+- The GitHub Issues condition has a controlled partial record-store trial only.
+  The complete matched real-client comparison remains pending, and the condition
+  is never simulated or inferred from the other two conditions.
+- WP06 evidence is partial, not complete. The local disposable PostgreSQL
+  exercise and the default direct-completion path are preserved, and the checks
+  that apply to the default path are listed in the example README.
+- No v0.3.0 candidate is released and no externally published evidence is
+  claimed. The v0.3.0 reference remains a candidate plan only, not a release
+  decision.
 
 ## Explicit unknowns
 
-- Whether a GitHub Issues trial has been executed in the approved isolated
-  venue. The venue is approved; this assignment makes no external writes.
+- Whether the controlled partial record-store trials in the Markdown files and
+  GitHub Issues conditions generalise to complete matched real-client runs in
+  the approved isolated venue.
 - Whether a non-Pi harness can complete the full write sequence under its own
   approval rules.
 - Whether reconstruction input tokens are observable in each condition. When

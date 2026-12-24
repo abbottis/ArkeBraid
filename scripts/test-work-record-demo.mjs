@@ -13,6 +13,10 @@
  *   WP06_ADMIN_URL=postgresql://<admin>@localhost/wp06_handoff?host=<socket>
  *   WP06_RUNTIME_URL=postgresql://<runtime>@localhost/wp06_handoff?host=<socket>
  *
+ * Each URL must set exactly one `host` query parameter, equal to
+ * `WP06_SOCKET`, and must set no other query parameter. The approved fixture
+ * runner supplies only `host`.
+ *
  * The admin URL is used only to apply the migration manifest. The runtime URL
  * backs bootstrap, credential provisioning, project access and the app pool.
  *
@@ -80,11 +84,25 @@ function disposableUrl(name, raw) {
   if (decodeURIComponent(url.pathname) !== `/${TEST_DB}`) {
     fail(`${name} must target the ${TEST_DB} database`);
   }
-  const host = url.searchParams.get('host');
-  if (host === null || host === '') {
-    fail(`${name} must connect through the private unix socket (host=...)`);
+  // The guard and the pinned driver must consume the same unambiguous URL:
+  // require exactly one host entry equal to the private socket and reject
+  // every other query key.
+  const hostEntries = url.searchParams.getAll('host');
+  if (hostEntries.length !== 1) {
+    fail(
+      `${name} must set exactly one host query parameter for the private unix socket`,
+    );
   }
-  if (host !== socketDir) fail(`${name} host must equal WP06_SOCKET`);
+  const host = hostEntries[0];
+  if (host === '') fail(`${name} host must not be empty`);
+  if (host !== socketDir) {
+    fail(`${name} host must equal the private WP06_SOCKET directory`);
+  }
+  for (const key of url.searchParams.keys()) {
+    if (key !== 'host') {
+      fail(`${name} must not set the ${key} query parameter`);
+    }
+  }
   if (decodeURIComponent(url.username) === '') {
     fail(`${name} must name a database role`);
   }
@@ -176,8 +194,8 @@ function check(name, condition, detail) {
 
 const etag = (version) => `"${version}"`;
 
-const admin = createDatabase(String(process.env.WP06_ADMIN_URL));
-const runtime = createDatabase(String(process.env.WP06_RUNTIME_URL));
+const admin = createDatabase(adminUrl.toString());
+const runtime = createDatabase(runtimeUrl.toString());
 
 const authConfig = loadAuthConfig({
   NODE_ENV: 'test',

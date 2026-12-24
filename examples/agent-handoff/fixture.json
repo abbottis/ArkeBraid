@@ -2,7 +2,7 @@
   "fixture_version": 1,
   "fixture_id": "wp06-agent-handoff-tranche1",
   "synthetic": true,
-  "description": "One small synthetic task graph for the WP06 cross-condition handoff walkthrough. The same graph is instantiated in three matched conditions: Markdown files, GitHub Issues and ArkeBraid. Every value here is disposable test data; no field names a real person, project or credential.",
+  "description": "One small synthetic task graph for the WP06 cross-condition handoff walkthrough. The same graph is intended to be instantiated in three matched conditions: Markdown files, GitHub Issues and ArkeBraid. Only controlled partial record-store trials exist so far; the complete matched real-client comparison and the independent cross-harness acceptance remain pending. Every value here is disposable test data; no field names a real person, project or credential.",
   "never_fetch": [
     "https://example.com/handoff/campaign-outline.md",
     "https://example.com/handoff/final-brief.md",
@@ -168,7 +168,7 @@
     "unverified_capability": "A capability described by the contracts but not executed in this tranche; recorded as unknown."
   },
   "unknowns": [
-    "Whether a GitHub Issues trial has been executed in the approved isolated venue. The venue is approved; this assignment makes no external writes.",
+    "Whether the controlled partial GitHub Issues record-store trial extends to a complete matched real-client run; the complete matched comparison and cross-harness acceptance remain pending.",
     "Whether a non-Pi harness can complete the full write sequence under its own approval rules.",
     "Whether reconstruction input tokens are observable in each condition."
   ]
