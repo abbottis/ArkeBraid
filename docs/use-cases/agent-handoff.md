@@ -1,13 +1,15 @@
 # Agent handoff use case
 
-Status: WP06 tranche 1, pending. This document describes the minimal disposable
-handoff fixture, its walkthrough and the evidence status. Controlled partial
-record-store trials exist for the Markdown files and GitHub Issues conditions,
-and a local disposable PostgreSQL exercise of the ArkeBraid condition exists
-through `scripts/test-work-record-demo.mjs`. The complete matched real-client
-comparison and the independent cross-harness acceptance remain pending. Nothing
-here is a released 0.3.0 candidate, externally published evidence, or a
-benchmark or product claim.
+Status: WP06 bounded cross-harness handoff evidence implemented on main and
+independently accepted in the PR #39 evidence. One isolated, controlled
+completion between two distinct named writer clients is observed; the complete
+matched comparison and broader client compatibility remain open. This document
+describes the minimal disposable handoff fixture,
+its walkthrough and the evidence status. Controlled partial record-store trials
+exist for the Markdown files and GitHub Issues conditions, and a local
+disposable PostgreSQL exercise of the ArkeBraid condition exists through
+`scripts/test-work-record-demo.mjs`. Nothing here is a released version,
+externally published evidence, or a matched benchmark or product claim.
 
 The executable walkthrough, the ordered steps and the result receipt template
 live in
@@ -66,11 +68,26 @@ instantiate the same initial state and the same predefined outcomes.
 
 Classify every run into exactly one category:
 
-| Category                        | Meaning                                                                                                                                                                     |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `observed_real_client_run`      | A real client (owner browser and named writer client) executed the ordered steps against the disposable instance; approval prompts and operator interventions are recorded. |
-| `sdk_or_http_fixture_execution` | The records were exercised through the SDK or HTTP surface without a real client. It is fixture execution, not harness evidence.                                            |
-| `unverified_capability`         | A capability described by the contracts but not executed in this tranche. Recorded as an explicit unknown.                                                                  |
+| Category                        | Meaning                                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `observed_real_client_run`      | A real client (an owner browser or owner API session, and named writer clients) executed the ordered steps against the disposable instance under the runtime's normal approval settings; approval prompts and operator interventions are recorded, and no browser GUI claim is made for an owner API session. |
+| `sdk_or_http_fixture_execution` | The records were exercised through the SDK or HTTP surface without a real client. It is fixture execution, not harness evidence.                                                                                                                                                                              |
+| `unverified_capability`         | A capability described by the contracts but not executed in this tranche. Recorded as an explicit unknown.                                                                                                                                                                                                    |
+
+One independently accepted `observed_real_client_run` is recorded: the exact
+single Pi to Codex CLI cross-harness acceptance already passed in the PR #39
+evidence. Two distinct named writers, a Pi client as writer A and a Codex CLI
+client as writer B, each with its own credential, completed the write sequence
+against a disposable instance; the Codex session ran under the runtime's
+ordinary on-request and managed read-only controls. Writer A claimed, saved
+intermediate progress, linked a same-task
+artifact, opened a blocking question and explicitly released. An owner API
+session observed the blocker, answered it and accepted the decision as the human
+owner. Writer B reconstructed from persisted context, obtained a new generation,
+recorded the result and a final artifact and completed the task with an exact
+acknowledgement and record. This is one isolated, controlled run: it makes no
+browser GUI claim for the owner API session and does not establish universal
+client support or a matched benchmark completion.
 
 Read-compatible evidence means a harness can read the current records. It is not
 end-to-end harness evidence, which requires the same harness to execute the
@@ -84,6 +101,10 @@ Carried-forward limitations:
 - The existing two-Pi-session recovery test uses one writer. It is not
   cross-harness proof. Two real Pi sessions with different identities still
   exercise the same harness.
+- The one observed Pi to Codex CLI completion is a single isolated controlled
+  run. An earlier limited Codex run and an earlier non-controlled run remain
+  separate and do not extend it. It is not a matched series and does not prove
+  universal client support.
 - A private clean, upgrade and restore rehearsal ran against the current
   development schema. The separate exact verification against the 0.3.0
   candidate remains pending, and the preserved v0.2.1 baseline is
@@ -103,7 +124,7 @@ Carried-forward limitations:
 - Whether the controlled partial record-store trials in the Markdown files and
   GitHub Issues conditions generalise to complete matched real-client runs in
   the approved isolated venue.
-- Whether a non-Pi harness can complete the full write sequence under its own
-  approval rules.
+- Whether harnesses other than Pi and Codex CLI can complete the full write
+  sequence under their own approval rules.
 - Whether reconstruction input tokens are observable in each condition. When
   they are not, the value is recorded as unknown rather than estimated.
