@@ -312,6 +312,101 @@ export async function purgeExpired(pool: Pool): Promise<void> {
   }
 }
 
+interface StoredIdempotency {
+  request_hash: string;
+  response: unknown;
+  project_id: string | null;
+  resource_id: string;
+  response_status: number;
+}
+
+function defaultResourceId<T>(value: T): string {
+  if (!record(value) || typeof value.id !== 'string')
+    throw new DomainError('service_unavailable');
+  return value.id;
+}
+
+/**
+ * Replay an accepted idempotency record under the same scoped auth, expiry and
+ * mismatch semantics as a normal replay. Shared by `idempotent` and
+ * `replayOnly` so the two paths cannot drift.
+ */
+async function storedReplay<T>(
+  client: PoolClient,
+  actor: Actor,
+  projectId: string | null | undefined,
+  operation: string,
+  keyHash: string,
+  requestHash: string,
+  responseStatus: 200 | 201,
+  schema: { parse(value: unknown): T },
+  resourceId: (value: T) => string,
+): Promise<WriteResult<T> | null> {
+  const previous = await client.query<StoredIdempotency>(
+    `SELECT request_hash,response,project_id,resource_id,response_status
+    FROM public.idempotency_records
+    WHERE workspace_id=$1 AND principal_id=$2 AND operation=$3 AND key_hash=$4 FOR UPDATE`,
+    [actor.workspaceId, actor.principalId, operation, keyHash],
+  );
+  const saved = previous.rows[0];
+  if (saved === undefined) return null;
+  if (saved.request_hash !== requestHash)
+    throw new DomainError('idempotency_conflict');
+  // Workspace creation has no pre-existing project selector. Recheck access to the recorded one.
+  if (projectId === undefined) {
+    if (saved.project_id !== null)
+      throw new DomainError('idempotency_conflict');
+  } else if (projectId === null)
+    await authorizedProject(client, actor, true, saved.project_id!, 'write');
+  else if (saved.project_id !== projectId)
+    throw new DomainError('idempotency_conflict');
+  const value = schema.parse(saved.response);
+  if (
+    resourceId(value) !== saved.resource_id ||
+    saved.response_status !== responseStatus
+  )
+    throw new DomainError('service_unavailable');
+  return { value, replayed: true };
+}
+
+/**
+ * Replay an accepted idempotency record without executing the operation.
+ * Commands that must not perform outbound work for an already accepted request
+ * probe with this under the same scoped lock and auth fence, and proceed only
+ * when no record exists yet. The transactional admission check still happens in
+ * `idempotent`, so a concurrent first admission cannot be bypassed.
+ */
+export async function replayOnly<T>(
+  client: PoolClient,
+  actor: Actor,
+  projectId: string,
+  operation: string,
+  key: string,
+  intent: unknown,
+  responseStatus: 200 | 201,
+  schema: { parse(value: unknown): T },
+  resource?: (value: T) => string,
+): Promise<WriteResult<T> | null> {
+  const keyHash = hash(key);
+  const requestHash = hash(JSON.stringify(canonical(intent)));
+  await client.query(
+    `DELETE FROM public.idempotency_records
+    WHERE principal_id=$1 AND operation=$2 AND key_hash=$3 AND expires_at<=clock_timestamp()`,
+    [actor.principalId, operation, keyHash],
+  );
+  return storedReplay(
+    client,
+    actor,
+    projectId,
+    operation,
+    keyHash,
+    requestHash,
+    responseStatus,
+    schema,
+    resource ?? defaultResourceId,
+  );
+}
+
 export async function idempotent<T>(
   client: PoolClient,
   actor: Actor,
@@ -324,13 +419,7 @@ export async function idempotent<T>(
   execute: () => Promise<T>,
   resource?: (value: T) => string,
 ): Promise<WriteResult<T>> {
-  const resourceId =
-    resource ??
-    ((value: T) => {
-      if (!record(value) || typeof value.id !== 'string')
-        throw new DomainError('service_unavailable');
-      return value.id;
-    });
+  const resourceId = resource ?? defaultResourceId;
   const keyHash = hash(key);
   const requestHash = hash(JSON.stringify(canonical(intent)));
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [
@@ -341,38 +430,18 @@ export async function idempotent<T>(
     WHERE principal_id=$1 AND operation=$2 AND key_hash=$3 AND expires_at<=clock_timestamp()`,
     [actor.principalId, operation, keyHash],
   );
-  const previous = await client.query<{
-    request_hash: string;
-    response: unknown;
-    project_id: string | null;
-    resource_id: string;
-    response_status: number;
-  }>(
-    `SELECT request_hash,response,project_id,resource_id,response_status
-    FROM public.idempotency_records
-    WHERE workspace_id=$1 AND principal_id=$2 AND operation=$3 AND key_hash=$4 FOR UPDATE`,
-    [actor.workspaceId, actor.principalId, operation, keyHash],
+  const replayed = await storedReplay(
+    client,
+    actor,
+    projectId,
+    operation,
+    keyHash,
+    requestHash,
+    responseStatus,
+    schema,
+    resourceId,
   );
-  const saved = previous.rows[0];
-  if (saved) {
-    if (saved.request_hash !== requestHash)
-      throw new DomainError('idempotency_conflict');
-    // Workspace creation has no pre-existing project selector. Recheck access to the recorded one.
-    if (projectId === undefined) {
-      if (saved.project_id !== null)
-        throw new DomainError('idempotency_conflict');
-    } else if (projectId === null)
-      await authorizedProject(client, actor, true, saved.project_id!, 'write');
-    else if (saved.project_id !== projectId)
-      throw new DomainError('idempotency_conflict');
-    const value = schema.parse(saved.response);
-    if (
-      resourceId(value) !== saved.resource_id ||
-      saved.response_status !== responseStatus
-    )
-      throw new DomainError('service_unavailable');
-    return { value, replayed: true };
-  }
+  if (replayed !== null) return replayed;
   const value = await execute();
   const targetProject =
     projectId === undefined ? null : (projectId ?? resourceId(value));

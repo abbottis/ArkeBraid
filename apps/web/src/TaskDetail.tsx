@@ -48,6 +48,7 @@ import {
 import { TaskPlanning } from './TaskPlanning.js';
 import { TaskLinks } from './TaskLinks.js';
 import { TaskArtifactReferences } from './TaskArtifactReferences.js';
+import { TaskEvidence } from './TaskEvidence.js';
 import { TaskAssignee } from './TaskAssignee.js';
 import { TaskLabelChips, TaskLabelPicker } from './TaskLabelPicker.js';
 import { TaskExecutionPanel } from './TaskExecutionPanel.js';
@@ -64,6 +65,25 @@ const priorityKey = {
 
 export type Project = ReturnType<typeof projectSchema.parse>;
 
+/**
+ * Scope for the evidence panel. The effective project writer role gates the
+ * write forms, and both evidence actions additionally require a live project
+ * and an untrashed task. Read-only roles and archived projects still see the
+ * evidence history.
+ */
+export function evidenceScope(args: {
+  canWrite: boolean;
+  canVerify: boolean;
+  liveProject: boolean;
+  trashed: boolean;
+}): { canWrite: boolean; canVerify: boolean } {
+  const live = args.liveProject && !args.trashed;
+  return {
+    canWrite: args.canWrite && live,
+    canVerify: args.canVerify && live,
+  };
+}
+
 export function TaskDetail({
   api,
   projectId,
@@ -76,6 +96,8 @@ export function TaskDetail({
   revision,
   projectLabels,
   writing,
+  canWrite,
+  canVerify,
   onBack,
   onTaskOpen,
   onSaved,
@@ -94,6 +116,16 @@ export function TaskDetail({
   revision: number;
   projectLabels: readonly ProjectLabel[];
   writing: boolean;
+  /**
+   * Effective project writer role. Distinct from `writing`, which only gates on
+   * the archived state; viewers are offered read-only evidence history.
+   */
+  canWrite: boolean;
+  /**
+   * Effective human project role may verify another principal's submission.
+   * Agents and non-maintainer roles never receive the affordance.
+   */
+  canVerify: boolean;
   onBack: () => void;
   onTaskOpen: (id: string) => void;
   onSaved: () => void;
@@ -204,6 +236,12 @@ export function TaskDetail({
   const parentId = item.parent_id;
   const current = edit ?? stored ?? emptyTaskEditDraft(item, actorId);
   const isTrashed = item.trashed_at !== null;
+  const evidence = evidenceScope({
+    canWrite,
+    canVerify,
+    liveProject: writing,
+    trashed: isTrashed,
+  });
   const claim = item.active_claim;
   const ownClaim = claim !== null && claim.principal_id === actorId;
   const foreignClaim = claim !== null && claim.principal_id !== actorId;
@@ -1159,6 +1197,16 @@ export function TaskDetail({
         api={api}
         task={item}
         canWrite={writing && !isTrashed}
+        onTaskChanged={() => void refreshRelations()}
+      />
+      <TaskEvidence
+        api={api}
+        task={item}
+        locale={draft.locale}
+        timezone={draft.timezone}
+        actorId={actorId}
+        canWrite={evidence.canWrite}
+        canVerify={evidence.canVerify}
         onTaskChanged={() => void refreshRelations()}
       />
       <Comments

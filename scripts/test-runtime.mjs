@@ -58,6 +58,7 @@ const addedMigrationTags = [
   '0025_decision_records',
   '0026_artifact_references',
   '0027_agent_capability_presets',
+  '0028_task_evidence',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -293,6 +294,8 @@ const businessTables = [
   'decision_revisions',
   'decision_revision_links',
   'decision_events',
+  'task_submissions',
+  'task_evidence',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does

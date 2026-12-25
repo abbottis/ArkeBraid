@@ -49,6 +49,7 @@ import { questionRoutes } from '../questions/routes.js';
 import { collaborationRoutes } from '../collaboration/routes.js';
 import { linkRoutes } from '../links/routes.js';
 import { artifactRoutes } from '../artifacts/routes.js';
+import { evidenceRoutes } from '../evidence/routes.js';
 import { decisionRoutes } from '../decisions/routes.js';
 import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
@@ -542,6 +543,10 @@ export const authRoutes: FastifyPluginAsync<{
     githubToken: config.githubReadonlyToken,
   });
   await app.register(artifactRoutes, { pool });
+  await app.register(evidenceRoutes, {
+    pool,
+    githubToken: config.githubReadonlyToken,
+  });
   await app.register(ideaRoutes, { pool });
   await app.register(labelRoutes, { pool });
   await app.register(portabilityRoutes, { pool });

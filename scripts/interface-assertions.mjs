@@ -756,11 +756,12 @@ async function bounded(promise) {
 }
 
 /** Read-only durability evidence against only this disposable browser database. */
-function executionSnapshot(taskId) {
+function executionSnapshot(taskId, projectId = fixture.executionProjectId) {
   if (
     process.env.ARKEBRAID_BROWSER_DATABASE !== '1' ||
     !/^arkebraid-browser-[0-9a-f]{10}_default$/.test(fixture.dockerNetwork) ||
-    !/^[0-9a-f-]{36}$/.test(taskId)
+    !/^[0-9a-f-]{36}$/.test(taskId) ||
+    !/^[0-9a-f-]{36}$/.test(projectId)
   )
     throw new Error('Execution evidence requires the private browser driver.');
   const result = spawnSync(
@@ -804,7 +805,7 @@ function executionSnapshot(taskId) {
       input: JSON.stringify({
         taskId,
         projects: [
-          fixture.executionProjectId,
+          projectId,
           fixture.pausedProjectId,
           fixture.archivedProjectId,
         ],
@@ -4606,6 +4607,263 @@ try {
       // Isolate the case: restore the narrow Kanban board the downstream touch
       // case depends on.
       await openKanban(responsiveProject.id, page);
+    },
+    { responsive: true },
+  );
+  await check(
+    'WP08 task evidence shows provenance, keeps a contributor read-only and lets the owner verify another submission',
+    async () => {
+      const narrow = { width: 390, height: 844 };
+      const contributorContext = await newContext({
+        locale: 'en-US',
+        colorScheme: 'light',
+        viewport: narrow,
+      });
+      try {
+        await display('en', 'light');
+        await page.setViewportSize(narrow);
+        const evidenceProject = await coreApi('POST', '/projects', {
+          name: 'WP08 evidence verification',
+        });
+        const evidenceTask = await coreApi('POST', '/tasks', {
+          project_id: evidenceProject.id,
+          title: 'WP08 evidence task',
+        });
+        const reference = await coreApi(
+          'POST',
+          `/tasks/${evidenceTask.id}/references`,
+          {
+            kind: 'document_url',
+            url: 'https://example.test/evidence/spec',
+            progress_id: null,
+            title: '',
+            label: 'Evidence specification',
+            source: 'user',
+            revision: null,
+            commit: null,
+            version: null,
+          },
+          evidenceTask.version,
+        );
+        // A distinct real human contributor through the ordinary invitation
+        // flow, with the project role granted over the ordinary member route.
+        const invitePassword = globalThis.crypto.randomUUID();
+        redactions.add(invitePassword);
+        const issued = await coreApi('POST', '/users/invitations', {
+          login: `wp08.${globalThis.crypto.randomUUID().slice(0, 8)}`,
+          display_name: 'WP08 Contributor',
+        });
+        const inviteLogin = issued.invitation.login;
+        let contributorCsrf = null;
+        const contributorApi = async (method, path, body) => {
+          const headers = { origin: fixture.origin };
+          if (method !== 'GET') {
+            if (contributorCsrf === null) {
+              const csrf = await contributorContext.request.get(
+                `${fixture.origin}/api/v1/auth/csrf`,
+              );
+              assert.equal(csrf.status(), 200);
+              contributorCsrf = (await csrf.json()).csrf_token;
+              redactions.add(contributorCsrf);
+            }
+            headers['x-csrf-token'] = contributorCsrf;
+            headers['idempotency-key'] = globalThis.crypto.randomUUID();
+          }
+          const response = await contributorContext.request.fetch(
+            `${fixture.origin}/api/v1${path}`,
+            { method, headers, ...(body === undefined ? {} : { data: body }) },
+          );
+          return { status: response.status(), value: await response.json() };
+        };
+        const accepted = await contributorApi('POST', '/auth/accept-invite', {
+          token: issued.invite_token,
+          password: invitePassword,
+          display_name: 'WP08 Contributor',
+        });
+        assert.equal(accepted.status, 201);
+        const contributorId = accepted.value.principal.id;
+        // Acceptance rotates the cookie context, so the login write needs the
+        // ordinary fresh CSRF token exactly like the decisions fixture.
+        contributorCsrf = null;
+        const signedIn = await contributorApi('POST', '/auth/login', {
+          login: inviteLogin,
+          password: invitePassword,
+        });
+        assert.equal(signedIn.status, 200);
+        // Login rotates the session cookie again: the token cached for the
+        // anonymous login write is stale, so the next contributor write must
+        // re-fetch CSRF under the authenticated session.
+        contributorCsrf = null;
+        const granted = await coreApi(
+          'PUT',
+          `/projects/${evidenceProject.id}/members/${contributorId}`,
+          { role: 'contributor' },
+        );
+        assert.equal(granted.role, 'contributor');
+        // A status assertion with a redacted failure context, so a rejected
+        // contributor write names the status and error code without leaking the
+        // body.
+        const expectStatus = (response, expected, label) =>
+          assert.equal(
+            response.status,
+            expected,
+            `${label}: expected ${expected}, got ${response.status} (${scrub(
+              response.value?.error?.code ?? 'no error code',
+            )})`,
+          );
+        // The contributor reports a result and links a scoped evidence report to
+        // that exact immutable submission, so the owner can verify it.
+        const submission = await contributorApi(
+          'POST',
+          `/tasks/${evidenceTask.id}/submissions`,
+          { result: 'The evidence panel is wired' },
+        );
+        expectStatus(submission, 201, 'contributor submission');
+        const report = await contributorApi(
+          'POST',
+          `/tasks/${evidenceTask.id}/evidence`,
+          {
+            artifact_id: reference.id,
+            submission_id: submission.value.id,
+            verdict: 'satisfied',
+          },
+        );
+        expectStatus(report, 201, 'contributor report');
+        assert.equal(report.value.provenance, 'self_report');
+        assert.equal(report.value.restored, false);
+        assert.equal(report.value.submission_id, submission.value.id);
+        assert.equal(report.value.criterion_ref, 'acceptance_criteria');
+        assert.equal(report.value.verdict, 'satisfied');
+        // The contributor reads provenance but is never offered verification.
+        const contributorPage = await contributorContext.newPage();
+        await contributorPage.goto(
+          `${fixture.origin}/#projects/${evidenceProject.id}/tasks/${evidenceTask.id}`,
+        );
+        await contributorPage.getByTestId('locale-select').selectOption('en');
+        await expect(contributorPage.locator('html')).toHaveAttribute(
+          'lang',
+          'en',
+        );
+        await contributorPage.getByTestId('task-evidence-open').click();
+        const contributorReport = contributorPage.locator(
+          `[data-testid="task-evidence-item"][data-provenance="self_report"][data-submission-id="${submission.value.id}"]`,
+        );
+        await expect(contributorReport).toHaveCount(1);
+        await expect(contributorReport).toContainText('Self-reported');
+        await expect(
+          contributorPage.getByTestId('task-evidence-verify'),
+        ).toHaveCount(0);
+        await contributorPage.close();
+        // Attestation is not a lifecycle event: capture the task before any of
+        // it so the version/lifecycle/claim assertions stay honest.
+        const before = await coreApi('GET', `/tasks/${evidenceTask.id}`);
+        assert.equal(before.lifecycle, 'open');
+        assert.equal(before.active_claim, null);
+        assert.equal(before.completion, null);
+        // The owner verifies that exact other submission through the real POST.
+        await navigate(
+          `#projects/${evidenceProject.id}/tasks/${evidenceTask.id}`,
+        );
+        await page.getByTestId('task-evidence-open').click();
+        const contributorRow = page.locator(
+          `[data-testid="task-evidence-item"][data-provenance="self_report"][data-submission-id="${submission.value.id}"]`,
+        );
+        await expect(contributorRow).toHaveCount(1);
+        const verifyButton = contributorRow.getByTestId('task-evidence-verify');
+        await expect(verifyButton).toHaveCount(1);
+        await expect(verifyButton).toHaveAttribute(
+          'data-submission-id',
+          submission.value.id,
+        );
+        await verifyButton.click();
+        await expect(page.getByTestId('task-evidence-notice')).toHaveText(
+          'Submission verified.',
+        );
+        // Reloaded provenance keeps the historical attestation.
+        await page.reload();
+        await expect(page.getByTestId('protected-shell')).toBeVisible();
+        await page.getByTestId('task-evidence-open').click();
+        await expect(
+          page
+            .getByTestId('task-evidence-item')
+            .filter({ hasText: 'Independently verified' }),
+        ).toHaveCount(1);
+        // The owner's own genuinely linked report is visible but never offers
+        // self verification.
+        const ownerSubmission = await coreApi(
+          'POST',
+          `/tasks/${evidenceTask.id}/submissions`,
+          { result: 'Owner note' },
+        );
+        const ownerReport = await coreApi(
+          'POST',
+          `/tasks/${evidenceTask.id}/evidence`,
+          {
+            artifact_id: reference.id,
+            submission_id: ownerSubmission.id,
+            verdict: 'satisfied',
+          },
+        );
+        assert.equal(ownerReport.submission_id, ownerSubmission.id);
+        await page.reload();
+        await expect(page.getByTestId('protected-shell')).toBeVisible();
+        await page.getByTestId('task-evidence-open').click();
+        const ownerRow = page.locator(
+          `[data-testid="task-evidence-item"][data-submission-id="${ownerSubmission.id}"]`,
+        );
+        await expect(ownerRow).toHaveCount(1);
+        await expect(ownerRow.getByTestId('task-evidence-verify')).toHaveCount(
+          0,
+        );
+        // Verification did not advance the task.
+        const afterAttestation = await coreApi(
+          'GET',
+          `/tasks/${evidenceTask.id}`,
+        );
+        assert.equal(afterAttestation.version, before.version);
+        assert.equal(afterAttestation.lifecycle, 'open');
+        assert.equal(afterAttestation.active_claim, null);
+        assert.equal(afterAttestation.completion, null);
+        // Ordinary direct Done still creates exactly one completion.
+        await page.getByTestId('task-result').fill('Done after evidence');
+        const completed = await executionClick(
+          evidenceTask.id,
+          'complete',
+          'task-done',
+        );
+        assert.deepEqual(completed.intent.body, {
+          mode: 'quick',
+          result: 'Done after evidence',
+        });
+        assert.equal(completed.value.version, before.version + 1);
+        assert.equal(completed.value.lifecycle, 'done');
+        assert.equal(completed.value.active_claim, null);
+        await expect(page.getByTestId('task-completion-result')).toHaveText(
+          'Done after evidence',
+        );
+        const saved = await coreApi('GET', `/tasks/${evidenceTask.id}`);
+        assert.equal(saved.lifecycle, 'done');
+        assert.equal(saved.completion.result, 'Done after evidence');
+        // Read-only durability evidence: exactly one real completion and no
+        // lingering claim for the completed task.
+        const durable = executionSnapshot(evidenceTask.id, evidenceProject.id);
+        assert.equal(durable.completions.length, 1);
+        assert.equal(durable.completions[0].result, 'Done after evidence');
+        assert.equal(durable.claims.length, 1);
+        assert.equal(durable.claims[0].state, 'completed');
+        assert.equal(
+          durable.audit.filter((entry) => entry.event === 'task_completed')
+            .length,
+          1,
+        );
+        await noOverflow();
+      } finally {
+        await contributorContext.close();
+        // Restore the narrow Kanban board the downstream touch case depends on.
+        await display('de', 'dark');
+        await page.setViewportSize({ width: 540, height: 820 });
+        await openKanban(responsiveProject.id, page);
+      }
     },
     { responsive: true },
   );

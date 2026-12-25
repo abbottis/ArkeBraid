@@ -2997,7 +2997,7 @@ try {
   );
 
   await check(
-    'authenticated OpenAPI inventories exactly 141 implemented operations and all execution contracts',
+    'authenticated OpenAPI inventories exactly 147 implemented operations and all execution contracts',
     async () => {
       error(
         await request(null, 'GET', '/openapi.json'),
@@ -3030,7 +3030,7 @@ try {
             total + Object.keys(path).filter((name) => verbs.has(name)).length,
           0,
         ),
-        141,
+        147,
       );
       const resolve = (value, section = 'schemas') =>
         value?.$ref

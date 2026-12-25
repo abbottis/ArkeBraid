@@ -19,6 +19,8 @@ const auditTables = [
   'question_events',
   'task_progress',
   'task_completions',
+  'task_evidence',
+  'task_submissions',
 ] as const;
 
 const operationalTables = [

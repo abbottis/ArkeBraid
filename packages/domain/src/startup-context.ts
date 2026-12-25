@@ -3,6 +3,7 @@ import {
   type ContextBlocker,
   type ContextArtifactReference,
   type ContextDecision,
+  type ContextEvidence,
   type ContextHandoff,
   type ContextQuestion,
   type ContextQuery,
@@ -27,6 +28,7 @@ import {
 import { taskListIn } from './core.js';
 import { listAcceptedDecisionsForContext } from './decisions.js';
 import { listProjectArtifactReferencesForContext } from './artifacts.js';
+import { listProjectEvidenceForContext } from './evidence.js';
 import { listQuestionsIn } from './questions.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 
@@ -760,6 +762,56 @@ export async function getProjectContext(
       );
     }
 
+    const evidence =
+      query.evidence === true
+        ? await listProjectEvidenceForContext(client, actor, projectId, {
+            limit,
+            cursor: query.evidence_cursor,
+          })
+        : null;
+    let evidenceItems: ContextEvidence[] = [];
+    let evidenceMeta: SectionMeta | undefined;
+    if (evidence !== null) {
+      // Task number and title are joined inside the bounded page query, so the
+      // LIMIT counts complete rows and a missing task cannot shorten a page
+      // after pagination.
+      evidenceItems = evidence.evidence.map((row) => ({
+        id: row.id,
+        provenance: row.provenance,
+        verdict: row.verdict,
+        task: {
+          id: row.task_id,
+          number: row.task_number,
+          title: row.task_title,
+          detail: `/api/v1/tasks/${row.task_id}`,
+        },
+        artifact: row.artifact,
+        criterion_ref: row.criterion_ref,
+        criterion_version: row.criterion_version,
+        criterion_digest: row.criterion_digest,
+        criteria_missing: row.criteria_missing,
+        submission_id: row.submission_id,
+        created_at: row.created_at,
+        detail: `/api/v1/tasks/${row.task_id}/evidence`,
+      }));
+      evidenceMeta = sectionMeta(
+        limit,
+        evidence.returned,
+        undefined,
+        evidence.next_cursor,
+        evidence.next_cursor
+          ? {
+              path: `/api/v1/projects/${projectId}/context`,
+              query: {
+                limit: String(limit),
+                evidence: 'true',
+                evidence_cursor: evidence.next_cursor,
+              },
+            }
+          : null,
+      );
+    }
+
     const response = {
       identity: {
         principal: {
@@ -835,6 +887,16 @@ export async function getProjectContext(
               items: referenceItems,
             },
           }),
+      ...(evidenceMeta === undefined
+        ? {}
+        : {
+            evidence: {
+              status: 'available' as const,
+              scope: 'project_evidence' as const,
+              ...evidenceMeta,
+              items: evidenceItems,
+            },
+          }),
       truncation: {
         sections: [
           {
@@ -908,6 +970,17 @@ export async function getProjectContext(
                   returned: referenceMeta.returned,
                   truncated: referenceMeta.truncated,
                   next_cursor: referenceMeta.next_cursor,
+                },
+              ]),
+          ...(evidenceMeta === undefined
+            ? []
+            : [
+                {
+                  section: 'evidence' as const,
+                  limit,
+                  returned: evidenceMeta.returned,
+                  truncated: evidenceMeta.truncated,
+                  next_cursor: evidenceMeta.next_cursor,
                 },
               ]),
         ],

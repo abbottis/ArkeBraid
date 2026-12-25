@@ -12,14 +12,25 @@ client and an older export can still be imported by a newer one.
 | `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponseVersioned` |
 | `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
-`GET …/export` accepts `format` (`v1` default, `v2`, `v3`). The **default export is
-the frozen V1 shape** — adding a new collection never changes a V1 response, so
-existing consumers and recorded fixtures keep their exact bytes. Only an
-explicit `format=v2` adds the newer collections (currently decisions, decision
-revisions, revision links and decision events). Explicit `format=v3` adds one
-full-fidelity `artifact_references` collection instead of the legacy
+`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`). The **default
+export is the frozen V1 shape** — adding a new collection never changes a V1
+response, so existing consumers and recorded fixtures keep their exact bytes.
+Only an explicit `format=v2` adds the newer collections (currently decisions,
+decision revisions, revision links and decision events). Explicit `format=v3`
+adds one full-fidelity `artifact_references` collection instead of the legacy
 `external_links` collection; there is no duplicate legacy link collection in a
-V3 bundle.
+V3 bundle. Explicit `format=v4` keeps every V3 collection and adds the evidence
+graph: `task_submissions` (immutable result submissions with their snapshotted
+criterion and server-derived digest) and `task_evidence` (every provenance class
+with its artifact snapshot, historical criterion, verdict and links).
+
+A V4 bundle additionally carries durable source provenance: each submission and
+evidence row keeps its original author, subject, artifact and creation time
+separately from the local restore attribution, so a restored record never
+becomes a locally authored one. A `verified` attestation is restored as
+`restored_verified`: it is preserved as history, never offered as a verification
+subject and never promoted to local authority. Restored rows report
+`restored: true` on the evidence and submission read routes.
 
 `POST …/import` creates a new project; `POST /projects/{id}/import` merges into
 an existing writable project. Both require the current human workspace owner as
@@ -33,11 +44,16 @@ plus the `Idempotency-Replayed` header. `project_imported` is recorded outside
 the response JSON on qualifying writes; an unchanged V2 merge makes no project
 or audit change (V1 merges keep their historical update and audit behaviour).
 
-A V2 or V3 bundle additionally requires `restore_decisions: true`. Owner authority
-is re-checked inside the import transaction on preview, write and replay, so a
-replayed key cannot restore decisions without a currently valid owner session.
-There is no separate `restore_references` flag: a V3 import remaps its artifact
-references under the same target lock as every other row. Import failures
+A V2, V3 or V4 bundle additionally requires `restore_decisions: true`. Owner
+authority is re-checked inside the import transaction on preview, write and
+replay, so a replayed key cannot restore decisions — or restored evidence —
+without a currently valid owner session.
+There is no separate `restore_references` flag: a V3 or V4 import remaps its
+artifact references under the same target lock as every other row. A V4 import
+links evidence to the resolved live reference id while keeping the original
+source artifact id, and it validates every submission and evidence link — task,
+submission, evidence, progress and immutable meaning — before writing, so a
+changed or ambiguous row is rejected without partial effects. Import failures
 return `validation_failed` for malformed bundles, unmapped progress or
 cross-task progress relations, and conflicting immutable reference meaning, and
 `conflict_link_exists` when an incoming row collides with an existing primary

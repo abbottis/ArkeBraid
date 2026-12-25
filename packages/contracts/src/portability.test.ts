@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   exportCommentSchema,
+  portabilityExportRequestSchema,
   projectExportSchema,
   projectExportV3Schema,
+  projectExportV4Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportV2,
   type ProjectExportV3,
+  type ProjectExportV4,
 } from './index.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -746,6 +749,450 @@ describe('decision export validation', () => {
     expect(validateProjectExportBundle(bundle)).toEqual({
       ok: false,
       reason: expect.stringContaining('does not match immutable revision'),
+    });
+  });
+});
+
+const submissionId = '00000000-0000-4000-8000-0000000000b0';
+const evidenceId = '00000000-0000-4000-8000-0000000000b1';
+const verificationId = '00000000-0000-4000-8000-0000000000b2';
+const criterionDigest = 'a'.repeat(64);
+const observationId = '00000000-0000-4000-8000-0000000000b3';
+const verifierId = '00000000-0000-4000-8000-0000000000b4';
+
+function makeV4Bundle(): ProjectExportV4 {
+  const base = makeV3Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 4,
+    task_submissions: [
+      {
+        id: submissionId,
+        task_id: parentTaskId,
+        task_version: 3,
+        submitter_id: participantId,
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: criterionDigest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        result: 'done',
+        created_at: instant,
+        restored: false,
+      },
+    ],
+    task_evidence: [
+      {
+        id: evidenceId,
+        task_id: parentTaskId,
+        provenance: 'self_report',
+        artifact_id: linkId,
+        source_artifact_id: null,
+        author_id: participantId,
+        subject_id: null,
+        evidence_id: null,
+        submission_id: null,
+        progress_id: null,
+        task_version: 3,
+        artifact: {
+          provider: 'github',
+          kind: 'ci_run',
+          repo_owner: 'abbottis',
+          repo_name: 'ArkeBraid',
+          external_ref: '99',
+          url: 'https://github.com/abbottis/ArkeBraid/actions/runs/99',
+          revision: null,
+          commit: null,
+          observed_commit: null,
+          observed_state: null,
+        },
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: criterionDigest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        verdict: 'satisfied',
+        created_at: instant,
+        restored: false,
+      },
+    ],
+  } as unknown as ProjectExportV4;
+}
+
+describe('V4 evidence validation', () => {
+  it('accepts a real V4 specimen with a criterion-free observation and a local verification', () => {
+    const bundle = makeV4Bundle();
+    const observation = {
+      ...bundle.task_evidence[0]!,
+      id: observationId,
+      provenance: 'external_observation' as const,
+      author_id: participantId,
+      artifact_id: linkId,
+      source_artifact_id: null,
+      criterion_ref: null,
+      criterion_version: null,
+      criterion_digest: null,
+      criterion_text: null,
+      criteria_missing: null,
+      verdict: 'unknown' as const,
+      artifact: {
+        provider: 'github' as const,
+        kind: 'pull_request' as const,
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '41',
+        url: 'https://github.com/abbottis/ArkeBraid/pull/41',
+        revision: null,
+        commit: null,
+        observed_commit: '0123456789abcdef0123456789abcdef01234567',
+        observed_state: 'open' as const,
+      },
+    };
+    const verification = {
+      ...bundle.task_evidence[0]!,
+      id: verificationId,
+      provenance: 'verified' as const,
+      artifact_id: null,
+      source_artifact_id: null,
+      author_id: verifierId,
+      subject_id: participantId,
+      evidence_id: evidenceId,
+      submission_id: submissionId,
+      artifact: null,
+    };
+    const specimen = {
+      ...bundle,
+      task_evidence: [bundle.task_evidence[0]!, observation, verification],
+    };
+    expect(projectExportV4Schema.parse(specimen).task_evidence).toHaveLength(3);
+    expect(validateProjectExportBundle(specimen)).toEqual({ ok: true });
+  });
+
+  it('validates each provenance class independently', () => {
+    const bundle = makeV4Bundle();
+    const base = bundle.task_evidence[0]!;
+    const withCriteria = {
+      ...bundle,
+      task_evidence: [
+        {
+          ...base,
+          provenance: 'external_observation' as const,
+          verdict: 'unknown' as const,
+          criterion_ref: 'acceptance_criteria',
+        },
+      ],
+    };
+    expect(validateProjectExportBundle(withCriteria)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is not a complete observation`,
+    });
+
+    const linkedObservation = {
+      ...bundle,
+      task_evidence: [
+        {
+          ...base,
+          provenance: 'external_observation' as const,
+          verdict: 'unknown' as const,
+          criterion_ref: null,
+          criterion_version: null,
+          criterion_digest: null,
+          criterion_text: null,
+          criteria_missing: null,
+          submission_id: submissionId,
+        },
+      ],
+    };
+    expect(validateProjectExportBundle(linkedObservation)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is not a complete observation`,
+    });
+
+    const verifiedObservation = {
+      ...bundle,
+      task_evidence: [
+        {
+          ...base,
+          provenance: 'external_observation' as const,
+          verdict: 'satisfied' as const,
+          criterion_ref: null,
+          criterion_version: null,
+          criterion_digest: null,
+          criterion_text: null,
+          criteria_missing: null,
+        },
+      ],
+    };
+    expect(validateProjectExportBundle(verifiedObservation)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is not a complete observation`,
+    });
+  });
+
+  it('binds a verification to the immutable submission it attests', () => {
+    const bundle = makeV4Bundle();
+    const verification = {
+      ...bundle.task_evidence[0]!,
+      id: verificationId,
+      provenance: 'verified' as const,
+      artifact_id: null,
+      source_artifact_id: null,
+      author_id: verifierId,
+      subject_id: participantId,
+      evidence_id: evidenceId,
+      submission_id: submissionId,
+      artifact: null,
+    };
+
+    const wrongVersion = {
+      ...bundle,
+      task_evidence: [
+        bundle.task_evidence[0]!,
+        { ...verification, task_version: 2 },
+      ],
+    };
+    expect(validateProjectExportBundle(wrongVersion)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} does not match the immutable submission it verifies`,
+    });
+
+    const wrongCriterion = {
+      ...bundle,
+      task_evidence: [
+        bundle.task_evidence[0]!,
+        { ...verification, criterion_digest: 'b'.repeat(64) },
+      ],
+    };
+    expect(validateProjectExportBundle(wrongCriterion)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} does not match the immutable submission it verifies`,
+    });
+
+    const wrongSubject = {
+      ...bundle,
+      task_evidence: [
+        bundle.task_evidence[0]!,
+        { ...verification, subject_id: verifierId },
+      ],
+    };
+    expect(validateProjectExportBundle(wrongSubject)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} does not match the immutable submission it verifies`,
+    });
+  });
+
+  it('rejects a verification of a restored submission and a fresh report against one', () => {
+    const bundle = makeV4Bundle();
+    const restoredSubmission = {
+      ...bundle.task_submissions[0]!,
+      restored: true,
+      source_author_id: participantId,
+      source_created_at: instant,
+    };
+    const verification = {
+      ...bundle.task_evidence[0]!,
+      id: verificationId,
+      provenance: 'verified' as const,
+      artifact_id: null,
+      source_artifact_id: null,
+      author_id: verifierId,
+      subject_id: participantId,
+      evidence_id: evidenceId,
+      submission_id: submissionId,
+      artifact: null,
+    };
+
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [bundle.task_evidence[0]!, verification],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} verifies a restored submission`,
+    });
+
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [
+          {
+            ...bundle.task_evidence[0]!,
+            submission_id: submissionId,
+            restored: false,
+          },
+        ],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} reports against a restored submission`,
+    });
+
+    // A restored report against a restored submission is historical and legal.
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [
+          {
+            ...bundle.task_evidence[0]!,
+            submission_id: submissionId,
+            restored: true,
+            source_artifact_id: linkId,
+          },
+        ],
+      }),
+    ).toEqual({ ok: true });
+
+    // The genuine second-hop export carries the attestation, the report it
+    // attests and the original submission restored together, which is legal.
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [
+          {
+            ...bundle.task_evidence[0]!,
+            submission_id: submissionId,
+            restored: true,
+          },
+          { ...verification, restored: true },
+        ],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it('keeps the original artifact id separate from the live exported id', () => {
+    const bundle = makeV4Bundle();
+    const row = {
+      ...bundle.task_evidence[0]!,
+      artifact_id: linkId,
+      source_artifact_id: '00000000-0000-4000-8000-0000000000aa',
+    };
+    const parsed = projectExportV4Schema.parse({
+      ...bundle,
+      task_evidence: [row],
+    });
+    expect(parsed.task_evidence[0]!.artifact_id).toBe(linkId);
+    expect(parsed.task_evidence[0]!.source_artifact_id).toBe(
+      '00000000-0000-4000-8000-0000000000aa',
+    );
+  });
+});
+
+describe('V4 evidence export schema', () => {
+  it('accepts microsecond precision and rejects unsupported precision', () => {
+    const bundle = makeV4Bundle();
+    const withFraction = (value: string) => ({
+      ...bundle,
+      task_evidence: [{ ...bundle.task_evidence[0]!, created_at: value }],
+    });
+
+    expect(
+      projectExportV4Schema.safeParse(withFraction('2026-11-16T17:00:00Z'))
+        .success,
+    ).toBe(true);
+    expect(
+      projectExportV4Schema.safeParse(
+        withFraction('2026-11-16T17:00:00.123456Z'),
+      ).success,
+    ).toBe(true);
+    // Seven digits is more than PostgreSQL timestamps can hold, so a V4 body
+    // carrying it is rejected instead of silently truncated to a match.
+    expect(
+      projectExportV4Schema.safeParse(
+        withFraction('2026-11-16T17:00:00.1234567Z'),
+      ).success,
+    ).toBe(false);
+    expect(
+      projectExportV4Schema.safeParse({
+        ...bundle,
+        task_submissions: [
+          {
+            ...bundle.task_submissions[0]!,
+            created_at: '2026-11-16T17:00:00.1234567Z',
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+  it('accepts a well-formed V4 bundle and rejects unsupported formats', () => {
+    const bundle = makeV4Bundle();
+    expect(projectExportV4Schema.parse(bundle).schema_version).toBe(4);
+    expect(portabilityExportRequestSchema.parse({ format: 'v4' }).format).toBe(
+      'v4',
+    );
+    expect(portabilityExportRequestSchema.parse({}).format).toBe('v1');
+    expect(() =>
+      portabilityExportRequestSchema.parse({ format: 'v5' }),
+    ).toThrow();
+  });
+
+  it('never accepts a restored_verified row as exportable source provenance', () => {
+    const bundle = makeV4Bundle();
+    const row = bundle.task_evidence[0]!;
+    const malformed = {
+      ...bundle,
+      task_evidence: [{ ...row, provenance: 'restored_verified' }],
+    };
+    expect(() => projectExportV4Schema.parse(malformed)).toThrow();
+  });
+
+  it('validates the V4 evidence graph before any import plan', () => {
+    expect(validateProjectExportBundle(makeV4Bundle())).toEqual({
+      ok: true,
+    });
+
+    const duplicate = makeV4Bundle();
+    duplicate.task_submissions = [
+      duplicate.task_submissions[0]!,
+      duplicate.task_submissions[0]!,
+    ];
+    expect(validateProjectExportBundle(duplicate)).toEqual({
+      ok: false,
+      reason: `duplicate task_submission id: ${submissionId}`,
+    });
+
+    const crossTask = makeV4Bundle();
+    crossTask.task_evidence = [
+      {
+        ...crossTask.task_evidence[0]!,
+        task_id: childTaskId,
+        submission_id: submissionId,
+      },
+    ];
+    expect(validateProjectExportBundle(crossTask)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} links a submission from another task`,
+    });
+
+    const artifactOnVerification = makeV4Bundle();
+    artifactOnVerification.task_evidence = [
+      artifactOnVerification.task_evidence[0]!,
+      {
+        ...artifactOnVerification.task_evidence[0]!,
+        id: verificationId,
+        provenance: 'verified',
+        evidence_id: evidenceId,
+        submission_id: submissionId,
+        subject_id: participantId,
+        author_id: participantId,
+      },
+    ];
+    expect(validateProjectExportBundle(artifactOnVerification)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} is not a complete verification`,
+    });
+
+    const unattributed = makeV4Bundle();
+    unattributed.task_evidence = [
+      { ...unattributed.task_evidence[0]!, author_id: null },
+    ];
+    expect(validateProjectExportBundle(unattributed)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is missing its immutable snapshot`,
     });
   });
 });

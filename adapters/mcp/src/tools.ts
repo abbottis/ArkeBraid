@@ -60,6 +60,14 @@ import {
   taskExternalLinkIdSchema,
   taskExternalLinkListResponseSchema,
   taskExternalLinkSchema,
+  taskEvidenceCreateSchema,
+  taskEvidenceListQuerySchema,
+  taskEvidenceListResponseSchema,
+  taskEvidenceObservationCreateSchema,
+  taskEvidenceSchema,
+  taskSubmissionCreateSchema,
+  taskSubmissionListResponseSchema,
+  taskSubmissionSchema,
   artifactReferenceCreateSchema,
   artifactReferenceListResponseSchema,
   artifactReferenceSchema,
@@ -114,6 +122,8 @@ const questionWrite = questionSelector.extend(writeFields);
 const contextQuery = projectSelector.extend({
   limit: contextLimit,
   handoff_cursor: z.string().min(1).max(1024).optional(),
+  evidence: z.boolean().optional(),
+  evidence_cursor: z.string().min(1).max(1024).optional(),
 });
 const questionScope = {
   project_id: projectIdSchema.optional(),
@@ -146,8 +156,11 @@ const activityScopeInput = z
   .strictObject({
     project_id: projectIdSchema.optional(),
     task_id: taskIdSchema.optional(),
-    ...activityListQuerySchema.shape,
+    // Evidence activity is a separate opt-in projection. The default MCP
+    // request keeps its exact prior query shape, so `evidence` is deliberately
+    // not part of this tool's input.
     limit,
+    cursor: activityListQuerySchema.shape.cursor,
   })
   .refine(
     ({ project_id, task_id }) =>
@@ -301,6 +314,28 @@ const manageLinkInput = z
 const taskReferenceSelector = taskSelector.extend({
   limit: artifactReferenceListQuerySchema.shape.limit.optional(),
   cursor: artifactReferenceListQuerySchema.shape.cursor,
+});
+
+const evidenceKeyFields = { idempotency_key: idempotencyKeySchema };
+const evidenceListInput = taskSelector.extend({
+  limit: taskEvidenceListQuerySchema.shape.limit.optional(),
+});
+const submissionCreateInput = taskSelector.extend({
+  ...evidenceKeyFields,
+  result: taskSubmissionCreateSchema.shape.result,
+});
+const evidenceCreateInput = taskSelector.extend({
+  ...evidenceKeyFields,
+  artifact_id: taskEvidenceCreateSchema.shape.artifact_id,
+  progress_id: taskEvidenceCreateSchema.shape.progress_id.unwrap().optional(),
+  submission_id: taskEvidenceCreateSchema.shape.submission_id
+    .unwrap()
+    .optional(),
+  verdict: taskEvidenceCreateSchema.shape.verdict,
+});
+const observationCreateInput = taskSelector.extend({
+  ...evidenceKeyFields,
+  reference_id: taskEvidenceObservationCreateSchema.shape.reference_id,
 });
 
 const projectReferenceQuery = projectSelector.extend({
@@ -496,7 +531,7 @@ async function assignedTasks(
 function toolContinuation(
   nextCursor: string | null,
   tool: string,
-  args: Record<string, string | number>,
+  args: Record<string, string | number | boolean>,
   cursorKey = 'cursor',
 ) {
   return nextCursor === null
@@ -542,11 +577,22 @@ function contextQuestionSummary(
 
 async function projectContext(
   client: AdapterClient,
-  { project_id, limit, handoff_cursor }: z.output<typeof contextQuery>,
+  {
+    project_id,
+    limit,
+    handoff_cursor,
+    evidence,
+    evidence_cursor,
+  }: z.output<typeof contextQuery>,
 ) {
   const readStartedAt = new Date().toISOString();
   const { data: context } = await client.request(
-    queryPath(`/projects/${project_id}/context`, { limit, handoff_cursor }),
+    queryPath(`/projects/${project_id}/context`, {
+      limit,
+      handoff_cursor,
+      evidence: evidence === true ? 'true' : undefined,
+      evidence_cursor,
+    }),
     projectContextResponseSchema,
   );
   const readFinishedAt = new Date().toISOString();
@@ -642,6 +688,25 @@ async function projectContext(
       truncated: blockers.truncated,
       continuation: null,
     },
+    // Evidence stays a strictly opt-in projection: without the flag the key is
+    // absent, so the default tool result keeps its exact prior shape.
+    ...(context.evidence === undefined
+      ? {}
+      : {
+          evidence: {
+            status: 'available' as const,
+            scope: context.evidence.scope,
+            items: context.evidence.items,
+            returned: context.evidence.returned,
+            truncated: context.evidence.truncated,
+            continuation: toolContinuation(
+              context.evidence.next_cursor,
+              'get_project_context',
+              { project_id, limit, evidence: true },
+              'evidence_cursor',
+            ),
+          },
+        }),
     truncation: context.truncation,
     freshness: context.freshness,
   };
@@ -1613,6 +1678,87 @@ export function registerArkeBraidTools(
         { method: 'DELETE', version, idempotencyKey },
       );
     },
+  );
+
+  register(
+    'list_task_submissions',
+    'List the immutable submissions recorded on a task, newest first.',
+    taskSelector,
+    'read',
+    ({ task_id }) =>
+      client.request(
+        `/tasks/${task_id}/submissions`,
+        taskSubmissionListResponseSchema,
+      ),
+  );
+
+  register(
+    'record_task_submission',
+    'Record an immutable submission for a task. The server attributes the submitter and snapshots the locked task acceptance criteria, version and the result annotation.',
+    submissionCreateInput,
+    'keyed-write',
+    ({ task_id, idempotency_key: idempotencyKey, result }) =>
+      client.request(`/tasks/${task_id}/submissions`, taskSubmissionSchema, {
+        method: 'POST',
+        body: { result },
+        idempotencyKey,
+      }),
+  );
+
+  register(
+    'list_task_evidence',
+    'List the append-only evidence recorded on a task, newest first.',
+    evidenceListInput,
+    'read',
+    ({ task_id, limit }) =>
+      client.request(
+        queryPath(`/tasks/${task_id}/evidence`, {
+          ...(limit === undefined ? {} : { limit }),
+        }),
+        taskEvidenceListResponseSchema,
+      ),
+  );
+
+  register(
+    'record_task_evidence',
+    'Record self-reported evidence for a task from an exact scoped artifact reference. The server snapshots the reference identity and source.',
+    evidenceCreateInput,
+    'keyed-write',
+    ({
+      task_id,
+      idempotency_key: idempotencyKey,
+      artifact_id,
+      progress_id,
+      submission_id,
+      verdict,
+    }) =>
+      client.request(`/tasks/${task_id}/evidence`, taskEvidenceSchema, {
+        method: 'POST',
+        body: {
+          artifact_id,
+          progress_id,
+          submission_id,
+          verdict,
+        },
+        idempotencyKey,
+      }),
+  );
+
+  register(
+    'observe_task_evidence',
+    'Record a bounded server-attributed GitHub observation for an exact scoped pull request or commit reference already attached to a task.',
+    observationCreateInput,
+    'keyed-write',
+    ({ task_id, idempotency_key: idempotencyKey, reference_id }) =>
+      client.request(
+        `/tasks/${task_id}/evidence/observations`,
+        taskEvidenceSchema,
+        {
+          method: 'POST',
+          body: { reference_id },
+          idempotencyKey,
+        },
+      ),
   );
 
   register(

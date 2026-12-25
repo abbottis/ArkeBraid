@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ApiClient } from './api.js';
 import type { DraftStore, TaskEditDraft } from './drafts.js';
 import type { PreferenceDraft } from './preferences.js';
-import { TaskDetail } from './TaskDetail.js';
+import { TaskDetail, evidenceScope } from './TaskDetail.js';
 
 const draftsMock = vi.hoisted(() => ({
   emptyProjectDrafts: vi.fn(() => ({ edit: {} })),
@@ -62,6 +62,8 @@ function render(overrides: Partial<Parameters<typeof TaskDetail>[0]> = {}) {
         revision={0}
         projectLabels={[]}
         writing
+        canWrite
+        canVerify={false}
         onBack={vi.fn()}
         onTaskOpen={vi.fn()}
         onSaved={vi.fn()}
@@ -114,5 +116,65 @@ describe('task detail seam', () => {
     const draftStore = {} as unknown as DraftStore;
     render({ draftStore });
     expect(draftsMock.useProjectDrafts).toHaveBeenCalledWith(draftStore);
+  });
+});
+
+describe('evidence scope affordances', () => {
+  it('never offers evidence writes to a viewer', () => {
+    // A viewer is neither owner nor maintainer, so Projects passes
+    // canVerify=false alongside canWrite=false; verification is gated by the
+    // maintainer/owner role, not by the writer role.
+    expect(
+      evidenceScope({
+        canWrite: false,
+        canVerify: false,
+        liveProject: true,
+        trashed: false,
+      }),
+    ).toEqual({ canWrite: false, canVerify: false });
+  });
+
+  it('keeps evidence read-only on an archived project for its owner', () => {
+    expect(
+      evidenceScope({
+        canWrite: true,
+        canVerify: true,
+        liveProject: false,
+        trashed: false,
+      }),
+    ).toEqual({ canWrite: false, canVerify: false });
+  });
+
+  it('keeps evidence read-only on a trashed task', () => {
+    expect(
+      evidenceScope({
+        canWrite: true,
+        canVerify: true,
+        liveProject: true,
+        trashed: true,
+      }),
+    ).toEqual({ canWrite: false, canVerify: false });
+  });
+
+  it('lets a contributor write evidence but never verify it', () => {
+    expect(
+      evidenceScope({
+        canWrite: true,
+        canVerify: false,
+        liveProject: true,
+        trashed: false,
+      }),
+    ).toEqual({ canWrite: true, canVerify: false });
+  });
+
+  it('lets a human maintainer write and verify on a live project', () => {
+    expect(
+      evidenceScope({
+        canWrite: true,
+        canVerify: true,
+        liveProject: true,
+        trashed: false,
+      }),
+    ).toEqual({ canWrite: true, canVerify: true });
   });
 });

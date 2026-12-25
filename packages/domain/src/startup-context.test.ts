@@ -236,3 +236,145 @@ describe('project startup context references opt-in', () => {
     ).rejects.toMatchObject({ code: 'validation_failed' });
   });
 });
+
+const evidenceRow = {
+  id: '00000000-0000-4000-8000-0000000000aa',
+  workspace_id: workspaceId,
+  project_id: projectId,
+  task_id: taskId,
+  provenance: 'self_report',
+  artifact_id: referenceId,
+  author_id: principalId,
+  subject_id: null,
+  evidence_id: null,
+  submission_id: null,
+  progress_id: null,
+  task_version: 2,
+  artifact_provider: 'https',
+  artifact_kind: 'document_url',
+  artifact_repo_owner: null,
+  artifact_repo_name: null,
+  artifact_external_ref: null,
+  artifact_url: 'https://example.test/spec',
+  artifact_revision: null,
+  artifact_commit: null,
+  artifact_observed_commit: null,
+  artifact_observed_state: null,
+  criterion_ref: 'acceptance_criteria',
+  criterion_version: '2',
+  criterion_digest: 'a'.repeat(64),
+  criterion_text: 'It works',
+  criteria_missing: false,
+  verdict: 'satisfied',
+  restored: false,
+  created_at: instant,
+  cursor_at: '2026-12-16T00:00:00.000000Z',
+  task_number: 12,
+  task_title: 'Evidence task',
+};
+
+function makeEvidenceRow(index: number): typeof evidenceRow {
+  return {
+    ...evidenceRow,
+    id: `00000000-0000-4000-8000-0000000000b${String(index)}`,
+    created_at: `2026-12-16T00:00:0${String(index)}.000Z`,
+    cursor_at: `2026-12-16T00:00:0${String(index)}.000000Z`,
+  };
+}
+
+function installEvidenceClient(count = 1): void {
+  state.client = {
+    query: vi.fn(async (sql: string) => {
+      if (/SELECT now\(\)/.test(sql)) {
+        return { rows: [{ now: new Date(instant) }], rowCount: 1 };
+      }
+      if (/FROM public\.principals/.test(sql)) {
+        return {
+          rows: [{ kind: 'human', display_name: 'Fixture human' }],
+          rowCount: 1,
+        };
+      }
+      if (/FROM public\.project_access/.test(sql)) {
+        return {
+          rows: [{ level: 'read', pull_enabled: false }],
+          rowCount: 1,
+        };
+      }
+      if (/FROM public\.task_evidence/.test(sql)) {
+        return {
+          rows:
+            count === 1
+              ? [evidenceRow]
+              : Array.from({ length: count }, (_unused, index) =>
+                  makeEvidenceRow(index),
+                ),
+          rowCount: count,
+        };
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+  };
+}
+
+describe('project startup context evidence opt-in', () => {
+  it('omits the evidence section unless it was explicitly requested', async () => {
+    installEvidenceClient();
+    const context = await getProjectContext(
+      {} as never,
+      actor,
+      projectId,
+      contextQuerySchema.parse({}),
+    );
+    expect(context.evidence).toBeUndefined();
+    expect(
+      context.truncation.sections.map((section) => section.section),
+    ).not.toContain('evidence');
+  });
+
+  it('adds only the evidence section when selected independently', async () => {
+    installEvidenceClient();
+    const context = await getProjectContext(
+      {} as never,
+      actor,
+      projectId,
+      contextQuerySchema.parse({ evidence: true }),
+    );
+    expect(context.evidence).toMatchObject({
+      status: 'available',
+      scope: 'project_evidence',
+      returned: 1,
+      truncated: false,
+      next_cursor: null,
+    });
+    expect(context.evidence?.items[0]).toMatchObject({
+      id: evidenceRow.id,
+      provenance: 'self_report',
+      verdict: 'satisfied',
+      task: { id: taskId, number: 12, title: 'Evidence task' },
+    });
+    expect(context.references).toBeUndefined();
+    expect(context.decisions).toBeUndefined();
+    expect(
+      context.truncation.sections.map((section) => section.section),
+    ).toContain('evidence');
+  });
+
+  it('carries a bounded evidence continuation that returns to the context endpoint', async () => {
+    installEvidenceClient(2);
+    const context = await getProjectContext(
+      {} as never,
+      actor,
+      projectId,
+      contextQuerySchema.parse({ evidence: true, limit: 1 }),
+    );
+    expect(context.evidence?.returned).toBe(1);
+    expect(context.evidence?.truncated).toBe(true);
+    const continuation = context.evidence?.continuation;
+    expect(continuation?.path).toBe(`/api/v1/projects/${projectId}/context`);
+    expect(continuation?.query).toMatchObject({
+      limit: '1',
+      evidence: 'true',
+      evidence_cursor: context.evidence?.next_cursor,
+    });
+  });
+});

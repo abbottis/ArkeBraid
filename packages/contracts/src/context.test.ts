@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   contextDecisionSchema,
   contextDecisionsSectionSchema,
+  contextEvidenceSectionSchema,
   contextHttpQuerySchema,
   projectContextResponseSchema,
 } from './context.js';
@@ -205,5 +206,89 @@ describe('context decision projection', () => {
     });
     expect(parsed.decisions?.items).toHaveLength(1);
     expect(parsed.decisions?.continuation?.path).toContain('/decisions');
+  });
+
+  it('parses the opt-in evidence query without changing the legacy shape', () => {
+    expect(contextHttpQuerySchema.parse({ evidence: 'true' })).toEqual({
+      limit: 5,
+      evidence: true,
+    });
+    expect(contextHttpQuerySchema.parse({ evidence: 'false' })).toEqual({
+      limit: 5,
+      evidence: false,
+    });
+    expect(contextHttpQuerySchema.safeParse({ evidence: 'yes' }).success).toBe(
+      false,
+    );
+  });
+
+  it('omits the evidence section unless it was requested', () => {
+    const parsed = projectContextResponseSchema.parse(baseContext());
+    expect(parsed.evidence).toBeUndefined();
+  });
+
+  it('accepts an opt-in evidence section with its continuation', () => {
+    const section = contextEvidenceSectionSchema.parse({
+      status: 'available',
+      scope: 'project_evidence',
+      items: [
+        {
+          id: id(6),
+          provenance: 'self_report',
+          verdict: 'satisfied',
+          task: {
+            id: id(4),
+            number: 12,
+            title: 'Evidence task',
+            detail: `/api/v1/tasks/${id(4)}`,
+          },
+          artifact: {
+            provider: 'https',
+            kind: 'document_url',
+            repo_owner: null,
+            repo_name: null,
+            external_ref: null,
+            url: 'https://example.test/spec',
+            revision: null,
+            commit: null,
+            observed_state: null,
+          },
+          criterion_ref: 'acceptance_criteria',
+          criterion_version: '2',
+          criterion_digest: 'a'.repeat(64),
+          criteria_missing: false,
+          submission_id: null,
+          created_at: instant,
+          detail: `/api/v1/tasks/${id(4)}/evidence`,
+        },
+      ],
+      limit: 5,
+      returned: 1,
+      total: 1,
+      truncated: false,
+      next_cursor: null,
+      continuation: {
+        path: `/api/v1/projects/${id(3)}/context`,
+        query: { limit: '5', evidence: 'true' },
+      },
+    });
+    const parsed = projectContextResponseSchema.parse({
+      ...baseContext(),
+      evidence: section,
+      truncation: {
+        sections: [
+          {
+            section: 'evidence',
+            limit: 5,
+            returned: 1,
+            total: 1,
+            truncated: false,
+            next_cursor: null,
+          },
+        ],
+      },
+    });
+    expect(parsed.evidence?.items).toHaveLength(1);
+    expect(parsed.evidence?.items[0]?.task.number).toBe(12);
   });
 });

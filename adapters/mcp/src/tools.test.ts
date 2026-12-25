@@ -196,6 +196,58 @@ const artifactReference = {
   created_by_id: actorId,
   created_at: instant,
 } as const;
+const submissionId = '10000000-0000-4000-8000-000000000011';
+const evidenceId = '10000000-0000-4000-8000-000000000012';
+const criterionDigest = 'a'.repeat(64);
+const taskSubmission = {
+  id: submissionId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  task_id: taskId,
+  task_version: version,
+  submitter_id: actorId,
+  criterion_ref: 'acceptance_criteria',
+  criterion_version: String(version),
+  criterion_digest: criterionDigest,
+  criterion_text: 'It works',
+  criteria_missing: false,
+  result: 'done',
+  restored: false,
+  created_at: instant,
+} as const;
+const taskEvidence = {
+  id: evidenceId,
+  workspace_id: workspaceId,
+  project_id: projectId,
+  task_id: taskId,
+  provenance: 'self_report',
+  artifact_id: artifactReferenceId,
+  author_id: actorId,
+  subject_id: null,
+  evidence_id: null,
+  submission_id: null,
+  progress_id: null,
+  task_version: version,
+  artifact: {
+    provider: 'github',
+    kind: 'ci_run',
+    repo_owner: 'acme',
+    repo_name: 'api',
+    external_ref: '99',
+    url: 'https://github.com/acme/api/actions/runs/99',
+    revision: null,
+    commit: null,
+    observed_state: null,
+  },
+  criterion_ref: 'acceptance_criteria',
+  criterion_version: String(version),
+  criterion_digest: criterionDigest,
+  criterion_text: 'It works',
+  criteria_missing: false,
+  verdict: 'satisfied',
+  restored: false,
+  created_at: instant,
+} as const;
 const decision = {
   id: decisionId,
   workspace_id: workspaceId,
@@ -713,11 +765,101 @@ describe('P2.5 MCP tool mapping', () => {
     ]);
   });
 
+  it('records an immutable submission without a task version', async () => {
+    const route: Handler = (path, options) => {
+      if (path === `/tasks/${taskId}/submissions`) return taskSubmission;
+      return defaultRoute(path, options);
+    };
+    const { client, seen } = await testPair(route);
+    const result = await client.callTool({
+      name: 'record_task_submission',
+      arguments: { task_id: taskId, idempotency_key: key, result: 'done' },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: { id: submissionId },
+      replayed: true,
+    });
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/tasks/${taskId}/submissions`,
+      { method: 'POST', idempotencyKey: key, body: { result: 'done' } },
+    ]);
+    expect(seen.mock.calls[0]![1]).not.toHaveProperty('version');
+  });
+
+  it('forwards an exact scoped reference id when recording self-reported evidence', async () => {
+    const route: Handler = (path, options) => {
+      if (path === `/tasks/${taskId}/evidence`) return taskEvidence;
+      return defaultRoute(path, options);
+    };
+    const { client, seen } = await testPair(route);
+    const result = await client.callTool({
+      name: 'record_task_evidence',
+      arguments: {
+        task_id: taskId,
+        idempotency_key: key,
+        artifact_id: artifactReferenceId,
+        verdict: 'satisfied',
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/tasks/${taskId}/evidence`,
+      {
+        method: 'POST',
+        idempotencyKey: key,
+        body: { artifact_id: artifactReferenceId, verdict: 'satisfied' },
+      },
+    ]);
+  });
+
+  it('forwards an observation selector and lists evidence', async () => {
+    const route: Handler = (path, options) => {
+      if (path === `/tasks/${taskId}/evidence/observations`)
+        return taskEvidence;
+      if (path.split('?')[0] === `/tasks/${taskId}/evidence`)
+        return { evidence: [taskEvidence] };
+      if (path === `/tasks/${taskId}/submissions`)
+        return { submissions: [taskSubmission] };
+      return defaultRoute(path, options);
+    };
+    const { client, seen } = await testPair(route);
+    const observed = await client.callTool({
+      name: 'observe_task_evidence',
+      arguments: {
+        task_id: taskId,
+        idempotency_key: key,
+        reference_id: artifactReferenceId,
+      },
+    });
+    expect(observed.isError).not.toBe(true);
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/tasks/${taskId}/evidence/observations`,
+      {
+        method: 'POST',
+        idempotencyKey: key,
+        body: { reference_id: artifactReferenceId },
+      },
+    ]);
+    const listed = await client.callTool({
+      name: 'list_task_evidence',
+      arguments: { task_id: taskId, limit: 5 },
+    });
+    expect(listed.isError).not.toBe(true);
+    expect(seen.mock.calls[1]![0]).toBe(`/tasks/${taskId}/evidence?limit=5`);
+    const submissions = await client.callTool({
+      name: 'list_task_submissions',
+      arguments: { task_id: taskId },
+    });
+    expect(submissions.isError).not.toBe(true);
+    expect(seen.mock.calls[2]![0]).toBe(`/tasks/${taskId}/submissions`);
+  });
+
   it('advertises strict tool schemas and distinguishes reads, keyed commands and PATCH', async () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(65);
+    expect(tools).toHaveLength(70);
     expect(byName.get('list_task_references')?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,
@@ -729,6 +871,40 @@ describe('P2.5 MCP tool mapping', () => {
       destructiveHint: true,
       idempotentHint: true,
       openWorldHint: false,
+    });
+    expect(byName.get('list_task_submissions')?.annotations).toEqual({
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('record_task_submission')?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('record_task_evidence')?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('observe_task_evidence')?.annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+    expect(byName.get('record_task_evidence')?.inputSchema).toMatchObject({
+      type: 'object',
+      additionalProperties: false,
+      required: expect.arrayContaining([
+        'task_id',
+        'idempotency_key',
+        'artifact_id',
+        'verdict',
+      ]),
     });
     expect(byName.get('list_project_references')?.annotations).toMatchObject({
       readOnlyHint: true,
@@ -1016,6 +1192,90 @@ describe('P2.5 MCP tool mapping', () => {
       mimeType: 'application/json',
       text: expect.stringContaining('"single_read_transaction"'),
     });
+  });
+
+  it('opts into the evidence projection while keeping the default request intact', async () => {
+    const evidenceItem = {
+      id: '00000000-0000-4000-8000-0000000000e1',
+      provenance: 'external_observation',
+      verdict: 'unknown',
+      task: {
+        id: taskId,
+        number: 7,
+        title: 'Fixture task',
+        detail: `/api/v1/tasks/${taskId}`,
+      },
+      artifact: null,
+      criterion_ref: null,
+      criterion_version: null,
+      criterion_digest: null,
+      criteria_missing: null,
+      submission_id: null,
+      created_at: instant,
+      detail: `/api/v1/tasks/${taskId}/evidence`,
+    };
+    const { client, seen } = await testPair((path, options) => {
+      if (path.startsWith(`/projects/${projectId}/context`))
+        return {
+          ...contextFixture,
+          evidence: {
+            status: 'available',
+            scope: 'project_evidence',
+            limit: 1,
+            returned: 1,
+            total: 1,
+            truncated: true,
+            next_cursor: 'more-evidence',
+            continuation: {
+              path: `/api/v1/projects/${projectId}/context`,
+              query: {
+                project_id: projectId,
+                limit: 1,
+                evidence: 'true',
+                evidence_cursor: 'more-evidence',
+              },
+            },
+            items: [evidenceItem],
+          },
+        };
+      return defaultRoute(path, options);
+    });
+    const opted = await client.callTool({
+      name: 'get_project_context',
+      arguments: { project_id: projectId, limit: 1, evidence: true },
+    });
+    expect(opted.isError).not.toBe(true);
+    expect(seen.mock.calls.map(([path]) => path)).toEqual([
+      `/projects/${projectId}/context?limit=1&evidence=true`,
+    ]);
+    expect(opted.structuredContent).toMatchObject({
+      data: {
+        evidence: {
+          status: 'available',
+          scope: 'project_evidence',
+          returned: 1,
+          truncated: true,
+          items: [evidenceItem],
+          continuation: {
+            tool: 'get_project_context',
+            arguments: {
+              project_id: projectId,
+              limit: 1,
+              evidence: true,
+              evidence_cursor: 'more-evidence',
+            },
+          },
+        },
+      },
+    });
+    const plain = await client.callTool({
+      name: 'get_project_context',
+      arguments: { project_id: projectId, limit: 1 },
+    });
+    expect(plain.isError).not.toBe(true);
+    expect(seen.mock.calls[1]?.[0]).toBe(
+      `/projects/${projectId}/context?limit=1`,
+    );
   });
 
   it('returns the read-only context and stops before listing data for an inaccessible project', async () => {

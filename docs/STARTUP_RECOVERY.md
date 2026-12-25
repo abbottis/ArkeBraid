@@ -314,3 +314,13 @@ The [MCP verification guide](MCP_ADAPTER.md#verification) also provides an
 interactive fixture for this sequence. The adapter exposes the caller in the
 compact MCP context. The full HTTP context also provides `access.level` and
 `pull_enabled`.
+
+## Opt-in evidence context
+
+The bounded project context keeps its released default response. Adding
+`evidence=true` to the context query adds one `evidence` section with at most ten
+items, its `returned` count, a `truncated` flag and a `next_cursor` that continues
+from the same context endpoint. Each item carries its provenance class, verdict,
+optional artifact snapshot, historical criterion and `restored` flag. The default
+response and its cursor are byte-identical to the released shape. See
+[Evidence API](EVIDENCE_API.md).

@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(141);
+    expect(operations()).toHaveLength(147);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -48,6 +48,58 @@ describe('released OpenAPI transport contract', () => {
           /lifecycle|access|admin|register|\/start$/.test(path),
       ),
     ).toBe(false);
+  });
+
+  it('documents evidence transport, opt-in activity and collection locations', () => {
+    for (const path of [
+      '/api/v1/tasks/{task_id}/submissions',
+      '/api/v1/tasks/{task_id}/evidence',
+      '/api/v1/tasks/{task_id}/evidence/observations',
+      '/api/v1/tasks/{task_id}/evidence/verifications',
+    ])
+      expect(document.paths[path]).toBeDefined();
+
+    expect(
+      document.paths['/api/v1/tasks/{task_id}/submissions']!.post!.responses[
+        '201'
+      ],
+    ).toMatchObject({
+      headers: {
+        Location: {
+          description: 'Canonical URL of the task submission collection.',
+        },
+      },
+    });
+    for (const path of [
+      '/api/v1/tasks/{task_id}/evidence',
+      '/api/v1/tasks/{task_id}/evidence/observations',
+    ])
+      expect(document.paths[path]!.post!.responses['201']).toMatchObject({
+        headers: {
+          Location: {
+            description: 'Canonical URL of the task evidence collection.',
+          },
+        },
+      });
+
+    const verification =
+      document.paths['/api/v1/tasks/{task_id}/evidence/verifications']!.post!;
+    expect(Object.keys(verification.responses)).toContain('200');
+    expect(JSON.stringify(verification.responses)).not.toContain('Location');
+
+    // Evidence activity is a strictly separate projection: the flag is
+    // documented on both activity reads and defaults to false.
+    for (const path of [
+      '/api/v1/projects/{project_id}/activity',
+      '/api/v1/tasks/{task_id}/activity',
+    ]) {
+      const parameters = (document.paths[path]!.get!.parameters ?? []) as {
+        name?: string;
+      }[];
+      expect(
+        parameters.find((entry) => entry.name === 'evidence'),
+      ).toMatchObject({ in: 'query', required: false });
+    }
   });
 
   it('documents project human role members and workspace/current role fields', () => {
@@ -1596,9 +1648,14 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectExport' },
         { $ref: '#/components/schemas/ProjectExportV2' },
         { $ref: '#/components/schemas/ProjectExportV3' },
+        { $ref: '#/components/schemas/ProjectExportV4' },
       ],
     });
-    for (const name of ['ProjectExportV2', 'ProjectExportV3']) {
+    for (const name of [
+      'ProjectExportV2',
+      'ProjectExportV3',
+      'ProjectExportV4',
+    ]) {
       expect(document.components!.schemas![name]).toMatchObject({
         type: 'object',
         additionalProperties: false,
@@ -1609,6 +1666,12 @@ describe('released OpenAPI transport contract', () => {
     );
     expect(document.components!.schemas!.ProjectExportV3).not.toHaveProperty(
       'properties.external_links',
+    );
+    expect(document.components!.schemas!.ProjectExportV4).toHaveProperty(
+      'properties.task_submissions',
+    );
+    expect(document.components!.schemas!.ProjectExportV4).toHaveProperty(
+      'properties.task_evidence',
     );
 
     for (const [path, operationId, schema] of [
@@ -1660,6 +1723,7 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectImportResponse' },
         { $ref: '#/components/schemas/ProjectImportResponseV2' },
         { $ref: '#/components/schemas/ProjectImportResponseV3' },
+        { $ref: '#/components/schemas/ProjectImportResponseV4' },
       ],
     });
     expect(
@@ -1668,6 +1732,9 @@ describe('released OpenAPI transport contract', () => {
     expect(
       document.components!.schemas!.ProjectImportResponseV3,
     ).toHaveProperty('properties.created.properties.artifact_references');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV4,
+    ).toHaveProperty('properties.created.properties.task_evidence');
   });
 });
 
@@ -1939,6 +2006,9 @@ describe('automated OpenAPI contract matrix', () => {
       'createProjectQuestion',
       'createTaskQuestion',
       'createDecision',
+      'recordTaskSubmission',
+      'recordTaskEvidence',
+      'observeTaskEvidence',
     ];
     const withoutLocation = [
       'createTaskComment',

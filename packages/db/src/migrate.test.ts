@@ -228,6 +228,7 @@ describe('loadMigrationManifest', () => {
       '0025_decision_records',
       '0026_artifact_references',
       '0027_agent_capability_presets',
+      '0028_task_evidence',
     ]);
   });
 

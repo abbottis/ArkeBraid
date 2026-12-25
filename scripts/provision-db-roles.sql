@@ -85,8 +85,10 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.questions TO "arkebraid_run
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sessions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_completions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_dependencies TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_evidence TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_external_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_labels TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_submissions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_invitations TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.webhook_deliveries TO "arkebraid_runtime";

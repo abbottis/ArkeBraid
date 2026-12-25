@@ -166,3 +166,47 @@
 .task-claim-exact p {
   margin: 2px 0 0;
 }
+
+/*
+ * Task evidence history. The panel is a plain <details> so it stays keyboard
+ * reachable and compact inside the existing task-detail flow.
+ */
+.task-evidence > summary {
+  cursor: pointer;
+}
+
+.task-evidence-content {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 8px;
+}
+
+.task-evidence-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-evidence-list .task-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.task-evidence-list a {
+  overflow-wrap: anywhere;
+}
+
+.task-evidence-list .form-actions {
+  margin-block-start: 4px;
+}
+
+@media (max-width: 480px) {
+  .task-evidence-list .task-row-meta {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

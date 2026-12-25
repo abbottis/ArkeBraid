@@ -141,6 +141,15 @@ export {
   addTaskArtifactReference,
   removeTaskArtifactReference,
 } from './artifacts.js';
+export {
+  recordSubmission,
+  recordEvidence,
+  observeEvidence,
+  verifyEvidence,
+  listTaskEvidence,
+  listTaskSubmissions,
+  listProjectEvidenceForContext,
+} from './evidence.js';
 export { searchWorkspace } from './search.js';
 export type {
   Actor,

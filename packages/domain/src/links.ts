@@ -244,9 +244,48 @@ export async function removeTaskLink(
   );
 }
 
-interface GitHubStatus {
+export interface GitHubStatus {
   state: TaskExternalLinkState | null;
   title: string;
+  /**
+   * The full revision the provider returned for this exact source, or null when
+   * the response did not confirm the canonical source. It is never copied from
+   * authored reference metadata, so an unavailable provenance stays unknown
+   * rather than being relabelled as provider-confirmed.
+   */
+  commit: string | null;
+}
+
+const fullCommit = (value: unknown): string | null =>
+  typeof value === 'string' && /^[0-9a-f]{40}$/iu.test(value)
+    ? value.toLowerCase()
+    : null;
+
+/**
+ * The provider confirms the source only when the response echoes the requested
+ * pull request number. The returned head revision is then attributable to that
+ * exact pull request.
+ */
+function pullRequestCommit(body: unknown, target: GitHubStatusTarget) {
+  if (!record(body) || !record(body.head)) return null;
+  const sha = fullCommit(body.head.sha);
+  if (sha === null) return null;
+  if (target.external_ref === null) return null;
+  if (!/^[1-9][0-9]{0,63}$/u.test(target.external_ref)) return null;
+  if (body.number !== Number(target.external_ref)) return null;
+  return sha;
+}
+
+/**
+ * A commit response is attributable only when the requested ref is itself a
+ * full commit identifier and the provider resolved it to that same commit.
+ */
+function commitRevision(body: unknown, target: GitHubStatusTarget) {
+  if (!record(body)) return null;
+  const sha = fullCommit(body.sha);
+  if (sha === null || target.external_ref === null) return null;
+  if (!/^[0-9a-f]{40}$/iu.test(target.external_ref)) return null;
+  return sha === target.external_ref.toLowerCase() ? sha : null;
 }
 
 function pullRequestState(body: unknown): TaskExternalLinkState {
@@ -266,8 +305,13 @@ function commitTitle(body: unknown): string {
 }
 
 /** The GitHub call runs outside any transaction so no project lock is held over HTTP. */
-async function readGitHubStatus(
-  target: TaskExternalLink,
+export type GitHubStatusTarget = Pick<
+  TaskExternalLink,
+  'kind' | 'repo_owner' | 'repo_name' | 'external_ref'
+>;
+
+export async function readGitHubStatus(
+  target: GitHubStatusTarget,
   githubToken: string | undefined,
   fetchFn: typeof fetch,
 ): Promise<GitHubStatus> {
@@ -300,8 +344,16 @@ async function readGitHubStatus(
     throw new DomainError('service_unavailable');
   }
   if (target.kind === 'pull_request')
-    return { state: pullRequestState(body), title: '' };
-  return { state: null, title: commitTitle(body) };
+    return {
+      state: pullRequestState(body),
+      title: '',
+      commit: pullRequestCommit(body, target),
+    };
+  return {
+    state: null,
+    title: commitTitle(body),
+    commit: commitRevision(body, target),
+  };
 }
 
 export async function syncTaskLinkStatus(

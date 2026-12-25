@@ -2,6 +2,7 @@ import {
   activityEventSchema,
   activityListQuerySchema,
   activityListResponseSchema,
+  evidenceActivityEventSchema,
   type Activity,
   type ActivityListResponse,
 } from '@arkebraid/contracts';
@@ -24,9 +25,21 @@ export async function listProjectActivity(
 ): Promise<ActivityListResponse> {
   const projectId = uuid(suppliedProjectId);
   const input = pageInput(activityListQuerySchema, supplied);
+  // Evidence activity is an opt-in projection. The default event set, cursor
+  // domain and response are unchanged; opting in selects a separate cursor
+  // domain so an evidence cursor can never be replayed against the default
+  // timeline, and vice versa.
+  const events = input.evidence
+    ? [...activityEventSchema.options, ...evidenceActivityEventSchema.options]
+    : activityEventSchema.options;
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     await authorizedProject(client, current, owner, projectId, 'read');
-    const bound = fingerprint(current, projectId, 'project-activity', null);
+    const bound = fingerprint(
+      current,
+      projectId,
+      'project-activity',
+      input.evidence ? 'evidence' : null,
+    );
     const selected = cursor(input.cursor, bound, 'time');
     if (selected && !('at' in selected))
       throw new DomainError('validation_failed');
@@ -52,7 +65,7 @@ export async function listProjectActivity(
       [
         current.workspaceId,
         projectId,
-        activityEventSchema.options,
+        events,
         selected?.at ?? null,
         selected?.id ?? null,
         input.limit + 1,
@@ -79,6 +92,9 @@ export async function listTaskActivity(
 ): Promise<ActivityListResponse> {
   const taskId = uuid(suppliedTaskId);
   const input = pageInput(activityListQuerySchema, supplied);
+  const events = input.evidence
+    ? [...activityEventSchema.options, ...evidenceActivityEventSchema.options]
+    : activityEventSchema.options;
   return asTask(
     pool,
     actor,
@@ -86,7 +102,12 @@ export async function listTaskActivity(
     'read',
     'read',
     async (client, current, project, task) => {
-      const bound = fingerprint(current, project.id, 'task-activity', task.id);
+      const bound = fingerprint(
+        current,
+        project.id,
+        'task-activity',
+        input.evidence ? [task.id, 'evidence'] : task.id,
+      );
       const selected = cursor(input.cursor, bound, 'time');
       if (selected && !('at' in selected))
         throw new DomainError('validation_failed');
@@ -115,7 +136,7 @@ export async function listTaskActivity(
         [
           current.workspaceId,
           project.id,
-          activityEventSchema.options,
+          events,
           task.id,
           selected?.at ?? null,
           selected?.id ?? null,

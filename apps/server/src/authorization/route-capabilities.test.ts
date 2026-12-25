@@ -33,7 +33,7 @@ describe('agent route capability classification', () => {
     for (const value of Object.values(classes))
       if (isAgentActionClass(value))
         expect(value).toMatch(
-          /^(read|idea\.|task\.|dependency\.|link\.|reference\.|question\.|comment\.|claim$|release$|complete$|recover$|progress$|result$|handoff$|decision\.|project\.|member\.|export$|import$|inbox\.preview$)/,
+          /^(read|idea\.|task\.|dependency\.|link\.|reference\.|evidence\.|question\.|comment\.|claim$|release$|complete$|recover$|progress$|result$|handoff$|decision\.|project\.|member\.|export$|import$|inbox\.preview$)/,
         );
   });
 
@@ -89,6 +89,19 @@ describe('agent route capability classification', () => {
     expect(classes['POST /api/v1/tasks/:task_id/references']).toBe(
       'reference.add',
     );
+    expect(classes['POST /api/v1/tasks/:task_id/submissions']).toBe(
+      'evidence.submit',
+    );
+    expect(classes['POST /api/v1/tasks/:task_id/evidence']).toBe(
+      'evidence.record',
+    );
+    expect(classes['POST /api/v1/tasks/:task_id/evidence/observations']).toBe(
+      'evidence.record',
+    );
+    expect(classes['POST /api/v1/tasks/:task_id/evidence/verifications']).toBe(
+      'human-only',
+    );
+    expect(classes['GET /api/v1/tasks/:task_id/evidence']).toBe('read');
     expect(classes['POST /api/v1/projects/:project_id/saved-views']).toBe(
       'caller-scoped',
     );

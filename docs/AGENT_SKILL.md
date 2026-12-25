@@ -97,3 +97,12 @@ verified in Pi. The five originally shipped optional skills were discovered in C
 exercised in Pi with fictional scenarios. The simulation did not write to
 ArkeBraid or change a GitHub run. Client-specific limitations are recorded in
 the [compatibility matrix](AGENT_COMPATIBILITY.md).
+
+## Evidence and provenance
+
+An agent may record evidence and submit results with the `evidence.submit` and
+`evidence.record` actions, both covered by the `execute` capability. It cannot
+verify: `evidence.verify` belongs to the `human` capability, which no preset
+grants, so an agent token is refused regardless of project access. When recording
+evidence, cite the scoped reference the claim depends on and keep contradictory
+observations rather than replacing them. See [Evidence API](EVIDENCE_API.md).
