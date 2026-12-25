@@ -82,9 +82,8 @@ describe('released OpenAPI transport contract', () => {
         },
       });
 
-    const verification = document.paths[
-      '/api/v1/tasks/{task_id}/evidence/verifications'
-    ]!.post!;
+    const verification =
+      document.paths['/api/v1/tasks/{task_id}/evidence/verifications']!.post!;
     expect(Object.keys(verification.responses)).toContain('200');
     expect(JSON.stringify(verification.responses)).not.toContain('Location');
 
@@ -97,9 +96,9 @@ describe('released OpenAPI transport contract', () => {
       const parameters = (document.paths[path]!.get!.parameters ?? []) as {
         name?: string;
       }[];
-      expect(parameters.find((entry) => entry.name === 'evidence')).toMatchObject(
-        { in: 'query', required: false },
-      );
+      expect(
+        parameters.find((entry) => entry.name === 'evidence'),
+      ).toMatchObject({ in: 'query', required: false });
     }
   });
 
@@ -1649,9 +1648,14 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectExport' },
         { $ref: '#/components/schemas/ProjectExportV2' },
         { $ref: '#/components/schemas/ProjectExportV3' },
+        { $ref: '#/components/schemas/ProjectExportV4' },
       ],
     });
-    for (const name of ['ProjectExportV2', 'ProjectExportV3']) {
+    for (const name of [
+      'ProjectExportV2',
+      'ProjectExportV3',
+      'ProjectExportV4',
+    ]) {
       expect(document.components!.schemas![name]).toMatchObject({
         type: 'object',
         additionalProperties: false,
@@ -1662,6 +1666,12 @@ describe('released OpenAPI transport contract', () => {
     );
     expect(document.components!.schemas!.ProjectExportV3).not.toHaveProperty(
       'properties.external_links',
+    );
+    expect(document.components!.schemas!.ProjectExportV4).toHaveProperty(
+      'properties.task_submissions',
+    );
+    expect(document.components!.schemas!.ProjectExportV4).toHaveProperty(
+      'properties.task_evidence',
     );
 
     for (const [path, operationId, schema] of [
@@ -1713,6 +1723,7 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectImportResponse' },
         { $ref: '#/components/schemas/ProjectImportResponseV2' },
         { $ref: '#/components/schemas/ProjectImportResponseV3' },
+        { $ref: '#/components/schemas/ProjectImportResponseV4' },
       ],
     });
     expect(
@@ -1721,6 +1732,9 @@ describe('released OpenAPI transport contract', () => {
     expect(
       document.components!.schemas!.ProjectImportResponseV3,
     ).toHaveProperty('properties.created.properties.artifact_references');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV4,
+    ).toHaveProperty('properties.created.properties.task_evidence');
   });
 });
 

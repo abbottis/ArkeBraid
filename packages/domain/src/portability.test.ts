@@ -4,6 +4,8 @@ import type {
   ProjectExport,
   ProjectExportV2,
   ProjectExportV3,
+  ProjectExportV4,
+  ProjectImportV4Counts,
 } from '@arkebraid/contracts';
 import {
   deterministicUuid,
@@ -349,6 +351,98 @@ function makeV3MergeBundle(
   } as unknown as ProjectExportV3;
 }
 
+const submissionId = '00000000-0000-4000-8000-000000000060';
+const evidenceId = '00000000-0000-4000-8000-000000000061';
+const verificationId = '00000000-0000-4000-8000-000000000062';
+const verifierId = '00000000-0000-4000-8000-000000000063';
+const criterionDigest = 'a'.repeat(64);
+
+function makeSubmission(
+  taskId: string,
+  id = submissionId,
+): ProjectExportV4['task_submissions'][number] {
+  return {
+    id,
+    task_id: taskId,
+    task_version: 3,
+    submitter_id: participantId,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    result: 'done',
+    created_at: instant,
+    restored: false,
+  };
+}
+
+function makeEvidenceRow(
+  taskId: string,
+  overrides: Record<string, unknown> = {},
+  id = evidenceId,
+): ProjectExportV4['task_evidence'][number] {
+  return {
+    id,
+    task_id: taskId,
+    provenance: 'self_report',
+    artifact_id: artifactReferenceId,
+    author_id: participantId,
+    subject_id: null,
+    evidence_id: null,
+    submission_id: null,
+    progress_id: null,
+    task_version: 3,
+    artifact: {
+      provider: 'github',
+      kind: 'ci_run',
+      repo_owner: 'abbottis',
+      repo_name: 'ArkeBraid',
+      external_ref: '99',
+      url: 'https://github.com/abbottis/ArkeBraid/actions/runs/99',
+      revision: null,
+      commit: null,
+      observed_commit: null,
+      observed_state: null,
+    },
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    verdict: 'satisfied',
+    created_at: instant,
+    restored: false,
+    ...overrides,
+  };
+}
+
+function makeV4Bundle(): ProjectExportV4 {
+  const base = makeV3Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 4,
+    task_submissions: [makeSubmission(rootTaskId)],
+    task_evidence: [makeEvidenceRow(rootTaskId)],
+  } as unknown as ProjectExportV4;
+}
+
+function makeV4MergeBundle(
+  submissions: ReturnType<typeof makeSubmission>[],
+  evidence: ReturnType<typeof makeEvidenceRow>[],
+): ProjectExportV4 {
+  const base = makeV3MergeBundle(mergeTaskId, []) as unknown as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...base,
+    schema_version: 4,
+    task_submissions: submissions,
+    task_evidence: evidence,
+  } as unknown as ProjectExportV4;
+}
+
 function makeV2Bundle(): ProjectExportV2 {
   const base = makeBundle() as unknown as Record<string, unknown>;
   return {
@@ -390,6 +484,8 @@ interface FakeState {
   events: { id: string; question_id: string; question_version: number }[];
   progress: { id: string; task_id: string }[];
   comments: { id: string }[];
+  submissions: Record<string, unknown>[];
+  evidence: Record<string, unknown>[];
   externalLinks: {
     id: string;
     task_id: string;
@@ -487,6 +583,8 @@ function seedState(): FakeState {
     events: [],
     progress: [],
     comments: [],
+    submissions: [],
+    evidence: [],
     externalLinks: [],
     nextTaskNumber: 100,
     audits: [],
@@ -624,6 +722,9 @@ function route(
   if (sql.includes('FROM public.question_events')) return result(state.events);
   if (sql.includes('FROM public.task_progress')) return result(state.progress);
   if (sql.includes('FROM public.comments')) return result(state.comments);
+  if (sql.includes('FROM public.task_submissions'))
+    return result(state.submissions);
+  if (sql.includes('FROM public.task_evidence')) return result(state.evidence);
   if (sql.includes('FROM public.task_external_links')) {
     const legacyOnly =
       sql.includes("provider='github'") &&
@@ -1406,5 +1507,336 @@ describe('exportProject artifact reference projection', () => {
     expect(v3.decision_revisions).toEqual([]);
     expect(v3.decision_revision_links).toEqual([]);
     expect(v3.decision_events).toEqual([]);
+  });
+});
+
+describe('V4 evidence graph', () => {
+  it('requires explicit decision consent and previews a V4 create without writes', async () => {
+    const state = seedState();
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        bundle: makeV4Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+
+    const preview = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      restore_decisions: true,
+      bundle: makeV4Bundle(),
+    });
+    expect((preview.value as { schema_version?: number }).schema_version).toBe(
+      4,
+    );
+    const previewCounts = preview.value.created as ProjectImportV4Counts;
+    expect(previewCounts.task_submissions).toBe(1);
+    expect(previewCounts.task_evidence).toBe(1);
+    expect(previewCounts.artifact_references).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('restores V4 submissions and evidence with source attribution kept apart from local attribution', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      restore_decisions: true,
+      bundle: makeV4Bundle(),
+    });
+
+    expect((outcome.value as { schema_version?: number }).schema_version).toBe(
+      4,
+    );
+    const createdCounts = outcome.value.created as ProjectImportV4Counts;
+    expect(createdCounts.task_submissions).toBe(1);
+    expect(createdCounts.task_evidence).toBe(1);
+
+    const submission = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_submissions'),
+    );
+    expect(submission).toBeDefined();
+    // Local submitter is remapped to the importing principal...
+    expect(submission!.params[5]).toBe(ownerId);
+    // ...while the original submitter and timestamp are preserved as provenance.
+    expect(submission!.params[12]).toBe(true);
+    expect(submission!.params[13]).toBe(participantId);
+    expect(submission!.params[14]).toBe(instant);
+
+    const evidence = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_evidence'),
+    );
+    expect(evidence).toBeDefined();
+    expect(evidence!.params[4]).toBe('self_report');
+    expect(evidence!.params[6]).toBe(ownerId);
+    expect(evidence!.params[28]).toBe(true);
+    expect(evidence!.params[29]).toBe('self_report');
+    expect(evidence!.params[30]).toBe(participantId);
+    expect(evidence!.params[33]).toBe(instant);
+  });
+
+  it('keeps a V4 self-merge idempotent with no new records, writes or audit', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [{ id: submissionId }];
+    state.evidence = [{ id: evidenceId }];
+    const bundle = makeV4MergeBundle(
+      [makeSubmission(mergeTaskId)],
+      [makeEvidenceRow(mergeTaskId)],
+    );
+    // Keep the bundle otherwise identical to the stored project so the only
+    // possible effects are the evidence graph, which is fully matched.
+    const noOp: ProjectExportV4 = {
+      ...bundle,
+      questions: [],
+      comments: [],
+      task_progress: [],
+    };
+
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: noOp,
+      },
+    );
+    const previewCreated = preview.value.created as ProjectImportV4Counts;
+    const previewSkipped = preview.value.skipped as ProjectImportV4Counts;
+    expect(previewCreated.task_submissions).toBe(0);
+    expect(previewCreated.task_evidence).toBe(0);
+    expect(previewSkipped.task_submissions).toBe(1);
+    expect(previewSkipped.task_evidence).toBe(1);
+    expect(writes(state)).toEqual([]);
+
+    const applied = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle: noOp,
+      },
+    );
+    expect(applied.replayed).toBe(false);
+    const appliedCreated = applied.value.created as ProjectImportV4Counts;
+    const appliedSkipped = applied.value.skipped as ProjectImportV4Counts;
+    expect(appliedCreated.task_submissions).toBe(0);
+    expect(appliedCreated.task_evidence).toBe(0);
+    expect(appliedSkipped.task_submissions).toBe(1);
+    expect(appliedSkipped.task_evidence).toBe(1);
+    const evidenceWrites = writes(state).filter(
+      (sql) =>
+        sql.includes('public.task_submissions') ||
+        sql.includes('public.task_evidence'),
+    );
+    expect(evidenceWrites).toEqual([]);
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('INSERT INTO public.activity_log'),
+      ),
+    ).toBe(false);
+  });
+
+  it('restores a source verification as restored_verified without local authority', async () => {
+    const state = seedState();
+    state.tasks = [];
+    state.members = [ownerId, agentId, verifierId];
+    state.submissions = [{ id: submissionId }];
+    state.evidence = [{ id: evidenceId }];
+    const bundle = makeV4MergeBundle(
+      [makeSubmission(mergeTaskId)],
+      [
+        makeEvidenceRow(mergeTaskId),
+        makeEvidenceRow(
+          mergeTaskId,
+          {
+            provenance: 'verified',
+            artifact_id: null,
+            artifact: null,
+            author_id: verifierId,
+            subject_id: participantId,
+            evidence_id: evidenceId,
+            submission_id: submissionId,
+            verdict: 'satisfied',
+          },
+          verificationId,
+        ),
+      ],
+    );
+
+    await importProjectMerge(fakePool(state), owner, projectId, key, {
+      strategy: 'merge_append_only',
+      dry_run: false,
+      restore_decisions: true,
+      bundle,
+    });
+
+    const verification = state.inserts.find(
+      (insert) =>
+        insert.sql.includes('INSERT INTO public.task_evidence') &&
+        insert.params[4] === 'restored_verified',
+    );
+    expect(verification).toBeDefined();
+    // No local authority: the imported attestation has no live author/subject.
+    expect(verification!.params[5]).toBeNull();
+    expect(verification!.params[6]).toBeNull();
+    expect(verification!.params[7]).toBeNull();
+    expect(verification!.params[8]).toBe(evidenceId);
+    expect(verification!.params[9]).toBe(submissionId);
+    expect(verification!.params[29]).toBe('verified');
+    expect(verification!.params[30]).toBe(verifierId);
+    expect(verification!.params[31]).toBe(participantId);
+    expect(verification!.params[32]).toBeNull();
+  });
+
+  it('rejects a cross-task submission link before any write', async () => {
+    const state = seedState();
+    const bundle = makeV4Bundle();
+    const malformed: ProjectExportV4 = {
+      ...bundle,
+      task_submissions: [makeSubmission(rootTaskId)],
+      task_evidence: [
+        makeEvidenceRow(childTaskId, { submission_id: submissionId }),
+      ],
+    };
+
+    let connected = false;
+    const pool = {
+      connect: async () => {
+        connected = true;
+        throw new Error('connect must not be called');
+      },
+      query: async () => {
+        connected = true;
+        throw new Error('query must not be called');
+      },
+    } as unknown as Pool;
+
+    await expect(
+      importProjectCreate(pool, owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: malformed,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(connected).toBe(false);
+  });
+
+  it('exports the V4 evidence graph with source attribution preserved', async () => {
+    const state = seedState();
+    state.tasks = [
+      {
+        id: existingTaskId,
+        number: 7,
+        title: 'Exported task',
+        description: '',
+        acceptance_criteria: '',
+        lifecycle: 'open',
+        priority: 'normal',
+        position: 1,
+        due_date: null,
+        pull_enabled: false,
+        parent_id: null,
+        origin_idea_id: null,
+        assignee_id: null,
+        created_by_id: ownerId,
+        label_ids: [],
+        trashed_at: null,
+        trashed_by_id: null,
+        created_at: instant,
+        updated_at: instant,
+      },
+    ];
+    state.questions = [];
+    state.labels = [];
+    state.submissions = [
+      {
+        id: submissionId,
+        task_id: existingTaskId,
+        task_version: 3,
+        submitter_id: participantId,
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: criterionDigest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        result: 'done',
+        restored: false,
+        source_author_id: null,
+        source_created_at: null,
+        created_at: instant,
+      },
+    ];
+    state.evidence = [
+      {
+        id: evidenceId,
+        task_id: existingTaskId,
+        provenance: 'external_observation',
+        artifact_id: artifactReferenceId,
+        author_id: participantId,
+        subject_id: null,
+        evidence_id: null,
+        submission_id: null,
+        progress_id: null,
+        task_version: 3,
+        artifact_provider: 'github',
+        artifact_kind: 'ci_run',
+        artifact_repo_owner: 'abbottis',
+        artifact_repo_name: 'ArkeBraid',
+        artifact_external_ref: '99',
+        artifact_url: ciRunUrl,
+        artifact_revision: null,
+        artifact_commit: null,
+        artifact_observed_commit: null,
+        artifact_observed_state: 'open',
+        criterion_ref: null,
+        criterion_version: null,
+        criterion_digest: null,
+        criterion_text: null,
+        criteria_missing: null,
+        verdict: 'unknown',
+        restored: true,
+        source_provenance: 'external_observation',
+        source_author_id: participantId,
+        source_subject_id: null,
+        source_artifact_id: artifactReferenceId,
+        source_created_at: instant,
+        created_at: instant,
+      },
+    ];
+
+    const v4 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v4',
+    )) as ProjectExportV4;
+    expect(v4.schema_version).toBe(4);
+    expect(v4.task_submissions).toHaveLength(1);
+    expect(v4.task_submissions[0]!.submitter_id).toBe(participantId);
+    expect(v4.task_submissions[0]!.restored).toBe(false);
+    expect(v4.task_evidence).toHaveLength(1);
+    expect(v4.task_evidence[0]!.provenance).toBe('external_observation');
+    expect(v4.task_evidence[0]!.author_id).toBe(participantId);
+    expect(v4.task_evidence[0]!.artifact?.observed_state).toBe('open');
+    expect(v4.task_evidence[0]!.verdict).toBe('unknown');
+
+    const v1 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+    )) as ProjectExport;
+    expect('task_submissions' in v1).toBe(false);
+    expect('task_evidence' in v1).toBe(false);
   });
 });

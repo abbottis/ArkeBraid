@@ -84,11 +84,13 @@ import {
   projectExportSchema,
   projectExportV2Schema,
   projectExportV3Schema,
+  projectExportV4Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
   projectImportV2ResponseSchema,
   projectImportV3ResponseSchema,
+  projectImportV4ResponseSchema,
   portabilityExportRequestSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
@@ -425,11 +427,13 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectExport: jsonSchema(projectExportSchema),
     ProjectExportV2: jsonSchema(projectExportV2Schema),
     ProjectExportV3: jsonSchema(projectExportV3Schema),
+    ProjectExportV4: jsonSchema(projectExportV4Schema),
     ProjectExportVersioned: {
       anyOf: [
         ref('ProjectExport'),
         ref('ProjectExportV2'),
         ref('ProjectExportV3'),
+        ref('ProjectExportV4'),
       ],
     },
     ProjectImportCreateRequest: jsonSchema(
@@ -443,11 +447,13 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectImportResponse: jsonSchema(projectImportResponseSchema),
     ProjectImportResponseV2: jsonSchema(projectImportV2ResponseSchema),
     ProjectImportResponseV3: jsonSchema(projectImportV3ResponseSchema),
+    ProjectImportResponseV4: jsonSchema(projectImportV4ResponseSchema),
     ProjectImportResponseVersioned: {
       anyOf: [
         ref('ProjectImportResponse'),
         ref('ProjectImportResponseV2'),
         ref('ProjectImportResponseV3'),
+        ref('ProjectImportResponseV4'),
       ],
     },
     ProjectLabel: jsonSchema(projectLabelSchema),
@@ -2184,7 +2190,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectExportVersioned',
-              'Versioned project export bundle: V1 (default), V2 with format=v2, or V3 with format=v3.',
+              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, or V4 with format=v4.',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',

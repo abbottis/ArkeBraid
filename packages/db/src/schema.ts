@@ -2248,6 +2248,14 @@ export const taskSubmissions = pgTable(
     criterionText: text('criterion_text').default('').notNull(),
     criteriaMissing: boolean('criteria_missing').default(false).notNull(),
     result: text('result').default('').notNull(),
+    /**
+     * True when this row arrived through a V4 project restore. A restored
+     * submission is preserved historical data; the local importing actor is
+     * recorded separately by the `project_imported` audit event.
+     */
+    restored: boolean('restored').default(false).notNull(),
+    sourceAuthorId: uuid('source_author_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -2300,6 +2308,10 @@ export const taskSubmissions = pgTable(
       'task_submissions_result_bounded',
       sql`char_length(${table.result}) <= 20000`,
     ),
+    check(
+      'task_submissions_restored_shape',
+      sql`${table.restored} = false or (${table.sourceAuthorId} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
   ],
 );
 
@@ -2342,6 +2354,16 @@ export const taskEvidence = pgTable(
     criterionText: text('criterion_text'),
     criteriaMissing: boolean('criteria_missing'),
     verdict: text('verdict').notNull(),
+    /**
+     * True when this row arrived through a V4 project restore. Restored rows
+     * preserve their source attribution and are never live local authority.
+     */
+    restored: boolean('restored').default(false).notNull(),
+    sourceProvenance: text('source_provenance'),
+    sourceAuthorId: uuid('source_author_id'),
+    sourceSubjectId: uuid('source_subject_id'),
+    sourceArtifactId: uuid('source_artifact_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -2422,7 +2444,19 @@ export const taskEvidence = pgTable(
     ),
     check(
       'task_evidence_provenance_valid',
-      sql`${table.provenance} in ('self_report', 'external_observation', 'verified')`,
+      sql`${table.provenance} in ('self_report', 'external_observation', 'verified', 'restored_verified')`,
+    ),
+    check(
+      'task_evidence_source_provenance_valid',
+      sql`${table.sourceProvenance} is null or ${table.sourceProvenance} in ('self_report', 'external_observation', 'verified')`,
+    ),
+    check(
+      'task_evidence_restored_shape',
+      sql`${table.restored} = false or (${table.sourceProvenance} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+    check(
+      'task_evidence_restored_verified_shape',
+      sql`${table.provenance} <> 'restored_verified' or (${table.restored} and ${table.sourceProvenance} = 'verified' and ${table.artifactId} is null and ${table.artifactProvider} is null and ${table.subjectId} is null and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.criterionText} is not null and ${table.criteriaMissing} is not null)`,
     ),
     check(
       'task_evidence_verdict_valid',

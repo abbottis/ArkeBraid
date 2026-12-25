@@ -1,5 +1,5 @@
 {
-  "id": "34e4a4e7-e648-431d-ab5f-74527610dedd",
+  "id": "ea470812-099d-478f-8728-46e74d7e93e4",
   "prevId": "2123cb83-2f2e-475a-92bb-a3c35e7e3932",
   "version": "7",
   "dialect": "postgresql",
@@ -5849,6 +5849,43 @@
           "primaryKey": false,
           "notNull": true
         },
+        "restored": {
+          "name": "restored",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "source_provenance": {
+          "name": "source_provenance",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_author_id": {
+          "name": "source_author_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_subject_id": {
+          "name": "source_subject_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_artifact_id": {
+          "name": "source_artifact_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_created_at": {
+          "name": "source_created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -6021,7 +6058,19 @@
       "checkConstraints": {
         "task_evidence_provenance_valid": {
           "name": "task_evidence_provenance_valid",
-          "value": "\"task_evidence\".\"provenance\" in ('self_report', 'external_observation', 'verified')"
+          "value": "\"task_evidence\".\"provenance\" in ('self_report', 'external_observation', 'verified', 'restored_verified')"
+        },
+        "task_evidence_source_provenance_valid": {
+          "name": "task_evidence_source_provenance_valid",
+          "value": "\"task_evidence\".\"source_provenance\" is null or \"task_evidence\".\"source_provenance\" in ('self_report', 'external_observation', 'verified')"
+        },
+        "task_evidence_restored_shape": {
+          "name": "task_evidence_restored_shape",
+          "value": "\"task_evidence\".\"restored\" = false or (\"task_evidence\".\"source_provenance\" is not null and \"task_evidence\".\"source_created_at\" is not null)"
+        },
+        "task_evidence_restored_verified_shape": {
+          "name": "task_evidence_restored_verified_shape",
+          "value": "\"task_evidence\".\"provenance\" <> 'restored_verified' or (\"task_evidence\".\"restored\" and \"task_evidence\".\"source_provenance\" = 'verified' and \"task_evidence\".\"artifact_id\" is null and \"task_evidence\".\"artifact_provider\" is null and \"task_evidence\".\"subject_id\" is null and \"task_evidence\".\"criterion_ref\" is not null and \"task_evidence\".\"criterion_version\" is not null and \"task_evidence\".\"criterion_digest\" is not null and \"task_evidence\".\"criterion_text\" is not null and \"task_evidence\".\"criteria_missing\" is not null)"
         },
         "task_evidence_verdict_valid": {
           "name": "task_evidence_verdict_valid",
@@ -6916,6 +6965,25 @@
           "notNull": true,
           "default": "''"
         },
+        "restored": {
+          "name": "restored",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "source_author_id": {
+          "name": "source_author_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_created_at": {
+          "name": "source_created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -7037,6 +7105,10 @@
         "task_submissions_result_bounded": {
           "name": "task_submissions_result_bounded",
           "value": "char_length(\"task_submissions\".\"result\") <= 20000"
+        },
+        "task_submissions_restored_shape": {
+          "name": "task_submissions_restored_shape",
+          "value": "\"task_submissions\".\"restored\" = false or (\"task_submissions\".\"source_author_id\" is not null and \"task_submissions\".\"source_created_at\" is not null)"
         }
       },
       "isRLSEnabled": false

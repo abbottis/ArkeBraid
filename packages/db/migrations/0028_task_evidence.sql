@@ -27,9 +27,18 @@ CREATE TABLE "task_evidence" (
 	"criterion_text" text,
 	"criteria_missing" boolean,
 	"verdict" text NOT NULL,
+	"restored" boolean DEFAULT false NOT NULL,
+	"source_provenance" text,
+	"source_author_id" uuid,
+	"source_subject_id" uuid,
+	"source_artifact_id" uuid,
+	"source_created_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "task_evidence_workspace_project_task_id_unique" UNIQUE("workspace_id","project_id","task_id","id"),
-	CONSTRAINT "task_evidence_provenance_valid" CHECK ("task_evidence"."provenance" in ('self_report', 'external_observation', 'verified')),
+	CONSTRAINT "task_evidence_provenance_valid" CHECK ("task_evidence"."provenance" in ('self_report', 'external_observation', 'verified', 'restored_verified')),
+	CONSTRAINT "task_evidence_source_provenance_valid" CHECK ("task_evidence"."source_provenance" is null or "task_evidence"."source_provenance" in ('self_report', 'external_observation', 'verified')),
+	CONSTRAINT "task_evidence_restored_shape" CHECK ("task_evidence"."restored" = false or ("task_evidence"."source_provenance" is not null and "task_evidence"."source_created_at" is not null)),
+	CONSTRAINT "task_evidence_restored_verified_shape" CHECK ("task_evidence"."provenance" <> 'restored_verified' or ("task_evidence"."restored" and "task_evidence"."source_provenance" = 'verified' and "task_evidence"."artifact_id" is null and "task_evidence"."artifact_provider" is null and "task_evidence"."subject_id" is null and "task_evidence"."criterion_ref" is not null and "task_evidence"."criterion_version" is not null and "task_evidence"."criterion_digest" is not null and "task_evidence"."criterion_text" is not null and "task_evidence"."criteria_missing" is not null)),
 	CONSTRAINT "task_evidence_verdict_valid" CHECK ("task_evidence"."verdict" in ('satisfied', 'not_satisfied', 'unknown')),
 	CONSTRAINT "task_evidence_task_version_positive" CHECK ("task_evidence"."task_version" > 0),
 	CONSTRAINT "task_evidence_author_shape" CHECK ("task_evidence"."provenance" = 'external_observation' or "task_evidence"."author_id" is not null),
@@ -65,6 +74,9 @@ CREATE TABLE "task_submissions" (
 	"criterion_text" text DEFAULT '' NOT NULL,
 	"criteria_missing" boolean DEFAULT false NOT NULL,
 	"result" text DEFAULT '' NOT NULL,
+	"restored" boolean DEFAULT false NOT NULL,
+	"source_author_id" uuid,
+	"source_created_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "task_submissions_workspace_project_task_id_unique" UNIQUE("workspace_id","project_id","task_id","id"),
 	CONSTRAINT "task_submissions_task_version_positive" CHECK ("task_submissions"."task_version" > 0),
@@ -72,7 +84,8 @@ CREATE TABLE "task_submissions" (
 	CONSTRAINT "task_submissions_criterion_version_bounded" CHECK (char_length("task_submissions"."criterion_version") between 1 and 64),
 	CONSTRAINT "task_submissions_criterion_digest_shape" CHECK ("task_submissions"."criterion_digest" ~ '^[0-9a-f]{64}$'),
 	CONSTRAINT "task_submissions_criterion_text_bounded" CHECK (char_length("task_submissions"."criterion_text") <= 20000),
-	CONSTRAINT "task_submissions_result_bounded" CHECK (char_length("task_submissions"."result") <= 20000)
+	CONSTRAINT "task_submissions_result_bounded" CHECK (char_length("task_submissions"."result") <= 20000),
+	CONSTRAINT "task_submissions_restored_shape" CHECK ("task_submissions"."restored" = false or ("task_submissions"."source_author_id" is not null and "task_submissions"."source_created_at" is not null))
 );
 --> statement-breakpoint
 ALTER TABLE "task_evidence" ADD CONSTRAINT "task_evidence_workspace_project_task_fk" FOREIGN KEY ("workspace_id","project_id","task_id") REFERENCES "public"."tasks"("workspace_id","project_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

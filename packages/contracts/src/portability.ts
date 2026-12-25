@@ -14,6 +14,11 @@ import {
 import { exportExternalLinkSchema } from './links.js';
 import { exportArtifactReferenceSchema } from './artifacts.js';
 import {
+  evidenceArtifactSnapshotSchema,
+  evidenceSourceProvenanceSchema,
+  evidenceVerdictSchema,
+} from './evidence.js';
+import {
   labelColorSchema,
   labelDescriptionSchema,
   labelIdSchema,
@@ -198,9 +203,15 @@ export const portabilityExportRequestSchema = z.strictObject({
    * `v1` (default) keeps the frozen V1 export, including its participant
    * projection. `v2` additionally carries the project decision graph and the
    * participants derived from it. `v3` replaces the legacy link collection with
-   * one full-fidelity artifact reference collection.
+   * one full-fidelity artifact reference collection. `v4` additionally carries
+   * the immutable submission and evidence graph with source attribution.
    */
-  format: z.literal('v1').or(z.literal('v2')).or(z.literal('v3')).default('v1'),
+  format: z
+    .literal('v1')
+    .or(z.literal('v2'))
+    .or(z.literal('v3'))
+    .or(z.literal('v4'))
+    .default('v1'),
 });
 
 export const projectExportSchema = z.strictObject({
@@ -310,9 +321,80 @@ export const projectExportV3Schema = projectExportV2Schema
 
 export type ProjectExportV3 = z.infer<typeof projectExportV3Schema>;
 
+/**
+ * Immutable submission snapshot carried by a V4 export. `submitter_id` and
+ * `created_at` are the source attribution; a restore keeps them as historical
+ * data and records the local importing actor separately.
+ */
+export const exportTaskSubmissionSchema = z.strictObject({
+  id: uuid,
+  task_id: uuid,
+  task_version: positiveInt,
+  submitter_id: uuid,
+  criterion_ref: z.string().min(1).max(120),
+  criterion_version: z.string().min(1).max(64),
+  criterion_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  criterion_text: authoredTextSchema(20_000),
+  criteria_missing: z.boolean(),
+  result: authoredTextSchema(20_000),
+  created_at: instant,
+  restored: z.boolean(),
+});
+
+/**
+ * Immutable evidence row carried by a V4 export. `provenance` is the class the
+ * row carried at its source (never `restored_verified`), and the artifact
+ * snapshot preserves the immutable source facts even when the referenced
+ * artifact has since been deleted.
+ */
+export const exportTaskEvidenceSchema = z.strictObject({
+  id: uuid,
+  task_id: uuid,
+  provenance: evidenceSourceProvenanceSchema,
+  artifact_id: uuid.nullable(),
+  author_id: uuid.nullable(),
+  subject_id: uuid.nullable(),
+  evidence_id: uuid.nullable(),
+  submission_id: uuid.nullable(),
+  progress_id: uuid.nullable(),
+  task_version: positiveInt,
+  artifact: evidenceArtifactSnapshotSchema.nullable(),
+  criterion_ref: z.string().min(1).max(120).nullable(),
+  criterion_version: z.string().min(1).max(64).nullable(),
+  criterion_digest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .nullable(),
+  criterion_text: authoredTextSchema(20_000).nullable(),
+  criteria_missing: z.boolean().nullable(),
+  verdict: evidenceVerdictSchema,
+  created_at: instant,
+  restored: z.boolean(),
+});
+
+/**
+ * Full-fidelity transfer (`schema_version: 4`). V4 keeps every V3 collection
+ * and additionally carries the immutable submission and evidence graph, with
+ * source attribution preserved separately from local restore attribution.
+ */
+export const projectExportV4Schema = projectExportV3Schema.extend({
+  schema_version: z.literal(4),
+  task_submissions: z.array(exportTaskSubmissionSchema).max(5_000),
+  task_evidence: z.array(exportTaskEvidenceSchema).max(5_000),
+});
+
+export type ProjectExportV4 = z.infer<typeof projectExportV4Schema>;
+export type ExportTaskSubmission = z.infer<typeof exportTaskSubmissionSchema>;
+export type ExportTaskEvidence = z.infer<typeof exportTaskEvidenceSchema>;
+
 export const projectExportBundleSchema = z.discriminatedUnion(
   'schema_version',
-  [projectExportSchema, projectExportV2Schema, projectExportV3Schema],
+  [
+    projectExportSchema,
+    projectExportV2Schema,
+    projectExportV3Schema,
+    projectExportV4Schema,
+  ],
 );
 
 export const projectImportCreateRequestSchema = z.strictObject({
@@ -377,6 +459,11 @@ export const projectImportV3CountsSchema = projectImportV2CountsSchema.extend({
   artifact_references: nonNegInt.default(0),
 });
 
+export const projectImportV4CountsSchema = projectImportV3CountsSchema.extend({
+  task_submissions: nonNegInt.default(0),
+  task_evidence: nonNegInt.default(0),
+});
+
 /**
  * V2 import report. The V1 report shape is preserved exactly for V1 bundles.
  */
@@ -401,6 +488,13 @@ export const projectImportV3ResponseSchema =
     schema_version: z.literal(3),
     created: projectImportV3CountsSchema,
     skipped: projectImportV3CountsSchema,
+  });
+
+export const projectImportV4ResponseSchema =
+  projectImportV3ResponseSchema.extend({
+    schema_version: z.literal(4),
+    created: projectImportV4CountsSchema,
+    skipped: projectImportV4CountsSchema,
   });
 
 type VisitState = 0 | 1 | 2;
@@ -461,7 +555,7 @@ export function validateProjectExportBundle(
     ['task_progress', bundle.task_progress.map((item) => item.id)],
     ['comment', bundle.comments.map((item) => item.id)],
   ];
-  if (bundle.schema_version !== 3) {
+  if (bundle.schema_version === 1 || bundle.schema_version === 2) {
     uniqueIdChecks.push([
       'external_link',
       bundle.external_links.map((item) => item.id),
@@ -470,6 +564,16 @@ export function validateProjectExportBundle(
     uniqueIdChecks.push([
       'artifact_reference',
       bundle.artifact_references.map((item) => item.id),
+    ]);
+  }
+  if (bundle.schema_version === 4) {
+    uniqueIdChecks.push([
+      'task_submission',
+      bundle.task_submissions.map((item) => item.id),
+    ]);
+    uniqueIdChecks.push([
+      'task_evidence',
+      bundle.task_evidence.map((item) => item.id),
     ]);
   }
   for (const [collection, ids] of uniqueIdChecks) {
@@ -660,7 +764,7 @@ export function validateProjectExportBundle(
     }
   }
 
-  if (bundle.schema_version !== 3) {
+  if (bundle.schema_version === 1 || bundle.schema_version === 2) {
     for (const link of bundle.external_links) {
       if (!taskIds.has(link.task_id)) {
         return {
@@ -690,6 +794,108 @@ export function validateProjectExportBundle(
         return {
           ok: false,
           reason: `artifact_reference ${reference.id} references unknown progress ${reference.progress_id}`,
+        };
+      }
+    }
+  }
+
+  if (bundle.schema_version === 4) {
+    const submissionTaskOf = new Map(
+      bundle.task_submissions.map(
+        (submission) => [submission.id, submission.task_id] as const,
+      ),
+    );
+    const evidenceById = new Map(
+      bundle.task_evidence.map((evidence) => [evidence.id, evidence] as const),
+    );
+    for (const submission of bundle.task_submissions) {
+      if (!taskIds.has(submission.task_id)) {
+        return {
+          ok: false,
+          reason: `task_submission ${submission.id} references unknown task ${submission.task_id}`,
+        };
+      }
+    }
+    for (const evidence of bundle.task_evidence) {
+      if (!taskIds.has(evidence.task_id)) {
+        return {
+          ok: false,
+          reason: `task_evidence ${evidence.id} references unknown task ${evidence.task_id}`,
+        };
+      }
+      if (
+        evidence.progress_id !== null &&
+        !progressIds.has(evidence.progress_id)
+      ) {
+        return {
+          ok: false,
+          reason: `task_evidence ${evidence.id} references unknown progress ${evidence.progress_id}`,
+        };
+      }
+      if (evidence.submission_id !== null) {
+        const linkedTask = submissionTaskOf.get(evidence.submission_id);
+        if (linkedTask === undefined) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} references unknown submission ${evidence.submission_id}`,
+          };
+        }
+        if (linkedTask !== evidence.task_id) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} links a submission from another task`,
+          };
+        }
+      }
+      if (evidence.evidence_id !== null) {
+        const linked = evidenceById.get(evidence.evidence_id);
+        if (linked === undefined) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} references unknown evidence ${evidence.evidence_id}`,
+          };
+        }
+        if (linked.task_id !== evidence.task_id) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} links evidence from another task`,
+          };
+        }
+        if (linked.provenance === 'verified') {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} links a verification as its source`,
+          };
+        }
+      }
+      const criterionPresent =
+        evidence.criterion_ref !== null &&
+        evidence.criterion_version !== null &&
+        evidence.criterion_digest !== null &&
+        evidence.criterion_text !== null &&
+        evidence.criteria_missing !== null;
+      if (evidence.provenance === 'verified') {
+        if (
+          !criterionPresent ||
+          evidence.evidence_id === null ||
+          evidence.submission_id === null ||
+          evidence.artifact !== null ||
+          evidence.artifact_id !== null
+        ) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} is not a complete verification`,
+          };
+        }
+      } else if (
+        !criterionPresent ||
+        evidence.artifact === null ||
+        evidence.artifact_id === null ||
+        evidence.author_id === null
+      ) {
+        return {
+          ok: false,
+          reason: `task_evidence ${evidence.id} is missing its immutable snapshot`,
         };
       }
     }
@@ -1040,8 +1246,13 @@ export type ProjectImportMergeRequest = z.infer<
 export type ProjectImportCounts = z.infer<typeof projectImportCountsSchema>;
 export type ProjectImportV2Counts = z.infer<typeof projectImportV2CountsSchema>;
 export type ProjectImportV3Counts = z.infer<typeof projectImportV3CountsSchema>;
+export type ProjectImportV4Counts = z.infer<typeof projectImportV4CountsSchema>;
+export type ProjectImportV4Response = z.infer<
+  typeof projectImportV4ResponseSchema
+>;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;
 export type ProjectImportResponseVersioned =
   | ProjectImportResponse
   | z.infer<typeof projectImportV2ResponseSchema>
-  | z.infer<typeof projectImportV3ResponseSchema>;
+  | z.infer<typeof projectImportV3ResponseSchema>
+  | z.infer<typeof projectImportV4ResponseSchema>;

@@ -11,6 +11,7 @@ import {
   projectImportResponseSchema,
   projectImportV2ResponseSchema,
   projectImportV3ResponseSchema,
+  projectImportV4ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportBundle,
@@ -21,6 +22,7 @@ import {
   type ProjectImportResponseVersioned,
   type ProjectImportV2Counts,
   type ProjectImportV3Counts,
+  type ProjectImportV4Counts,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -137,6 +139,22 @@ function emptyImportV3Counts(): ProjectImportV3Counts {
   return { ...emptyImportV2Counts(), artifact_references: 0 };
 }
 
+function emptyImportV4Counts(): ProjectImportV4Counts {
+  return {
+    ...emptyImportV3Counts(),
+    task_submissions: 0,
+    task_evidence: 0,
+  };
+}
+
+/** The V3 report shape is frozen: evidence counters are V4-only. */
+function v3Counts(counts: ProjectImportV4Counts): ProjectImportV3Counts {
+  return {
+    ...v2Counts(counts),
+    artifact_references: counts.artifact_references,
+  };
+}
+
 function v1Counts(counts: ProjectImportV2Counts): ProjectImportCounts {
   return {
     labels: counts.labels,
@@ -222,9 +240,9 @@ const exactId = (map: Map<string, string>) => {
   };
 };
 
-function bundleCounts(bundle: ProjectExportBundle): ProjectImportV3Counts {
-  const counts: ProjectImportV3Counts = {
-    ...emptyImportV2Counts(),
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV4Counts {
+  const counts: ProjectImportV4Counts = {
+    ...emptyImportV3Counts(),
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
     tasks: bundle.tasks.length,
@@ -238,11 +256,17 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV3Counts {
     comments: bundle.comments.length,
     external_links: 0,
     artifact_references: 0,
+    task_submissions: 0,
+    task_evidence: 0,
   };
-  if (bundle.schema_version === 3) {
-    counts.artifact_references = bundle.artifact_references.length;
-  } else {
+  if (bundle.schema_version === 1 || bundle.schema_version === 2) {
     counts.external_links = bundle.external_links.length;
+  } else {
+    counts.artifact_references = bundle.artifact_references.length;
+  }
+  if (bundle.schema_version === 4) {
+    counts.task_submissions = bundle.task_submissions.length;
+    counts.task_evidence = bundle.task_evidence.length;
   }
   return counts;
 }
@@ -598,7 +622,7 @@ function previewPrincipalWarnings(
   for (const comment of bundle.comments) {
     map.required(comment.author_id);
   }
-  if (bundle.schema_version === 3) {
+  if (bundle.schema_version === 3 || bundle.schema_version === 4) {
     for (const reference of bundle.artifact_references) {
       map.required(reference.created_by_id);
     }
@@ -622,6 +646,235 @@ function previewPrincipalWarnings(
   }
 }
 
+interface EvidenceGraphArgs {
+  client: PoolClient;
+  workspaceId: string;
+  projectId: string;
+  bundle: Extract<ProjectExportBundle, { schema_version: 4 }>;
+  write: boolean;
+  map: PrincipalMap;
+  taskIdOf: Map<string, string>;
+  numberMappedTaskIds: Set<string>;
+  progressTaskOf: Map<string, ProgressMapping>;
+  existingProgressTaskOf?: Map<string, string>;
+  referenceIdBySourceId: Map<string, string>;
+  detId: (kind: string, oldId: string) => string;
+  created: ProjectImportV4Counts;
+  skipped: ProjectImportV4Counts;
+}
+
+/**
+ * V4 evidence graph: immutable submissions and evidence rows.
+ *
+ * Local attribution is remapped into the target workspace, while the
+ * original source principal, time and provenance class are preserved in the
+ * `source_*` columns. A restored verification is never a local verified
+ * attestation: it is stored as `restored_verified` with no local author or
+ * subject binding, so remapping an imported principal can never produce new
+ * local verification authority.
+ */
+async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
+  const {
+    client,
+    workspaceId,
+    projectId,
+    bundle,
+    write,
+    map,
+    taskIdOf,
+    numberMappedTaskIds,
+    progressTaskOf,
+    existingProgressTaskOf,
+    referenceIdBySourceId,
+    detId,
+    created,
+    skipped,
+  } = args;
+
+  const existingSubmissions = await client.query<{ id: string }>(
+    'SELECT id FROM public.task_submissions WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const existingEvidence = await client.query<{ id: string }>(
+    'SELECT id FROM public.task_evidence WHERE workspace_id=$1 AND project_id=$2',
+    [workspaceId, projectId],
+  );
+  const submissionIds = new Set(existingSubmissions.rows.map((row) => row.id));
+  const evidenceIds = new Set(existingEvidence.rows.map((row) => row.id));
+
+  const submissionIdOf = new Map<string, string>();
+  for (const entry of bundle.task_submissions) {
+    if (numberMappedTaskIds.has(entry.task_id)) {
+      throw new DomainError('validation_failed');
+    }
+    const taskId = taskIdOf.get(entry.task_id);
+    if (taskId === undefined) throw new DomainError('validation_failed');
+    const candidate = detId('taskSubmission', entry.id);
+    const matched = submissionIds.has(entry.id)
+      ? entry.id
+      : submissionIds.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      skipped.task_submissions++;
+      submissionIdOf.set(entry.id, matched);
+      continue;
+    }
+    submissionIds.add(candidate);
+    submissionIdOf.set(entry.id, candidate);
+    created.task_submissions++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.task_submissions
+         (id, workspace_id, project_id, task_id, task_version, submitter_id,
+          criterion_ref, criterion_version, criterion_digest, criterion_text,
+          criteria_missing, result, restored, source_author_id,
+          source_created_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          taskId,
+          entry.task_version,
+          map.required(entry.submitter_id),
+          entry.criterion_ref,
+          entry.criterion_version,
+          entry.criterion_digest,
+          entry.criterion_text,
+          entry.criteria_missing,
+          entry.result,
+          true,
+          entry.submitter_id,
+          entry.created_at,
+          entry.created_at,
+        ],
+      );
+    }
+  }
+
+  /**
+   * Non-verification rows are planned first so a verification can link the
+   * evidence and submission it attests to even when the source exported them
+   * out of order. A verification that cannot resolve its links is rejected
+   * rather than stored as an unattested claim.
+   */
+  const ordered = [
+    ...bundle.task_evidence.filter((row) => row.provenance !== 'verified'),
+    ...bundle.task_evidence.filter((row) => row.provenance === 'verified'),
+  ];
+  const evidenceIdOf = new Map<string, string>();
+  for (const entry of ordered) {
+    if (numberMappedTaskIds.has(entry.task_id)) {
+      throw new DomainError('validation_failed');
+    }
+    const taskId = taskIdOf.get(entry.task_id);
+    if (taskId === undefined) throw new DomainError('validation_failed');
+    const candidate = detId('taskEvidence', entry.id);
+    const matched = evidenceIds.has(entry.id)
+      ? entry.id
+      : evidenceIds.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      skipped.task_evidence++;
+      evidenceIdOf.set(entry.id, matched);
+      continue;
+    }
+    const verification = entry.provenance === 'verified';
+    if (
+      !verification &&
+      (entry.author_id === null || entry.artifact === null)
+    ) {
+      throw new DomainError('validation_failed');
+    }
+    const submissionId =
+      entry.submission_id === null
+        ? null
+        : submissionIdOf.get(entry.submission_id);
+    if (entry.submission_id !== null && submissionId === undefined) {
+      throw new DomainError('validation_failed');
+    }
+    const linkedEvidenceId =
+      entry.evidence_id === null ? null : evidenceIdOf.get(entry.evidence_id);
+    if (entry.evidence_id !== null && linkedEvidenceId === undefined) {
+      throw new DomainError('validation_failed');
+    }
+    const progressId = resolveImportedProgressId(
+      progressTaskOf,
+      entry.progress_id,
+      taskId,
+      existingProgressTaskOf,
+    );
+    /**
+     * A live reference keeps its canonical matched id; a deleted reference
+     * keeps a deterministic id whose immutable snapshot lives on this row.
+     */
+    const artifactId =
+      entry.artifact_id === null
+        ? null
+        : (referenceIdBySourceId.get(entry.artifact_id) ??
+          detId('artifactReference', entry.artifact_id));
+    evidenceIds.add(candidate);
+    evidenceIdOf.set(entry.id, candidate);
+    created.task_evidence++;
+    if (write) {
+      await client.query(
+        `INSERT INTO public.task_evidence
+         (id, workspace_id, project_id, task_id, provenance, artifact_id,
+          author_id, subject_id, evidence_id, submission_id, progress_id,
+          task_version, artifact_provider, artifact_kind, artifact_repo_owner,
+          artifact_repo_name, artifact_external_ref, artifact_url,
+          artifact_revision, artifact_commit, artifact_observed_commit,
+          artifact_observed_state, criterion_ref, criterion_version,
+          criterion_digest, criterion_text, criteria_missing, verdict,
+          restored, source_provenance, source_author_id, source_subject_id,
+          source_artifact_id, source_created_at, created_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
+                 $17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
+                 $31,$32,$33,$34,$35)`,
+        [
+          candidate,
+          workspaceId,
+          projectId,
+          taskId,
+          verification ? 'restored_verified' : entry.provenance,
+          verification ? null : artifactId,
+          verification ? null : map.required(entry.author_id!),
+          verification ? null : map.optional(entry.subject_id),
+          linkedEvidenceId,
+          submissionId,
+          progressId,
+          entry.task_version,
+          verification ? null : entry.artifact!.provider,
+          verification ? null : entry.artifact!.kind,
+          verification ? null : entry.artifact!.repo_owner,
+          verification ? null : entry.artifact!.repo_name,
+          verification ? null : entry.artifact!.external_ref,
+          verification ? null : entry.artifact!.url,
+          verification ? null : entry.artifact!.revision,
+          verification ? null : entry.artifact!.commit,
+          verification ? null : entry.artifact!.observed_commit,
+          verification ? null : entry.artifact!.observed_state,
+          entry.criterion_ref,
+          entry.criterion_version,
+          entry.criterion_digest,
+          entry.criterion_text,
+          entry.criteria_missing,
+          entry.verdict,
+          true,
+          entry.provenance,
+          entry.author_id,
+          entry.subject_id,
+          entry.artifact_id,
+          entry.created_at,
+          entry.created_at,
+        ],
+      );
+    }
+  }
+}
+
 /** Create-new import plan; writes only when `write` is true. */
 async function createImport(
   client: PoolClient,
@@ -636,10 +889,18 @@ async function createImport(
   previewPrincipalWarnings(bundle, map, warnings);
 
   const created = bundleCounts(bundle);
-  const skipped = emptyImportV3Counts();
+  /**
+   * Evidence counts start at zero because `importEvidenceGraph` increments
+   * them per created row; the other collections keep the bundle totals and
+   * are adjusted downward when a row is skipped.
+   */
+  created.task_submissions = 0;
+  created.task_evidence = 0;
+  const skipped = emptyImportV4Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
+  const isV4 = bundle.schema_version === 4;
 
   if (write) {
     const nextTaskNumber =
@@ -1001,7 +1262,7 @@ async function createImport(
     );
   }
 
-  if (bundle.schema_version === 3) {
+  if (bundle.schema_version === 3 || bundle.schema_version === 4) {
     const plannedMeanings = new Map<string, string>();
     for (const reference of bundle.artifact_references) {
       const taskId = taskIdOf.get(reference.task_id);
@@ -1114,6 +1375,24 @@ async function createImport(
     }
   }
 
+  if (isV4) {
+    await importEvidenceGraph({
+      client,
+      workspaceId: current.workspaceId,
+      projectId: newProjectId,
+      bundle,
+      write,
+      map,
+      taskIdOf,
+      numberMappedTaskIds: new Set(),
+      progressTaskOf,
+      referenceIdBySourceId: new Map(),
+      detId: idOf,
+      created,
+      skipped,
+    });
+  }
+
   if (write) await currentProof(client, current);
 
   const decisionTargets: DecisionImportTargets = {
@@ -1155,7 +1434,7 @@ async function createImport(
       current,
       'project_imported',
       newProjectId,
-      isV3
+      isV4
         ? {
             strategy: 'create_new',
             created,
@@ -1163,20 +1442,28 @@ async function createImport(
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : isV2
+        : isV3
           ? {
               strategy: 'create_new',
-              created: v2Counts(created),
-              skipped: v2Counts(skipped),
+              created: v3Counts(created),
+              skipped: v3Counts(skipped),
               appended_history: appended,
               warning_count: warnings.size,
             }
-          : {
-              strategy: 'create_new',
-              created: v1Counts(created),
-              skipped: v1Counts(skipped),
-              warning_count: warnings.size,
-            },
+          : isV2
+            ? {
+                strategy: 'create_new',
+                created: v2Counts(created),
+                skipped: v2Counts(skipped),
+                appended_history: appended,
+                warning_count: warnings.size,
+              }
+            : {
+                strategy: 'create_new',
+                created: v1Counts(created),
+                skipped: v1Counts(skipped),
+                warning_count: warnings.size,
+              },
     );
   }
 
@@ -1189,10 +1476,25 @@ async function createImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV4) {
+    return projectImportV4ResponseSchema.parse({
+      ...report,
+      schema_version: 4 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   if (isV3) {
     return projectImportV3ResponseSchema.parse({
       ...report,
       schema_version: 3 as const,
+      created: v3Counts(created),
+      skipped: v3Counts(skipped),
       appended_history: {
         ...appended,
         decision_revisions: appended.decision_revisions,
@@ -1233,13 +1535,14 @@ async function mergeImport(
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportV3Counts();
-  const skipped = emptyImportV3Counts();
+  const created = emptyImportV4Counts();
+  const skipped = emptyImportV4Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
+  const isV4 = bundle.schema_version === 4;
   const existingDecisions =
-    isV2 || isV3
+    isV2 || isV3 || isV4
       ? await loadExistingDecisions(client, workspaceId, projectId)
       : undefined;
 
@@ -1409,6 +1712,11 @@ async function mergeImport(
   const referenceKeyById = new Map<string, string>();
   const referenceMeaningById = new Map<string, string>();
   const referenceMeaningByKey = new Map<string, string>();
+  /** Canonical key -> resolved live target id (existing rows and planned creates). */
+  const referenceIdByKey = new Map<string, string>();
+  const existingReferenceIds = new Set<string>();
+  /** Source artifact id -> resolved live target id, for V4 evidence linkage. */
+  const referenceIdBySourceId = new Map<string, string>();
   for (const row of existingArtifactReferences.rows) {
     const key = artifactReferenceKey(row.task_id, row);
     const meaning = immutableReferenceKey({
@@ -1431,6 +1739,8 @@ async function mergeImport(
     referenceKeyById.set(row.id, key);
     referenceMeaningById.set(row.id, meaning);
     referenceMeaningByKey.set(key, meaning);
+    referenceIdByKey.set(key, row.id);
+    existingReferenceIds.add(row.id);
   }
 
   const labelIdOf = new Map<string, string>();
@@ -1956,7 +2266,7 @@ async function mergeImport(
       created_by_id: string;
       created_at: string;
     };
-  }): 'duplicate' | 'create' => {
+  }): { outcome: 'duplicate' | 'create'; id: string } => {
     const key = artifactReferenceKey(args.taskId, args.incoming);
     const incomingMeaning = immutableReferenceKey({
       provider: args.incoming.provider,
@@ -1990,15 +2300,21 @@ async function mergeImport(
       if (args.compareMeaning && existingMeaning !== incomingMeaning) {
         throw new DomainError('validation_failed');
       }
-      return 'duplicate';
+      const resolved = existingReferenceIds.has(args.sourceId)
+        ? args.sourceId
+        : existingReferenceIds.has(args.candidate)
+          ? args.candidate
+          : (referenceIdByKey.get(key) ?? args.candidate);
+      return { outcome: 'duplicate', id: resolved };
     }
     referenceKeyById.set(args.candidate, key);
     referenceMeaningById.set(args.candidate, incomingMeaning);
     referenceMeaningByKey.set(key, incomingMeaning);
-    return 'create';
+    referenceIdByKey.set(key, args.candidate);
+    return { outcome: 'create', id: args.candidate };
   };
 
-  if (bundle.schema_version === 3) {
+  if (bundle.schema_version === 3 || bundle.schema_version === 4) {
     for (const reference of bundle.artifact_references) {
       if (numberMappedTaskIds.has(reference.task_id)) {
         throw new DomainError('validation_failed');
@@ -2013,7 +2329,7 @@ async function mergeImport(
         existingProgressTaskOf,
       );
       const candidate = detId('artifactReference', reference.id);
-      const outcome = matchOrPlanReference({
+      const resolved = matchOrPlanReference({
         sourceId: reference.id,
         candidate,
         taskId,
@@ -2037,7 +2353,8 @@ async function mergeImport(
           created_at: reference.created_at,
         },
       });
-      if (outcome === 'duplicate') {
+      referenceIdBySourceId.set(reference.id, resolved.id);
+      if (resolved.outcome === 'duplicate') {
         skipped.artifact_references++;
         continue;
       }
@@ -2144,6 +2461,25 @@ async function mergeImport(
   appended.decision_revisions += decisionWrite.appendedRevisions;
   appended.decision_events += decisionWrite.appendedEvents;
 
+  if (isV4) {
+    await importEvidenceGraph({
+      client,
+      workspaceId,
+      projectId,
+      bundle,
+      write,
+      map,
+      taskIdOf,
+      numberMappedTaskIds,
+      progressTaskOf,
+      existingProgressTaskOf,
+      referenceIdBySourceId,
+      detId,
+      created,
+      skipped,
+    });
+  }
+
   /**
    * A V2 operation with no actual effect must not touch the project or append
    * a `project_imported` audit event. Skipped duplicates are not effects; only
@@ -2153,7 +2489,7 @@ async function mergeImport(
   const hasEffects =
     Object.values(created).some((value) => value > 0) ||
     Object.values(appended).some((value) => value > 0);
-  if (write && (!isV2 && !isV3 ? true : hasEffects)) {
+  if (write && (!isV2 && !isV3 && !isV4 ? true : hasEffects)) {
     let maxUsed = 0;
     for (const number of usedNumbers) maxUsed = Math.max(maxUsed, number);
     const newNext = Math.max(currentNext, maxUsed + 1);
@@ -2168,7 +2504,7 @@ async function mergeImport(
       current,
       'project_imported',
       projectId,
-      isV3
+      isV4
         ? {
             strategy: 'merge_append_only',
             created,
@@ -2176,21 +2512,29 @@ async function mergeImport(
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : isV2
+        : isV3
           ? {
               strategy: 'merge_append_only',
-              created: v2Counts(created),
-              skipped: v2Counts(skipped),
+              created: v3Counts(created),
+              skipped: v3Counts(skipped),
               appended_history: appended,
               warning_count: warnings.size,
             }
-          : {
-              strategy: 'merge_append_only',
-              created: v1Counts(created),
-              skipped: v1Counts(skipped),
-              appended_history: v1Appended(appended),
-              warning_count: warnings.size,
-            },
+          : isV2
+            ? {
+                strategy: 'merge_append_only',
+                created: v2Counts(created),
+                skipped: v2Counts(skipped),
+                appended_history: appended,
+                warning_count: warnings.size,
+              }
+            : {
+                strategy: 'merge_append_only',
+                created: v1Counts(created),
+                skipped: v1Counts(skipped),
+                appended_history: v1Appended(appended),
+                warning_count: warnings.size,
+              },
     );
   }
 
@@ -2203,10 +2547,25 @@ async function mergeImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV4) {
+    return projectImportV4ResponseSchema.parse({
+      ...report,
+      schema_version: 4 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   if (isV3) {
     return projectImportV3ResponseSchema.parse({
       ...report,
       schema_version: 3 as const,
+      created: v3Counts(created),
+      skipped: v3Counts(skipped),
       appended_history: {
         ...appended,
         decision_revisions: appended.decision_revisions,
@@ -2247,18 +2606,21 @@ export async function importProjectCreate(
   if (!valid.ok) throw new DomainError('validation_failed');
   const isV2 = input.bundle.schema_version === 2;
   const isV3 = input.bundle.schema_version === 3;
-  if ((isV2 || isV3) && !input.restore_decisions)
+  const isV4 = input.bundle.schema_version === 4;
+  if ((isV2 || isV3 || isV4) && !input.restore_decisions)
     throw new DomainError('validation_failed');
-  const responseSchema = isV3
-    ? projectImportV3ResponseSchema
-    : isV2
-      ? projectImportV2ResponseSchema
-      : projectImportResponseSchema;
+  const responseSchema = isV4
+    ? projectImportV4ResponseSchema
+    : isV3
+      ? projectImportV3ResponseSchema
+      : isV2
+        ? projectImportV2ResponseSchema
+        : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
-      if ((isV2 || isV3) && current.proof.kind !== 'session')
+      if ((isV2 || isV3 || isV4) && current.proof.kind !== 'session')
         throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
@@ -2268,7 +2630,7 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if ((isV2 || isV3) && current.proof.kind !== 'session')
+    if ((isV2 || isV3 || isV4) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     return idempotent(
       client,
@@ -2299,19 +2661,22 @@ export async function importProjectMerge(
   if (!valid.ok) throw new DomainError('validation_failed');
   const isV2 = input.bundle.schema_version === 2;
   const isV3 = input.bundle.schema_version === 3;
-  if ((isV2 || isV3) && !input.restore_decisions)
+  const isV4 = input.bundle.schema_version === 4;
+  if ((isV2 || isV3 || isV4) && !input.restore_decisions)
     throw new DomainError('validation_failed');
-  const responseSchema = isV3
-    ? projectImportV3ResponseSchema
-    : isV2
-      ? projectImportV2ResponseSchema
-      : projectImportResponseSchema;
+  const responseSchema = isV4
+    ? projectImportV4ResponseSchema
+    : isV3
+      ? projectImportV3ResponseSchema
+      : isV2
+        ? projectImportV2ResponseSchema
+        : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if ((isV2 || isV3) && current.proof.kind !== 'session')
+    if ((isV2 || isV3 || isV4) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,

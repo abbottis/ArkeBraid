@@ -59,7 +59,27 @@ const commitShape = /^[0-9a-f]{7,40}$/iu;
 
 export const criterionDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 
+/**
+ * Evidence provenance classes.
+ *
+ * `restored_verified` is a historical attestation that arrived through a V4
+ * project restore. It is deliberately distinct from the local `verified`
+ * class: a restored attestation is preserved as data and never grants local
+ * verification authority, so it can never be re-verified or escalated.
+ */
 export const evidenceProvenanceSchema = z.enum([
+  'self_report',
+  'external_observation',
+  'verified',
+  'restored_verified',
+]);
+
+/**
+ * The provenance a restored row carried at its source. It excludes
+ * `restored_verified` because a restore preserves the original class rather
+ * than nesting restores.
+ */
+export const evidenceSourceProvenanceSchema = z.enum([
   'self_report',
   'external_observation',
   'verified',

@@ -214,6 +214,9 @@ function makeSubmissionRow(
     criterion_text: 'It works',
     criteria_missing: false,
     result: 'done',
+    restored: false,
+    source_author_id: null,
+    source_created_at: null,
     created_at: instant,
     ...overrides,
   };
@@ -251,6 +254,12 @@ function makeEvidenceRow(
     criterion_text: 'It works',
     criteria_missing: false,
     verdict: 'satisfied',
+    restored: false,
+    source_provenance: null,
+    source_author_id: null,
+    source_subject_id: null,
+    source_artifact_id: null,
+    source_created_at: null,
     created_at: instant,
     ...overrides,
   };
@@ -418,7 +427,7 @@ function route(
 
   if (
     sql.includes('FROM public.task_evidence') &&
-    sql.includes("provenance <> 'verified'")
+    sql.includes("provenance in ('self_report','external_observation')")
   ) {
     const found = state.evidence.find(
       (row) =>
@@ -427,7 +436,8 @@ function route(
         row.workspace_id === params[0] &&
         row.project_id === params[1] &&
         row.submission_id === params[4] &&
-        row.provenance !== 'verified',
+        row.provenance !== 'verified' &&
+        row.restored === false,
     );
     return found === undefined ? empty : { rows: [found], rowCount: 1 };
   }

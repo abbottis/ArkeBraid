@@ -39,9 +39,13 @@ import { readGitHubStatus } from './links.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 import { liveTask } from './task-command.js';
 
-const EVIDENCE_COLUMNS = `id, workspace_id, project_id, task_id, provenance, artifact_id, author_id, subject_id, evidence_id, submission_id, progress_id, task_version, artifact_provider, artifact_kind, artifact_repo_owner, artifact_repo_name, artifact_external_ref, artifact_url, artifact_revision, artifact_commit, artifact_observed_commit, artifact_observed_state, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, verdict, created_at`;
+const EVIDENCE_COLUMNS = `id, workspace_id, project_id, task_id, provenance, artifact_id, author_id, subject_id, evidence_id, submission_id, progress_id, task_version, artifact_provider, artifact_kind, artifact_repo_owner, artifact_repo_name, artifact_external_ref, artifact_url, artifact_revision, artifact_commit, artifact_observed_commit, artifact_observed_state, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, verdict, restored, source_provenance, source_author_id, source_subject_id, source_artifact_id, source_created_at, created_at`;
 
-const SUBMISSION_COLUMNS = `id, workspace_id, project_id, task_id, task_version, submitter_id, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, result, created_at`;
+export const EVIDENCE_SELECT_COLUMNS = EVIDENCE_COLUMNS;
+
+const SUBMISSION_COLUMNS = `id, workspace_id, project_id, task_id, task_version, submitter_id, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, result, restored, source_author_id, source_created_at, created_at`;
+
+export const SUBMISSION_SELECT_COLUMNS = SUBMISSION_COLUMNS;
 
 /**
  * The server-derived identity of the task's authoritative acceptance criteria.
@@ -51,6 +55,9 @@ const ACCEPTANCE_CRITERIA_REF = 'acceptance_criteria';
 
 type SubmissionRow = Omit<TaskSubmission, 'created_at'> & {
   created_at: Date | string;
+  restored: boolean;
+  source_author_id: string | null;
+  source_created_at: Date | string | null;
 };
 
 type EvidenceRow = Omit<TaskEvidence, 'created_at' | 'artifact'> & {
@@ -64,6 +71,12 @@ type EvidenceRow = Omit<TaskEvidence, 'created_at' | 'artifact'> & {
   artifact_commit: string | null;
   artifact_observed_commit: string | null;
   artifact_observed_state: string | null;
+  restored: boolean;
+  source_provenance: string | null;
+  source_author_id: string | null;
+  source_subject_id: string | null;
+  source_artifact_id: string | null;
+  source_created_at: Date | string | null;
   created_at: Date | string;
 };
 
@@ -122,7 +135,18 @@ function submissionCriterion(row: SubmissionRow): CriterionSnapshot {
 
 function submission(row: SubmissionRow): TaskSubmission {
   return taskSubmissionSchema.parse({
-    ...row,
+    id: row.id,
+    workspace_id: row.workspace_id,
+    project_id: row.project_id,
+    task_id: row.task_id,
+    task_version: row.task_version,
+    submitter_id: row.submitter_id,
+    criterion_ref: row.criterion_ref,
+    criterion_version: row.criterion_version,
+    criterion_digest: row.criterion_digest,
+    criterion_text: row.criterion_text,
+    criteria_missing: row.criteria_missing,
+    result: row.result,
     created_at: new Date(row.created_at).toISOString(),
   });
 }
@@ -463,7 +487,7 @@ export async function verifyEvidence(
       const evidenceRow = await client.query<EvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS} FROM public.task_evidence
         WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4
-          AND provenance <> 'verified' AND submission_id = $5`,
+          AND provenance in ('self_report','external_observation') AND restored = false AND submission_id = $5`,
         [
           current.workspaceId,
           project.id,

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   evidenceArtifactSnapshotSchema,
   evidenceProvenanceSchema,
+  evidenceSourceProvenanceSchema,
   evidenceVerdictSchema,
   taskEvidenceContextPageSchema,
   taskEvidenceCreateSchema,
@@ -152,8 +153,15 @@ describe('evidenceArtifactSnapshotSchema', () => {
 });
 
 describe('evidence provenance and verdict', () => {
-  it('separates self-report, observation and verified provenance', () => {
+  it('separates self-report, observation, verified and restored provenance', () => {
     expect(evidenceProvenanceSchema.options).toEqual([
+      'self_report',
+      'external_observation',
+      'verified',
+      'restored_verified',
+    ]);
+    // A restored attestation must never be exported as its own source class.
+    expect(evidenceSourceProvenanceSchema.options).toEqual([
       'self_report',
       'external_observation',
       'verified',

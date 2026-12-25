@@ -2,9 +2,14 @@ import {
   projectExportSchema,
   projectExportV2Schema,
   projectExportV3Schema,
+  projectExportV4Schema,
   type HandoffReceipt,
   type ProjectExportBundle,
 } from '@arkebraid/contracts';
+import {
+  EVIDENCE_SELECT_COLUMNS,
+  SUBMISSION_SELECT_COLUMNS,
+} from './evidence.js';
 import {
   actorInput,
   authorizedProject,
@@ -36,6 +41,59 @@ const instantTextOrNull = (value: Date | string | null): string | null =>
     : typeof value === 'string'
       ? value
       : new Date(value).toISOString();
+
+interface ExportTaskSubmissionRow {
+  id: string;
+  task_id: string;
+  task_version: number;
+  submitter_id: string;
+  criterion_ref: string;
+  criterion_version: string;
+  criterion_digest: string;
+  criterion_text: string;
+  criteria_missing: boolean;
+  result: string;
+  restored: boolean;
+  source_author_id: string | null;
+  source_created_at: Date | string | null;
+  created_at: Date | string;
+}
+
+interface ExportTaskEvidenceRow {
+  id: string;
+  task_id: string;
+  provenance: string;
+  artifact_id: string | null;
+  author_id: string | null;
+  subject_id: string | null;
+  evidence_id: string | null;
+  submission_id: string | null;
+  progress_id: string | null;
+  task_version: number;
+  artifact_provider: string | null;
+  artifact_kind: string | null;
+  artifact_repo_owner: string | null;
+  artifact_repo_name: string | null;
+  artifact_external_ref: string | null;
+  artifact_url: string | null;
+  artifact_revision: string | null;
+  artifact_commit: string | null;
+  artifact_observed_commit: string | null;
+  artifact_observed_state: string | null;
+  criterion_ref: string | null;
+  criterion_version: string | null;
+  criterion_digest: string | null;
+  criterion_text: string | null;
+  criteria_missing: boolean | null;
+  verdict: string;
+  restored: boolean;
+  source_provenance: string | null;
+  source_author_id: string | null;
+  source_subject_id: string | null;
+  source_artifact_id: string | null;
+  source_created_at: Date | string | null;
+  created_at: Date | string;
+}
 
 interface ExportLabelRow {
   id: string;
@@ -423,6 +481,66 @@ function exportArtifactReference(row: ExportArtifactReferenceRow) {
   };
 }
 
+function exportTaskSubmission(row: ExportTaskSubmissionRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    task_version: row.task_version,
+    submitter_id: row.source_author_id ?? row.submitter_id,
+    criterion_ref: row.criterion_ref,
+    criterion_version: row.criterion_version,
+    criterion_digest: row.criterion_digest,
+    criterion_text: row.criterion_text,
+    criteria_missing: row.criteria_missing,
+    result: row.result,
+    created_at:
+      instantTextOrNull(row.source_created_at) ?? instantText(row.created_at),
+    restored: row.restored,
+  };
+}
+
+function exportTaskEvidence(row: ExportTaskEvidenceRow) {
+  const artifact =
+    row.artifact_provider === null ||
+    row.artifact_kind === null ||
+    row.artifact_url === null
+      ? null
+      : {
+          provider: row.artifact_provider,
+          kind: row.artifact_kind,
+          repo_owner: row.artifact_repo_owner,
+          repo_name: row.artifact_repo_name,
+          external_ref: row.artifact_external_ref,
+          url: row.artifact_url,
+          revision: row.artifact_revision,
+          commit: row.artifact_commit,
+          observed_commit: row.artifact_observed_commit,
+          observed_state: row.artifact_observed_state,
+        };
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    provenance: row.source_provenance ?? row.provenance,
+    artifact_id: row.source_artifact_id ?? row.artifact_id,
+    author_id: row.source_author_id ?? row.author_id,
+    subject_id: row.source_subject_id ?? row.subject_id,
+    evidence_id: row.evidence_id,
+    submission_id: row.submission_id,
+    progress_id: row.progress_id,
+    task_version: row.task_version,
+    artifact,
+    criterion_ref: row.criterion_ref,
+    criterion_version: row.criterion_version,
+    criterion_digest: row.criterion_digest,
+    criterion_text: row.criterion_text,
+    criteria_missing: row.criteria_missing,
+    verdict: row.verdict,
+    created_at:
+      instantTextOrNull(row.source_created_at) ?? instantText(row.created_at),
+    restored: row.restored,
+  };
+}
+
 function exportParticipant(row: ExportParticipantRow) {
   return {
     id: row.id,
@@ -440,7 +558,7 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-  format: 'v1' | 'v2' | 'v3' = 'v1',
+  format: 'v1' | 'v2' | 'v3' | 'v4' = 'v1',
 ): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
@@ -571,8 +689,9 @@ export async function exportProject(
     );
 
     // V1 and V2 export the frozen GitHub-only link projection; HTTPS
-    // references exist only in V3.
-    const isV3 = format === 'v3';
+    // references exist only in V3 and V4.
+    const isV3 = format === 'v3' || format === 'v4';
+    const isV4 = format === 'v4';
     const externalLinks = await client.query<ExportExternalLinkRow>(
       `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
           external_ref, url, title, cached_state, cached_synced_at, created_by_id,
@@ -605,6 +724,30 @@ export async function exportProject(
       format === 'v1'
         ? null
         : await collectProjectDecisions(client, actor.workspaceId, projectId);
+
+    const taskSubmissions = isV4
+      ? (
+          await client.query<ExportTaskSubmissionRow>(
+            `SELECT ${SUBMISSION_SELECT_COLUMNS}
+             FROM public.task_submissions
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY created_at ASC, id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
+    const taskEvidence = isV4
+      ? (
+          await client.query<ExportTaskEvidenceRow>(
+            `SELECT ${EVIDENCE_SELECT_COLUMNS}
+             FROM public.task_evidence
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY created_at ASC, id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
 
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
@@ -640,6 +783,14 @@ export async function exportProject(
     for (const row of externalLinks.rows) reference(row.created_by_id);
     if (isV3) {
       for (const row of artifactReferences) reference(row.created_by_id);
+    }
+    if (isV4) {
+      for (const row of taskSubmissions)
+        reference(row.source_author_id ?? row.submitter_id);
+      for (const row of taskEvidence) {
+        reference(row.source_author_id ?? row.author_id);
+        reference(row.source_subject_id ?? row.subject_id);
+      }
     }
     if (decisionBundle !== null) {
       for (const decision of decisionBundle.decisions) {
@@ -729,6 +880,17 @@ export async function exportProject(
         schema_version: 3 as const,
         artifact_references: artifactReferences.map(exportArtifactReference),
         ...decisionArrays,
+      });
+    }
+
+    if (format === 'v4') {
+      return projectExportV4Schema.parse({
+        ...base,
+        schema_version: 4 as const,
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+        task_submissions: taskSubmissions.map(exportTaskSubmission),
+        task_evidence: taskEvidence.map(exportTaskEvidence),
       });
     }
 

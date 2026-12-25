@@ -11,7 +11,9 @@ import type { FastifyInstance, InjectOptions } from 'fastify';
 import type { AuthIdentity, Database } from '@arkebraid/db';
 import {
   projectExportSchema,
+  projectExportV4Schema,
   projectImportResponseSchema,
+  projectImportV4ResponseSchema,
 } from '@arkebraid/contracts';
 import {
   authorizeProject,
@@ -136,6 +138,83 @@ const mergeResponse = projectImportResponseSchema.parse({
   ...importResponse,
   strategy: 'merge_append_only',
 });
+
+const v4Bundle = projectExportV4Schema.parse({
+  format: 'arkebraid.project.export',
+  schema_version: 4,
+  exported_at: instant,
+  project: {
+    id: projectId,
+    name: 'Fixture project',
+    description: '',
+    objective: '',
+    working_rules: '',
+    status: 'active',
+    repo_url: null,
+    repo_default_branch: null,
+    repo_monorepo_dir: null,
+    created_at: instant,
+    updated_at: instant,
+  },
+  participants: [],
+  labels: [],
+  ideas: [],
+  tasks: [],
+  dependencies: [],
+  external_dependencies: [],
+  manual_blockers: [],
+  task_completions: [],
+  questions: [],
+  answer_revisions: [],
+  question_events: [],
+  task_progress: [],
+  comments: [],
+  decisions: [],
+  decision_revisions: [],
+  decision_revision_links: [],
+  decision_events: [],
+  artifact_references: [],
+  task_submissions: [],
+  task_evidence: [],
+});
+const v4Counts = {
+  labels: 0,
+  ideas: 0,
+  tasks: 0,
+  dependencies: 0,
+  manual_blockers: 0,
+  task_completions: 0,
+  questions: 0,
+  answer_revisions: 0,
+  question_events: 0,
+  task_progress: 0,
+  comments: 0,
+  external_links: 0,
+  decisions: 0,
+  decision_revisions: 0,
+  decision_revision_links: 0,
+  decision_events: 0,
+  artifact_references: 0,
+  task_submissions: 0,
+  task_evidence: 0,
+};
+const v4Response = projectImportV4ResponseSchema.parse({
+  strategy: 'merge_append_only',
+  dry_run: true,
+  project_id: projectId,
+  created: v4Counts,
+  skipped: v4Counts,
+  appended_history: {
+    answer_revisions: 0,
+    question_events: 0,
+    task_progress: 0,
+    comments: 0,
+    decision_revisions: 0,
+    decision_events: 0,
+  },
+  warnings: [],
+  schema_version: 4,
+});
 const pool = {
   query: vi.fn(async () => ({
     rows: [{ current: 1, ttl: 60_000 }],
@@ -203,6 +282,45 @@ describe('portability HTTP integration', () => {
       'read',
     );
     expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId, 'v1');
+  });
+
+  it('exports an explicitly requested V4 bundle', async () => {
+    vi.mocked(exportProject).mockResolvedValueOnce(v4Bundle);
+    const result = await request({
+      method: 'GET',
+      url: `${exportUrl}?format=v4`,
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({ schema_version: 4 });
+    expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId, 'v4');
+  });
+
+  it('rejects an unsupported export format', async () => {
+    const result = await request({
+      method: 'GET',
+      url: `${exportUrl}?format=v5`,
+    });
+    expect(result.statusCode).toBe(400);
+    expect(result.json().error.code).toBe('validation_failed');
+    expect(exportProject).not.toHaveBeenCalled();
+  });
+
+  it('returns the V4 response shape for a V4 merge import', async () => {
+    vi.mocked(importProjectMerge).mockResolvedValueOnce({
+      value: v4Response,
+      replayed: false,
+    });
+    const result = await request({
+      method: 'POST',
+      url: mergeUrl,
+      headers: { 'idempotency-key': key },
+      payload: { bundle: v4Bundle, dry_run: true, restore_decisions: true },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({
+      schema_version: 4,
+      created: { task_submissions: 0, task_evidence: 0 },
+    });
   });
 
   it('creates a dry-run import and reports no replay', async () => {
