@@ -243,6 +243,7 @@ function makeEvidenceRow(
     artifact_url: 'https://github.com/abbottis/ArkeBraid/pull/7',
     artifact_revision: null,
     artifact_commit: null,
+    artifact_observed_commit: null,
     artifact_observed_state: null,
     criterion_ref: 'acceptance_criteria',
     criterion_version: '5',
@@ -442,6 +443,8 @@ function route(
       )
       .map((row): Record<string, unknown> => ({
         ...row,
+        task_number: 7,
+        task_title: 'Wire the release checklist',
         cursor_at: String(row.created_at).replace('Z', '000Z'),
       }))
       .filter(
@@ -510,7 +513,8 @@ function route(
       artifact_url: params[11],
       artifact_revision: params[12],
       artifact_commit: params[13],
-      artifact_observed_state: params[14],
+      artifact_observed_commit: params[14],
+      artifact_observed_state: params[15],
       criterion_ref: null,
       criterion_version: null,
       criterion_digest: null,
@@ -541,13 +545,14 @@ function route(
       artifact_url: params[13],
       artifact_revision: params[14],
       artifact_commit: params[15],
-      artifact_observed_state: params[16],
-      criterion_ref: params[17],
-      criterion_version: params[18],
-      criterion_digest: params[19],
-      criterion_text: params[20],
-      criteria_missing: params[21],
-      verdict: params[22],
+      artifact_observed_commit: params[16],
+      artifact_observed_state: params[17],
+      criterion_ref: params[18],
+      criterion_version: params[19],
+      criterion_digest: params[20],
+      criterion_text: params[21],
+      criteria_missing: params[22],
+      verdict: params[23],
     });
     state.evidence = [...state.evidence, row];
     return { rows: [row], rowCount: 1 };
@@ -574,6 +579,7 @@ function route(
       artifact_url: null,
       artifact_revision: null,
       artifact_commit: null,
+      artifact_observed_commit: null,
       artifact_observed_state: null,
       criterion_ref: params[8],
       criterion_version: params[9],
@@ -1129,6 +1135,7 @@ describe('list queries', () => {
 });
 
 describe('observeEvidence', () => {
+  const providerCommit = '0123456789abcdef0123456789abcdef01234567';
   const okFetch =
     (body: unknown): typeof fetch =>
     async () =>
@@ -1145,7 +1152,14 @@ describe('observeEvidence', () => {
       taskId,
       'observe-1',
       { reference_id: artifactId },
-      { fetchFn: okFetch({ state: 'open', merged: false }) },
+      {
+        fetchFn: okFetch({
+          state: 'open',
+          merged: false,
+          number: 7,
+          head: { sha: providerCommit },
+        }),
+      },
     );
 
     expect(result.value.provenance).toBe('external_observation');
@@ -1154,6 +1168,30 @@ describe('observeEvidence', () => {
     expect(result.value.criterion_ref).toBeNull();
     expect(result.value.verdict).toBe('unknown');
     expect(result.value.author_id).toBe(ownerId);
+    // The provider-grounded revision is retained separately from the authored
+    // reference metadata, which stays exactly as stored.
+    expect(result.value.artifact?.observed_commit).toBe(providerCommit);
+    expect(result.value.artifact?.commit).toBeNull();
+  });
+
+  it('keeps an unavailable provider revision unknown instead of copying the authored one', async () => {
+    const state = seedState();
+    state.references = [
+      makeReferenceRow({ commit: 'fedcba9876543210fedcba9876543210fedcba98' }),
+    ];
+    const result = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-1b',
+      { reference_id: artifactId },
+      { fetchFn: okFetch({ state: 'open', merged: false }) },
+    );
+
+    expect(result.value.artifact?.observed_commit).toBeNull();
+    expect(result.value.artifact?.commit).toBe(
+      'fedcba9876543210fedcba9876543210fedcba98',
+    );
   });
 
   it('ignores imported cached state and keeps it out of the snapshot', async () => {
@@ -1231,6 +1269,61 @@ describe('observeEvidence', () => {
     expect(replay.replayed).toBe(true);
     expect(replay.value.id).toBe(first.value.id);
     expect(replay.value.artifact?.observed_state).toBe('open');
+  });
+
+  it('replays an accepted observation without contacting the provider', async () => {
+    const state = seedState();
+    const first = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-7',
+      { reference_id: artifactId },
+      { fetchFn: okFetch({ state: 'open', merged: false }) },
+    );
+    let calls = 0;
+    const unavailable: typeof fetch = async () => {
+      calls += 1;
+      throw new Error('provider unavailable');
+    };
+    const replay = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-7',
+      { reference_id: artifactId },
+      { fetchFn: unavailable },
+    );
+
+    expect(calls).toBe(0);
+    expect(replay.replayed).toBe(true);
+    expect(replay.value.id).toBe(first.value.id);
+  });
+
+  it('fails closed when the scoped source identity changes between reads', async () => {
+    const state = seedState();
+    const mutating: typeof fetch = async () => {
+      state.references = [makeReferenceRow({ external_ref: '8' })];
+      return {
+        ok: true,
+        json: async () => ({
+          state: 'open',
+          merged: false,
+          number: 8,
+          head: { sha: providerCommit },
+        }),
+      } as unknown as Response;
+    };
+    await expect(
+      observeEvidence(
+        evidencePool(state),
+        owner,
+        taskId,
+        'observe-8',
+        { reference_id: artifactId },
+        { fetchFn: mutating },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict_stale_version' });
   });
 });
 

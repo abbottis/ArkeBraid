@@ -222,7 +222,7 @@ describe('task evidence HTTP integration', () => {
       payload: { result: 'done' },
     });
     expect(result.statusCode).toBe(201);
-    expect(result.headers.location).toBe(`${submissions}/${submissionId}`);
+    expect(result.headers.location).toBe(submissions);
     expect(result.headers['idempotency-replayed']).toBe('false');
     expect(result.headers.etag).toBeUndefined();
     expect(result.json()).toEqual(submission);
@@ -252,7 +252,7 @@ describe('task evidence HTTP integration', () => {
       payload: { artifact_id: artifactId, verdict: 'satisfied' },
     });
     expect(result.statusCode).toBe(201);
-    expect(result.headers.location).toBe(`${evidenceCollection}/${evidenceId}`);
+    expect(result.headers.location).toBe(evidenceCollection);
     expect(result.json()).toEqual(evidence);
     expect(recordEvidence).toHaveBeenCalledWith(pool, actor, taskId, key, {
       artifact_id: artifactId,

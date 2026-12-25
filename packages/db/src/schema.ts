@@ -2334,6 +2334,7 @@ export const taskEvidence = pgTable(
     artifactUrl: text('artifact_url'),
     artifactRevision: text('artifact_revision'),
     artifactCommit: text('artifact_commit'),
+    artifactObservedCommit: text('artifact_observed_commit'),
     artifactObservedState: text('artifact_observed_state'),
     criterionRef: text('criterion_ref'),
     criterionVersion: text('criterion_version'),
@@ -2482,7 +2483,7 @@ export const taskEvidence = pgTable(
     ),
     check(
       'task_evidence_artifact_https_subtype_plain',
-      sql`${table.artifactProvider} <> 'https' or (${table.artifactRepoOwner} is null and ${table.artifactRepoName} is null and ${table.artifactExternalRef} is null and ${table.artifactCommit} is null)`,
+      sql`${table.artifactProvider} <> 'https' or (${table.artifactRepoOwner} is null and ${table.artifactRepoName} is null and ${table.artifactExternalRef} is null and ${table.artifactCommit} is null and ${table.artifactObservedCommit} is null)`,
     ),
     check(
       'task_evidence_artifact_revision_bounded',
@@ -2491,6 +2492,10 @@ export const taskEvidence = pgTable(
     check(
       'task_evidence_artifact_commit_shape',
       sql`${table.artifactCommit} is null or ${table.artifactCommit} ~ '^[0-9a-f]{7,40}$'`,
+    ),
+    check(
+      'task_evidence_artifact_observed_commit_shape',
+      sql`${table.artifactObservedCommit} is null or (${table.artifactProvider} = 'github' and ${table.artifactObservedCommit} ~ '^[0-9a-f]{40}$')`,
     ),
     check(
       'task_evidence_artifact_observed_state_valid',

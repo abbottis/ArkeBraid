@@ -19,6 +19,7 @@ CREATE TABLE "task_evidence" (
 	"artifact_url" text,
 	"artifact_revision" text,
 	"artifact_commit" text,
+	"artifact_observed_commit" text,
 	"artifact_observed_state" text,
 	"criterion_ref" text,
 	"criterion_version" text,
@@ -44,9 +45,10 @@ CREATE TABLE "task_evidence" (
 	CONSTRAINT "task_evidence_artifact_repo_nonblank" CHECK ("task_evidence"."artifact_provider" <> 'github' or (char_length("task_evidence"."artifact_repo_owner") between 1 and 100 and char_length("task_evidence"."artifact_repo_name") between 1 and 100)),
 	CONSTRAINT "task_evidence_artifact_ref_nonblank" CHECK ("task_evidence"."artifact_provider" <> 'github' or char_length("task_evidence"."artifact_external_ref") between 1 and 64),
 	CONSTRAINT "task_evidence_artifact_url_valid" CHECK ("task_evidence"."artifact_url" is null or (char_length("task_evidence"."artifact_url") between 18 and 2048 and "task_evidence"."artifact_url" ~ '^https://' and "task_evidence"."artifact_url" !~ '://[^/]*@' and (("task_evidence"."artifact_provider" = 'github' and "task_evidence"."artifact_url" ~ '^https://github\.com/') or ("task_evidence"."artifact_provider" = 'https' and "task_evidence"."artifact_url" !~ '^https://github\.com/' and "task_evidence"."artifact_url" !~ '[?#]')))),
-	CONSTRAINT "task_evidence_artifact_https_subtype_plain" CHECK ("task_evidence"."artifact_provider" <> 'https' or ("task_evidence"."artifact_repo_owner" is null and "task_evidence"."artifact_repo_name" is null and "task_evidence"."artifact_external_ref" is null and "task_evidence"."artifact_commit" is null)),
+	CONSTRAINT "task_evidence_artifact_https_subtype_plain" CHECK ("task_evidence"."artifact_provider" <> 'https' or ("task_evidence"."artifact_repo_owner" is null and "task_evidence"."artifact_repo_name" is null and "task_evidence"."artifact_external_ref" is null and "task_evidence"."artifact_commit" is null and "task_evidence"."artifact_observed_commit" is null)),
 	CONSTRAINT "task_evidence_artifact_revision_bounded" CHECK ("task_evidence"."artifact_revision" is null or char_length("task_evidence"."artifact_revision") between 1 and 64),
 	CONSTRAINT "task_evidence_artifact_commit_shape" CHECK ("task_evidence"."artifact_commit" is null or "task_evidence"."artifact_commit" ~ '^[0-9a-f]{7,40}$'),
+	CONSTRAINT "task_evidence_artifact_observed_commit_shape" CHECK ("task_evidence"."artifact_observed_commit" is null or ("task_evidence"."artifact_provider" = 'github' and "task_evidence"."artifact_observed_commit" ~ '^[0-9a-f]{40}$')),
 	CONSTRAINT "task_evidence_artifact_observed_state_valid" CHECK ("task_evidence"."artifact_observed_state" is null or "task_evidence"."artifact_observed_state" in ('open', 'draft', 'merged', 'closed'))
 );
 --> statement-breakpoint
@@ -82,8 +84,7 @@ ALTER TABLE "task_evidence" ADD CONSTRAINT "task_evidence_evidence_fk" FOREIGN K
 ALTER TABLE "task_submissions" ADD CONSTRAINT "task_submissions_workspace_project_task_fk" FOREIGN KEY ("workspace_id","project_id","task_id") REFERENCES "public"."tasks"("workspace_id","project_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "task_submissions" ADD CONSTRAINT "task_submissions_workspace_submitter_fk" FOREIGN KEY ("workspace_id","submitter_id") REFERENCES "public"."principals"("workspace_id","id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "task_evidence_task_order_idx" ON "task_evidence" USING btree ("workspace_id","project_id","task_id","created_at","id");--> statement-breakpoint
-CREATE INDEX "task_submissions_task_order_idx" ON "task_submissions" USING btree ("workspace_id","project_id","task_id","created_at","id");
---> statement-breakpoint
+CREATE INDEX "task_submissions_task_order_idx" ON "task_submissions" USING btree ("workspace_id","project_id","task_id","created_at","id");--> statement-breakpoint
 CREATE FUNCTION public.reject_task_evidence_history_mutation() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $function$ BEGIN RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'Task evidence history is append-only.'; END; $function$;
 --> statement-breakpoint
 CREATE TRIGGER task_evidence_reject_update_delete BEFORE UPDATE OR DELETE ON public.task_evidence FOR EACH ROW EXECUTE FUNCTION public.reject_task_evidence_history_mutation();

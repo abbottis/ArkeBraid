@@ -2719,7 +2719,8 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               'Stored submission, or the identical stored result on replay.',
               {
                 Location: {
-                  description: 'Canonical URL of the submission resource.',
+                  description:
+                    'Canonical URL of the task submission collection.',
                   schema: { type: 'string' },
                 },
                 'Idempotency-Replayed': replayHeader,
@@ -2764,7 +2765,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               'Stored evidence, or the identical stored result on replay.',
               {
                 Location: {
-                  description: 'Canonical URL of the evidence resource.',
+                  description: 'Canonical URL of the task evidence collection.',
                   schema: { type: 'string' },
                 },
                 'Idempotency-Replayed': replayHeader,
@@ -2791,7 +2792,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               'Stored observation, or the identical stored result on replay.',
               {
                 Location: {
-                  description: 'Canonical URL of the evidence resource.',
+                  description: 'Canonical URL of the task evidence collection.',
                   schema: { type: 'string' },
                 },
                 'Idempotency-Replayed': replayHeader,

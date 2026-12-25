@@ -24,10 +24,6 @@ export const activityEventSchema = z.enum([
   'task_restored',
   'task_result_saved',
   'task_handed_off',
-  'task_submission_recorded',
-  'task_evidence_recorded',
-  'task_evidence_observed',
-  'task_evidence_verified',
   'task_dependency_added',
   'task_dependency_removed',
   'task_blocker_set',
@@ -60,10 +56,22 @@ export const activityEventSchema = z.enum([
   'webhook_pinged',
 ]);
 
+/**
+ * Evidence activity is a separate projection. It is never part of the default
+ * activity event set, so the legacy activity response and cursor keep their
+ * exact prior shape and scope.
+ */
+export const evidenceActivityEventSchema = z.enum([
+  'task_submission_recorded',
+  'task_evidence_recorded',
+  'task_evidence_observed',
+  'task_evidence_verified',
+]);
+
 export const activitySchema = z.strictObject({
   id: z.uuid(),
   project_id: z.uuid(),
-  event: activityEventSchema,
+  event: z.union([activityEventSchema, evidenceActivityEventSchema]),
   subject_id: z.uuid(),
   subject_kind: z.enum([
     'project',
@@ -84,7 +92,17 @@ export const activitySchema = z.strictObject({
 });
 
 const { limit, cursor } = readyTaskQuerySchema.shape;
-export const activityListQuerySchema = z.strictObject({ limit, cursor });
+
+const activityFlagSchema = z.union([
+  z.boolean(),
+  z.enum(['true', 'false']).transform((value) => value === 'true'),
+]);
+
+export const activityListQuerySchema = z.strictObject({
+  limit,
+  cursor,
+  evidence: activityFlagSchema.default(false),
+});
 export const activityListResponseSchema = z.strictObject({
   activity: z.array(activitySchema).max(100),
   returned: z.number().int().min(0).max(100),

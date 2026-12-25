@@ -1192,6 +1192,90 @@ describe('P2.5 MCP tool mapping', () => {
     });
   });
 
+  it('opts into the evidence projection while keeping the default request intact', async () => {
+    const evidenceItem = {
+      id: '00000000-0000-4000-8000-0000000000e1',
+      provenance: 'external_observation',
+      verdict: 'unknown',
+      task: {
+        id: taskId,
+        number: 7,
+        title: 'Fixture task',
+        detail: `/api/v1/tasks/${taskId}`,
+      },
+      artifact: null,
+      criterion_ref: null,
+      criterion_version: null,
+      criterion_digest: null,
+      criteria_missing: null,
+      submission_id: null,
+      created_at: instant,
+      detail: `/api/v1/tasks/${taskId}/evidence`,
+    };
+    const { client, seen } = await testPair((path, options) => {
+      if (path.startsWith(`/projects/${projectId}/context`))
+        return {
+          ...contextFixture,
+          evidence: {
+            status: 'available',
+            scope: 'project_evidence',
+            limit: 1,
+            returned: 1,
+            total: 1,
+            truncated: true,
+            next_cursor: 'more-evidence',
+            continuation: {
+              path: `/api/v1/projects/${projectId}/context`,
+              query: {
+                project_id: projectId,
+                limit: 1,
+                evidence: 'true',
+                evidence_cursor: 'more-evidence',
+              },
+            },
+            items: [evidenceItem],
+          },
+        };
+      return defaultRoute(path, options);
+    });
+    const opted = await client.callTool({
+      name: 'get_project_context',
+      arguments: { project_id: projectId, limit: 1, evidence: true },
+    });
+    expect(opted.isError).not.toBe(true);
+    expect(seen.mock.calls.map(([path]) => path)).toEqual([
+      `/projects/${projectId}/context?limit=1&evidence=true`,
+    ]);
+    expect(opted.structuredContent).toMatchObject({
+      data: {
+        evidence: {
+          status: 'available',
+          scope: 'project_evidence',
+          returned: 1,
+          truncated: true,
+          items: [evidenceItem],
+          continuation: {
+            tool: 'get_project_context',
+            arguments: {
+              project_id: projectId,
+              limit: 1,
+              evidence: true,
+              evidence_cursor: 'more-evidence',
+            },
+          },
+        },
+      },
+    });
+    const plain = await client.callTool({
+      name: 'get_project_context',
+      arguments: { project_id: projectId, limit: 1 },
+    });
+    expect(plain.isError).not.toBe(true);
+    expect(seen.mock.calls[1]?.[0]).toBe(
+      `/projects/${projectId}/context?limit=1`,
+    );
+  });
+
   it('returns the read-only context and stops before listing data for an inaccessible project', async () => {
     const { client, seen } = await testPair((path, options) => {
       if (path.startsWith(`/projects/${projectId}/context`))

@@ -4,6 +4,7 @@ import { DomainError, type Actor } from './context.js';
 import {
   addTaskLink,
   listTaskLinks,
+  readGitHubStatus,
   removeTaskLink,
   syncTaskLinkStatus,
 } from './links.js';
@@ -497,6 +498,115 @@ describe('removeTaskLink', () => {
         query.sql.startsWith('UPDATE public.tasks SET version=version+1'),
       ),
     ).toBe(true);
+  });
+});
+
+describe('readGitHubStatus', () => {
+  const fullCommit = '0123456789abcdef0123456789abcdef01234567';
+  const otherCommit = 'fedcba9876543210fedcba9876543210fedcba98';
+
+  it('retains a matching provider commit for a pull request', async () => {
+    const { fetchFn } = recordingFetch(() =>
+      jsonResponse({
+        state: 'open',
+        draft: false,
+        merged: false,
+        merged_at: null,
+        number: 42,
+        head: { sha: fullCommit },
+      }),
+    );
+
+    const status = await readGitHubStatus(
+      {
+        kind: 'pull_request',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '42',
+      },
+      undefined,
+      fetchFn,
+    );
+
+    expect(status.commit).toBe(fullCommit);
+    expect(status.state).toBe('open');
+  });
+
+  it('leaves the commit unknown when the pull request number does not match', async () => {
+    const { fetchFn } = recordingFetch(() =>
+      jsonResponse({ state: 'open', number: 43, head: { sha: fullCommit } }),
+    );
+
+    const status = await readGitHubStatus(
+      {
+        kind: 'pull_request',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '42',
+      },
+      undefined,
+      fetchFn,
+    );
+
+    expect(status.commit).toBeNull();
+  });
+
+  it('only retains a commit revision the provider confirms exactly', async () => {
+    const matching = recordingFetch(() => jsonResponse({ sha: fullCommit }));
+    const exact = await readGitHubStatus(
+      {
+        kind: 'commit',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: fullCommit,
+      },
+      undefined,
+      matching.fetchFn,
+    );
+    expect(exact.commit).toBe(fullCommit);
+
+    const shortRef = recordingFetch(() => jsonResponse({ sha: fullCommit }));
+    const partial = await readGitHubStatus(
+      {
+        kind: 'commit',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '0123456',
+      },
+      undefined,
+      shortRef.fetchFn,
+    );
+    expect(partial.commit).toBeNull();
+
+    const mismatched = recordingFetch(() => jsonResponse({ sha: otherCommit }));
+    const conflicting = await readGitHubStatus(
+      {
+        kind: 'commit',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: fullCommit,
+      },
+      undefined,
+      mismatched.fetchFn,
+    );
+    expect(conflicting.commit).toBeNull();
+  });
+
+  it('reports unavailable provenance instead of an authored value', async () => {
+    const { fetchFn } = recordingFetch(() => jsonResponse({}, 503));
+
+    await expect(
+      readGitHubStatus(
+        {
+          kind: 'commit',
+          repo_owner: 'abbottis',
+          repo_name: 'ArkeBraid',
+          external_ref: fullCommit,
+        },
+        undefined,
+        fetchFn,
+      ),
+    ).rejects.toBeInstanceOf(DomainError);
   });
 });
 

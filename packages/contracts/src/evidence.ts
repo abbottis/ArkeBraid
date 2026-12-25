@@ -4,6 +4,7 @@ import {
   artifactReferenceProviderSchema,
   isArtifactReferenceGitHubKind,
   isArtifactReferenceHttpsKind,
+  normalizeHttpsArtifactUrl,
 } from './artifacts.js';
 import { taskExternalLinkStateSchema } from './links.js';
 
@@ -70,11 +71,15 @@ export const evidenceVerdictSchema = z.enum([
   'unknown',
 ]);
 
+/**
+ * Snapshot URLs reuse the canonical HTTPS reference validation, so a literal
+ * at-sign in the path stays legal while raw userinfo is still rejected.
+ */
 const artifactUrlShape = (value: string): boolean =>
-  Array.from(value).length >= 18 &&
-  Array.from(value).length <= 2048 &&
-  value.startsWith('https://') &&
-  !/@/.test(value);
+  normalizeHttpsArtifactUrl(value) !== null;
+
+/** A provider-confirmed revision is only ever a full commit identifier. */
+const fullCommitShape = /^[0-9a-f]{40}$/iu;
 
 /**
  * An immutable snapshot of the artifact a submission or observation refers to.
@@ -91,6 +96,13 @@ export const evidenceArtifactSnapshotSchema = z
     url: text(2048).refine(artifactUrlShape),
     revision: text(64).nullable(),
     commit: text(40).regex(commitShape).nullable(),
+    /**
+     * The full revision the provider returned for this exact source, captured
+     * only when the response confirmed the canonical source. It is deliberately
+     * distinct from `commit`, which is authored reference metadata and is never
+     * relabelled as provider-confirmed.
+     */
+    observed_commit: text(40).regex(fullCommitShape).nullable().default(null),
     observed_state: taskExternalLinkStateSchema.nullable(),
   })
   .superRefine((value, context) => {
@@ -143,20 +155,13 @@ export const evidenceArtifactSnapshotSchema = z
       value.repo_owner !== null ||
       value.repo_name !== null ||
       value.external_ref !== null ||
-      value.commit !== null
+      value.commit !== null ||
+      value.observed_commit !== null
     ) {
       context.addIssue({
         code: 'custom',
         message: 'A generic artifact snapshot cannot carry GitHub fields.',
         path: ['provider'],
-      });
-    }
-    if (/[?#]/.test(value.url)) {
-      context.addIssue({
-        code: 'custom',
-        message:
-          'A generic artifact snapshot URL cannot carry a query or fragment.',
-        path: ['url'],
       });
     }
   });
@@ -252,11 +257,17 @@ export const evidenceCursorSchema = z
 
 /**
  * Bounded project evidence page for the strictly opt-in startup context
- * projection. It carries no criterion text so the projection stays small; the
- * full immutable record remains at the task evidence route.
+ * projection. Task number and title are joined inside the page query so the
+ * LIMIT counts complete rows and a missing task can never silently shorten a
+ * page after pagination. Criterion text is omitted so the projection stays
+ * small; the full immutable record remains at the task evidence route.
  */
+export const taskEvidenceContextItemSchema = taskEvidenceSchema
+  .omit({ criterion_text: true })
+  .extend({ task_number: positiveInteger, task_title: text(200) });
+
 export const taskEvidenceContextPageSchema = z.strictObject({
-  evidence: z.array(taskEvidenceSchema).max(100),
+  evidence: z.array(taskEvidenceContextItemSchema).max(100),
   returned: z.number().int().min(0).max(100),
   next_cursor: evidenceCursorSchema.nullable(),
 });
@@ -288,6 +299,9 @@ export type TaskEvidenceVerificationCreate = z.input<
 >;
 export type TaskEvidenceObservationCreate = z.input<
   typeof taskEvidenceObservationCreateSchema
+>;
+export type TaskEvidenceContextItem = z.output<
+  typeof taskEvidenceContextItemSchema
 >;
 export type TaskEvidenceContextPage = z.output<
   typeof taskEvidenceContextPageSchema

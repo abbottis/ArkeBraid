@@ -772,52 +772,28 @@ export async function getProjectContext(
     let evidenceItems: ContextEvidence[] = [];
     let evidenceMeta: SectionMeta | undefined;
     if (evidence !== null) {
-      const evidenceTaskIds = [
-        ...new Set(evidence.evidence.map((row) => row.task_id)),
-      ];
-      const evidenceTasks = new Map<
-        string,
-        { number: number; title: string }
-      >();
-      if (evidenceTaskIds.length > 0) {
-        const rows = await client.query<{
-          id: string;
-          number: number;
-          title: string;
-        }>(
-          `SELECT id, number, title FROM public.tasks
-           WHERE workspace_id=$1 AND project_id=$2 AND id = ANY($3::uuid[])`,
-          [actor.workspaceId, projectId, evidenceTaskIds],
-        );
-        for (const row of rows.rows)
-          evidenceTasks.set(row.id, { number: row.number, title: row.title });
-      }
-      evidenceItems = evidence.evidence.flatMap((row) => {
-        const task = evidenceTasks.get(row.task_id);
-        return task === undefined
-          ? []
-          : [
-              {
-                id: row.id,
-                provenance: row.provenance,
-                verdict: row.verdict,
-                task: {
-                  id: row.task_id,
-                  number: task.number,
-                  title: task.title,
-                  detail: `/api/v1/tasks/${row.task_id}`,
-                },
-                artifact: row.artifact,
-                criterion_ref: row.criterion_ref,
-                criterion_version: row.criterion_version,
-                criterion_digest: row.criterion_digest,
-                criteria_missing: row.criteria_missing,
-                submission_id: row.submission_id,
-                created_at: row.created_at,
-                detail: `/api/v1/tasks/${row.task_id}/evidence`,
-              },
-            ];
-      });
+      // Task number and title are joined inside the bounded page query, so the
+      // LIMIT counts complete rows and a missing task cannot shorten a page
+      // after pagination.
+      evidenceItems = evidence.evidence.map((row) => ({
+        id: row.id,
+        provenance: row.provenance,
+        verdict: row.verdict,
+        task: {
+          id: row.task_id,
+          number: row.task_number,
+          title: row.task_title,
+          detail: `/api/v1/tasks/${row.task_id}`,
+        },
+        artifact: row.artifact,
+        criterion_ref: row.criterion_ref,
+        criterion_version: row.criterion_version,
+        criterion_digest: row.criterion_digest,
+        criteria_missing: row.criteria_missing,
+        submission_id: row.submission_id,
+        created_at: row.created_at,
+        detail: `/api/v1/tasks/${row.task_id}/evidence`,
+      }));
       evidenceMeta = sectionMeta(
         limit,
         evidence.returned,

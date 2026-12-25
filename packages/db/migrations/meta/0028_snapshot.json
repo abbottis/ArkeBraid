@@ -1,5 +1,5 @@
 {
-  "id": "716296c0-67a7-4ce3-8eeb-3fff36b679ed",
+  "id": "34e4a4e7-e648-431d-ab5f-74527610dedd",
   "prevId": "2123cb83-2f2e-475a-92bb-a3c35e7e3932",
   "version": "7",
   "dialect": "postgresql",
@@ -5801,6 +5801,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "artifact_observed_commit": {
+          "name": "artifact_observed_commit",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "artifact_observed_state": {
           "name": "artifact_observed_state",
           "type": "text",
@@ -6079,7 +6085,7 @@
         },
         "task_evidence_artifact_https_subtype_plain": {
           "name": "task_evidence_artifact_https_subtype_plain",
-          "value": "\"task_evidence\".\"artifact_provider\" <> 'https' or (\"task_evidence\".\"artifact_repo_owner\" is null and \"task_evidence\".\"artifact_repo_name\" is null and \"task_evidence\".\"artifact_external_ref\" is null and \"task_evidence\".\"artifact_commit\" is null)"
+          "value": "\"task_evidence\".\"artifact_provider\" <> 'https' or (\"task_evidence\".\"artifact_repo_owner\" is null and \"task_evidence\".\"artifact_repo_name\" is null and \"task_evidence\".\"artifact_external_ref\" is null and \"task_evidence\".\"artifact_commit\" is null and \"task_evidence\".\"artifact_observed_commit\" is null)"
         },
         "task_evidence_artifact_revision_bounded": {
           "name": "task_evidence_artifact_revision_bounded",
@@ -6088,6 +6094,10 @@
         "task_evidence_artifact_commit_shape": {
           "name": "task_evidence_artifact_commit_shape",
           "value": "\"task_evidence\".\"artifact_commit\" is null or \"task_evidence\".\"artifact_commit\" ~ '^[0-9a-f]{7,40}$'"
+        },
+        "task_evidence_artifact_observed_commit_shape": {
+          "name": "task_evidence_artifact_observed_commit_shape",
+          "value": "\"task_evidence\".\"artifact_observed_commit\" is null or (\"task_evidence\".\"artifact_provider\" = 'github' and \"task_evidence\".\"artifact_observed_commit\" ~ '^[0-9a-f]{40}$')"
         },
         "task_evidence_artifact_observed_state_valid": {
           "name": "task_evidence_artifact_observed_state_valid",

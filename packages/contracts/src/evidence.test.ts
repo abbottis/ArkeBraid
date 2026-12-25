@@ -114,6 +114,41 @@ describe('evidenceArtifactSnapshotSchema', () => {
       ).success,
     ).toBe(false);
   });
+
+  it('accepts a literal at-sign in a generic path but rejects raw userinfo', () => {
+    expect(
+      evidenceArtifactSnapshotSchema.safeParse(
+        httpsSnapshot({ url: 'https://example.test/reports/@draft' }),
+      ).success,
+    ).toBe(true);
+    expect(
+      evidenceArtifactSnapshotSchema.safeParse(
+        httpsSnapshot({ url: 'https://user@example.test/spec' }),
+      ).success,
+    ).toBe(false);
+  });
+
+  it('keeps provider-grounded observation separate from authored metadata', () => {
+    const commit = '0123456789abcdef0123456789abcdef01234567';
+    expect(
+      evidenceArtifactSnapshotSchema.safeParse(
+        githubSnapshot({ observed_commit: commit }),
+      ).success,
+    ).toBe(true);
+    expect(
+      evidenceArtifactSnapshotSchema.parse(githubSnapshot()).observed_commit,
+    ).toBeNull();
+    expect(
+      evidenceArtifactSnapshotSchema.safeParse(
+        githubSnapshot({ observed_commit: 'abc1234' }),
+      ).success,
+    ).toBe(false);
+    expect(
+      evidenceArtifactSnapshotSchema.safeParse(
+        httpsSnapshot({ observed_commit: commit }),
+      ).success,
+    ).toBe(false);
+  });
 });
 
 describe('evidence provenance and verdict', () => {
@@ -371,6 +406,53 @@ describe('taskEvidenceContextPageSchema', () => {
       taskEvidenceContextPageSchema.safeParse({
         evidence: [],
         returned: 101,
+        next_cursor: null,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('carries joined task identity and never the criterion text', () => {
+    const item = {
+      id: '00000000-0000-4000-8000-000000000001',
+      workspace_id: '00000000-0000-4000-8000-000000000002',
+      project_id: '00000000-0000-4000-8000-000000000003',
+      task_id: '00000000-0000-4000-8000-000000000004',
+      provenance: 'self_report',
+      artifact_id: artifactId,
+      author_id: '00000000-0000-4000-8000-000000000005',
+      subject_id: null,
+      evidence_id: null,
+      submission_id: null,
+      progress_id: null,
+      task_version: 3,
+      artifact: githubSnapshot(),
+      criterion_ref: 'acceptance_criteria',
+      criterion_version: '3',
+      criterion_digest: digest,
+      criteria_missing: false,
+      verdict: 'satisfied',
+      created_at: instant,
+      task_number: 7,
+      task_title: 'Fixture task',
+    };
+    expect(
+      taskEvidenceContextPageSchema.safeParse({
+        evidence: [item],
+        returned: 1,
+        next_cursor: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      taskEvidenceContextPageSchema.safeParse({
+        evidence: [{ ...item, criterion_text: 'It works' }],
+        returned: 1,
+        next_cursor: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      taskEvidenceContextPageSchema.safeParse({
+        evidence: [{ ...item, task_number: undefined }],
+        returned: 1,
         next_cursor: null,
       }).success,
     ).toBe(false);

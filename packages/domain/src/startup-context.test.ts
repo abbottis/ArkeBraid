@@ -258,6 +258,7 @@ const evidenceRow = {
   artifact_url: 'https://example.test/spec',
   artifact_revision: null,
   artifact_commit: null,
+  artifact_observed_commit: null,
   artifact_observed_state: null,
   criterion_ref: 'acceptance_criteria',
   criterion_version: '2',
@@ -267,6 +268,8 @@ const evidenceRow = {
   verdict: 'satisfied',
   created_at: instant,
   cursor_at: '2026-12-16T00:00:00.000000Z',
+  task_number: 12,
+  task_title: 'Evidence task',
 };
 
 function makeEvidenceRow(index: number): typeof evidenceRow {
@@ -305,12 +308,6 @@ function installEvidenceClient(count = 1): void {
                   makeEvidenceRow(index),
                 ),
           rowCount: count,
-        };
-      }
-      if (/id = ANY\(\$3::uuid\[\]\)/.test(sql)) {
-        return {
-          rows: [{ id: taskId, number: 12, title: 'Evidence task' }],
-          rowCount: 1,
         };
       }
       return { rows: [], rowCount: 0 };

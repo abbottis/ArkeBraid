@@ -13,6 +13,7 @@ import {
   taskSubmissionListResponseSchema,
   taskSubmissionSchema,
   type TaskEvidence,
+  type TaskEvidenceContextItem,
   type TaskEvidenceContextPage,
   type TaskEvidenceCreate,
   type TaskEvidenceListQuery,
@@ -31,13 +32,14 @@ import {
   idempotent,
   parsed,
   purgeExpired,
+  replayOnly,
   type WriteResult,
 } from './core.js';
 import { readGitHubStatus } from './links.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 import { liveTask } from './task-command.js';
 
-const EVIDENCE_COLUMNS = `id, workspace_id, project_id, task_id, provenance, artifact_id, author_id, subject_id, evidence_id, submission_id, progress_id, task_version, artifact_provider, artifact_kind, artifact_repo_owner, artifact_repo_name, artifact_external_ref, artifact_url, artifact_revision, artifact_commit, artifact_observed_state, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, verdict, created_at`;
+const EVIDENCE_COLUMNS = `id, workspace_id, project_id, task_id, provenance, artifact_id, author_id, subject_id, evidence_id, submission_id, progress_id, task_version, artifact_provider, artifact_kind, artifact_repo_owner, artifact_repo_name, artifact_external_ref, artifact_url, artifact_revision, artifact_commit, artifact_observed_commit, artifact_observed_state, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, verdict, created_at`;
 
 const SUBMISSION_COLUMNS = `id, workspace_id, project_id, task_id, task_version, submitter_id, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, result, created_at`;
 
@@ -60,6 +62,7 @@ type EvidenceRow = Omit<TaskEvidence, 'created_at' | 'artifact'> & {
   artifact_url: string | null;
   artifact_revision: string | null;
   artifact_commit: string | null;
+  artifact_observed_commit: string | null;
   artifact_observed_state: string | null;
   created_at: Date | string;
 };
@@ -165,6 +168,7 @@ function taskEvidenceArtifact(row: EvidenceRow): TaskEvidence['artifact'] {
     url: row.artifact_url,
     revision: row.artifact_revision,
     commit: row.artifact_commit,
+    observed_commit: row.artifact_observed_commit,
     observed_state: row.artifact_observed_state,
   });
 }
@@ -356,13 +360,14 @@ export async function recordEvidence(
             url: reference.url,
             revision: reference.revision,
             commit: reference.commit,
+            observed_commit: null,
             observed_state: null,
           });
           await currentProof(client, current);
           const inserted = await client.query<EvidenceRow>(
             `INSERT INTO public.task_evidence
-            (workspace_id,project_id,task_id,provenance,artifact_id,author_id,submission_id,progress_id,task_version,artifact_provider,artifact_kind,artifact_repo_owner,artifact_repo_name,artifact_external_ref,artifact_url,artifact_revision,artifact_commit,artifact_observed_state,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,verdict)
-            VALUES($1,$2,$3,'self_report',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+            (workspace_id,project_id,task_id,provenance,artifact_id,author_id,submission_id,progress_id,task_version,artifact_provider,artifact_kind,artifact_repo_owner,artifact_repo_name,artifact_external_ref,artifact_url,artifact_revision,artifact_commit,artifact_observed_commit,artifact_observed_state,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,verdict)
+            VALUES($1,$2,$3,'self_report',$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
             RETURNING ${EVIDENCE_COLUMNS}`,
             [
               current.workspaceId,
@@ -381,6 +386,7 @@ export async function recordEvidence(
               artifact.url,
               artifact.revision,
               artifact.commit,
+              artifact.observed_commit,
               artifact.observed_state,
               criterion.ref,
               criterion.version,
@@ -633,17 +639,21 @@ function sameSource(left: ReferenceRow, right: ReferenceRow): boolean {
  * Record a bounded, server-attributed `external_observation` of an already
  * supported GitHub pull request or commit reference.
  *
- * The caller only selects the exact scoped reference. The canonical provider
- * state is fetched through the existing GitHub status primitive outside any
- * transaction, and the source identity, scope and version are rechecked under
- * the canonical project lock after the I/O, before idempotent replay. A changed
- * or missing source fails closed rather than attaching the observation to a
- * different record.
+ * The caller only selects the exact scoped reference. An accepted observation
+ * is replayed under the canonical project lock without any network access, so
+ * an exact scoped replay keeps working while the provider is unavailable. A new
+ * observation fetches through the existing GitHub status primitive outside any
+ * transaction, then rechecks the source identity, scope and version under the
+ * canonical project lock before idempotent admission. A changed or missing
+ * source fails closed rather than attaching the observation to a different
+ * record.
  *
- * The observation snapshots the source facts and carries an explicit `unknown`
- * verdict: GitHub status alone never proves acceptance criteria, and imported
- * or cached provider state is never used. No URL, identity or provider field is
- * accepted from the caller.
+ * Provider-returned facts and authored reference metadata stay distinct: the
+ * authored `commit` is never relabelled as provider-confirmed, and the
+ * provider-confirmed `observed_commit` is retained only when the response
+ * confirmed the exact canonical source. The observation carries an explicit
+ * `unknown` verdict because GitHub status alone never proves acceptance
+ * criteria, and imported or cached provider state is never used.
  */
 export async function observeEvidence(
   pool: Pool,
@@ -681,17 +691,39 @@ export async function observeEvidence(
       throw new DomainError('validation_failed');
     return reference;
   };
-  const selected = await asTask(
+  const intent = (taskId: string, referenceId: string) => ({
+    task_id: taskId,
+    reference_id: referenceId,
+  });
+  const prepared = await asTask(
     pool,
     actor,
     taskId,
     'write',
     'evidence.record',
-    async (client, _current, project, previous) => {
+    async (client, current, project, previous) => {
       liveTask(project, previous);
-      return resolve(client, project.workspace_id, project.id, previous.id);
+      const reference = await resolve(
+        client,
+        project.workspace_id,
+        project.id,
+        previous.id,
+      );
+      const replayed = await replayOnly(
+        client,
+        current,
+        project.id,
+        'task.evidence_observe',
+        key,
+        intent(previous.id, reference.id),
+        201,
+        taskEvidenceSchema,
+      );
+      return { reference, replayed };
     },
   );
+  if (prepared.replayed !== null) return prepared.replayed;
+  const selected = prepared.reference;
   const { repo_owner: owner, repo_name: name, external_ref: ref } = selected;
   if (owner === null || name === null || ref === null)
     throw new DomainError('validation_failed');
@@ -730,6 +762,7 @@ export async function observeEvidence(
         url: reference.url,
         revision: reference.revision,
         commit: reference.commit,
+        observed_commit: status.commit,
         observed_state: status.state,
       });
       return idempotent(
@@ -738,15 +771,15 @@ export async function observeEvidence(
         project.id,
         'task.evidence_observe',
         key,
-        { task_id: previous.id, reference_id: reference.id },
+        intent(previous.id, reference.id),
         201,
         taskEvidenceSchema,
         async () => {
           await currentProof(client, current);
           const inserted = await client.query<EvidenceRow>(
             `INSERT INTO public.task_evidence
-            (workspace_id,project_id,task_id,provenance,artifact_id,author_id,subject_id,evidence_id,submission_id,progress_id,task_version,artifact_provider,artifact_kind,artifact_repo_owner,artifact_repo_name,artifact_external_ref,artifact_url,artifact_revision,artifact_commit,artifact_observed_state,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,verdict)
-            VALUES($1,$2,$3,'external_observation',$4,$5,NULL,NULL,NULL,NULL,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULL,NULL,NULL,NULL,NULL,'unknown')
+            (workspace_id,project_id,task_id,provenance,artifact_id,author_id,subject_id,evidence_id,submission_id,progress_id,task_version,artifact_provider,artifact_kind,artifact_repo_owner,artifact_repo_name,artifact_external_ref,artifact_url,artifact_revision,artifact_commit,artifact_observed_commit,artifact_observed_state,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,verdict)
+            VALUES($1,$2,$3,'external_observation',$4,$5,NULL,NULL,NULL,NULL,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,NULL,NULL,NULL,NULL,NULL,'unknown')
             RETURNING ${EVIDENCE_COLUMNS}`,
             [
               current.workspaceId,
@@ -763,6 +796,7 @@ export async function observeEvidence(
               artifact.url,
               artifact.revision,
               artifact.commit,
+              artifact.observed_commit,
               artifact.observed_state,
             ],
           );
@@ -787,6 +821,23 @@ export async function observeEvidence(
 }
 
 /**
+ * Project a stored row into the bounded context item shape. Criterion text is
+ * dropped so the projection stays small; task number and title come from the
+ * page join so pagination never counts a row that cannot be rendered.
+ */
+function contextItem(
+  row: EvidenceRow & { task_number: number; task_title: string },
+): TaskEvidenceContextItem {
+  const { criterion_text: _criterionText, ...item } = evidence(row);
+  void _criterionText;
+  return {
+    ...item,
+    task_number: row.task_number,
+    task_title: row.task_title,
+  };
+}
+
+/**
  * Bounded project evidence projection for the strictly opt-in startup context.
  * It returns only current in-scope rows and never changes the default context
  * shape; the full immutable records stay at the task evidence route.
@@ -802,13 +853,17 @@ export async function listProjectEvidenceForContext(
     at: string;
     id: string;
   } | null;
-  const after = selected === null ? '' : ' AND (created_at, id) < ($3, $4)';
-  const result = await client.query<EvidenceRow & { cursor_at: string }>(
-    `SELECT ${EVIDENCE_COLUMNS},
-      to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
-    FROM public.task_evidence
-    WHERE workspace_id=$1 AND project_id=$2${after}
-    ORDER BY created_at DESC, id DESC
+  const after = selected === null ? '' : ' AND (e.created_at, e.id) < ($3, $4)';
+  const result = await client.query<
+    EvidenceRow & { cursor_at: string; task_number: number; task_title: string }
+  >(
+    `SELECT e.*, t.number AS task_number, t.title AS task_title,
+      to_char(e.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+    FROM public.task_evidence AS e
+    JOIN public.tasks AS t
+      ON t.workspace_id=e.workspace_id AND t.project_id=e.project_id AND t.id=e.task_id
+    WHERE e.workspace_id=$1 AND e.project_id=$2${after}
+    ORDER BY e.created_at DESC, e.id DESC
     LIMIT $${selected === null ? 3 : 5}`,
     selected === null
       ? [actor.workspaceId, projectId, query.limit + 1]
@@ -824,7 +879,7 @@ export async function listProjectEvidenceForContext(
   const page = result.rows.slice(0, query.limit);
   const last = page[page.length - 1];
   return taskEvidenceContextPageSchema.parse({
-    evidence: page.map(evidence),
+    evidence: page.map(contextItem),
     returned: page.length,
     next_cursor:
       overflow === undefined || last === undefined

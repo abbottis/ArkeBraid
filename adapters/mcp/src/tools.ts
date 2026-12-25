@@ -122,6 +122,8 @@ const questionWrite = questionSelector.extend(writeFields);
 const contextQuery = projectSelector.extend({
   limit: contextLimit,
   handoff_cursor: z.string().min(1).max(1024).optional(),
+  evidence: z.boolean().optional(),
+  evidence_cursor: z.string().min(1).max(1024).optional(),
 });
 const questionScope = {
   project_id: projectIdSchema.optional(),
@@ -154,8 +156,11 @@ const activityScopeInput = z
   .strictObject({
     project_id: projectIdSchema.optional(),
     task_id: taskIdSchema.optional(),
-    ...activityListQuerySchema.shape,
+    // Evidence activity is a separate opt-in projection. The default MCP
+    // request keeps its exact prior query shape, so `evidence` is deliberately
+    // not part of this tool's input.
     limit,
+    cursor: activityListQuerySchema.shape.cursor,
   })
   .refine(
     ({ project_id, task_id }) =>
@@ -526,7 +531,7 @@ async function assignedTasks(
 function toolContinuation(
   nextCursor: string | null,
   tool: string,
-  args: Record<string, string | number>,
+  args: Record<string, string | number | boolean>,
   cursorKey = 'cursor',
 ) {
   return nextCursor === null
@@ -572,11 +577,22 @@ function contextQuestionSummary(
 
 async function projectContext(
   client: AdapterClient,
-  { project_id, limit, handoff_cursor }: z.output<typeof contextQuery>,
+  {
+    project_id,
+    limit,
+    handoff_cursor,
+    evidence,
+    evidence_cursor,
+  }: z.output<typeof contextQuery>,
 ) {
   const readStartedAt = new Date().toISOString();
   const { data: context } = await client.request(
-    queryPath(`/projects/${project_id}/context`, { limit, handoff_cursor }),
+    queryPath(`/projects/${project_id}/context`, {
+      limit,
+      handoff_cursor,
+      evidence: evidence === true ? 'true' : undefined,
+      evidence_cursor,
+    }),
     projectContextResponseSchema,
   );
   const readFinishedAt = new Date().toISOString();
@@ -672,6 +688,25 @@ async function projectContext(
       truncated: blockers.truncated,
       continuation: null,
     },
+    // Evidence stays a strictly opt-in projection: without the flag the key is
+    // absent, so the default tool result keeps its exact prior shape.
+    ...(context.evidence === undefined
+      ? {}
+      : {
+          evidence: {
+            status: 'available' as const,
+            scope: context.evidence.scope,
+            items: context.evidence.items,
+            returned: context.evidence.returned,
+            truncated: context.evidence.truncated,
+            continuation: toolContinuation(
+              context.evidence.next_cursor,
+              'get_project_context',
+              { project_id, limit, evidence: true },
+              'evidence_cursor',
+            ),
+          },
+        }),
     truncation: context.truncation,
     freshness: context.freshness,
   };

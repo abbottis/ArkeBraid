@@ -79,10 +79,7 @@ export const evidenceRoutes: FastifyPluginAsync<{
       );
       return reply
         .code(201)
-        .header(
-          'Location',
-          `/api/v1/tasks/${task.id}/submissions/${result.value.id}`,
-        )
+        .header('Location', `/api/v1/tasks/${task.id}/submissions`)
         .header('Idempotency-Replayed', String(result.replayed))
         .send(result.value);
     },
@@ -127,10 +124,7 @@ export const evidenceRoutes: FastifyPluginAsync<{
       );
       return reply
         .code(201)
-        .header(
-          'Location',
-          `/api/v1/tasks/${task.id}/evidence/${result.value.id}`,
-        )
+        .header('Location', `/api/v1/tasks/${task.id}/evidence`)
         .header('Idempotency-Replayed', String(result.replayed))
         .send(result.value);
     },
@@ -157,10 +151,7 @@ export const evidenceRoutes: FastifyPluginAsync<{
       );
       return reply
         .code(201)
-        .header(
-          'Location',
-          `/api/v1/tasks/${task.id}/evidence/${result.value.id}`,
-        )
+        .header('Location', `/api/v1/tasks/${task.id}/evidence`)
         .header('Idempotency-Replayed', String(result.replayed))
         .send(result.value);
     },

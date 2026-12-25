@@ -50,6 +50,59 @@ describe('released OpenAPI transport contract', () => {
     ).toBe(false);
   });
 
+  it('documents evidence transport, opt-in activity and collection locations', () => {
+    for (const path of [
+      '/api/v1/tasks/{task_id}/submissions',
+      '/api/v1/tasks/{task_id}/evidence',
+      '/api/v1/tasks/{task_id}/evidence/observations',
+      '/api/v1/tasks/{task_id}/evidence/verifications',
+    ])
+      expect(document.paths[path]).toBeDefined();
+
+    expect(
+      document.paths['/api/v1/tasks/{task_id}/submissions']!.post!.responses[
+        '201'
+      ],
+    ).toMatchObject({
+      headers: {
+        Location: {
+          description: 'Canonical URL of the task submission collection.',
+        },
+      },
+    });
+    for (const path of [
+      '/api/v1/tasks/{task_id}/evidence',
+      '/api/v1/tasks/{task_id}/evidence/observations',
+    ])
+      expect(document.paths[path]!.post!.responses['201']).toMatchObject({
+        headers: {
+          Location: {
+            description: 'Canonical URL of the task evidence collection.',
+          },
+        },
+      });
+
+    const verification = document.paths[
+      '/api/v1/tasks/{task_id}/evidence/verifications'
+    ]!.post!;
+    expect(Object.keys(verification.responses)).toContain('200');
+    expect(JSON.stringify(verification.responses)).not.toContain('Location');
+
+    // Evidence activity is a strictly separate projection: the flag is
+    // documented on both activity reads and defaults to false.
+    for (const path of [
+      '/api/v1/projects/{project_id}/activity',
+      '/api/v1/tasks/{task_id}/activity',
+    ]) {
+      const parameters = (document.paths[path]!.get!.parameters ?? []) as {
+        name?: string;
+      }[];
+      expect(parameters.find((entry) => entry.name === 'evidence')).toMatchObject(
+        { in: 'query', required: false },
+      );
+    }
+  });
+
   it('documents project human role members and workspace/current role fields', () => {
     const collection = document.paths['/api/v1/projects/{project_id}/members']!;
     expect(Object.keys(collection)).toEqual(['get']);
