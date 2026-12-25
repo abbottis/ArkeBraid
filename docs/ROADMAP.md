@@ -82,35 +82,36 @@ that followed it is accounted for below. An item is either implemented, still a
 candidate, or an engineering follow-up. No item is dropped or silently
 reclassified.
 
-| Roadmap item                                      | Origin                | Status   | Where it lives                                     |
-| ------------------------------------------------- | --------------------- | -------- | -------------------------------------------------- |
-| Task labels and triage                            | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Workspace export and import                       | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Outgoing webhooks                                 | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| GitHub links                                      | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released | `0.2.0` table; relative timing implemented on main |
-| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Cross-project task dependencies                   | `0.2.0` outcome       | Released | `0.2.0` table                                      |
-| Strict readiness alignment (WP02)                 | Engineering follow-up | Released | Implemented on main after 0.2.1                    |
-| Task-view extraction with component tests (WP03)  | Engineering follow-up | Released | Implemented on main after 0.2.1                    |
-| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released | Implemented on main after 0.2.1                    |
-| Opt-in execution leases with heartbeats           | Later candidate       | Proposed | Governance, below                                  |
-| Recurring work                                    | Later candidate       | Proposed | Work Record, below                                 |
-| Reminders                                         | Later candidate       | Proposed | Management, below                                  |
-| Calendar views                                    | Later candidate       | Proposed | Management, below                                  |
-| Timeline views                                    | Later candidate       | Proposed | Management, below                                  |
-| Milestones                                        | Later candidate       | Proposed | Work Record, below                                 |
-| Estimates                                         | Later candidate       | Proposed | Work Record, below                                 |
-| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed | Work Record, below                                 |
-| External termination reporting (WP09B)            | Later candidate       | Proposed | Interoperability, below                            |
-| Decision records (WP04)                           | Later candidate       | Released | Implemented on main after 0.2.1                    |
-| Structured artifact references (WP05)             | Later candidate       | Released | Implemented on main after 0.2.1                    |
-| Automated OpenAPI contract matrix                 | Engineering follow-up | Released | Cross-cutting QA, below                            |
-| Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released | Implemented on main after 0.2.1                    |
-| Matched cross-harness comparison (WP06)           | Later candidate       | Proposed | Cross-cutting QA, below                            |
-| `v0.3.0` version alignment                        | Release follow-up     | Released | Top of this roadmap                                |
+| Roadmap item                                      | Origin                | Status              | Where it lives                                     |
+| ------------------------------------------------- | --------------------- | ------------------- | -------------------------------------------------- |
+| Task labels and triage                            | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Workspace export and import                       | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Outgoing webhooks                                 | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| GitHub links                                      | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released            | `0.2.0` table; relative timing implemented on main |
+| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Cross-project task dependencies                   | `0.2.0` outcome       | Released            | `0.2.0` table                                      |
+| Strict readiness alignment (WP02)                 | Engineering follow-up | Released            | Implemented on main after 0.2.1                    |
+| Task-view extraction with component tests (WP03)  | Engineering follow-up | Released            | Implemented on main after 0.2.1                    |
+| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released            | Implemented on main after 0.2.1                    |
+| Opt-in execution leases with heartbeats           | Later candidate       | Proposed            | Governance, below                                  |
+| Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                 |
+| Reminders                                         | Later candidate       | Proposed            | Management, below                                  |
+| Calendar views                                    | Later candidate       | Proposed            | Management, below                                  |
+| Timeline views                                    | Later candidate       | Proposed            | Management, below                                  |
+| Milestones                                        | Later candidate       | Proposed            | Work Record, below                                 |
+| Estimates                                         | Later candidate       | Proposed            | Work Record, below                                 |
+| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
+| External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
+| Decision records (WP04)                           | Later candidate       | Released            | Implemented on main after 0.2.1                    |
+| Structured artifact references (WP05)             | Later candidate       | Released            | Implemented on main after 0.2.1                    |
+| Granular agent capabilities (WP07)                | Later candidate       | Implemented on main | Governance, below                                  |
+| Automated OpenAPI contract matrix                 | Engineering follow-up | Released            | Cross-cutting QA, below                            |
+| Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released            | Implemented on main after 0.2.1                    |
+| Matched cross-harness comparison (WP06)           | Later candidate       | Proposed            | Cross-cutting QA, below                            |
+| `v0.3.0` version alignment                        | Release follow-up     | Released            | Top of this roadmap                                |
 
 ## Proposed work
 
@@ -164,8 +165,11 @@ release and publication remain owner-approved.
   control an external process, so test lost connectivity, late renewal and
   concurrent takeover before enabling expiry-based recovery. This remains a
   proposal; claims have no automatic expiry today.
-- **Granular agent capabilities (WP07).** In progress on the
-  `feat/agent-capabilities` branch (not released). An optional capability preset
+- **Granular agent capabilities (WP07).**
+  Implemented on main (not released) via
+  [PR 43](https://github.com/abbottis/ArkeBraid/pull/43),
+  merge `8f9d6940e96f155afae7bce55b7f45805c3e4a84`.
+  An optional capability preset
   (`planner`, `worker`, `reviewer`) beside the existing read/write grant and pull
   flag; `NULL` stays the legacy reach. A preset narrows but never widens the
   legacy reach, no preset reaches review decisions, owner recovery, quick
