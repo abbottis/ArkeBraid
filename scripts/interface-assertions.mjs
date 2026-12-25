@@ -4787,7 +4787,7 @@ try {
             verdict: 'satisfied',
           },
         );
-        assert.equal(ownerReport.value.submission_id, ownerSubmission.id);
+        assert.equal(ownerReport.submission_id, ownerSubmission.id);
         await page.reload();
         await expect(page.getByTestId('protected-shell')).toBeVisible();
         await page.getByTestId('task-evidence-open').click();
