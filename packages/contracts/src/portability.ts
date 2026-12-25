@@ -890,6 +890,10 @@ export function validateProjectExportBundle(
         evidence.submission_id === null
           ? undefined
           : submissionById.get(evidence.submission_id);
+      const linkedEvidence =
+        evidence.evidence_id === null
+          ? undefined
+          : evidenceById.get(evidence.evidence_id);
       if (evidence.provenance === 'verified') {
         if (
           !criterionPresent ||
@@ -906,7 +910,24 @@ export function validateProjectExportBundle(
             reason: `task_evidence ${evidence.id} is not a complete verification`,
           };
         }
-        if (linkedSubmission !== undefined && linkedSubmission.restored) {
+        /**
+         * A restored submission may only be attested by a restored
+         * attestation of a restored report: that is the historical pair a
+         * second-hop export carries, where the attestation, the linked report
+         * and the original submission all stayed restored together. A fresh
+         * local attestation must never gain authority from imported history.
+         */
+        const historicalPair =
+          evidence.restored &&
+          linkedSubmission !== undefined &&
+          linkedSubmission.restored &&
+          linkedEvidence !== undefined &&
+          linkedEvidence.restored;
+        if (
+          linkedSubmission !== undefined &&
+          linkedSubmission.restored &&
+          !historicalPair
+        ) {
           return {
             ok: false,
             reason: `task_evidence ${evidence.id} verifies a restored submission`,

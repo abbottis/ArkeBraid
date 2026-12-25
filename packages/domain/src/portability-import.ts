@@ -51,6 +51,10 @@ import {
   type SubmissionRow,
 } from './evidence.js';
 import {
+  exportTaskEvidence,
+  exportTaskSubmission,
+} from './portability-export.js';
+import {
   canonicalInstant,
   loadExistingDecisions,
   writeImportedDecisions,
@@ -658,6 +662,8 @@ interface PlannedEvidenceRow {
   entry: ExportTaskEvidence;
   targetId: string;
   verification: boolean;
+  /** True when the match target is a live native row, not restored history. */
+  native: boolean;
   artifactId: string | null;
   sourceArtifactId: string | null;
   submissionId: string | null;
@@ -667,12 +673,93 @@ interface PlannedEvidenceRow {
   subjectId: string | null;
 }
 
+type SubmissionExport = ReturnType<typeof exportTaskSubmission>;
+type EvidenceExport = ReturnType<typeof exportTaskEvidence>;
+type ExportedArtifact = EvidenceExport['artifact'];
+
 function sameInstant(
   left: Date | string | null,
   right: Date | string | null,
 ): boolean {
   if (left === null || right === null) return left === right;
   return new Date(left).getTime() === new Date(right).getTime();
+}
+
+function sameArtifactSnapshot(
+  left: ExportedArtifact,
+  right: ExportedArtifact,
+): boolean {
+  if (left === null || right === null) return left === right;
+  return (
+    left.provider === right.provider &&
+    left.kind === right.kind &&
+    left.repo_owner === right.repo_owner &&
+    left.repo_name === right.repo_name &&
+    left.external_ref === right.external_ref &&
+    left.url === right.url &&
+    left.revision === right.revision &&
+    left.commit === right.commit &&
+    left.observed_commit === right.observed_commit &&
+    left.observed_state === right.observed_state
+  );
+}
+
+interface CriterionFields {
+  criterion_ref: string | null;
+  criterion_version: string | null;
+  criterion_digest: string | null;
+  criterion_text: string | null;
+  criteria_missing: boolean | null;
+}
+
+function sameCriterion(left: CriterionFields, right: CriterionFields): boolean {
+  return (
+    left.criterion_ref === right.criterion_ref &&
+    left.criterion_version === right.criterion_version &&
+    left.criterion_digest === right.criterion_digest &&
+    left.criterion_text === right.criterion_text &&
+    left.criteria_missing === right.criteria_missing
+  );
+}
+
+function sameSubmissionExport(
+  left: SubmissionExport,
+  right: ExportTaskSubmission,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.task_id === right.task_id &&
+    left.task_version === right.task_version &&
+    left.submitter_id === right.submitter_id &&
+    left.restored === right.restored &&
+    sameCriterion(left, right) &&
+    left.result === right.result &&
+    sameInstant(left.created_at, right.created_at)
+  );
+}
+
+function sameEvidenceExport(
+  left: EvidenceExport,
+  right: ExportTaskEvidence,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.task_id === right.task_id &&
+    left.provenance === right.provenance &&
+    left.artifact_id === right.artifact_id &&
+    left.source_artifact_id === right.source_artifact_id &&
+    left.author_id === right.author_id &&
+    left.subject_id === right.subject_id &&
+    left.evidence_id === right.evidence_id &&
+    left.submission_id === right.submission_id &&
+    left.progress_id === right.progress_id &&
+    left.task_version === right.task_version &&
+    left.restored === right.restored &&
+    sameArtifactSnapshot(left.artifact, right.artifact) &&
+    sameCriterion(left, right) &&
+    left.verdict === right.verdict &&
+    sameInstant(left.created_at, right.created_at)
+  );
 }
 
 /**
@@ -686,6 +773,19 @@ function submissionMatches(
   taskId: string,
   submitterId: string,
 ): boolean {
+  if (!stored.restored) {
+    /**
+     * The stored row is live, so the bundle must be this project's own
+     * canonical export of that row. Comparing against the exported identity
+     * keeps an already-deleted artifact history and the live attribution
+     * intact instead of forcing restored persistence onto a native match.
+     */
+    return (
+      stored.task_id === taskId &&
+      entry.task_id === stored.task_id &&
+      sameSubmissionExport(exportTaskSubmission(stored), entry)
+    );
+  }
   return (
     stored.task_id === taskId &&
     stored.task_version === entry.task_version &&
@@ -707,6 +807,19 @@ function evidenceMatches(
   taskId: string,
 ): boolean {
   const { entry } = planned;
+  if (!stored.restored) {
+    /**
+     * A live stored row matches only its own canonical export, including the
+     * exact scoped links (a deleted reference keeps its stored id here) and
+     * the original source attribution.
+     */
+    return (
+      planned.native &&
+      stored.task_id === taskId &&
+      entry.task_id === stored.task_id &&
+      sameEvidenceExport(exportTaskEvidence(stored), entry)
+    );
+  }
   const artifact = entry.artifact;
   const artifactMatches =
     artifact === null
@@ -837,16 +950,31 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
       : submissionById.has(candidate)
         ? candidate
         : null;
-    const submitterId = map.required(entry.submitter_id);
     if (matched !== null) {
-      const stored = submissionById.get(matched)!;
-      if (!submissionMatches(stored, entry, taskId, submitterId)) {
+      /**
+       * Two bundle rows claiming one target is an ambiguous alias; reject it
+       * before skipping either row so a collision cannot silently drop data.
+       */
+      if (reservedSubmissionIds.has(matched)) {
         throw new DomainError('validation_failed');
       }
+      const stored = submissionById.get(matched)!;
+      /**
+       * A native self-comparison never depends on the submitter still being a
+       * member, so only the restored branch needs the local remap.
+       */
+      const expectedSubmitter = stored.restored
+        ? map.required(entry.submitter_id)
+        : '';
+      if (!submissionMatches(stored, entry, taskId, expectedSubmitter)) {
+        throw new DomainError('validation_failed');
+      }
+      reservedSubmissionIds.add(matched);
       skipped.task_submissions++;
       submissionIdOf.set(entry.id, matched);
       continue;
     }
+    const submitterId = map.required(entry.submitter_id);
     reservedSubmissionIds.add(candidate);
     plannedSubmissions.push({
       entry,
@@ -916,8 +1044,23 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
       entry.artifact_id === null
         ? null
         : (entry.source_artifact_id ?? entry.artifact_id);
-    const authorId = verification ? null : map.required(entry.author_id!);
-    const subjectId = verification ? null : map.optional(entry.subject_id);
+    /**
+     * Local attribution is only resolved for rows that actually persist, so a
+     * native self-comparison never depends on a member still being present.
+     */
+    const plan = (targetId: string, native: boolean): PlannedEvidenceRow => ({
+      entry,
+      targetId,
+      verification,
+      native,
+      artifactId,
+      sourceArtifactId,
+      submissionId,
+      linkedEvidenceId,
+      progressId,
+      authorId: native || verification ? null : map.required(entry.author_id!),
+      subjectId: native || verification ? null : map.optional(entry.subject_id),
+    });
 
     const candidate = detId('taskEvidence', entry.id);
     if (reservedEvidenceIds.has(candidate)) {
@@ -928,29 +1071,21 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
       : evidenceById.has(candidate)
         ? candidate
         : null;
-    const planned: PlannedEvidenceRow = {
-      entry,
-      targetId: candidate,
-      verification,
-      artifactId,
-      sourceArtifactId,
-      submissionId,
-      linkedEvidenceId,
-      progressId,
-      authorId,
-      subjectId,
-    };
     if (matched !== null) {
-      const stored = evidenceById.get(matched)!;
-      if (!evidenceMatches(stored, planned, taskId)) {
+      if (reservedEvidenceIds.has(matched)) {
         throw new DomainError('validation_failed');
       }
+      const stored = evidenceById.get(matched)!;
+      if (!evidenceMatches(stored, plan(matched, !stored.restored), taskId)) {
+        throw new DomainError('validation_failed');
+      }
+      reservedEvidenceIds.add(matched);
       skipped.task_evidence++;
       evidenceIdOf.set(entry.id, matched);
       continue;
     }
     reservedEvidenceIds.add(candidate);
-    plannedEvidence.push(planned);
+    plannedEvidence.push(plan(candidate, false));
     evidenceIdOf.set(entry.id, candidate);
   }
 

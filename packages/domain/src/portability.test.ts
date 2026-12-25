@@ -1797,6 +1797,73 @@ describe('V4 evidence graph', () => {
     expect(verification!.params[32]).toBeNull();
   });
 
+  it('restores a historical second-hop pair as restored_verified without local authority', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.members = [ownerId, agentId, verifierId];
+    // This bundle is the re-export of a restored project: the attestation, the
+    // report it attests and the original submission are all restored history.
+    const bundle = makeV4MergeBundle(
+      [{ ...makeSubmission(mergeTaskId), restored: true }],
+      [
+        { ...makeEvidenceRow(mergeTaskId), restored: true },
+        makeEvidenceRow(
+          mergeTaskId,
+          {
+            provenance: 'verified',
+            artifact_id: null,
+            artifact: null,
+            author_id: verifierId,
+            subject_id: participantId,
+            evidence_id: evidenceId,
+            submission_id: submissionId,
+            verdict: 'satisfied',
+            restored: true,
+          },
+          verificationId,
+        ),
+      ],
+    );
+
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const created = outcome.value.created as ProjectImportV4Counts;
+    expect(created.task_submissions).toBe(1);
+    expect(created.task_evidence).toBe(2);
+
+    const submission = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_submissions'),
+    );
+    expect(submission!.params[5]).toBe(ownerId);
+    expect(submission!.params[12]).toBe(true);
+    expect(submission!.params[13]).toBe(participantId);
+
+    const verification = state.inserts.find(
+      (insert) =>
+        insert.sql.includes('INSERT INTO public.task_evidence') &&
+        insert.params[4] === 'restored_verified',
+    );
+    expect(verification).toBeDefined();
+    // The second hop stays historical: still no local author or subject.
+    expect(verification!.params[5]).toBeNull();
+    expect(verification!.params[6]).toBeNull();
+    expect(verification!.params[7]).toBeNull();
+    expect(verification!.params[29]).toBe('verified');
+    expect(verification!.params[30]).toBe(verifierId);
+    expect(verification!.params[31]).toBe(participantId);
+    expect(verification!.params[32]).toBeNull();
+  });
+
   it('restores a criterion-free external observation with its source facts intact', async () => {
     const state = seedState();
     const observation = makeEvidenceRow(rootTaskId, {
@@ -1989,5 +2056,378 @@ describe('V4 evidence graph', () => {
     )) as ProjectExport;
     expect('task_submissions' in v1).toBe(false);
     expect('task_evidence' in v1).toBe(false);
+  });
+});
+
+const nativeReportId = '00000000-0000-4000-8000-0000000000d0';
+const nativeObservationRefId = '00000000-0000-4000-8000-0000000000d1';
+const nativeSubmissionId = '00000000-0000-4000-8000-0000000000d2';
+const nativeReportEvidenceId = '00000000-0000-4000-8000-0000000000d3';
+const nativeObservationId = '00000000-0000-4000-8000-0000000000d4';
+const nativeVerificationId = '00000000-0000-4000-8000-0000000000d5';
+const nativeVerifierId = '00000000-0000-4000-8000-0000000000d6';
+
+function makeNativeSubmission(): Record<string, unknown> {
+  return {
+    id: nativeSubmissionId,
+    task_id: mergeTaskId,
+    task_version: 3,
+    submitter_id: ownerId,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    result: 'done',
+    restored: false,
+    source_author_id: null,
+    source_created_at: null,
+    created_at: instant,
+  };
+}
+
+function makeNativeReportEvidence(): Record<string, unknown> {
+  return {
+    id: nativeReportEvidenceId,
+    task_id: mergeTaskId,
+    provenance: 'self_report',
+    // The referenced artifact was deleted; only its immutable snapshot stays.
+    artifact_id: nativeReportId,
+    source_artifact_id: null,
+    author_id: ownerId,
+    subject_id: null,
+    evidence_id: null,
+    submission_id: null,
+    progress_id: null,
+    task_version: 3,
+    artifact_provider: 'github',
+    artifact_kind: 'ci_run',
+    artifact_repo_owner: 'abbottis',
+    artifact_repo_name: 'ArkeBraid',
+    artifact_external_ref: '99',
+    artifact_url: ciRunUrl,
+    artifact_revision: null,
+    artifact_commit: null,
+    artifact_observed_commit: null,
+    artifact_observed_state: null,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    verdict: 'satisfied',
+    restored: false,
+    source_provenance: null,
+    source_author_id: null,
+    source_subject_id: null,
+    source_created_at: null,
+    created_at: instant,
+  };
+}
+
+function makeNativeObservationEvidence(): Record<string, unknown> {
+  return {
+    ...makeNativeReportEvidence(),
+    id: nativeObservationId,
+    provenance: 'external_observation',
+    artifact_id: nativeObservationRefId,
+    artifact_kind: 'pull_request',
+    artifact_url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+    artifact_external_ref: '7',
+    artifact_observed_commit: 'abcdefabcdefabcdefabcdefabcdefabcdefabcd',
+    artifact_observed_state: 'open',
+    criterion_ref: null,
+    criterion_version: null,
+    criterion_digest: null,
+    criterion_text: null,
+    criteria_missing: null,
+    verdict: 'unknown',
+  };
+}
+
+function makeNativeVerification(): Record<string, unknown> {
+  return {
+    ...makeNativeReportEvidence(),
+    id: nativeVerificationId,
+    provenance: 'verified',
+    artifact_id: null,
+    artifact_provider: null,
+    artifact_kind: null,
+    artifact_repo_owner: null,
+    artifact_repo_name: null,
+    artifact_external_ref: null,
+    artifact_url: null,
+    artifact_observed_commit: null,
+    artifact_observed_state: null,
+    author_id: nativeVerifierId,
+    subject_id: ownerId,
+    evidence_id: nativeReportEvidenceId,
+    submission_id: nativeSubmissionId,
+  };
+}
+
+function makeNativeBundle(): ProjectExportV4 {
+  const base = makeV3MergeBundle(mergeTaskId, []) as unknown as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...base,
+    schema_version: 4,
+    task_submissions: [
+      {
+        id: nativeSubmissionId,
+        task_id: mergeTaskId,
+        task_version: 3,
+        submitter_id: ownerId,
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: criterionDigest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        result: 'done',
+        created_at: instant,
+        restored: false,
+      },
+    ],
+    task_evidence: [
+      {
+        id: nativeReportEvidenceId,
+        task_id: mergeTaskId,
+        provenance: 'self_report',
+        artifact_id: nativeReportId,
+        source_artifact_id: null,
+        author_id: ownerId,
+        subject_id: null,
+        evidence_id: null,
+        submission_id: null,
+        progress_id: null,
+        task_version: 3,
+        artifact: {
+          provider: 'github',
+          kind: 'ci_run',
+          repo_owner: 'abbottis',
+          repo_name: 'ArkeBraid',
+          external_ref: '99',
+          url: ciRunUrl,
+          revision: null,
+          commit: null,
+          observed_commit: null,
+          observed_state: null,
+        },
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: criterionDigest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        verdict: 'satisfied',
+        created_at: instant,
+        restored: false,
+      },
+      {
+        id: nativeObservationId,
+        task_id: mergeTaskId,
+        provenance: 'external_observation',
+        artifact_id: nativeObservationRefId,
+        source_artifact_id: null,
+        author_id: ownerId,
+        subject_id: null,
+        evidence_id: null,
+        submission_id: null,
+        progress_id: null,
+        task_version: 3,
+        artifact: {
+          provider: 'github',
+          kind: 'pull_request',
+          repo_owner: 'abbottis',
+          repo_name: 'ArkeBraid',
+          external_ref: '7',
+          url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+          revision: null,
+          commit: null,
+          observed_commit: 'abcdefabcdefabcdefabcdefabcdefabcdefabcd',
+          observed_state: 'open',
+        },
+        criterion_ref: null,
+        criterion_version: null,
+        criterion_digest: null,
+        criterion_text: null,
+        criteria_missing: null,
+        verdict: 'unknown',
+        created_at: instant,
+        restored: false,
+      },
+      {
+        id: nativeVerificationId,
+        task_id: mergeTaskId,
+        provenance: 'verified',
+        artifact_id: null,
+        source_artifact_id: null,
+        author_id: nativeVerifierId,
+        subject_id: ownerId,
+        evidence_id: nativeReportEvidenceId,
+        submission_id: nativeSubmissionId,
+        progress_id: null,
+        task_version: 3,
+        artifact: null,
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: criterionDigest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        verdict: 'satisfied',
+        created_at: instant,
+        restored: false,
+      },
+    ],
+  } as unknown as ProjectExportV4;
+}
+
+describe('V4 native self-merge', () => {
+  it('merges a project own live export into itself without a write', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.members = [ownerId, agentId, nativeVerifierId];
+    state.submissions = [makeNativeSubmission()];
+    state.evidence = [
+      makeNativeReportEvidence(),
+      makeNativeObservationEvidence(),
+      makeNativeVerification(),
+    ];
+    const bundle: ProjectExportV4 = {
+      ...makeNativeBundle(),
+      questions: [],
+      comments: [],
+      task_progress: [],
+    };
+
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const previewCreated = preview.value.created as ProjectImportV4Counts;
+    const previewSkipped = preview.value.skipped as ProjectImportV4Counts;
+    expect(previewCreated.task_submissions).toBe(0);
+    expect(previewCreated.task_evidence).toBe(0);
+    expect(previewSkipped.task_submissions).toBe(1);
+    expect(previewSkipped.task_evidence).toBe(3);
+    expect(writes(state)).toEqual([]);
+
+    await importProjectMerge(fakePool(state), owner, projectId, key, {
+      strategy: 'merge_append_only',
+      dry_run: false,
+      restore_decisions: true,
+      bundle,
+    });
+    const evidenceWrites = writes(state).filter(
+      (sql) =>
+        sql.includes('public.task_submissions') ||
+        sql.includes('public.task_evidence'),
+    );
+    expect(evidenceWrites).toEqual([]);
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('INSERT INTO public.activity_log'),
+      ),
+    ).toBe(false);
+  });
+
+  it('rejects a changed native identity before any write', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.members = [ownerId, agentId, nativeVerifierId];
+    state.submissions = [makeNativeSubmission()];
+    state.evidence = [
+      makeNativeReportEvidence(),
+      makeNativeObservationEvidence(),
+      makeNativeVerification(),
+    ];
+    const bundle = makeNativeBundle();
+    bundle.task_submissions = [
+      { ...bundle.task_submissions[0]!, result: 'tampered' },
+    ];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(
+      writes(state).filter(
+        (sql) =>
+          sql.includes('public.task_submissions') ||
+          sql.includes('public.task_evidence'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('rejects two bundle rows that claim one target identity', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    // The stored row already carries the deterministic id of the source row.
+    const sourceId = nativeSubmissionId;
+    const storedId = deterministicUuid(
+      `${projectId}:taskSubmission:${sourceId}`,
+    );
+    state.submissions = [makeStoredSubmission(mergeTaskId, { id: storedId })];
+    const bundle = makeV4MergeBundle(
+      [
+        makeSubmission(mergeTaskId, sourceId),
+        makeSubmission(mergeTaskId, storedId),
+      ],
+      [],
+    );
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(
+      writes(state).filter(
+        (sql) =>
+          sql.includes('public.task_submissions') ||
+          sql.includes('public.task_evidence'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('rejects a restored entry claiming a live native row', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.members = [ownerId, agentId, nativeVerifierId];
+    state.submissions = [makeNativeSubmission()];
+    state.evidence = [
+      makeNativeReportEvidence(),
+      makeNativeObservationEvidence(),
+      makeNativeVerification(),
+    ];
+    const bundle = makeNativeBundle();
+    bundle.task_submissions = [
+      { ...bundle.task_submissions[0]!, restored: true },
+    ];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
   });
 });

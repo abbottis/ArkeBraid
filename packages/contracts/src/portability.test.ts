@@ -1045,6 +1045,23 @@ describe('V4 evidence validation', () => {
         ],
       }),
     ).toEqual({ ok: true });
+
+    // The genuine second-hop export carries the attestation, the report it
+    // attests and the original submission restored together, which is legal.
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [
+          {
+            ...bundle.task_evidence[0]!,
+            submission_id: submissionId,
+            restored: true,
+          },
+          { ...verification, restored: true },
+        ],
+      }),
+    ).toEqual({ ok: true });
   });
 
   it('keeps the original artifact id separate from the live exported id', () => {

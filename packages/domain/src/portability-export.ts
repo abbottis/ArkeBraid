@@ -481,7 +481,7 @@ function exportArtifactReference(row: ExportArtifactReferenceRow) {
   };
 }
 
-function exportTaskSubmission(row: ExportTaskSubmissionRow) {
+export function exportTaskSubmission(row: ExportTaskSubmissionRow) {
   return {
     id: row.id,
     task_id: row.task_id,
@@ -499,7 +499,7 @@ function exportTaskSubmission(row: ExportTaskSubmissionRow) {
   };
 }
 
-function exportTaskEvidence(row: ExportTaskEvidenceRow) {
+export function exportTaskEvidence(row: ExportTaskEvidenceRow) {
   const artifact =
     row.artifact_provider === null ||
     row.artifact_kind === null ||
