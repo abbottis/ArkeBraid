@@ -1,5 +1,5 @@
 {
-  "id": "ea470812-099d-478f-8728-46e74d7e93e4",
+  "id": "d684cc70-cf2f-4616-b2e6-0dc33fd7d840",
   "prevId": "2123cb83-2f2e-475a-92bb-a3c35e7e3932",
   "version": "7",
   "dialect": "postgresql",
@@ -6070,7 +6070,11 @@
         },
         "task_evidence_restored_verified_shape": {
           "name": "task_evidence_restored_verified_shape",
-          "value": "\"task_evidence\".\"provenance\" <> 'restored_verified' or (\"task_evidence\".\"restored\" and \"task_evidence\".\"source_provenance\" = 'verified' and \"task_evidence\".\"artifact_id\" is null and \"task_evidence\".\"artifact_provider\" is null and \"task_evidence\".\"subject_id\" is null and \"task_evidence\".\"criterion_ref\" is not null and \"task_evidence\".\"criterion_version\" is not null and \"task_evidence\".\"criterion_digest\" is not null and \"task_evidence\".\"criterion_text\" is not null and \"task_evidence\".\"criteria_missing\" is not null)"
+          "value": "\"task_evidence\".\"provenance\" <> 'restored_verified' or (\"task_evidence\".\"restored\" and \"task_evidence\".\"source_provenance\" = 'verified' and \"task_evidence\".\"source_subject_id\" is not null and \"task_evidence\".\"evidence_id\" is not null and \"task_evidence\".\"submission_id\" is not null and \"task_evidence\".\"artifact_id\" is null and \"task_evidence\".\"source_artifact_id\" is null and \"task_evidence\".\"artifact_provider\" is null and \"task_evidence\".\"subject_id\" is null and \"task_evidence\".\"criterion_ref\" is not null and \"task_evidence\".\"criterion_version\" is not null and \"task_evidence\".\"criterion_digest\" is not null and \"task_evidence\".\"criterion_text\" is not null and \"task_evidence\".\"criteria_missing\" is not null)"
+        },
+        "task_evidence_local_verified_shape": {
+          "name": "task_evidence_local_verified_shape",
+          "value": "\"task_evidence\".\"provenance\" <> 'verified' or \"task_evidence\".\"restored\" = false"
         },
         "task_evidence_verdict_valid": {
           "name": "task_evidence_verdict_valid",
@@ -6082,7 +6086,7 @@
         },
         "task_evidence_author_shape": {
           "name": "task_evidence_author_shape",
-          "value": "\"task_evidence\".\"provenance\" = 'external_observation' or \"task_evidence\".\"author_id\" is not null"
+          "value": "\"task_evidence\".\"provenance\" = 'restored_verified' or \"task_evidence\".\"author_id\" is not null"
         },
         "task_evidence_self_report_shape": {
           "name": "task_evidence_self_report_shape",

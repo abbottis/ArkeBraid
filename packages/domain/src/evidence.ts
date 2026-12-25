@@ -53,14 +53,14 @@ export const SUBMISSION_SELECT_COLUMNS = SUBMISSION_COLUMNS;
  */
 const ACCEPTANCE_CRITERIA_REF = 'acceptance_criteria';
 
-type SubmissionRow = Omit<TaskSubmission, 'created_at'> & {
+export type SubmissionRow = Omit<TaskSubmission, 'created_at'> & {
   created_at: Date | string;
   restored: boolean;
   source_author_id: string | null;
   source_created_at: Date | string | null;
 };
 
-type EvidenceRow = Omit<TaskEvidence, 'created_at' | 'artifact'> & {
+export type EvidenceRow = Omit<TaskEvidence, 'created_at' | 'artifact'> & {
   artifact_provider: string | null;
   artifact_kind: string | null;
   artifact_repo_owner: string | null;
@@ -367,6 +367,9 @@ export async function recordEvidence(
             );
             const linkedRow = linked.rows[0];
             if (linkedRow === undefined) throw new DomainError('not_found');
+            // A fresh local report may never attach to a restored submission:
+            // that would launder imported history into a local attestation.
+            if (linkedRow.restored) throw new DomainError('validation_failed');
             criterion = submissionCriterion(linkedRow);
             taskVersion = linkedRow.task_version;
           } else {
@@ -507,6 +510,10 @@ export async function verifyEvidence(
       if (target === undefined) throw new DomainError('not_found');
       if (target.submitter_id === current.principalId)
         throw new DomainError('forbidden');
+      // A restored submission is historical: it must never become the subject
+      // of a new local verification, which would grant imported history live
+      // local authority.
+      if (target.restored) throw new DomainError('forbidden');
       if (
         source.task_version !== target.task_version ||
         source.criterion_ref !== target.criterion_ref ||

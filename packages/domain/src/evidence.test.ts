@@ -733,6 +733,23 @@ describe('recordSubmission', () => {
 });
 
 describe('recordEvidence', () => {
+  it('refuses a fresh local report against a restored submission', async () => {
+    const state = seedState();
+    state.references = [makeReferenceRow()];
+    state.submissions = [makeSubmissionRow({ restored: true })];
+    await expect(
+      recordEvidence(evidencePool(state), owner, taskId, 'evidence-1', {
+        ...evidenceCreate,
+        submission_id: submissionId,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(
+      state.queries.some((insert) =>
+        insert.sql.includes('INSERT INTO public.task_evidence'),
+      ),
+    ).toBe(false);
+  });
+
   it('resolves the scoped reference and snapshots its canonical identity', async () => {
     const state = seedState();
     state.references = [
@@ -899,6 +916,23 @@ describe('recordEvidence', () => {
 });
 
 describe('verifyEvidence', () => {
+  it('refuses to verify a restored submission', async () => {
+    const state = seedState();
+    state.submissions = [makeSubmissionRow({ restored: true })];
+    state.evidence = [makeEvidenceRow()];
+    await expect(
+      verifyEvidence(evidencePool(state), owner, taskId, 'verify-1', {
+        ...verification,
+        submission_id: submissionId,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(
+      state.queries.some((insert) =>
+        insert.sql.includes('INSERT INTO public.task_evidence'),
+      ),
+    ).toBe(false);
+  });
+
   it('lets a workspace owner bind evidence and another principal submission', async () => {
     const state = seedState();
     state.submissions = [makeSubmissionRow()];

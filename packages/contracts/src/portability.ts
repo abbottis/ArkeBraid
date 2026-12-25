@@ -352,6 +352,7 @@ export const exportTaskEvidenceSchema = z.strictObject({
   task_id: uuid,
   provenance: evidenceSourceProvenanceSchema,
   artifact_id: uuid.nullable(),
+  source_artifact_id: uuid.nullable(),
   author_id: uuid.nullable(),
   subject_id: uuid.nullable(),
   evidence_id: uuid.nullable(),
@@ -808,6 +809,11 @@ export function validateProjectExportBundle(
     const evidenceById = new Map(
       bundle.task_evidence.map((evidence) => [evidence.id, evidence] as const),
     );
+    const submissionById = new Map(
+      bundle.task_submissions.map(
+        (submission) => [submission.id, submission] as const,
+      ),
+    );
     for (const submission of bundle.task_submissions) {
       if (!taskIds.has(submission.task_id)) {
         return {
@@ -874,28 +880,91 @@ export function validateProjectExportBundle(
         evidence.criterion_digest !== null &&
         evidence.criterion_text !== null &&
         evidence.criteria_missing !== null;
+      const criterionAbsent =
+        evidence.criterion_ref === null &&
+        evidence.criterion_version === null &&
+        evidence.criterion_digest === null &&
+        evidence.criterion_text === null &&
+        evidence.criteria_missing === null;
+      const linkedSubmission =
+        evidence.submission_id === null
+          ? undefined
+          : submissionById.get(evidence.submission_id);
       if (evidence.provenance === 'verified') {
         if (
           !criterionPresent ||
           evidence.evidence_id === null ||
           evidence.submission_id === null ||
+          evidence.subject_id === null ||
+          evidence.author_id === null ||
           evidence.artifact !== null ||
-          evidence.artifact_id !== null
+          evidence.artifact_id !== null ||
+          evidence.source_artifact_id !== null
         ) {
           return {
             ok: false,
             reason: `task_evidence ${evidence.id} is not a complete verification`,
           };
         }
+        if (linkedSubmission !== undefined && linkedSubmission.restored) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} verifies a restored submission`,
+          };
+        }
+        if (
+          linkedSubmission !== undefined &&
+          (evidence.subject_id !== linkedSubmission.submitter_id ||
+            evidence.task_version !== linkedSubmission.task_version ||
+            evidence.criterion_ref !== linkedSubmission.criterion_ref ||
+            evidence.criterion_version !== linkedSubmission.criterion_version ||
+            evidence.criterion_digest !== linkedSubmission.criterion_digest ||
+            evidence.criterion_text !== linkedSubmission.criterion_text ||
+            evidence.criteria_missing !== linkedSubmission.criteria_missing)
+        ) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} does not match the immutable submission it verifies`,
+          };
+        }
+      } else if (evidence.provenance === 'external_observation') {
+        if (
+          !criterionAbsent ||
+          evidence.artifact === null ||
+          evidence.artifact_id === null ||
+          evidence.author_id === null ||
+          evidence.subject_id !== null ||
+          evidence.evidence_id !== null ||
+          evidence.submission_id !== null ||
+          evidence.verdict !== 'unknown'
+        ) {
+          return {
+            ok: false,
+            reason: `task_evidence ${evidence.id} is not a complete observation`,
+          };
+        }
       } else if (
         !criterionPresent ||
         evidence.artifact === null ||
         evidence.artifact_id === null ||
-        evidence.author_id === null
+        evidence.author_id === null ||
+        evidence.subject_id !== null ||
+        evidence.evidence_id !== null
       ) {
         return {
           ok: false,
           reason: `task_evidence ${evidence.id} is missing its immutable snapshot`,
+        };
+      }
+      if (
+        !evidence.restored &&
+        evidence.provenance === 'self_report' &&
+        linkedSubmission !== undefined &&
+        linkedSubmission.restored
+      ) {
+        return {
+          ok: false,
+          reason: `task_evidence ${evidence.id} reports against a restored submission`,
         };
       }
     }

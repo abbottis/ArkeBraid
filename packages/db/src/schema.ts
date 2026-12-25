@@ -2456,7 +2456,11 @@ export const taskEvidence = pgTable(
     ),
     check(
       'task_evidence_restored_verified_shape',
-      sql`${table.provenance} <> 'restored_verified' or (${table.restored} and ${table.sourceProvenance} = 'verified' and ${table.artifactId} is null and ${table.artifactProvider} is null and ${table.subjectId} is null and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.criterionText} is not null and ${table.criteriaMissing} is not null)`,
+      sql`${table.provenance} <> 'restored_verified' or (${table.restored} and ${table.sourceProvenance} = 'verified' and ${table.sourceSubjectId} is not null and ${table.evidenceId} is not null and ${table.submissionId} is not null and ${table.artifactId} is null and ${table.sourceArtifactId} is null and ${table.artifactProvider} is null and ${table.subjectId} is null and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.criterionText} is not null and ${table.criteriaMissing} is not null)`,
+    ),
+    check(
+      'task_evidence_local_verified_shape',
+      sql`${table.provenance} <> 'verified' or ${table.restored} = false`,
     ),
     check(
       'task_evidence_verdict_valid',
@@ -2465,7 +2469,7 @@ export const taskEvidence = pgTable(
     check('task_evidence_task_version_positive', sql`${table.taskVersion} > 0`),
     check(
       'task_evidence_author_shape',
-      sql`${table.provenance} = 'external_observation' or ${table.authorId} is not null`,
+      sql`${table.provenance} = 'restored_verified' or ${table.authorId} is not null`,
     ),
     check(
       'task_evidence_self_report_shape',

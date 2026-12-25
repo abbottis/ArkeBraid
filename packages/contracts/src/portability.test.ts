@@ -757,6 +757,8 @@ const submissionId = '00000000-0000-4000-8000-0000000000b0';
 const evidenceId = '00000000-0000-4000-8000-0000000000b1';
 const verificationId = '00000000-0000-4000-8000-0000000000b2';
 const criterionDigest = 'a'.repeat(64);
+const observationId = '00000000-0000-4000-8000-0000000000b3';
+const verifierId = '00000000-0000-4000-8000-0000000000b4';
 
 function makeV4Bundle(): ProjectExportV4 {
   const base = makeV3Bundle() as unknown as Record<string, unknown>;
@@ -785,6 +787,7 @@ function makeV4Bundle(): ProjectExportV4 {
         task_id: parentTaskId,
         provenance: 'self_report',
         artifact_id: linkId,
+        source_artifact_id: null,
         author_id: participantId,
         subject_id: null,
         evidence_id: null,
@@ -815,6 +818,252 @@ function makeV4Bundle(): ProjectExportV4 {
     ],
   } as unknown as ProjectExportV4;
 }
+
+describe('V4 evidence validation', () => {
+  it('accepts a real V4 specimen with a criterion-free observation and a local verification', () => {
+    const bundle = makeV4Bundle();
+    const observation = {
+      ...bundle.task_evidence[0]!,
+      id: observationId,
+      provenance: 'external_observation' as const,
+      author_id: participantId,
+      artifact_id: linkId,
+      source_artifact_id: null,
+      criterion_ref: null,
+      criterion_version: null,
+      criterion_digest: null,
+      criterion_text: null,
+      criteria_missing: null,
+      verdict: 'unknown' as const,
+      artifact: {
+        provider: 'github' as const,
+        kind: 'pull_request' as const,
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '41',
+        url: 'https://github.com/abbottis/ArkeBraid/pull/41',
+        revision: null,
+        commit: null,
+        observed_commit: '0123456789abcdef0123456789abcdef01234567',
+        observed_state: 'open' as const,
+      },
+    };
+    const verification = {
+      ...bundle.task_evidence[0]!,
+      id: verificationId,
+      provenance: 'verified' as const,
+      artifact_id: null,
+      source_artifact_id: null,
+      author_id: verifierId,
+      subject_id: participantId,
+      evidence_id: evidenceId,
+      submission_id: submissionId,
+      artifact: null,
+    };
+    const specimen = {
+      ...bundle,
+      task_evidence: [bundle.task_evidence[0]!, observation, verification],
+    };
+    expect(projectExportV4Schema.parse(specimen).task_evidence).toHaveLength(3);
+    expect(validateProjectExportBundle(specimen)).toEqual({ ok: true });
+  });
+
+  it('validates each provenance class independently', () => {
+    const bundle = makeV4Bundle();
+    const base = bundle.task_evidence[0]!;
+    const withCriteria = {
+      ...bundle,
+      task_evidence: [
+        {
+          ...base,
+          provenance: 'external_observation' as const,
+          verdict: 'unknown' as const,
+          criterion_ref: 'acceptance_criteria',
+        },
+      ],
+    };
+    expect(validateProjectExportBundle(withCriteria)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is not a complete observation`,
+    });
+
+    const linkedObservation = {
+      ...bundle,
+      task_evidence: [
+        {
+          ...base,
+          provenance: 'external_observation' as const,
+          verdict: 'unknown' as const,
+          criterion_ref: null,
+          criterion_version: null,
+          criterion_digest: null,
+          criterion_text: null,
+          criteria_missing: null,
+          submission_id: submissionId,
+        },
+      ],
+    };
+    expect(validateProjectExportBundle(linkedObservation)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is not a complete observation`,
+    });
+
+    const verifiedObservation = {
+      ...bundle,
+      task_evidence: [
+        {
+          ...base,
+          provenance: 'external_observation' as const,
+          verdict: 'satisfied' as const,
+          criterion_ref: null,
+          criterion_version: null,
+          criterion_digest: null,
+          criterion_text: null,
+          criteria_missing: null,
+        },
+      ],
+    };
+    expect(validateProjectExportBundle(verifiedObservation)).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} is not a complete observation`,
+    });
+  });
+
+  it('binds a verification to the immutable submission it attests', () => {
+    const bundle = makeV4Bundle();
+    const verification = {
+      ...bundle.task_evidence[0]!,
+      id: verificationId,
+      provenance: 'verified' as const,
+      artifact_id: null,
+      source_artifact_id: null,
+      author_id: verifierId,
+      subject_id: participantId,
+      evidence_id: evidenceId,
+      submission_id: submissionId,
+      artifact: null,
+    };
+
+    const wrongVersion = {
+      ...bundle,
+      task_evidence: [
+        bundle.task_evidence[0]!,
+        { ...verification, task_version: 2 },
+      ],
+    };
+    expect(validateProjectExportBundle(wrongVersion)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} does not match the immutable submission it verifies`,
+    });
+
+    const wrongCriterion = {
+      ...bundle,
+      task_evidence: [
+        bundle.task_evidence[0]!,
+        { ...verification, criterion_digest: 'b'.repeat(64) },
+      ],
+    };
+    expect(validateProjectExportBundle(wrongCriterion)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} does not match the immutable submission it verifies`,
+    });
+
+    const wrongSubject = {
+      ...bundle,
+      task_evidence: [
+        bundle.task_evidence[0]!,
+        { ...verification, subject_id: verifierId },
+      ],
+    };
+    expect(validateProjectExportBundle(wrongSubject)).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} does not match the immutable submission it verifies`,
+    });
+  });
+
+  it('rejects a verification of a restored submission and a fresh report against one', () => {
+    const bundle = makeV4Bundle();
+    const restoredSubmission = {
+      ...bundle.task_submissions[0]!,
+      restored: true,
+      source_author_id: participantId,
+      source_created_at: instant,
+    };
+    const verification = {
+      ...bundle.task_evidence[0]!,
+      id: verificationId,
+      provenance: 'verified' as const,
+      artifact_id: null,
+      source_artifact_id: null,
+      author_id: verifierId,
+      subject_id: participantId,
+      evidence_id: evidenceId,
+      submission_id: submissionId,
+      artifact: null,
+    };
+
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [bundle.task_evidence[0]!, verification],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: `task_evidence ${verificationId} verifies a restored submission`,
+    });
+
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [
+          {
+            ...bundle.task_evidence[0]!,
+            submission_id: submissionId,
+            restored: false,
+          },
+        ],
+      }),
+    ).toEqual({
+      ok: false,
+      reason: `task_evidence ${evidenceId} reports against a restored submission`,
+    });
+
+    // A restored report against a restored submission is historical and legal.
+    expect(
+      validateProjectExportBundle({
+        ...bundle,
+        task_submissions: [restoredSubmission],
+        task_evidence: [
+          {
+            ...bundle.task_evidence[0]!,
+            submission_id: submissionId,
+            restored: true,
+            source_artifact_id: linkId,
+          },
+        ],
+      }),
+    ).toEqual({ ok: true });
+  });
+
+  it('keeps the original artifact id separate from the live exported id', () => {
+    const bundle = makeV4Bundle();
+    const row = {
+      ...bundle.task_evidence[0]!,
+      artifact_id: linkId,
+      source_artifact_id: '00000000-0000-4000-8000-0000000000aa',
+    };
+    const parsed = projectExportV4Schema.parse({
+      ...bundle,
+      task_evidence: [row],
+    });
+    expect(parsed.task_evidence[0]!.artifact_id).toBe(linkId);
+    expect(parsed.task_evidence[0]!.source_artifact_id).toBe(
+      '00000000-0000-4000-8000-0000000000aa',
+    );
+  });
+});
 
 describe('V4 evidence export schema', () => {
   it('accepts a well-formed V4 bundle and rejects unsupported formats', () => {

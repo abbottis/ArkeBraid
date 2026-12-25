@@ -35,6 +35,7 @@ const mergeTaskId = '00000000-0000-4000-8000-00000000000e';
 const mergeQuestionId = '00000000-0000-4000-8000-00000000000f';
 const mergeCommentId = '00000000-0000-4000-8000-000000000010';
 const artifactReferenceId = '00000000-0000-4000-8000-000000000030';
+const originalArtifactReferenceId = '00000000-0000-4000-8000-000000000031';
 const nativeProgressId = '00000000-0000-4000-8000-000000000031';
 const linkedArtifactReferenceId = '00000000-0000-4000-8000-000000000033';
 const addedArtifactReferenceId = '00000000-0000-4000-8000-000000000034';
@@ -387,6 +388,7 @@ function makeEvidenceRow(
     task_id: taskId,
     provenance: 'self_report',
     artifact_id: artifactReferenceId,
+    source_artifact_id: null,
     author_id: participantId,
     subject_id: null,
     evidence_id: null,
@@ -413,6 +415,73 @@ function makeEvidenceRow(
     verdict: 'satisfied',
     created_at: instant,
     restored: false,
+    ...overrides,
+  };
+}
+
+function makeStoredSubmission(
+  taskId: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: submissionId,
+    task_id: taskId,
+    task_version: 3,
+    submitter_id: ownerId,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    result: 'done',
+    restored: true,
+    source_author_id: participantId,
+    source_created_at: instant,
+    created_at: instant,
+    ...overrides,
+  };
+}
+
+function makeStoredEvidenceRow(
+  taskId: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: evidenceId,
+    task_id: taskId,
+    provenance: 'self_report',
+    artifact_id: deterministicUuid(
+      `${projectId}:artifactReference:${artifactReferenceId}`,
+    ),
+    source_artifact_id: artifactReferenceId,
+    author_id: ownerId,
+    subject_id: null,
+    evidence_id: null,
+    submission_id: null,
+    progress_id: null,
+    task_version: 3,
+    artifact_provider: 'github',
+    artifact_kind: 'ci_run',
+    artifact_repo_owner: 'abbottis',
+    artifact_repo_name: 'ArkeBraid',
+    artifact_external_ref: '99',
+    artifact_url: ciRunUrl,
+    artifact_revision: null,
+    artifact_commit: null,
+    artifact_observed_commit: null,
+    artifact_observed_state: null,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    verdict: 'satisfied',
+    restored: true,
+    source_provenance: 'self_report',
+    source_author_id: participantId,
+    source_subject_id: null,
+    source_created_at: instant,
+    created_at: instant,
     ...overrides,
   };
 }
@@ -1579,8 +1648,8 @@ describe('V4 evidence graph', () => {
   it('keeps a V4 self-merge idempotent with no new records, writes or audit', async () => {
     const state = seedState();
     state.tasks = [{ id: mergeTaskId, number: 7 }];
-    state.submissions = [{ id: submissionId }];
-    state.evidence = [{ id: evidenceId }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
     const bundle = makeV4MergeBundle(
       [makeSubmission(mergeTaskId)],
       [makeEvidenceRow(mergeTaskId)],
@@ -1646,12 +1715,42 @@ describe('V4 evidence graph', () => {
     ).toBe(false);
   });
 
+  it('rejects a changed native-id row before any write', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [
+      makeStoredSubmission(mergeTaskId, { criterion_digest: 'b'.repeat(64) }),
+    ];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
+    const bundle = makeV4MergeBundle(
+      [makeSubmission(mergeTaskId)],
+      [makeEvidenceRow(mergeTaskId)],
+    );
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    // The mismatch is rejected while planning, before any evidence INSERT.
+    expect(
+      writes(state).filter(
+        (sql) =>
+          sql.includes('public.task_submissions') ||
+          sql.includes('public.task_evidence'),
+      ),
+    ).toEqual([]);
+  });
+
   it('restores a source verification as restored_verified without local authority', async () => {
     const state = seedState();
-    state.tasks = [];
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
     state.members = [ownerId, agentId, verifierId];
-    state.submissions = [{ id: submissionId }];
-    state.evidence = [{ id: evidenceId }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
     const bundle = makeV4MergeBundle(
       [makeSubmission(mergeTaskId)],
       [
@@ -1696,6 +1795,53 @@ describe('V4 evidence graph', () => {
     expect(verification!.params[30]).toBe(verifierId);
     expect(verification!.params[31]).toBe(participantId);
     expect(verification!.params[32]).toBeNull();
+  });
+
+  it('restores a criterion-free external observation with its source facts intact', async () => {
+    const state = seedState();
+    const observation = makeEvidenceRow(rootTaskId, {
+      provenance: 'external_observation',
+      author_id: participantId,
+      subject_id: null,
+      evidence_id: null,
+      submission_id: null,
+      criterion_ref: null,
+      criterion_version: null,
+      criterion_digest: null,
+      criterion_text: null,
+      criteria_missing: null,
+      verdict: 'unknown',
+      source_artifact_id: artifactReferenceId,
+    });
+    const bundle: ProjectExportV4 = {
+      ...makeV4Bundle(),
+      task_evidence: [observation],
+    };
+
+    await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      restore_decisions: true,
+      bundle,
+    });
+
+    const inserted = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_evidence'),
+    );
+    expect(inserted).toBeDefined();
+    expect(inserted!.params[4]).toBe('external_observation');
+    // The live target id is planned; the original source id is kept separately.
+    expect(typeof inserted!.params[5]).toBe('string');
+    expect(inserted!.params[5]).not.toBe(artifactReferenceId);
+    expect(inserted!.params[6]).toBe(ownerId);
+    expect(inserted!.params[7]).toBeNull();
+    expect(inserted!.params[11]).toBe(3);
+    expect(inserted!.params[22]).toBeNull();
+    expect(inserted!.params[27]).toBe('unknown');
+    expect(inserted!.params[28]).toBe(true);
+    expect(inserted!.params[29]).toBe('external_observation');
+    expect(inserted!.params[30]).toBe(participantId);
+    expect(inserted!.params[32]).toBe(artifactReferenceId);
   });
 
   it('rejects a cross-task submission link before any write', async () => {
@@ -1809,7 +1955,7 @@ describe('V4 evidence graph', () => {
         source_provenance: 'external_observation',
         source_author_id: participantId,
         source_subject_id: null,
-        source_artifact_id: artifactReferenceId,
+        source_artifact_id: originalArtifactReferenceId,
         source_created_at: instant,
         created_at: instant,
       },
@@ -1830,6 +1976,11 @@ describe('V4 evidence graph', () => {
     expect(v4.task_evidence[0]!.author_id).toBe(participantId);
     expect(v4.task_evidence[0]!.artifact?.observed_state).toBe('open');
     expect(v4.task_evidence[0]!.verdict).toBe('unknown');
+    // The live exported id and the original source id stay separate.
+    expect(v4.task_evidence[0]!.artifact_id).toBe(artifactReferenceId);
+    expect(v4.task_evidence[0]!.source_artifact_id).toBe(
+      originalArtifactReferenceId,
+    );
 
     const v1 = (await exportProject(
       fakePool(state),

@@ -23,6 +23,8 @@ import {
   type ProjectImportV2Counts,
   type ProjectImportV3Counts,
   type ProjectImportV4Counts,
+  type ExportTaskEvidence,
+  type ExportTaskSubmission,
 } from '@arkebraid/contracts';
 import {
   actorInput,
@@ -42,6 +44,12 @@ import {
   writable,
   type WriteResult,
 } from './core.js';
+import {
+  EVIDENCE_SELECT_COLUMNS,
+  SUBMISSION_SELECT_COLUMNS,
+  type EvidenceRow,
+  type SubmissionRow,
+} from './evidence.js';
 import {
   canonicalInstant,
   loadExistingDecisions,
@@ -646,6 +654,97 @@ function previewPrincipalWarnings(
   }
 }
 
+interface PlannedEvidenceRow {
+  entry: ExportTaskEvidence;
+  targetId: string;
+  verification: boolean;
+  artifactId: string | null;
+  sourceArtifactId: string | null;
+  submissionId: string | null;
+  linkedEvidenceId: string | null;
+  progressId: string | null;
+  authorId: string | null;
+  subjectId: string | null;
+}
+
+function sameInstant(
+  left: Date | string | null,
+  right: Date | string | null,
+): boolean {
+  if (left === null || right === null) return left === right;
+  return new Date(left).getTime() === new Date(right).getTime();
+}
+
+/**
+ * A native or deterministic id match is only a no-op when the stored row has
+ * the same immutable meaning and the same scoped links. Anything else is a
+ * changed record and must be rejected before any write.
+ */
+function submissionMatches(
+  stored: SubmissionRow,
+  entry: ExportTaskSubmission,
+  taskId: string,
+  submitterId: string,
+): boolean {
+  return (
+    stored.task_id === taskId &&
+    stored.task_version === entry.task_version &&
+    stored.submitter_id === submitterId &&
+    stored.criterion_ref === entry.criterion_ref &&
+    stored.criterion_version === entry.criterion_version &&
+    stored.criterion_digest === entry.criterion_digest &&
+    stored.criterion_text === entry.criterion_text &&
+    stored.criteria_missing === entry.criteria_missing &&
+    stored.result === entry.result &&
+    stored.source_author_id === entry.submitter_id &&
+    sameInstant(stored.source_created_at ?? stored.created_at, entry.created_at)
+  );
+}
+
+function evidenceMatches(
+  stored: EvidenceRow,
+  planned: PlannedEvidenceRow,
+  taskId: string,
+): boolean {
+  const { entry } = planned;
+  const artifact = entry.artifact;
+  const artifactMatches =
+    artifact === null
+      ? stored.artifact_provider === null
+      : stored.artifact_provider === artifact.provider &&
+        stored.artifact_kind === artifact.kind &&
+        stored.artifact_repo_owner === artifact.repo_owner &&
+        stored.artifact_repo_name === artifact.repo_name &&
+        stored.artifact_external_ref === artifact.external_ref &&
+        stored.artifact_url === artifact.url &&
+        stored.artifact_revision === artifact.revision &&
+        stored.artifact_commit === artifact.commit &&
+        stored.artifact_observed_commit === artifact.observed_commit &&
+        stored.artifact_observed_state === artifact.observed_state;
+  return (
+    stored.task_id === taskId &&
+    stored.provenance ===
+      (planned.verification ? 'restored_verified' : entry.provenance) &&
+    stored.source_provenance === entry.provenance &&
+    stored.artifact_id === planned.artifactId &&
+    stored.source_artifact_id === planned.sourceArtifactId &&
+    stored.author_id === planned.authorId &&
+    stored.subject_id === planned.subjectId &&
+    stored.evidence_id === planned.linkedEvidenceId &&
+    stored.submission_id === planned.submissionId &&
+    stored.progress_id === planned.progressId &&
+    stored.task_version === entry.task_version &&
+    artifactMatches &&
+    stored.criterion_ref === entry.criterion_ref &&
+    stored.criterion_version === entry.criterion_version &&
+    stored.criterion_digest === entry.criterion_digest &&
+    stored.criterion_text === entry.criterion_text &&
+    stored.criteria_missing === entry.criteria_missing &&
+    stored.verdict === entry.verdict &&
+    sameInstant(stored.source_created_at ?? stored.created_at, entry.created_at)
+  );
+}
+
 interface EvidenceGraphArgs {
   client: PoolClient;
   workspaceId: string;
@@ -691,18 +790,38 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
     skipped,
   } = args;
 
-  const existingSubmissions = await client.query<{ id: string }>(
-    'SELECT id FROM public.task_submissions WHERE workspace_id=$1 AND project_id=$2',
+  /**
+   * Every row is planned and compared before the first write so a changed
+   * native id, an inconsistent link or a cross-task reference cannot leave a
+   * partial evidence graph behind.
+   */
+  const existingSubmissions = await client.query<SubmissionRow>(
+    `SELECT ${SUBMISSION_SELECT_COLUMNS} FROM public.task_submissions
+     WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
-  const existingEvidence = await client.query<{ id: string }>(
-    'SELECT id FROM public.task_evidence WHERE workspace_id=$1 AND project_id=$2',
+  const existingEvidence = await client.query<EvidenceRow>(
+    `SELECT ${EVIDENCE_SELECT_COLUMNS} FROM public.task_evidence
+     WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
-  const submissionIds = new Set(existingSubmissions.rows.map((row) => row.id));
-  const evidenceIds = new Set(existingEvidence.rows.map((row) => row.id));
+  const submissionById = new Map(
+    existingSubmissions.rows.map((row) => [row.id, row] as const),
+  );
+  const evidenceById = new Map(
+    existingEvidence.rows.map((row) => [row.id, row] as const),
+  );
 
+  interface PlannedSubmission {
+    entry: ExportTaskSubmission;
+    targetId: string;
+    submitterId: string;
+    fresh: boolean;
+  }
+  const plannedSubmissions: PlannedSubmission[] = [];
   const submissionIdOf = new Map<string, string>();
+  const reservedSubmissionIds = new Set<string>();
+
   for (const entry of bundle.task_submissions) {
     if (numberMappedTaskIds.has(entry.task_id)) {
       throw new DomainError('validation_failed');
@@ -710,47 +829,32 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
     const taskId = taskIdOf.get(entry.task_id);
     if (taskId === undefined) throw new DomainError('validation_failed');
     const candidate = detId('taskSubmission', entry.id);
-    const matched = submissionIds.has(entry.id)
+    if (reservedSubmissionIds.has(candidate)) {
+      throw new DomainError('validation_failed');
+    }
+    const matched = submissionById.has(entry.id)
       ? entry.id
-      : submissionIds.has(candidate)
+      : submissionById.has(candidate)
         ? candidate
         : null;
+    const submitterId = map.required(entry.submitter_id);
     if (matched !== null) {
+      const stored = submissionById.get(matched)!;
+      if (!submissionMatches(stored, entry, taskId, submitterId)) {
+        throw new DomainError('validation_failed');
+      }
       skipped.task_submissions++;
       submissionIdOf.set(entry.id, matched);
       continue;
     }
-    submissionIds.add(candidate);
+    reservedSubmissionIds.add(candidate);
+    plannedSubmissions.push({
+      entry,
+      targetId: candidate,
+      submitterId,
+      fresh: true,
+    });
     submissionIdOf.set(entry.id, candidate);
-    created.task_submissions++;
-    if (write) {
-      await client.query(
-        `INSERT INTO public.task_submissions
-         (id, workspace_id, project_id, task_id, task_version, submitter_id,
-          criterion_ref, criterion_version, criterion_digest, criterion_text,
-          criteria_missing, result, restored, source_author_id,
-          source_created_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
-        [
-          candidate,
-          workspaceId,
-          projectId,
-          taskId,
-          entry.task_version,
-          map.required(entry.submitter_id),
-          entry.criterion_ref,
-          entry.criterion_version,
-          entry.criterion_digest,
-          entry.criterion_text,
-          entry.criteria_missing,
-          entry.result,
-          true,
-          entry.submitter_id,
-          entry.created_at,
-          entry.created_at,
-        ],
-      );
-    }
   }
 
   /**
@@ -763,24 +867,16 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
     ...bundle.task_evidence.filter((row) => row.provenance !== 'verified'),
     ...bundle.task_evidence.filter((row) => row.provenance === 'verified'),
   ];
+  const plannedEvidence: PlannedEvidenceRow[] = [];
   const evidenceIdOf = new Map<string, string>();
+  const reservedEvidenceIds = new Set<string>();
+
   for (const entry of ordered) {
     if (numberMappedTaskIds.has(entry.task_id)) {
       throw new DomainError('validation_failed');
     }
     const taskId = taskIdOf.get(entry.task_id);
     if (taskId === undefined) throw new DomainError('validation_failed');
-    const candidate = detId('taskEvidence', entry.id);
-    const matched = evidenceIds.has(entry.id)
-      ? entry.id
-      : evidenceIds.has(candidate)
-        ? candidate
-        : null;
-    if (matched !== null) {
-      skipped.task_evidence++;
-      evidenceIdOf.set(entry.id, matched);
-      continue;
-    }
     const verification = entry.provenance === 'verified';
     if (
       !verification &&
@@ -788,17 +884,17 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
     ) {
       throw new DomainError('validation_failed');
     }
-    const submissionId =
-      entry.submission_id === null
-        ? null
-        : submissionIdOf.get(entry.submission_id);
-    if (entry.submission_id !== null && submissionId === undefined) {
-      throw new DomainError('validation_failed');
+    let submissionId: string | null = null;
+    if (entry.submission_id !== null) {
+      const mapped = submissionIdOf.get(entry.submission_id);
+      if (mapped === undefined) throw new DomainError('validation_failed');
+      submissionId = mapped;
     }
-    const linkedEvidenceId =
-      entry.evidence_id === null ? null : evidenceIdOf.get(entry.evidence_id);
-    if (entry.evidence_id !== null && linkedEvidenceId === undefined) {
-      throw new DomainError('validation_failed');
+    let linkedEvidenceId: string | null = null;
+    if (entry.evidence_id !== null) {
+      const mapped = evidenceIdOf.get(entry.evidence_id);
+      if (mapped === undefined) throw new DomainError('validation_failed');
+      linkedEvidenceId = mapped;
     }
     const progressId = resolveImportedProgressId(
       progressTaskOf,
@@ -809,69 +905,146 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
     /**
      * A live reference keeps its canonical matched id; a deleted reference
      * keeps a deterministic id whose immutable snapshot lives on this row.
+     * The original source id stays separate so provenance survives a re-export.
      */
     const artifactId =
       entry.artifact_id === null
         ? null
         : (referenceIdBySourceId.get(entry.artifact_id) ??
           detId('artifactReference', entry.artifact_id));
-    evidenceIds.add(candidate);
-    evidenceIdOf.set(entry.id, candidate);
-    created.task_evidence++;
-    if (write) {
-      await client.query(
-        `INSERT INTO public.task_evidence
-         (id, workspace_id, project_id, task_id, provenance, artifact_id,
-          author_id, subject_id, evidence_id, submission_id, progress_id,
-          task_version, artifact_provider, artifact_kind, artifact_repo_owner,
-          artifact_repo_name, artifact_external_ref, artifact_url,
-          artifact_revision, artifact_commit, artifact_observed_commit,
-          artifact_observed_state, criterion_ref, criterion_version,
-          criterion_digest, criterion_text, criteria_missing, verdict,
-          restored, source_provenance, source_author_id, source_subject_id,
-          source_artifact_id, source_created_at, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
-                 $17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
-                 $31,$32,$33,$34,$35)`,
-        [
-          candidate,
-          workspaceId,
-          projectId,
-          taskId,
-          verification ? 'restored_verified' : entry.provenance,
-          verification ? null : artifactId,
-          verification ? null : map.required(entry.author_id!),
-          verification ? null : map.optional(entry.subject_id),
-          linkedEvidenceId,
-          submissionId,
-          progressId,
-          entry.task_version,
-          verification ? null : entry.artifact!.provider,
-          verification ? null : entry.artifact!.kind,
-          verification ? null : entry.artifact!.repo_owner,
-          verification ? null : entry.artifact!.repo_name,
-          verification ? null : entry.artifact!.external_ref,
-          verification ? null : entry.artifact!.url,
-          verification ? null : entry.artifact!.revision,
-          verification ? null : entry.artifact!.commit,
-          verification ? null : entry.artifact!.observed_commit,
-          verification ? null : entry.artifact!.observed_state,
-          entry.criterion_ref,
-          entry.criterion_version,
-          entry.criterion_digest,
-          entry.criterion_text,
-          entry.criteria_missing,
-          entry.verdict,
-          true,
-          entry.provenance,
-          entry.author_id,
-          entry.subject_id,
-          entry.artifact_id,
-          entry.created_at,
-          entry.created_at,
-        ],
-      );
+    const sourceArtifactId =
+      entry.artifact_id === null
+        ? null
+        : (entry.source_artifact_id ?? entry.artifact_id);
+    const authorId = verification ? null : map.required(entry.author_id!);
+    const subjectId = verification ? null : map.optional(entry.subject_id);
+
+    const candidate = detId('taskEvidence', entry.id);
+    if (reservedEvidenceIds.has(candidate)) {
+      throw new DomainError('validation_failed');
     }
+    const matched = evidenceById.has(entry.id)
+      ? entry.id
+      : evidenceById.has(candidate)
+        ? candidate
+        : null;
+    const planned: PlannedEvidenceRow = {
+      entry,
+      targetId: candidate,
+      verification,
+      artifactId,
+      sourceArtifactId,
+      submissionId,
+      linkedEvidenceId,
+      progressId,
+      authorId,
+      subjectId,
+    };
+    if (matched !== null) {
+      const stored = evidenceById.get(matched)!;
+      if (!evidenceMatches(stored, planned, taskId)) {
+        throw new DomainError('validation_failed');
+      }
+      skipped.task_evidence++;
+      evidenceIdOf.set(entry.id, matched);
+      continue;
+    }
+    reservedEvidenceIds.add(candidate);
+    plannedEvidence.push(planned);
+    evidenceIdOf.set(entry.id, candidate);
+  }
+
+  created.task_submissions += plannedSubmissions.length;
+  created.task_evidence += plannedEvidence.length;
+  if (!write) return;
+
+  for (const planned of plannedSubmissions) {
+    const { entry } = planned;
+    const taskId = taskIdOf.get(entry.task_id)!;
+    await client.query(
+      `INSERT INTO public.task_submissions
+       (id, workspace_id, project_id, task_id, task_version, submitter_id,
+        criterion_ref, criterion_version, criterion_digest, criterion_text,
+        criteria_missing, result, restored, source_author_id,
+        source_created_at, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+      [
+        planned.targetId,
+        workspaceId,
+        projectId,
+        taskId,
+        entry.task_version,
+        planned.submitterId,
+        entry.criterion_ref,
+        entry.criterion_version,
+        entry.criterion_digest,
+        entry.criterion_text,
+        entry.criteria_missing,
+        entry.result,
+        true,
+        entry.submitter_id,
+        entry.created_at,
+        entry.created_at,
+      ],
+    );
+  }
+
+  for (const planned of plannedEvidence) {
+    const { entry } = planned;
+    const taskId = taskIdOf.get(entry.task_id)!;
+    const verification = planned.verification;
+    await client.query(
+      `INSERT INTO public.task_evidence
+       (id, workspace_id, project_id, task_id, provenance, artifact_id,
+        author_id, subject_id, evidence_id, submission_id, progress_id,
+        task_version, artifact_provider, artifact_kind, artifact_repo_owner,
+        artifact_repo_name, artifact_external_ref, artifact_url,
+        artifact_revision, artifact_commit, artifact_observed_commit,
+        artifact_observed_state, criterion_ref, criterion_version,
+        criterion_digest, criterion_text, criteria_missing, verdict,
+        restored, source_provenance, source_author_id, source_subject_id,
+        source_artifact_id, source_created_at, created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,
+               $17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,
+               $31,$32,$33,$34,$35)`,
+      [
+        planned.targetId,
+        workspaceId,
+        projectId,
+        taskId,
+        verification ? 'restored_verified' : entry.provenance,
+        verification ? null : planned.artifactId,
+        planned.authorId,
+        planned.subjectId,
+        planned.linkedEvidenceId,
+        planned.submissionId,
+        planned.progressId,
+        entry.task_version,
+        verification ? null : entry.artifact!.provider,
+        verification ? null : entry.artifact!.kind,
+        verification ? null : entry.artifact!.repo_owner,
+        verification ? null : entry.artifact!.repo_name,
+        verification ? null : entry.artifact!.external_ref,
+        verification ? null : entry.artifact!.url,
+        verification ? null : entry.artifact!.revision,
+        verification ? null : entry.artifact!.commit,
+        verification ? null : entry.artifact!.observed_commit,
+        verification ? null : entry.artifact!.observed_state,
+        entry.criterion_ref,
+        entry.criterion_version,
+        entry.criterion_digest,
+        entry.criterion_text,
+        entry.criteria_missing,
+        entry.verdict,
+        true,
+        entry.provenance,
+        entry.author_id,
+        entry.subject_id,
+        planned.sourceArtifactId,
+        entry.created_at,
+        entry.created_at,
+      ],
+    );
   }
 }
 
@@ -897,6 +1070,8 @@ async function createImport(
   created.task_submissions = 0;
   created.task_evidence = 0;
   const skipped = emptyImportV4Counts();
+  /** Source artifact id -> resolved live target id, for V4 evidence linkage. */
+  const referenceIdBySourceId = new Map<string, string>();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
@@ -1264,6 +1439,8 @@ async function createImport(
 
   if (bundle.schema_version === 3 || bundle.schema_version === 4) {
     const plannedMeanings = new Map<string, string>();
+    /** Storage identity -> planned target id, so collapsed duplicates agree. */
+    const plannedIdByKey = new Map<string, string>();
     for (const reference of bundle.artifact_references) {
       const taskId = taskIdOf.get(reference.task_id);
       if (taskId === undefined) throw new DomainError('service_unavailable');
@@ -1305,12 +1482,15 @@ async function createImport(
         if (previousMeaning !== meaning) {
           throw new DomainError('validation_failed');
         }
+        referenceIdBySourceId.set(reference.id, plannedIdByKey.get(key)!);
         created.artifact_references -= 1;
         skipped.artifact_references++;
         warn(warnings, 'Duplicate artifact reference identity');
         continue;
       }
       plannedMeanings.set(key, meaning);
+      plannedIdByKey.set(key, candidate);
+      referenceIdBySourceId.set(reference.id, candidate);
       if (!write) continue;
       const clash = await client.query<{ id: string }>(
         'SELECT id FROM public.task_external_links WHERE workspace_id=$1 AND id=$2',
@@ -1386,7 +1566,7 @@ async function createImport(
       taskIdOf,
       numberMappedTaskIds: new Set(),
       progressTaskOf,
-      referenceIdBySourceId: new Map(),
+      referenceIdBySourceId,
       detId: idOf,
       created,
       skipped,
