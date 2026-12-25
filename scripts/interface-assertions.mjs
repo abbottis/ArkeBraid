@@ -756,11 +756,12 @@ async function bounded(promise) {
 }
 
 /** Read-only durability evidence against only this disposable browser database. */
-function executionSnapshot(taskId) {
+function executionSnapshot(taskId, projectId = fixture.executionProjectId) {
   if (
     process.env.ARKEBRAID_BROWSER_DATABASE !== '1' ||
     !/^arkebraid-browser-[0-9a-f]{10}_default$/.test(fixture.dockerNetwork) ||
-    !/^[0-9a-f-]{36}$/.test(taskId)
+    !/^[0-9a-f-]{36}$/.test(taskId) ||
+    !/^[0-9a-f-]{36}$/.test(projectId)
   )
     throw new Error('Execution evidence requires the private browser driver.');
   const result = spawnSync(
@@ -804,7 +805,7 @@ function executionSnapshot(taskId) {
       input: JSON.stringify({
         taskId,
         projects: [
-          fixture.executionProjectId,
+          projectId,
           fixture.pausedProjectId,
           fixture.archivedProjectId,
         ],
@@ -4612,11 +4613,15 @@ try {
   await check(
     'WP08 task evidence shows provenance, keeps a contributor read-only and lets the owner verify another submission',
     async () => {
+      const narrow = { width: 390, height: 844 };
       const contributorContext = await newContext({
         locale: 'en-US',
         colorScheme: 'light',
+        viewport: narrow,
       });
       try {
+        await display('en', 'light');
+        await page.setViewportSize(narrow);
         const evidenceProject = await coreApi('POST', '/projects', {
           name: 'WP08 evidence verification',
         });
@@ -4689,8 +4694,8 @@ try {
           { role: 'contributor' },
         );
         assert.equal(granted.role, 'contributor');
-        // The contributor reports a result and records evidence from a scoped
-        // reference; both are real writes with the contributor's own session.
+        // The contributor reports a result and links a scoped evidence report to
+        // that exact immutable submission, so the owner can verify it.
         const submission = await contributorApi(
           'POST',
           `/tasks/${evidenceTask.id}/submissions`,
@@ -4700,34 +4705,54 @@ try {
         const report = await contributorApi(
           'POST',
           `/tasks/${evidenceTask.id}/evidence`,
-          { artifact_id: reference.id, verdict: 'satisfied' },
+          {
+            artifact_id: reference.id,
+            submission_id: submission.value.id,
+            verdict: 'satisfied',
+          },
         );
         assert.equal(report.status, 201);
         assert.equal(report.value.provenance, 'self_report');
         assert.equal(report.value.restored, false);
+        assert.equal(report.value.submission_id, submission.value.id);
+        assert.equal(report.value.criterion_ref, 'acceptance_criteria');
+        assert.equal(report.value.verdict, 'satisfied');
         // The contributor reads provenance but is never offered verification.
         const contributorPage = await contributorContext.newPage();
         await contributorPage.goto(
           `${fixture.origin}/#projects/${evidenceProject.id}/tasks/${evidenceTask.id}`,
         );
+        await contributorPage.getByTestId('locale-select').selectOption('en');
+        await expect(contributorPage.locator('html')).toHaveAttribute(
+          'lang',
+          'en',
+        );
         await contributorPage.getByTestId('task-evidence-open').click();
-        await expect(
-          contributorPage.getByTestId('task-evidence-item').first(),
-        ).toBeVisible();
-        await expect(
-          contributorPage.getByTestId('task-evidence-item').first(),
-        ).toContainText('Self-reported');
+        const contributorReport = contributorPage.locator(
+          `[data-testid="task-evidence-item"][data-provenance="self_report"][data-submission-id="${submission.value.id}"]`,
+        );
+        await expect(contributorReport).toHaveCount(1);
+        await expect(contributorReport).toContainText('Self-reported');
         await expect(
           contributorPage.getByTestId('task-evidence-verify'),
         ).toHaveCount(0);
         await contributorPage.close();
+        // Attestation is not a lifecycle event: capture the task before any of
+        // it so the version/lifecycle/claim assertions stay honest.
+        const before = await coreApi('GET', `/tasks/${evidenceTask.id}`);
+        assert.equal(before.lifecycle, 'open');
+        assert.equal(before.active_claim, null);
+        assert.equal(before.completion, null);
         // The owner verifies that exact other submission through the real POST.
-        await page.setViewportSize({ width: 1280, height: 900 });
         await navigate(
           `#projects/${evidenceProject.id}/tasks/${evidenceTask.id}`,
         );
         await page.getByTestId('task-evidence-open').click();
-        const verifyButton = page.getByTestId('task-evidence-verify');
+        const contributorRow = page.locator(
+          `[data-testid="task-evidence-item"][data-provenance="self_report"][data-submission-id="${submission.value.id}"]`,
+        );
+        await expect(contributorRow).toHaveCount(1);
+        const verifyButton = contributorRow.getByTestId('task-evidence-verify');
         await expect(verifyButton).toHaveCount(1);
         await expect(verifyButton).toHaveAttribute(
           'data-submission-id',
@@ -4746,42 +4771,80 @@ try {
             .getByTestId('task-evidence-item')
             .filter({ hasText: 'Independently verified' }),
         ).toHaveCount(1);
-        // The owner's own submission never offers self verification.
+        // The owner's own genuinely linked report is visible but never offers
+        // self verification.
         const ownerSubmission = await coreApi(
           'POST',
           `/tasks/${evidenceTask.id}/submissions`,
           { result: 'Owner note' },
         );
+        const ownerReport = await coreApi(
+          'POST',
+          `/tasks/${evidenceTask.id}/evidence`,
+          {
+            artifact_id: reference.id,
+            submission_id: ownerSubmission.id,
+            verdict: 'satisfied',
+          },
+        );
+        assert.equal(ownerReport.value.submission_id, ownerSubmission.id);
         await page.reload();
         await expect(page.getByTestId('protected-shell')).toBeVisible();
         await page.getByTestId('task-evidence-open').click();
-        await expect(
-          page.locator(
-            `[data-testid="task-evidence-verify"][data-submission-id="${ownerSubmission.id}"]`,
-          ),
-        ).toHaveCount(0);
-        // Attestation is not a lifecycle event: version, lifecycle and claims
-        // are untouched.
+        const ownerRow = page.locator(
+          `[data-testid="task-evidence-item"][data-submission-id="${ownerSubmission.id}"]`,
+        );
+        await expect(ownerRow).toHaveCount(1);
+        await expect(ownerRow.getByTestId('task-evidence-verify')).toHaveCount(
+          0,
+        );
+        // Verification did not advance the task.
         const afterAttestation = await coreApi(
           'GET',
           `/tasks/${evidenceTask.id}`,
         );
+        assert.equal(afterAttestation.version, before.version);
         assert.equal(afterAttestation.lifecycle, 'open');
         assert.equal(afterAttestation.active_claim, null);
         assert.equal(afterAttestation.completion, null);
         // Ordinary direct Done still creates exactly one completion.
         await page.getByTestId('task-result').fill('Done after evidence');
-        await executionClick(evidenceTask.id, 'complete', 'task-done');
+        const completed = await executionClick(
+          evidenceTask.id,
+          'complete',
+          'task-done',
+        );
+        assert.deepEqual(completed.intent.body, {
+          mode: 'quick',
+          result: 'Done after evidence',
+        });
+        assert.equal(completed.value.version, before.version + 1);
+        assert.equal(completed.value.lifecycle, 'done');
+        assert.equal(completed.value.active_claim, null);
         await expect(page.getByTestId('task-completion-result')).toHaveText(
           'Done after evidence',
         );
-        const completed = await coreApi('GET', `/tasks/${evidenceTask.id}`);
-        assert.equal(completed.lifecycle, 'done');
-        assert.equal(completed.completion.result, 'Done after evidence');
+        const saved = await coreApi('GET', `/tasks/${evidenceTask.id}`);
+        assert.equal(saved.lifecycle, 'done');
+        assert.equal(saved.completion.result, 'Done after evidence');
+        // Read-only durability evidence: exactly one real completion and no
+        // lingering claim for the completed task.
+        const durable = executionSnapshot(evidenceTask.id, evidenceProject.id);
+        assert.equal(durable.completions.length, 1);
+        assert.equal(durable.completions[0].result, 'Done after evidence');
+        assert.equal(durable.claims.length, 1);
+        assert.equal(durable.claims[0].state, 'completed');
+        assert.equal(
+          durable.audit.filter((entry) => entry.event === 'task_completed')
+            .length,
+          1,
+        );
         await noOverflow();
       } finally {
         await contributorContext.close();
         // Restore the narrow Kanban board the downstream touch case depends on.
+        await display('de', 'dark');
+        await page.setViewportSize({ width: 540, height: 820 });
         await openKanban(responsiveProject.id, page);
       }
     },

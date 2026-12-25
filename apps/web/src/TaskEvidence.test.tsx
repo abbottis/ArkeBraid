@@ -2,6 +2,7 @@ import { createI18n } from '@arkebraid/i18n';
 import {
   taskEvidenceListResponseSchema,
   taskEvidenceSchema,
+  taskSubmissionCreateSchema,
   taskSubmissionListResponseSchema,
   taskSubmissionSchema,
   type Task,
@@ -10,7 +11,13 @@ import {
 import { renderToStaticMarkup } from 'react-dom/server';
 import { I18nextProvider } from 'react-i18next';
 import { describe, expect, it, vi } from 'vitest';
-import { TaskEvidence, TaskEvidenceList } from './TaskEvidence.js';
+import {
+  TaskEvidence,
+  TaskEvidenceList,
+  evidenceWriteIntent,
+  sendEvidenceWrite,
+  type EvidenceWriteIntent,
+} from './TaskEvidence.js';
 
 const i18n = await createI18n('en');
 
@@ -216,5 +223,90 @@ describe('task evidence panel', () => {
     const html = markup();
     expect(html).toContain('data-testid="task-evidence-empty"');
     expect(html).toContain('No evidence or result submissions recorded yet.');
+  });
+});
+
+describe('evidence write intents', () => {
+  const body = taskSubmissionCreateSchema.parse({ result: 'It works' });
+  const path = `/tasks/${encodeURIComponent(task.id)}/submissions`;
+
+  it('reuses one key across an ambiguous failure and a manual retry', async () => {
+    const calls: { key: unknown; method: unknown; csrf: unknown }[] = [];
+    const api = {
+      request: vi.fn(
+        async (_path: string, _schema: unknown, options: object) => {
+          const request = options as {
+            idempotencyKey?: unknown;
+            method?: unknown;
+            csrf?: unknown;
+          };
+          calls.push({
+            key: request.idempotencyKey,
+            method: request.method,
+            csrf: request.csrf,
+          });
+          if (calls.length === 1) throw new TypeError('response was lost');
+          return taskSubmissionSchema.parse(submission);
+        },
+      ),
+    } as unknown as Parameters<typeof sendEvidenceWrite>[0]['api'];
+    const first = evidenceWriteIntent(null, task.id, 'submission', body);
+    const intent: EvidenceWriteIntent = first;
+    const controller = new AbortController();
+
+    await expect(
+      sendEvidenceWrite({
+        api,
+        path,
+        schema: taskSubmissionSchema,
+        body,
+        intent,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow('response was lost');
+    await expect(
+      sendEvidenceWrite({
+        api,
+        path,
+        schema: taskSubmissionSchema,
+        body,
+        intent,
+        signal: controller.signal,
+      }),
+    ).resolves.toMatchObject({ id: submissionId });
+
+    expect(calls).toHaveLength(2);
+    expect(calls[0]?.method).toBe('POST');
+    expect(calls[0]?.csrf).toBe(true);
+    expect(calls[0]?.key).toBe(intent.key);
+    expect(calls[1]?.key).toBe(calls[0]?.key);
+  });
+
+  it('keeps the same intent for the same task, action and payload', () => {
+    const first = evidenceWriteIntent(null, task.id, 'submission', body);
+    expect(evidenceWriteIntent(first, task.id, 'submission', body)).toBe(first);
+    expect(evidenceWriteIntent(first, task.id, 'report', body).key).not.toBe(
+      first.key,
+    );
+    expect(
+      evidenceWriteIntent(first, otherId, 'submission', body).key,
+    ).not.toBe(first.key);
+    expect(
+      evidenceWriteIntent(first, task.id, 'submission', {
+        result: 'It works differently',
+      }).key,
+    ).not.toBe(first.key);
+  });
+
+  it('starts a fresh key once an accepted result clears the intent', () => {
+    const first = evidenceWriteIntent(null, task.id, 'report', {
+      artifact_id: null,
+      verdict: 'satisfied',
+    });
+    const cleared = evidenceWriteIntent(null, task.id, 'report', {
+      artifact_id: null,
+      verdict: 'satisfied',
+    });
+    expect(cleared.key).not.toBe(first.key);
   });
 });

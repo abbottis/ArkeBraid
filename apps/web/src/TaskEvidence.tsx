@@ -19,7 +19,7 @@ import {
 } from '@arkebraid/contracts';
 import { aborted, type ApiClient } from './api.js';
 import { ErrorNotice, errorCode } from './components.js';
-import { newIdempotencyKey } from './drafts.js';
+import { newIdempotencyKey, samePayload } from './drafts.js';
 
 type EvidenceProvenance = (typeof evidenceProvenanceSchema.options)[number];
 type EvidenceVerdict = (typeof evidenceVerdictSchema.options)[number];
@@ -51,6 +51,57 @@ function stateKey(value: string): string {
 }
 
 const shortId = (value: string) => value.slice(0, 8);
+
+export type EvidenceWriteAction = 'submission' | 'report' | 'verification';
+
+/**
+ * One stable idempotency key per task, action and payload intent. An ambiguous
+ * failure keeps the intent so a manual retry resends the exact same key instead
+ * of risking a duplicate record; an accepted result clears it, and a changed
+ * payload, action or task deliberately starts a new intent. The intent lives in
+ * component memory only: nothing is persisted and there are no background
+ * retries.
+ */
+export interface EvidenceWriteIntent {
+  readonly key: string;
+  readonly payload: {
+    readonly task_id: string;
+    readonly action: EvidenceWriteAction;
+    readonly body: unknown;
+  };
+}
+
+export function evidenceWriteIntent(
+  current: EvidenceWriteIntent | null,
+  taskId: string,
+  action: EvidenceWriteAction,
+  body: unknown,
+): EvidenceWriteIntent {
+  const payload = { task_id: taskId, action, body };
+  if (current && samePayload(current.payload, payload)) return current;
+  return { key: newIdempotencyKey(), payload };
+}
+
+/**
+ * One evidence write attempt. The caller owns the intent, so the key is part of
+ * the request and a retry after a lost response reuses it.
+ */
+export async function sendEvidenceWrite<T>(args: {
+  api: ApiClient;
+  path: string;
+  schema: { parse(value: unknown): T };
+  body: unknown;
+  intent: EvidenceWriteIntent;
+  signal: AbortSignal;
+}): Promise<T> {
+  return args.api.request(args.path, args.schema, {
+    method: 'POST',
+    body: args.body,
+    csrf: true,
+    idempotencyKey: args.intent.key,
+    signal: args.signal,
+  });
+}
 
 /**
  * Presentational evidence history: provenance, authored versus provider
@@ -103,6 +154,7 @@ export function TaskEvidenceList({
                 className="task-progress-entry"
                 data-testid="task-evidence-item"
                 data-provenance={row.provenance}
+                data-submission-id={row.submission_id ?? ''}
               >
                 <div className="task-row-meta">
                   <span className="badge badge-muted">
@@ -249,6 +301,9 @@ export function TaskEvidence({
   const [referenceId, setReferenceId] = useState('');
   const [verdict, setVerdict] = useState<EvidenceVerdict>('satisfied');
   const request = useRef<AbortController | null>(null);
+  const submissionIntent = useRef<EvidenceWriteIntent | null>(null);
+  const reportIntent = useRef<EvidenceWriteIntent | null>(null);
+  const verifyIntent = useRef<EvidenceWriteIntent | null>(null);
 
   useEffect(
     () => () => {
@@ -308,18 +363,23 @@ export function TaskEvidence({
     setNotice(null);
     try {
       const parsed = taskSubmissionCreateSchema.parse({ result: value });
-      await api.request(
-        `/tasks/${encodeURIComponent(task.id)}/submissions`,
-        taskSubmissionSchema,
-        {
-          method: 'POST',
-          body: parsed,
-          csrf: true,
-          idempotencyKey: newIdempotencyKey(),
-          signal: controller.signal,
-        },
+      const intent = evidenceWriteIntent(
+        submissionIntent.current,
+        task.id,
+        'submission',
+        parsed,
       );
+      submissionIntent.current = intent;
+      await sendEvidenceWrite({
+        api,
+        path: `/tasks/${encodeURIComponent(task.id)}/submissions`,
+        schema: taskSubmissionSchema,
+        body: parsed,
+        intent,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) return;
+      submissionIntent.current = null;
       setResult('');
       setNotice('evidenceSubmissionSaved');
       onTaskChanged();
@@ -345,18 +405,23 @@ export function TaskEvidence({
         artifact_id: referenceId,
         verdict,
       });
-      await api.request(
-        `/tasks/${encodeURIComponent(task.id)}/evidence`,
-        taskEvidenceSchema,
-        {
-          method: 'POST',
-          body: parsed,
-          csrf: true,
-          idempotencyKey: newIdempotencyKey(),
-          signal: controller.signal,
-        },
+      const intent = evidenceWriteIntent(
+        reportIntent.current,
+        task.id,
+        'report',
+        parsed,
       );
+      reportIntent.current = intent;
+      await sendEvidenceWrite({
+        api,
+        path: `/tasks/${encodeURIComponent(task.id)}/evidence`,
+        schema: taskEvidenceSchema,
+        body: parsed,
+        intent,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) return;
+      reportIntent.current = null;
       setReferenceId('');
       setNotice('evidenceReportSaved');
       onTaskChanged();
@@ -382,18 +447,23 @@ export function TaskEvidence({
         submission_id: submission.id,
         verdict: 'satisfied',
       });
-      await api.request(
-        `/tasks/${encodeURIComponent(task.id)}/evidence/verifications`,
-        taskEvidenceSchema,
-        {
-          method: 'POST',
-          body: parsed,
-          csrf: true,
-          idempotencyKey: newIdempotencyKey(),
-          signal: controller.signal,
-        },
+      const intent = evidenceWriteIntent(
+        verifyIntent.current,
+        task.id,
+        'verification',
+        parsed,
       );
+      verifyIntent.current = intent;
+      await sendEvidenceWrite({
+        api,
+        path: `/tasks/${encodeURIComponent(task.id)}/evidence/verifications`,
+        schema: taskEvidenceSchema,
+        body: parsed,
+        intent,
+        signal: controller.signal,
+      });
       if (controller.signal.aborted) return;
+      verifyIntent.current = null;
       setNotice('evidenceVerified');
       onTaskChanged();
     } catch (failure) {

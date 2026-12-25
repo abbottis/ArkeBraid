@@ -6,9 +6,11 @@ a result or verifying a submission never changes task lifecycle, never claims a
 task and never releases a claim.
 
 Every evidence write needs an authenticated actor and the task's project scope.
-The three write routes use the ordinary `Idempotency-Key` header and return
-`Idempotency-Replayed`. They do not take `If-Match` and never change the task
-version, because they never mutate the task.
+There are exactly four write routes, and each uses the ordinary `Idempotency-Key`
+header and returns `Idempotency-Replayed`. None of them takes `If-Match` and none
+changes the task version, because they never mutate the task. A repeated request
+with the same key and the same body replays the stored result instead of writing
+again, including the provider-observation route, which does not re-fetch.
 
 | Method | Path                                             | Access | Body                                                             |
 | ------ | ------------------------------------------------ | ------ | ---------------------------------------------------------------- |
@@ -48,7 +50,9 @@ rejected, and the imported `cached_state` of a GitHub reference is never treated
 as a provider observation. `progress_id` and `submission_id` are optional and
 must belong to the same task. A report linked to a submission adopts that
 submission's immutable criterion and version rather than the current task text.
-Contradictory reports are all kept; evidence is append-only and never deduplicated.
+Contradictory reports and contradictory observations are all retained: evidence
+is append-only and is never deduplicated, so a later observation never replaces
+or erases an earlier one.
 
 `POST /tasks/{task_id}/evidence/observations` records a bounded,
 server-attributed observation for a GitHub pull request or commit reference.
@@ -64,6 +68,8 @@ only when the provider response matches the reference's canonical source, and it
 stays `null` otherwise. The authored `commit` and `revision` are kept separately
 and are never relabelled as provider-confirmed. Every observation carries
 `verdict: "unknown"`: a provider status proves nothing about acceptance criteria.
+A replay with the same key returns the stored observation without another
+provider read, so a replay never depends on the provider being reachable.
 There is no route that fetches a caller-supplied URL and no generic ingestion
 path.
 
@@ -84,7 +90,8 @@ Verification is the only evidence operation that requires a distinct role. All
 of the following must hold, checked inside the project lock before replay:
 
 - the actor holds an active authenticated **human session**;
-- the actor is the workspace owner or a maintainer of that project;
+- the actor is the **human Owner** of the workspace or a **human Maintainer** of
+  that project; an agent token never satisfies this;
 - the submitter and the verifier are different principals;
 - the evidence row is a live (non-restored) report bound to the supplied
   submission and matches its immutable task version, criterion reference,
@@ -92,7 +99,8 @@ of the following must hold, checked inside the project lock before replay:
 
 Verification records the immutable submitted version, not the current task
 revision, and it never upgrades a task. Restored history can never be verified
-and never grants local authority.
+and never grants local authority. A same-request replay returns the stored
+verification and remains idempotent.
 
 ## Provenance
 
