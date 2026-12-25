@@ -3,8 +3,10 @@ import {
   evidenceArtifactSnapshotSchema,
   evidenceProvenanceSchema,
   evidenceVerdictSchema,
+  taskEvidenceContextPageSchema,
   taskEvidenceCreateSchema,
   taskEvidenceListQuerySchema,
+  taskEvidenceObservationCreateSchema,
   taskEvidenceSchema,
   taskEvidenceVerificationCreateSchema,
   taskSubmissionCreateSchema,
@@ -314,5 +316,63 @@ describe('taskEvidenceListQuerySchema', () => {
     expect(taskEvidenceListQuerySchema.safeParse({ limit: 0 }).success).toBe(
       false,
     );
+  });
+});
+
+describe('taskEvidenceObservationCreateSchema', () => {
+  it('requires an exact scoped reference selector only', () => {
+    expect(
+      taskEvidenceObservationCreateSchema.parse({ reference_id: artifactId }),
+    ).toEqual({ reference_id: artifactId });
+  });
+
+  it('rejects caller-supplied source fields or a URL', () => {
+    expect(
+      taskEvidenceObservationCreateSchema.safeParse({
+        reference_id: artifactId,
+        url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+      }).success,
+    ).toBe(false);
+    expect(
+      taskEvidenceObservationCreateSchema.safeParse({
+        reference_id: artifactId,
+        repo_owner: 'abbottis',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects a malformed reference selector', () => {
+    expect(
+      taskEvidenceObservationCreateSchema.safeParse({ reference_id: 'nope' })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe('taskEvidenceContextPageSchema', () => {
+  it('parses a bounded page with a continuation cursor', () => {
+    const page = taskEvidenceContextPageSchema.parse({
+      evidence: [],
+      returned: 0,
+      next_cursor: null,
+    });
+    expect(page.returned).toBe(0);
+    expect(
+      taskEvidenceContextPageSchema.safeParse({
+        evidence: [],
+        returned: 1,
+        next_cursor: 'not a cursor',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('bounds the page and the returned count', () => {
+    expect(
+      taskEvidenceContextPageSchema.safeParse({
+        evidence: [],
+        returned: 101,
+        next_cursor: null,
+      }).success,
+    ).toBe(false);
   });
 });

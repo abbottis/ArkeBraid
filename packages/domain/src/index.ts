@@ -144,9 +144,11 @@ export {
 export {
   recordSubmission,
   recordEvidence,
+  observeEvidence,
   verifyEvidence,
   listTaskEvidence,
   listTaskSubmissions,
+  listProjectEvidenceForContext,
 } from './evidence.js';
 export { searchWorkspace } from './search.js';
 export type {

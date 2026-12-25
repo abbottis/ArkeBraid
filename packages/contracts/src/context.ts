@@ -10,6 +10,11 @@ import { projectSchema } from './projects.js';
 import { questionIdSchema, taskProgressSchema } from './questions.js';
 import { decisionOriginSchema, decisionStateSchema } from './decisions.js';
 import { artifactReferenceKindSchema } from './artifacts.js';
+import {
+  evidenceArtifactSnapshotSchema,
+  evidenceProvenanceSchema,
+  evidenceVerdictSchema,
+} from './evidence.js';
 
 const positiveInteger = z.number().int().min(1).max(2_147_483_647);
 const nonNegativeInteger = z.number().int().min(0).max(2_147_483_647);
@@ -34,6 +39,8 @@ export const contextQuerySchema = z.strictObject({
   decisions_cursor: contextCursor.optional(),
   references: z.boolean().default(false),
   references_cursor: contextCursor.optional(),
+  evidence: z.boolean().default(false),
+  evidence_cursor: contextCursor.optional(),
 });
 
 export type ContextQuery = z.output<typeof contextQuerySchema>;
@@ -55,6 +62,8 @@ export const contextHttpQuerySchema = z.strictObject({
   decisions_cursor: contextCursor.optional(),
   references: contextDecisionFlagSchema.optional(),
   references_cursor: contextCursor.optional(),
+  evidence: contextDecisionFlagSchema.optional(),
+  evidence_cursor: contextCursor.optional(),
 });
 
 const contextPrincipalSchema = z.strictObject({
@@ -286,6 +295,31 @@ export const contextReferencesSectionSchema = z.strictObject({
   items: z.array(contextArtifactReferenceSchema).max(10),
 });
 
+export const contextEvidenceSchema = z.strictObject({
+  id: z.uuid(),
+  provenance: evidenceProvenanceSchema,
+  verdict: evidenceVerdictSchema,
+  task: contextArtifactReferenceTaskSchema,
+  artifact: evidenceArtifactSnapshotSchema.nullable(),
+  criterion_ref: z.string().min(1).max(120).nullable(),
+  criterion_version: z.string().min(1).max(64).nullable(),
+  criterion_digest: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .nullable(),
+  criteria_missing: z.boolean().nullable(),
+  submission_id: z.uuid().nullable(),
+  created_at: z.iso.datetime(),
+  detail: z.string().min(1),
+});
+
+export const contextEvidenceSectionSchema = z.strictObject({
+  status: z.literal('available'),
+  scope: z.literal('project_evidence'),
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextEvidenceSchema).max(10),
+});
+
 export const contextTruncationSchema = z.strictObject({
   sections: z
     .array(
@@ -299,6 +333,7 @@ export const contextTruncationSchema = z.strictObject({
           'prerequisites_blockers',
           'decisions',
           'references',
+          'evidence',
         ]),
         limit: z.number().int().min(1).max(10),
         returned: z.number().int().min(0).max(10),
@@ -307,7 +342,7 @@ export const contextTruncationSchema = z.strictObject({
         next_cursor: contextCursor.nullable(),
       }),
     )
-    .max(8),
+    .max(9),
 });
 
 export const contextFreshnessSchema = z.strictObject({
@@ -330,6 +365,7 @@ export const projectContextResponseSchema = z.strictObject({
   prerequisites_blockers: contextBlockersSectionSchema,
   decisions: contextDecisionsSectionSchema.optional(),
   references: contextReferencesSectionSchema.optional(),
+  evidence: contextEvidenceSectionSchema.optional(),
   truncation: contextTruncationSchema,
   freshness: contextFreshnessSchema,
 });
@@ -347,4 +383,8 @@ export type ContextArtifactReference = z.output<
 >;
 export type ContextReferencesSection = z.output<
   typeof contextReferencesSectionSchema
+>;
+export type ContextEvidence = z.output<typeof contextEvidenceSchema>;
+export type ContextEvidenceSection = z.output<
+  typeof contextEvidenceSectionSchema
 >;

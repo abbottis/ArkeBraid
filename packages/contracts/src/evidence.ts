@@ -25,9 +25,11 @@ import { taskExternalLinkStateSchema } from './links.js';
  *   never accepted as a local observation. `verified` rows are local
  *   attestations that bind an immutable evidence row and another principal's
  *   submission on the same task, against the immutable submitted revision.
- *   `external_observation` is reserved for the next slice's authentic
- *   observation transport and is never derived from imported or cached GitHub
- *   fields here.
+ *   `external_observation` is a bounded, server-attributed observation of an
+ *   already supported GitHub pull request or commit source, fetched through the
+ *   existing GitHub status primitive. It never comes from a caller-supplied URL
+ *   or from imported or cached provider state, and it attaches no acceptance
+ *   criterion: GitHub status alone never proves acceptance criteria.
  *
  * Contradictory observations are preserved: the verdict is part of the
  * natural shape of a row rather than a deduplication key, and nothing here
@@ -230,6 +232,35 @@ export const taskEvidenceVerificationCreateSchema = z.strictObject({
   verdict: evidenceVerdictSchema,
 });
 
+/**
+ * A bounded, explicit observation command for an already supported GitHub pull
+ * request or commit reference. The caller only selects the exact scoped
+ * reference; the server fetches the canonical provider state and attributes the
+ * observation itself. No URL, identity or provider field is accepted from the
+ * caller, so imported or cached state cannot be forged as a local observation.
+ */
+export const taskEvidenceObservationCreateSchema = z.strictObject({
+  reference_id: z.uuid(),
+});
+
+export const evidenceCursorSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .refine((value) => !value.includes('\n') && !value.includes('\r'));
+
+/**
+ * Bounded project evidence page for the strictly opt-in startup context
+ * projection. It carries no criterion text so the projection stays small; the
+ * full immutable record remains at the task evidence route.
+ */
+export const taskEvidenceContextPageSchema = z.strictObject({
+  evidence: z.array(taskEvidenceSchema).max(100),
+  returned: z.number().int().min(0).max(100),
+  next_cursor: evidenceCursorSchema.nullable(),
+});
+
 export const taskEvidenceListQuerySchema = z.strictObject({
   limit: z
     .union([
@@ -254,6 +285,12 @@ export type TaskEvidence = z.infer<typeof taskEvidenceSchema>;
 export type TaskEvidenceCreate = z.input<typeof taskEvidenceCreateSchema>;
 export type TaskEvidenceVerificationCreate = z.input<
   typeof taskEvidenceVerificationCreateSchema
+>;
+export type TaskEvidenceObservationCreate = z.input<
+  typeof taskEvidenceObservationCreateSchema
+>;
+export type TaskEvidenceContextPage = z.output<
+  typeof taskEvidenceContextPageSchema
 >;
 export type TaskEvidenceListQuery = z.output<
   typeof taskEvidenceListQuerySchema

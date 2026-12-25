@@ -138,6 +138,16 @@ import {
   taskExternalLinkIdSchema,
   taskExternalLinkListResponseSchema,
   taskExternalLinkSchema,
+  taskEvidenceContextPageSchema,
+  taskEvidenceCreateSchema,
+  taskEvidenceListQuerySchema,
+  taskEvidenceListResponseSchema,
+  taskEvidenceObservationCreateSchema,
+  taskEvidenceSchema,
+  taskEvidenceVerificationCreateSchema,
+  taskSubmissionCreateSchema,
+  taskSubmissionListResponseSchema,
+  taskSubmissionSchema,
   decisionActivityListResponseSchema,
   decisionActivityQuerySchema,
   decisionCreateSchema,
@@ -541,6 +551,21 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     QuestionHistory: jsonSchema(questionHistorySchema),
     HandoffReceipt: jsonSchema(handoffReceiptSchema),
     TaskProgress: jsonSchema(taskProgressSchema),
+    TaskSubmission: jsonSchema(taskSubmissionSchema),
+    TaskSubmissionCreate: jsonSchema(taskSubmissionCreateSchema, 'input'),
+    TaskSubmissionListResponse: jsonSchema(taskSubmissionListResponseSchema),
+    TaskEvidence: jsonSchema(taskEvidenceSchema),
+    TaskEvidenceCreate: jsonSchema(taskEvidenceCreateSchema, 'input'),
+    TaskEvidenceObservationCreate: jsonSchema(
+      taskEvidenceObservationCreateSchema,
+      'input',
+    ),
+    TaskEvidenceVerificationCreate: jsonSchema(
+      taskEvidenceVerificationCreateSchema,
+      'input',
+    ),
+    TaskEvidenceListResponse: jsonSchema(taskEvidenceListResponseSchema),
+    TaskEvidenceContextPage: jsonSchema(taskEvidenceContextPageSchema),
     QuestionWriteResponse: jsonSchema(questionWriteResponseSchema),
     TaskProgressResponse: jsonSchema(taskProgressResponseSchema),
     TaskHandoffResponse: jsonSchema(taskHandoffResponseSchema),
@@ -2664,6 +2689,141 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             requestBody: commandBody,
             ...mutation,
             description: `${idempotency} Task write ACL and current task version required. Removes any reference kind and increments task.version atomically. Body must be absent or a strict empty object. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/submissions': {
+        get: operation(
+          'listTaskSubmissions',
+          'List immutable submissions recorded for a task',
+          {
+            200: response(
+              'TaskSubmissionListResponse',
+              'Immutable submissions ordered newest first.',
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read ACL required. A submission is an immutable snapshot of the acceptance criteria at the task version it was recorded; recording one never changes task version, lifecycle, claims or completion.',
+          },
+        ),
+        post: operation(
+          'recordTaskSubmission',
+          'Record an immutable submission for a task',
+          {
+            201: response(
+              'TaskSubmission',
+              'Stored submission, or the identical stored result on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the submission resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, ...keyed],
+            requestBody: jsonBody('TaskSubmissionCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL required. The server attributes the submitter, snapshots the locked task's authoritative acceptance criteria (or marks them missing), the task version and the caller-supplied result annotation. Criteria, digest and version are never caller-supplied. Does not change task version, lifecycle, claims or completion. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/evidence': {
+        get: operation(
+          'listTaskEvidence',
+          'List evidence recorded for a task',
+          {
+            200: response(
+              'TaskEvidenceListResponse',
+              'Bounded evidence page ordered newest first.',
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              ...queryParameters(taskEvidenceListQuerySchema, '20'),
+            ],
+            description:
+              'Task read ACL required. Evidence rows are append-only and ordered newest first; contradictory observations are preserved rather than deduplicated. Pages are bounded by the limit and never change task state.',
+          },
+        ),
+        post: operation(
+          'recordTaskEvidence',
+          'Record self-reported evidence for a task',
+          {
+            201: response(
+              'TaskEvidence',
+              'Stored evidence, or the identical stored result on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the evidence resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, ...keyed],
+            requestBody: jsonBody('TaskEvidenceCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL required. Resolves the caller-supplied artifact reference by exact scoped id under the project lock, then snapshots its canonical identity and source; reporter-supplied source fields and cached provider state are never used. Provenance is always self_report. An optional submission link adopts that immutable submission's criterion and version; otherwise the locked task's current criteria are snapshotted. Does not change task version, lifecycle, claims or completion. Body limit: 8192 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/evidence/observations': {
+        post: operation(
+          'observeTaskEvidence',
+          'Record a bounded server-attributed GitHub observation',
+          {
+            201: response(
+              'TaskEvidence',
+              'Stored observation, or the identical stored result on replay.',
+              {
+                Location: {
+                  description: 'Canonical URL of the evidence resource.',
+                  schema: { type: 'string' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [taskId, ...keyed],
+            requestBody: jsonBody('TaskEvidenceObservationCreate'),
+            ...mutation,
+            description: `${idempotency} Task write ACL required. Accepts only an exact scoped GitHub pull request or commit reference already attached to the task, then reads its status through the existing GitHub status primitive outside any transaction and re-checks actor, source identity, version and scope under the canonical lock afterwards. Cached or imported provider state is never treated as a server observation, no caller-supplied URL is fetched, and the observation attaches no acceptance criterion; a missing, unknown or stale status is preserved as recorded. Does not change task version, lifecycle, claims or completion. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/evidence/verifications': {
+        post: operation(
+          'verifyTaskEvidence',
+          "Record a local human verification of another principal's submission",
+          {
+            200: response(
+              'TaskEvidence',
+              'Stored verification, or the stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, ...keyed],
+            requestBody: jsonBody('TaskEvidenceVerificationCreate'),
+            ...mutation,
+            description: `${idempotency} Requires an active authenticated human session that is the current workspace owner or a maintainer of the affected project, checked under the canonical project lock inside the same transaction before replay. The evidence row must reference the supplied submission and match its immutable criterion and version; the verifier must be a different principal from the submitter. Verification is separately typed from self-report and external observation, never derives local authority from either, and has no lifecycle, claim or approval effect. Body limit: 4096 bytes.`,
           },
           true,
           true,

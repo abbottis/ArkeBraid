@@ -144,6 +144,14 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
     // task:write execution results.
     'POST /api/v1/tasks/:task_id/results': 'result',
     'POST /api/v1/tasks/:task_id/handoff': 'handoff',
+
+    // task:write evidence commands. Submission and self-reported evidence are
+    // worker actions; server-attributed observation is a reference read; local
+    // verification stays human-only, exactly like `recover`.
+    'POST /api/v1/tasks/:task_id/submissions': 'evidence.submit',
+    'POST /api/v1/tasks/:task_id/evidence': 'evidence.record',
+    'POST /api/v1/tasks/:task_id/evidence/observations': 'evidence.record',
+    'POST /api/v1/tasks/:task_id/evidence/verifications': 'human-only',
   };
 
 /**

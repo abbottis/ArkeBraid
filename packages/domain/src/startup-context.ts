@@ -3,6 +3,7 @@ import {
   type ContextBlocker,
   type ContextArtifactReference,
   type ContextDecision,
+  type ContextEvidence,
   type ContextHandoff,
   type ContextQuestion,
   type ContextQuery,
@@ -27,6 +28,7 @@ import {
 import { taskListIn } from './core.js';
 import { listAcceptedDecisionsForContext } from './decisions.js';
 import { listProjectArtifactReferencesForContext } from './artifacts.js';
+import { listProjectEvidenceForContext } from './evidence.js';
 import { listQuestionsIn } from './questions.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 
@@ -760,6 +762,80 @@ export async function getProjectContext(
       );
     }
 
+    const evidence =
+      query.evidence === true
+        ? await listProjectEvidenceForContext(client, actor, projectId, {
+            limit,
+            cursor: query.evidence_cursor,
+          })
+        : null;
+    let evidenceItems: ContextEvidence[] = [];
+    let evidenceMeta: SectionMeta | undefined;
+    if (evidence !== null) {
+      const evidenceTaskIds = [
+        ...new Set(evidence.evidence.map((row) => row.task_id)),
+      ];
+      const evidenceTasks = new Map<
+        string,
+        { number: number; title: string }
+      >();
+      if (evidenceTaskIds.length > 0) {
+        const rows = await client.query<{
+          id: string;
+          number: number;
+          title: string;
+        }>(
+          `SELECT id, number, title FROM public.tasks
+           WHERE workspace_id=$1 AND project_id=$2 AND id = ANY($3::uuid[])`,
+          [actor.workspaceId, projectId, evidenceTaskIds],
+        );
+        for (const row of rows.rows)
+          evidenceTasks.set(row.id, { number: row.number, title: row.title });
+      }
+      evidenceItems = evidence.evidence.flatMap((row) => {
+        const task = evidenceTasks.get(row.task_id);
+        return task === undefined
+          ? []
+          : [
+              {
+                id: row.id,
+                provenance: row.provenance,
+                verdict: row.verdict,
+                task: {
+                  id: row.task_id,
+                  number: task.number,
+                  title: task.title,
+                  detail: `/api/v1/tasks/${row.task_id}`,
+                },
+                artifact: row.artifact,
+                criterion_ref: row.criterion_ref,
+                criterion_version: row.criterion_version,
+                criterion_digest: row.criterion_digest,
+                criteria_missing: row.criteria_missing,
+                submission_id: row.submission_id,
+                created_at: row.created_at,
+                detail: `/api/v1/tasks/${row.task_id}/evidence`,
+              },
+            ];
+      });
+      evidenceMeta = sectionMeta(
+        limit,
+        evidence.returned,
+        undefined,
+        evidence.next_cursor,
+        evidence.next_cursor
+          ? {
+              path: `/api/v1/projects/${projectId}/context`,
+              query: {
+                limit: String(limit),
+                evidence: 'true',
+                evidence_cursor: evidence.next_cursor,
+              },
+            }
+          : null,
+      );
+    }
+
     const response = {
       identity: {
         principal: {
@@ -835,6 +911,16 @@ export async function getProjectContext(
               items: referenceItems,
             },
           }),
+      ...(evidenceMeta === undefined
+        ? {}
+        : {
+            evidence: {
+              status: 'available' as const,
+              scope: 'project_evidence' as const,
+              ...evidenceMeta,
+              items: evidenceItems,
+            },
+          }),
       truncation: {
         sections: [
           {
@@ -908,6 +994,17 @@ export async function getProjectContext(
                   returned: referenceMeta.returned,
                   truncated: referenceMeta.truncated,
                   next_cursor: referenceMeta.next_cursor,
+                },
+              ]),
+          ...(evidenceMeta === undefined
+            ? []
+            : [
+                {
+                  section: 'evidence' as const,
+                  limit,
+                  returned: evidenceMeta.returned,
+                  truncated: evidenceMeta.truncated,
+                  next_cursor: evidenceMeta.next_cursor,
                 },
               ]),
         ],

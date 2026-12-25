@@ -8,8 +8,10 @@ import {
 import { describe, expect, it } from 'vitest';
 import type { Actor } from './context.js';
 import {
+  listProjectEvidenceForContext,
   listTaskEvidence,
   listTaskSubmissions,
+  observeEvidence,
   recordEvidence,
   recordSubmission,
   verifyEvidence,
@@ -429,6 +431,32 @@ function route(
     return found === undefined ? empty : { rows: [found], rowCount: 1 };
   }
 
+  if (sql.includes('AS cursor_at')) {
+    const hasCursor = params.length >= 5;
+    const limit = Number(params[hasCursor ? 4 : 2]);
+    const ordered = [...state.evidence]
+      .sort(
+        (a, b) =>
+          String(b.created_at).localeCompare(String(a.created_at)) ||
+          String(b.id).localeCompare(String(a.id)),
+      )
+      .map((row): Record<string, unknown> => ({
+        ...row,
+        cursor_at: String(row.created_at).replace('Z', '000Z'),
+      }))
+      .filter(
+        (row) =>
+          !hasCursor ||
+          String(row.cursor_at) < String(params[2]) ||
+          (String(row.cursor_at) === String(params[2]) &&
+            String(row.id) < String(params[3])),
+      );
+    return {
+      rows: ordered.slice(0, limit),
+      rowCount: ordered.length,
+    };
+  }
+
   if (sql.includes('FROM public.task_evidence') && sql.includes('ORDER BY')) {
     const limit = Number(params[3]);
     return {
@@ -457,6 +485,40 @@ function route(
       result: params[10],
     });
     state.submissions = [...state.submissions, row];
+    return { rows: [row], rowCount: 1 };
+  }
+
+  if (sql.includes("'external_observation'")) {
+    const row = makeEvidenceRow({
+      id: '00000000-0000-4000-8000-000000000104',
+      workspace_id: params[0],
+      project_id: params[1],
+      task_id: params[2],
+      provenance: 'external_observation',
+      artifact_id: params[3],
+      author_id: params[4],
+      subject_id: null,
+      evidence_id: null,
+      submission_id: null,
+      progress_id: null,
+      task_version: params[5],
+      artifact_provider: params[6],
+      artifact_kind: params[7],
+      artifact_repo_owner: params[8],
+      artifact_repo_name: params[9],
+      artifact_external_ref: params[10],
+      artifact_url: params[11],
+      artifact_revision: params[12],
+      artifact_commit: params[13],
+      artifact_observed_state: params[14],
+      criterion_ref: null,
+      criterion_version: null,
+      criterion_digest: null,
+      criterion_text: null,
+      criteria_missing: null,
+      verdict: 'unknown',
+    });
+    state.evidence = [...state.evidence, row];
     return { rows: [row], rowCount: 1 };
   }
 
@@ -1063,5 +1125,132 @@ describe('list queries', () => {
     expect(evidenceList.evidence[0]?.id).toBe(evidenceId);
     expect(submissionList.submissions).toHaveLength(1);
     expect(submissionList.submissions[0]?.id).toBe(submissionId);
+  });
+});
+
+describe('observeEvidence', () => {
+  const okFetch =
+    (body: unknown): typeof fetch =>
+    async () =>
+      ({
+        ok: true,
+        json: async () => body,
+      }) as unknown as Response;
+
+  it('records a bounded server-attributed observation for a scoped GitHub PR', async () => {
+    const state = seedState();
+    const result = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-1',
+      { reference_id: artifactId },
+      { fetchFn: okFetch({ state: 'open', merged: false }) },
+    );
+
+    expect(result.value.provenance).toBe('external_observation');
+    expect(result.value.artifact?.observed_state).toBe('open');
+    expect(result.value.artifact?.repo_owner).toBe('abbottis');
+    expect(result.value.criterion_ref).toBeNull();
+    expect(result.value.verdict).toBe('unknown');
+    expect(result.value.author_id).toBe(ownerId);
+  });
+
+  it('ignores imported cached state and keeps it out of the snapshot', async () => {
+    const state = seedState();
+    state.references = [
+      makeReferenceRow({ cached_state: 'merged', cached_synced_at: instant }),
+    ];
+    const result = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-2',
+      { reference_id: artifactId },
+      { fetchFn: okFetch({ state: 'open', merged: false }) },
+    );
+
+    expect(result.value.artifact?.observed_state).toBe('open');
+  });
+
+  it('refuses an unsupported provider or kind', async () => {
+    const state = seedState();
+    state.references = [makeReferenceRow({ provider: 'https' })];
+    await expect(
+      observeEvidence(evidencePool(state), owner, taskId, 'observe-3', {
+        reference_id: artifactId,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('refuses an unknown scoped reference', async () => {
+    const state = seedState();
+    await expect(
+      observeEvidence(evidencePool(state), owner, taskId, 'observe-4', {
+        reference_id: otherArtifactId,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('fails closed when the provider read is unavailable', async () => {
+    const state = seedState();
+    const failing: typeof fetch = async () => {
+      throw new Error('network down');
+    };
+    await expect(
+      observeEvidence(
+        evidencePool(state),
+        owner,
+        taskId,
+        'observe-5',
+        { reference_id: artifactId },
+        { fetchFn: failing },
+      ),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
+  });
+
+  it('replays the stored observation for the same key', async () => {
+    const state = seedState();
+    const first = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-6',
+      { reference_id: artifactId },
+      { fetchFn: okFetch({ state: 'open', merged: false }) },
+    );
+    const replay = await observeEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'observe-6',
+      { reference_id: artifactId },
+      { fetchFn: okFetch({ state: 'merged', merged: true }) },
+    );
+
+    expect(replay.replayed).toBe(true);
+    expect(replay.value.id).toBe(first.value.id);
+    expect(replay.value.artifact?.observed_state).toBe('open');
+  });
+});
+
+describe('listProjectEvidenceForContext', () => {
+  it('returns a bounded page and a continuation cursor', async () => {
+    const state = seedState();
+    state.evidence = [
+      makeEvidenceRow({ id: evidenceId, created_at: instant }),
+      makeEvidenceRow({
+        id: '00000000-0000-4000-8000-000000000012',
+        created_at: '2026-12-15T00:00:00.000Z',
+      }),
+    ];
+    const client = new FakeEvidenceClient(state) as unknown as PoolClient;
+    const page = await listProjectEvidenceForContext(client, owner, projectId, {
+      limit: 1,
+    });
+
+    expect(page.evidence).toHaveLength(1);
+    expect(page.returned).toBe(1);
+    expect(page.next_cursor).not.toBeNull();
   });
 });

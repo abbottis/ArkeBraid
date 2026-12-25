@@ -2,19 +2,24 @@ import { createHash } from 'node:crypto';
 import {
   evidenceArtifactSnapshotSchema,
   idempotencyKeySchema,
+  taskEvidenceContextPageSchema,
   taskEvidenceCreateSchema,
   taskEvidenceListQuerySchema,
   taskEvidenceListResponseSchema,
+  taskEvidenceObservationCreateSchema,
   taskEvidenceSchema,
   taskEvidenceVerificationCreateSchema,
   taskSubmissionCreateSchema,
   taskSubmissionListResponseSchema,
   taskSubmissionSchema,
   type TaskEvidence,
+  type TaskEvidenceContextPage,
   type TaskEvidenceCreate,
   type TaskEvidenceListQuery,
   type TaskEvidenceListResponse,
+  type TaskEvidenceObservationCreate,
   type TaskEvidenceVerificationCreate,
+  type TaskExternalLink,
   type TaskSubmission,
   type TaskSubmissionCreate,
   type TaskSubmissionListResponse,
@@ -28,6 +33,8 @@ import {
   purgeExpired,
   type WriteResult,
 } from './core.js';
+import { readGitHubStatus } from './links.js';
+import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 import { liveTask } from './task-command.js';
 
 const EVIDENCE_COLUMNS = `id, workspace_id, project_id, task_id, provenance, artifact_id, author_id, subject_id, evidence_id, submission_id, progress_id, task_version, artifact_provider, artifact_kind, artifact_repo_owner, artifact_repo_name, artifact_external_ref, artifact_url, artifact_revision, artifact_commit, artifact_observed_state, criterion_ref, criterion_version, criterion_digest, criterion_text, criteria_missing, verdict, created_at`;
@@ -606,4 +613,222 @@ export async function listTaskSubmissions(
       });
     },
   );
+}
+
+/** The exact canonical source identity of a GitHub pull request or commit. */
+function sameSource(left: ReferenceRow, right: ReferenceRow): boolean {
+  return (
+    left.provider === right.provider &&
+    left.kind === right.kind &&
+    left.repo_owner === right.repo_owner &&
+    left.repo_name === right.repo_name &&
+    left.external_ref === right.external_ref &&
+    left.url === right.url &&
+    left.revision === right.revision &&
+    left.commit === right.commit
+  );
+}
+
+/**
+ * Record a bounded, server-attributed `external_observation` of an already
+ * supported GitHub pull request or commit reference.
+ *
+ * The caller only selects the exact scoped reference. The canonical provider
+ * state is fetched through the existing GitHub status primitive outside any
+ * transaction, and the source identity, scope and version are rechecked under
+ * the canonical project lock after the I/O, before idempotent replay. A changed
+ * or missing source fails closed rather than attaching the observation to a
+ * different record.
+ *
+ * The observation snapshots the source facts and carries an explicit `unknown`
+ * verdict: GitHub status alone never proves acceptance criteria, and imported
+ * or cached provider state is never used. No URL, identity or provider field is
+ * accepted from the caller.
+ */
+export async function observeEvidence(
+  pool: Pool,
+  actor: Actor,
+  taskId: string,
+  suppliedKey: string,
+  suppliedInput: TaskEvidenceObservationCreate,
+  options: { githubToken?: string; fetchFn?: typeof fetch } = {},
+): Promise<WriteResult<TaskEvidence>> {
+  const key = parsed(idempotencyKeySchema, suppliedKey);
+  const input = parsed<TaskEvidenceObservationCreate>(
+    taskEvidenceObservationCreateSchema,
+    suppliedInput,
+  );
+  const fetchFn = options.fetchFn ?? fetch;
+  await purgeExpired(pool);
+  const resolve = async (
+    client: import('pg').PoolClient,
+    workspaceId: string,
+    projectId: string,
+    id: string,
+  ): Promise<ReferenceRow> => {
+    const rows = await client.query<ReferenceRow>(
+      `SELECT id, provider, kind, repo_owner, repo_name, external_ref, url, revision, commit, progress_id
+      FROM public.task_external_links
+      WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND id=$4`,
+      [workspaceId, projectId, id, input.reference_id],
+    );
+    const reference = rows.rows[0];
+    if (reference === undefined) throw new DomainError('not_found');
+    if (
+      reference.provider !== 'github' ||
+      (reference.kind !== 'pull_request' && reference.kind !== 'commit')
+    )
+      throw new DomainError('validation_failed');
+    return reference;
+  };
+  const selected = await asTask(
+    pool,
+    actor,
+    taskId,
+    'write',
+    'evidence.record',
+    async (client, _current, project, previous) => {
+      liveTask(project, previous);
+      return resolve(client, project.workspace_id, project.id, previous.id);
+    },
+  );
+  const { repo_owner: owner, repo_name: name, external_ref: ref } = selected;
+  if (owner === null || name === null || ref === null)
+    throw new DomainError('validation_failed');
+  const status = await readGitHubStatus(
+    {
+      kind: selected.kind as TaskExternalLink['kind'],
+      repo_owner: owner,
+      repo_name: name,
+      external_ref: ref,
+    },
+    options.githubToken,
+    fetchFn,
+  );
+  return asTask(
+    pool,
+    actor,
+    taskId,
+    'write',
+    'evidence.record',
+    async (client, current, project, previous) => {
+      liveTask(project, previous);
+      const reference = await resolve(
+        client,
+        project.workspace_id,
+        project.id,
+        previous.id,
+      );
+      if (!sameSource(selected, reference))
+        throw new DomainError('conflict_stale_version');
+      const artifact = evidenceArtifactSnapshotSchema.parse({
+        provider: reference.provider,
+        kind: reference.kind,
+        repo_owner: reference.repo_owner,
+        repo_name: reference.repo_name,
+        external_ref: reference.external_ref,
+        url: reference.url,
+        revision: reference.revision,
+        commit: reference.commit,
+        observed_state: status.state,
+      });
+      return idempotent(
+        client,
+        current,
+        project.id,
+        'task.evidence_observe',
+        key,
+        { task_id: previous.id, reference_id: reference.id },
+        201,
+        taskEvidenceSchema,
+        async () => {
+          await currentProof(client, current);
+          const inserted = await client.query<EvidenceRow>(
+            `INSERT INTO public.task_evidence
+            (workspace_id,project_id,task_id,provenance,artifact_id,author_id,subject_id,evidence_id,submission_id,progress_id,task_version,artifact_provider,artifact_kind,artifact_repo_owner,artifact_repo_name,artifact_external_ref,artifact_url,artifact_revision,artifact_commit,artifact_observed_state,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,verdict)
+            VALUES($1,$2,$3,'external_observation',$4,$5,NULL,NULL,NULL,NULL,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,NULL,NULL,NULL,NULL,NULL,'unknown')
+            RETURNING ${EVIDENCE_COLUMNS}`,
+            [
+              current.workspaceId,
+              project.id,
+              previous.id,
+              reference.id,
+              current.principalId,
+              previous.version,
+              artifact.provider,
+              artifact.kind,
+              artifact.repo_owner,
+              artifact.repo_name,
+              artifact.external_ref,
+              artifact.url,
+              artifact.revision,
+              artifact.commit,
+              artifact.observed_state,
+            ],
+          );
+          const saved = inserted.rows[0];
+          if (saved === undefined) throw new DomainError('service_unavailable');
+          await audit(client, current, 'task_evidence_observed', previous.id, {
+            project_id: project.id,
+            evidence_id: saved.id,
+            provenance: saved.provenance,
+            task_version: saved.task_version,
+            verdict: saved.verdict,
+            artifact_id: saved.artifact_id,
+            artifact_provider: saved.artifact_provider,
+            artifact_kind: saved.artifact_kind,
+            observed_state: saved.artifact_observed_state,
+          });
+          return evidence(saved);
+        },
+      );
+    },
+  );
+}
+
+/**
+ * Bounded project evidence projection for the strictly opt-in startup context.
+ * It returns only current in-scope rows and never changes the default context
+ * shape; the full immutable records stay at the task evidence route.
+ */
+export async function listProjectEvidenceForContext(
+  client: import('pg').PoolClient,
+  actor: Actor,
+  projectId: string,
+  query: { limit: number; cursor?: string | undefined },
+): Promise<TaskEvidenceContextPage> {
+  const bound = fingerprint(actor, projectId, 'project_evidence', [null, null]);
+  const selected = cursorValue(query.cursor, bound, 'time') as {
+    at: string;
+    id: string;
+  } | null;
+  const after = selected === null ? '' : ' AND (created_at, id) < ($3, $4)';
+  const result = await client.query<EvidenceRow & { cursor_at: string }>(
+    `SELECT ${EVIDENCE_COLUMNS},
+      to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+    FROM public.task_evidence
+    WHERE workspace_id=$1 AND project_id=$2${after}
+    ORDER BY created_at DESC, id DESC
+    LIMIT $${selected === null ? 3 : 5}`,
+    selected === null
+      ? [actor.workspaceId, projectId, query.limit + 1]
+      : [
+          actor.workspaceId,
+          projectId,
+          selected.at,
+          selected.id,
+          query.limit + 1,
+        ],
+  );
+  const overflow = result.rows[query.limit];
+  const page = result.rows.slice(0, query.limit);
+  const last = page[page.length - 1];
+  return taskEvidenceContextPageSchema.parse({
+    evidence: page.map(evidence),
+    returned: page.length,
+    next_cursor:
+      overflow === undefined || last === undefined
+        ? null
+        : encode({ f: bound, at: last.cursor_at, id: last.id }),
+  });
 }

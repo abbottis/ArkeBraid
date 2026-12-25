@@ -213,6 +213,12 @@ are absent from discovery rather than denied at call time.
 | `GET /api/v1/tasks/:task_id/references`                              | `list_task_references`                                          |
 | `POST /api/v1/tasks/:task_id/references`                             | `manage_task_reference` (`action: "add"`)                       |
 | `DELETE /api/v1/tasks/:task_id/references/:reference_id`             | `manage_task_reference` (`action: "remove"`)                    |
+| `GET /api/v1/tasks/:task_id/submissions`                             | `list_task_submissions`                                         |
+| `POST /api/v1/tasks/:task_id/submissions`                            | `record_task_submission`                                        |
+| `GET /api/v1/tasks/:task_id/evidence`                                | `list_task_evidence`                                            |
+| `POST /api/v1/tasks/:task_id/evidence`                               | `record_task_evidence`                                          |
+| `POST /api/v1/tasks/:task_id/evidence/observations`                  | `observe_task_evidence`                                         |
+| `POST /api/v1/tasks/:task_id/evidence/verifications`                 | Excluded: human-only local verification of another submission   |
 | `GET /api/v1/projects/:project_id/references`                        | `list_project_references`                                       |
 | `GET /api/v1/projects/:project_id/export`                            | Excluded: owner-only bulk portability operation                 |
 | `POST /api/v1/projects/import`                                       | Excluded: owner-only bulk portability operation                 |

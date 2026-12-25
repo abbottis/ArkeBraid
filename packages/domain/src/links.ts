@@ -244,7 +244,7 @@ export async function removeTaskLink(
   );
 }
 
-interface GitHubStatus {
+export interface GitHubStatus {
   state: TaskExternalLinkState | null;
   title: string;
 }
@@ -266,8 +266,13 @@ function commitTitle(body: unknown): string {
 }
 
 /** The GitHub call runs outside any transaction so no project lock is held over HTTP. */
-async function readGitHubStatus(
-  target: TaskExternalLink,
+export type GitHubStatusTarget = Pick<
+  TaskExternalLink,
+  'kind' | 'repo_owner' | 'repo_name' | 'external_ref'
+>;
+
+export async function readGitHubStatus(
+  target: GitHubStatusTarget,
   githubToken: string | undefined,
   fetchFn: typeof fetch,
 ): Promise<GitHubStatus> {

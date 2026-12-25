@@ -72,11 +72,11 @@ describe('MCP adapter capability matrix', () => {
     const core = profileToolNames('CORE_MCP_TOOLS');
     const planningOnly = profileToolNames('PLANNING_ONLY_MCP_TOOLS');
     const fullOnly = profileToolNames('FULL_ONLY_MCP_TOOLS');
-    expect(core).toHaveLength(23);
+    expect(core).toHaveLength(28);
     expect(planningOnly).toHaveLength(36);
     expect(fullOnly).toHaveLength(6);
-    expect(new Set([...core, ...planningOnly]).size).toBe(59);
-    expect(new Set([...core, ...planningOnly, ...fullOnly]).size).toBe(65);
+    expect(new Set([...core, ...planningOnly]).size).toBe(64);
+    expect(new Set([...core, ...planningOnly, ...fullOnly]).size).toBe(70);
 
     const knownTools = new Set([...core, ...planningOnly, ...fullOnly]);
     const matrixTools = matrixRows().flatMap((row) => {
