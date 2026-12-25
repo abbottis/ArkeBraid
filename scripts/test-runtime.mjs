@@ -294,13 +294,15 @@ const businessTables = [
   'decision_revision_links',
   'decision_events',
 ];
-// Columns added by migrations 0019-0021 did not exist in the schema-fifteen baseline.
-// Strip them from previous-release snapshots so a real upgrade does not look changed.
+// Columns added by later migrations did not exist in the schema-fifteen
+// baseline. Strip them from previous-release snapshots so a real upgrade does
+// not look changed.
 const additivePreviousColumns = {
   projects: ['readiness_policy'],
   claims: ['last_progress_at', 'acknowledged_handoff_id'],
   task_progress: ['handoff_receipt'],
-  project_access: ['role'],
+  // 0027 adds a nullable preset; existing grants stay NULL, asserted at the upgrade.
+  project_access: ['role', 'preset'],
   task_dependencies: ['prerequisite_project_id'],
 };
 function snapshotQuery({
@@ -1670,6 +1672,30 @@ try {
         checkpoint,
         'Normalized schema upgrade continuity',
         sourceDatabase,
+      );
+      // 0027 adds a nullable preset; the historical projection ignores only that
+      // intentionally absent column, so prove no existing grant gained a value.
+      assert.equal(
+        Number(
+          sql(
+            'SELECT count(*) FROM public.project_access WHERE preset IS NOT NULL;',
+          ),
+        ),
+        0,
+        'The upgrade leaves every preserved grant at a legacy NULL preset',
+      );
+      assert.equal(
+        Number(
+          sql(
+            "SELECT count(*) FROM public.project_access WHERE project_id='" +
+              projectId +
+              "' AND principal_id='" +
+              agentId +
+              "' AND level='write' AND pull_enabled=false AND preset IS NULL;",
+          ),
+        ),
+        1,
+        'The seeded previous-release grant survives the upgrade as a legacy grant',
       );
       assert.equal(Number(sql('SELECT count(*) FROM public.tasks;')), 7);
       assert.equal(
