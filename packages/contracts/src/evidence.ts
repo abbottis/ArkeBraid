@@ -19,12 +19,15 @@ import { taskExternalLinkStateSchema } from './links.js';
  *   `task_completions`, which keeps its existing completion semantics.
  *
  * - `task_evidence` is an append-only observation or attestation about a task.
- *   `self_report` rows carry a bounded artifact identity/source snapshot and
- *   optional progress plus submission linkage. `verified` rows are local
+ *   `self_report` rows resolve an existing scoped task reference by its exact
+ *   artifact id and snapshot the reference's canonical identity/source inline;
+ *   caller-supplied source fields and imported or cached provider state are
+ *   never accepted as a local observation. `verified` rows are local
  *   attestations that bind an immutable evidence row and another principal's
- *   submission on the same task. `external_observation` is reserved for the
- *   next slice's authentic observation transport and is never derived from
- *   imported or cached GitHub fields here.
+ *   submission on the same task, against the immutable submitted revision.
+ *   `external_observation` is reserved for the next slice's authentic
+ *   observation transport and is never derived from imported or cached GitHub
+ *   fields here.
  *
  * Contradictory observations are preserved: the verdict is part of the
  * natural shape of a row rather than a deduplication key, and nothing here
@@ -170,14 +173,18 @@ export const taskSubmissionSchema = z.strictObject({
   criterion_ref: nonblankText(120),
   criterion_version: nonblankText(64),
   criterion_digest: criterionDigestSchema,
+  criterion_text: text(20000),
+  criteria_missing: z.boolean(),
   result: text(20000),
   created_at: z.iso.datetime(),
 });
 
+/**
+ * A submission only carries the reporter's own result annotation. The criterion
+ * identity, version, digest, text and missing marker are derived server-side
+ * from the locked task's authoritative acceptance criteria, never from input.
+ */
 export const taskSubmissionCreateSchema = z.strictObject({
-  criterion_ref: nonblankText(120),
-  criterion_version: nonblankText(64),
-  criterion_digest: criterionDigestSchema,
   result: text(20000),
 });
 
@@ -187,6 +194,7 @@ export const taskEvidenceSchema = z.strictObject({
   project_id: z.uuid(),
   task_id: z.uuid(),
   provenance: evidenceProvenanceSchema,
+  artifact_id: z.uuid().nullable(),
   author_id: z.uuid().nullable(),
   subject_id: z.uuid().nullable(),
   evidence_id: z.uuid().nullable(),
@@ -197,17 +205,22 @@ export const taskEvidenceSchema = z.strictObject({
   criterion_ref: nonblankText(120).nullable(),
   criterion_version: nonblankText(64).nullable(),
   criterion_digest: criterionDigestSchema.nullable(),
+  criterion_text: text(20000).nullable(),
+  criteria_missing: z.boolean().nullable(),
   verdict: evidenceVerdictSchema,
   created_at: z.iso.datetime(),
 });
 
+/**
+ * A report resolves an existing scoped task reference by its exact artifact id;
+ * the canonical identity and source are snapshotted server-side. Optional
+ * progress and submission linkage is validated against the same task, and a
+ * submission-linked report adopts that immutable submission's criterion.
+ */
 export const taskEvidenceCreateSchema = z.strictObject({
-  artifact: evidenceArtifactSnapshotSchema,
+  artifact_id: z.uuid(),
   progress_id: z.uuid().nullable().default(null),
   submission_id: z.uuid().nullable().default(null),
-  criterion_ref: nonblankText(120),
-  criterion_version: nonblankText(64),
-  criterion_digest: criterionDigestSchema,
   verdict: evidenceVerdictSchema,
 });
 

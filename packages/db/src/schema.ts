@@ -2245,6 +2245,8 @@ export const taskSubmissions = pgTable(
     criterionRef: text('criterion_ref').notNull(),
     criterionVersion: text('criterion_version').notNull(),
     criterionDigest: text('criterion_digest').notNull(),
+    criterionText: text('criterion_text').default('').notNull(),
+    criteriaMissing: boolean('criteria_missing').default(false).notNull(),
     result: text('result').default('').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -2291,6 +2293,10 @@ export const taskSubmissions = pgTable(
       sql`${table.criterionDigest} ~ '^[0-9a-f]{64}$'`,
     ),
     check(
+      'task_submissions_criterion_text_bounded',
+      sql`char_length(${table.criterionText}) <= 20000`,
+    ),
+    check(
       'task_submissions_result_bounded',
       sql`char_length(${table.result}) <= 20000`,
     ),
@@ -2313,6 +2319,7 @@ export const taskEvidence = pgTable(
     projectId: uuid('project_id').notNull(),
     taskId: uuid('task_id').notNull(),
     provenance: text('provenance').notNull(),
+    artifactId: uuid('artifact_id'),
     authorId: uuid('author_id'),
     subjectId: uuid('subject_id'),
     evidenceId: uuid('evidence_id'),
@@ -2331,6 +2338,8 @@ export const taskEvidence = pgTable(
     criterionRef: text('criterion_ref'),
     criterionVersion: text('criterion_version'),
     criterionDigest: text('criterion_digest'),
+    criterionText: text('criterion_text'),
+    criteriaMissing: boolean('criteria_missing'),
     verdict: text('verdict').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -2425,15 +2434,15 @@ export const taskEvidence = pgTable(
     ),
     check(
       'task_evidence_self_report_shape',
-      sql`${table.provenance} <> 'self_report' or (${table.artifactProvider} is not null and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.evidenceId} is null)`,
+      sql`${table.provenance} <> 'self_report' or (${table.artifactId} is not null and ${table.artifactProvider} is not null and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.criterionText} is not null and ${table.criteriaMissing} is not null and ${table.evidenceId} is null)`,
     ),
     check(
       'task_evidence_observation_shape',
-      sql`${table.provenance} <> 'external_observation' or ${table.artifactProvider} is not null`,
+      sql`${table.provenance} <> 'external_observation' or (${table.artifactId} is not null and ${table.artifactProvider} is not null)`,
     ),
     check(
       'task_evidence_verified_shape',
-      sql`${table.provenance} <> 'verified' or (${table.artifactProvider} is null and ${table.criterionRef} is null and ${table.evidenceId} is not null and ${table.submissionId} is not null and ${table.subjectId} is not null and ${table.authorId} is not null and ${table.authorId} <> ${table.subjectId})`,
+      sql`${table.provenance} <> 'verified' or (${table.artifactId} is null and ${table.artifactProvider} is null and ${table.evidenceId} is not null and ${table.submissionId} is not null and ${table.subjectId} is not null and ${table.authorId} is not null and ${table.authorId} <> ${table.subjectId} and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.criterionText} is not null and ${table.criteriaMissing} is not null)`,
     ),
     check(
       'task_evidence_criterion_ref_bounded',
@@ -2446,6 +2455,10 @@ export const taskEvidence = pgTable(
     check(
       'task_evidence_criterion_digest_shape',
       sql`${table.criterionDigest} is null or ${table.criterionDigest} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'task_evidence_criterion_text_bounded',
+      sql`${table.criterionText} is null or char_length(${table.criterionText}) <= 20000`,
     ),
     check(
       'task_evidence_artifact_shape',

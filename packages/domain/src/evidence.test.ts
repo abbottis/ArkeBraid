@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import {
   type TaskEvidenceCreate,
@@ -19,6 +20,8 @@ const ownerId = '00000000-0000-4000-8000-000000000002';
 const otherId = '00000000-0000-4000-8000-000000000099';
 const projectId = '00000000-0000-4000-8000-000000000003';
 const taskId = '00000000-0000-4000-8000-000000000004';
+const artifactId = '00000000-0000-4000-8000-000000000030';
+const otherArtifactId = '00000000-0000-4000-8000-000000000031';
 const evidenceId = '00000000-0000-4000-8000-000000000010';
 const submissionId = '00000000-0000-4000-8000-000000000011';
 const progressId = '00000000-0000-4000-8000-000000000007';
@@ -26,8 +29,11 @@ const sessionHash = 'a'.repeat(64);
 const tokenHash = 'b'.repeat(64);
 const tokenId = '00000000-0000-4000-8000-000000000020';
 const instant = '2026-12-16T00:00:00.000Z';
-const digest = 'a'.repeat(64);
 const repoUrl = 'https://github.com/abbottis/ArkeBraid';
+
+function sha(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
 
 const owner: Actor = {
   workspaceId,
@@ -69,6 +75,7 @@ interface EvidenceState {
     preset: string | null;
   } | null;
   task: Record<string, unknown>;
+  references: Record<string, unknown>[];
   progressIds: string[];
   submissions: Record<string, unknown>[];
   evidence: Record<string, unknown>[];
@@ -118,7 +125,7 @@ function makeTaskRow(
     number: 7,
     title: 'Fixture task',
     description: '',
-    acceptance_criteria: '',
+    acceptance_criteria: 'It works',
     lifecycle: 'open',
     assignee_id: null,
     pull_enabled: false,
@@ -167,6 +174,28 @@ function makeTaskRow(
   };
 }
 
+function makeReferenceRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: artifactId,
+    workspace_id: workspaceId,
+    project_id: projectId,
+    task_id: taskId,
+    provider: 'github',
+    kind: 'pull_request',
+    repo_owner: 'abbottis',
+    repo_name: 'ArkeBraid',
+    external_ref: '7',
+    url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+    revision: null,
+    commit: null,
+    progress_id: null,
+    cached_state: null,
+    ...overrides,
+  };
+}
+
 function makeSubmissionRow(
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
@@ -177,9 +206,11 @@ function makeSubmissionRow(
     task_id: taskId,
     task_version: 5,
     submitter_id: otherId,
-    criterion_ref: 'acceptance-1',
-    criterion_version: '1',
-    criterion_digest: digest,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '5',
+    criterion_digest: sha('It works'),
+    criterion_text: 'It works',
+    criteria_missing: false,
     result: 'done',
     created_at: instant,
     ...overrides,
@@ -195,10 +226,11 @@ function makeEvidenceRow(
     project_id: projectId,
     task_id: taskId,
     provenance: 'self_report',
+    artifact_id: artifactId,
     author_id: ownerId,
     subject_id: null,
     evidence_id: null,
-    submission_id: null,
+    submission_id: submissionId,
     progress_id: null,
     task_version: 5,
     artifact_provider: 'github',
@@ -210,9 +242,11 @@ function makeEvidenceRow(
     artifact_revision: null,
     artifact_commit: null,
     artifact_observed_state: null,
-    criterion_ref: 'acceptance-1',
-    criterion_version: '1',
-    criterion_digest: digest,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '5',
+    criterion_digest: sha('It works'),
+    criterion_text: 'It works',
+    criteria_missing: false,
     verdict: 'satisfied',
     created_at: instant,
     ...overrides,
@@ -228,6 +262,7 @@ function seedState(): EvidenceState {
     project: makeProjectRow(),
     projectAccess: null,
     task: makeTaskRow(),
+    references: [makeReferenceRow()],
     progressIds: [],
     submissions: [],
     evidence: [],
@@ -238,6 +273,20 @@ function seedState(): EvidenceState {
 
 function normalize(sql: string): string {
   return sql.replace(/\s+/g, ' ').trim();
+}
+
+function findScoped(
+  rows: Record<string, unknown>[],
+  params: readonly unknown[],
+  index: number,
+): Record<string, unknown> | undefined {
+  return rows.find(
+    (row) =>
+      row.id === params[index] &&
+      row.task_id === params[2] &&
+      row.workspace_id === params[0] &&
+      row.project_id === params[1],
+  );
 }
 
 function route(
@@ -340,28 +389,28 @@ function route(
     return found ? { rows: [{ id: params[3] }], rowCount: 1 } : empty;
   }
 
-  if (sql.includes('SELECT id FROM public.task_submissions')) {
-    const found = state.submissions.some(
-      (row) =>
-        row.id === params[3] &&
-        row.task_id === params[2] &&
-        row.workspace_id === params[0] &&
-        row.project_id === params[1],
-    );
-    return found ? { rows: [{ id: params[3] }], rowCount: 1 } : empty;
+  if (sql.includes('FROM public.task_external_links')) {
+    const found = findScoped(state.references, params, 3);
+    return found === undefined ? empty : { rows: [found], rowCount: 1 };
   }
 
-  if (sql.includes('SELECT submitter_id FROM public.task_submissions')) {
-    const found = state.submissions.find(
-      (row) =>
-        row.id === params[3] &&
-        row.task_id === params[2] &&
-        row.workspace_id === params[0] &&
-        row.project_id === params[1],
-    );
-    return found === undefined
-      ? empty
-      : { rows: [{ submitter_id: found.submitter_id }], rowCount: 1 };
+  if (
+    sql.includes('FROM public.task_submissions') &&
+    sql.includes('ORDER BY')
+  ) {
+    return {
+      rows: [...state.submissions]
+        .sort((a, b) =>
+          String(b.created_at).localeCompare(String(a.created_at)),
+        )
+        .slice(0, 100),
+      rowCount: state.submissions.length,
+    };
+  }
+
+  if (sql.includes('FROM public.task_submissions')) {
+    const found = findScoped(state.submissions, params, 3);
+    return found === undefined ? empty : { rows: [found], rowCount: 1 };
   }
 
   if (
@@ -374,6 +423,7 @@ function route(
         row.task_id === params[2] &&
         row.workspace_id === params[0] &&
         row.project_id === params[1] &&
+        row.submission_id === params[4] &&
         row.provenance !== 'verified',
     );
     return found === undefined ? empty : { rows: [found], rowCount: 1 };
@@ -391,20 +441,6 @@ function route(
     };
   }
 
-  if (
-    sql.includes('FROM public.task_submissions') &&
-    sql.includes('ORDER BY')
-  ) {
-    return {
-      rows: [...state.submissions]
-        .sort((a, b) =>
-          String(b.created_at).localeCompare(String(a.created_at)),
-        )
-        .slice(0, 100),
-      rowCount: state.submissions.length,
-    };
-  }
-
   if (sql.includes('INSERT INTO public.task_submissions')) {
     const row = makeSubmissionRow({
       id: '00000000-0000-4000-8000-000000000101',
@@ -416,7 +452,9 @@ function route(
       criterion_ref: params[5],
       criterion_version: params[6],
       criterion_digest: params[7],
-      result: params[8],
+      criterion_text: params[8],
+      criteria_missing: params[9],
+      result: params[10],
     });
     state.submissions = [...state.submissions, row];
     return { rows: [row], rowCount: 1 };
@@ -428,23 +466,26 @@ function route(
       workspace_id: params[0],
       project_id: params[1],
       task_id: params[2],
-      author_id: params[3],
-      submission_id: params[4],
-      progress_id: params[5],
-      task_version: params[6],
-      artifact_provider: params[7],
-      artifact_kind: params[8],
-      artifact_repo_owner: params[9],
-      artifact_repo_name: params[10],
-      artifact_external_ref: params[11],
-      artifact_url: params[12],
-      artifact_revision: params[13],
-      artifact_commit: params[14],
-      artifact_observed_state: params[15],
-      criterion_ref: params[16],
-      criterion_version: params[17],
-      criterion_digest: params[18],
-      verdict: params[19],
+      artifact_id: params[3],
+      author_id: params[4],
+      submission_id: params[5],
+      progress_id: params[6],
+      task_version: params[7],
+      artifact_provider: params[8],
+      artifact_kind: params[9],
+      artifact_repo_owner: params[10],
+      artifact_repo_name: params[11],
+      artifact_external_ref: params[12],
+      artifact_url: params[13],
+      artifact_revision: params[14],
+      artifact_commit: params[15],
+      artifact_observed_state: params[16],
+      criterion_ref: params[17],
+      criterion_version: params[18],
+      criterion_digest: params[19],
+      criterion_text: params[20],
+      criteria_missing: params[21],
+      verdict: params[22],
     });
     state.evidence = [...state.evidence, row];
     return { rows: [row], rowCount: 1 };
@@ -457,6 +498,7 @@ function route(
       project_id: params[1],
       task_id: params[2],
       provenance: 'verified',
+      artifact_id: null,
       author_id: params[3],
       subject_id: params[4],
       evidence_id: params[5],
@@ -468,10 +510,15 @@ function route(
       artifact_repo_name: null,
       artifact_external_ref: null,
       artifact_url: null,
-      criterion_ref: null,
-      criterion_version: null,
-      criterion_digest: null,
-      verdict: params[8],
+      artifact_revision: null,
+      artifact_commit: null,
+      artifact_observed_state: null,
+      criterion_ref: params[8],
+      criterion_version: params[9],
+      criterion_digest: params[10],
+      criterion_text: params[11],
+      criteria_missing: params[12],
+      verdict: params[13],
     });
     state.evidence = [...state.evidence, row];
     return { rows: [row], rowCount: 1 };
@@ -503,30 +550,12 @@ function evidencePool(state: EvidenceState): Pool {
   } as unknown as Pool;
 }
 
-const submissionCreate: TaskSubmissionCreate = {
-  criterion_ref: 'acceptance-1',
-  criterion_version: '1',
-  criterion_digest: digest,
-  result: 'done',
-};
+const submissionCreate: TaskSubmissionCreate = { result: 'done' };
 
 const evidenceCreate: TaskEvidenceCreate = {
-  artifact: {
-    provider: 'github',
-    kind: 'pull_request',
-    repo_owner: 'abbottis',
-    repo_name: 'ArkeBraid',
-    external_ref: '7',
-    url: 'https://github.com/abbottis/ArkeBraid/pull/7',
-    revision: null,
-    commit: null,
-    observed_state: null,
-  },
+  artifact_id: artifactId,
   progress_id: null,
   submission_id: null,
-  criterion_ref: 'acceptance-1',
-  criterion_version: '1',
-  criterion_digest: digest,
   verdict: 'satisfied',
 };
 
@@ -547,7 +576,7 @@ function seedMaintainer(state: EvidenceState): void {
 }
 
 describe('recordSubmission', () => {
-  it('snapshots the actual task version and server-attributed submitter', async () => {
+  it('snapshots the actual task version, authoritative criteria and submitter', async () => {
     const state = seedState();
     const result = await recordSubmission(
       evidencePool(state),
@@ -562,6 +591,11 @@ describe('recordSubmission', () => {
       task_id: taskId,
       task_version: 5,
       submitter_id: ownerId,
+      criterion_ref: 'acceptance_criteria',
+      criterion_version: '5',
+      criterion_digest: sha('It works'),
+      criterion_text: 'It works',
+      criteria_missing: false,
       result: 'done',
     });
     const insert = state.queries.find((query) =>
@@ -569,11 +603,32 @@ describe('recordSubmission', () => {
     );
     expect(insert?.params[3]).toBe(5);
     expect(insert?.params[4]).toBe(ownerId);
+    expect(insert?.params[5]).toBe('acceptance_criteria');
+    expect(insert?.params[6]).toBe('5');
+    expect(insert?.params[7]).toBe(sha('It works'));
+    expect(insert?.params[8]).toBe('It works');
+    expect(insert?.params[9]).toBe(false);
     expect(
       state.queries.some((query) =>
         query.sql.startsWith('UPDATE public.tasks'),
       ),
     ).toBe(false);
+  });
+
+  it('marks an empty criteria body explicitly missing rather than dropping it', async () => {
+    const state = seedState();
+    state.task = makeTaskRow({ acceptance_criteria: '   ', version: 5 });
+    const result = await recordSubmission(
+      evidencePool(state),
+      owner,
+      taskId,
+      'submission-missing',
+      submissionCreate,
+    );
+
+    expect(result.value.criteria_missing).toBe(true);
+    expect(result.value.criterion_text).toBe('   ');
+    expect(result.value.criterion_digest).toBe(sha('   '));
   });
 
   it('replays the same idempotency key without a second submission', async () => {
@@ -600,8 +655,11 @@ describe('recordSubmission', () => {
 });
 
 describe('recordEvidence', () => {
-  it('snapshots the artifact inline and links an optional submission', async () => {
+  it('resolves the scoped reference and snapshots its canonical identity', async () => {
     const state = seedState();
+    state.references = [
+      makeReferenceRow({ cached_state: 'merged', commit: 'abcdef1' }),
+    ];
     state.submissions = [makeSubmissionRow()];
     const result = await recordEvidence(
       evidencePool(state),
@@ -614,6 +672,7 @@ describe('recordEvidence', () => {
     expect(result.value).toMatchObject({
       task_id: taskId,
       provenance: 'self_report',
+      artifact_id: artifactId,
       author_id: ownerId,
       submission_id: submissionId,
       task_version: 5,
@@ -621,9 +680,58 @@ describe('recordEvidence', () => {
       artifact: {
         provider: 'github',
         kind: 'pull_request',
+        repo_owner: 'abbottis',
+        repo_name: 'ArkeBraid',
+        external_ref: '7',
         url: 'https://github.com/abbottis/ArkeBraid/pull/7',
+        commit: 'abcdef1',
+        observed_state: null,
       },
     });
+  });
+
+  it('never accepts reporter-supplied source fields', async () => {
+    const state = seedState();
+    await expect(
+      recordEvidence(evidencePool(state), owner, taskId, 'evidence-forged', {
+        ...evidenceCreate,
+        artifact: {
+          provider: 'github',
+          kind: 'pull_request',
+          repo_owner: 'attacker',
+          repo_name: 'fake',
+          external_ref: '1',
+          url: 'https://github.com/attacker/fake/pull/1',
+          revision: null,
+          commit: null,
+          observed_state: null,
+        },
+      } as unknown as TaskEvidenceCreate),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(state.evidence).toHaveLength(0);
+  });
+
+  it('rejects an unknown artifact id', async () => {
+    const state = seedState();
+    await expect(
+      recordEvidence(evidencePool(state), owner, taskId, 'evidence-missing', {
+        ...evidenceCreate,
+        artifact_id: otherArtifactId,
+      }),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('never imports cached provider state as a local observation', async () => {
+    const state = seedState();
+    state.references = [makeReferenceRow({ cached_state: 'closed' })];
+    const result = await recordEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'evidence-cache',
+      evidenceCreate,
+    );
+    expect(result.value.artifact?.observed_state).toBeNull();
   });
 
   it('rejects a submission or progress on another task', async () => {
@@ -641,6 +749,56 @@ describe('recordEvidence', () => {
         progress_id: progressId,
       }),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('rejects an incompatible pre-existing artifact/progress binding', async () => {
+    const state = seedState();
+    state.references = [makeReferenceRow({ progress_id: otherId })];
+    state.progressIds = [progressId];
+    await expect(
+      recordEvidence(evidencePool(state), owner, taskId, 'evidence-bind', {
+        ...evidenceCreate,
+        progress_id: progressId,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('adopts an immutable submission criterion over the current task criteria', async () => {
+    const state = seedState();
+    state.task = makeTaskRow({ acceptance_criteria: 'First criteria' });
+    const first = await recordSubmission(
+      evidencePool(state),
+      owner,
+      taskId,
+      'submission-a',
+      submissionCreate,
+    );
+    state.task = makeTaskRow({
+      acceptance_criteria: 'Second criteria',
+      version: 6,
+    });
+
+    const linked = await recordEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'evidence-linked',
+      { ...evidenceCreate, submission_id: first.value.id },
+    );
+    const standalone = await recordEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+      'evidence-standalone',
+      evidenceCreate,
+    );
+
+    expect(linked.value.criterion_text).toBe('First criteria');
+    expect(linked.value.criterion_version).toBe('5');
+    expect(linked.value.task_version).toBe(5);
+    expect(standalone.value.criterion_text).toBe('Second criteria');
+    expect(standalone.value.criterion_version).toBe('6');
+    expect(standalone.value.task_version).toBe(6);
   });
 
   it('preserves contradictory observations without deduplication', async () => {
@@ -677,11 +835,17 @@ describe('verifyEvidence', () => {
 
     expect(result.value).toMatchObject({
       provenance: 'verified',
+      artifact_id: null,
       author_id: ownerId,
       subject_id: otherId,
       evidence_id: evidenceId,
       submission_id: submissionId,
       task_version: 5,
+      criterion_ref: 'acceptance_criteria',
+      criterion_version: '5',
+      criterion_digest: sha('It works'),
+      criterion_text: 'It works',
+      criteria_missing: false,
     });
     expect(
       state.queries.some(
@@ -768,6 +932,42 @@ describe('verifyEvidence', () => {
     ).rejects.toMatchObject({ code: 'forbidden' });
   });
 
+  it('rejects a submission-linked evidence row bound to a different submission', async () => {
+    const state = seedState();
+    state.submissions = [makeSubmissionRow()];
+    state.evidence = [
+      makeEvidenceRow({
+        submission_id: '00000000-0000-4000-8000-0000000000aa',
+      }),
+    ];
+    await expect(
+      verifyEvidence(
+        evidencePool(state),
+        owner,
+        taskId,
+        'verify-6',
+        verification,
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('rejects an evidence row whose criterion does not match the submission', async () => {
+    const state = seedState();
+    state.submissions = [makeSubmissionRow()];
+    state.evidence = [
+      makeEvidenceRow({ criterion_version: '4', criterion_text: 'Old' }),
+    ];
+    await expect(
+      verifyEvidence(
+        evidencePool(state),
+        owner,
+        taskId,
+        'verify-7',
+        verification,
+      ),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
   it('rejects evidence or a submission on another task', async () => {
     const state = seedState();
     state.submissions = [makeSubmissionRow({ task_id: otherId })];
@@ -777,7 +977,7 @@ describe('verifyEvidence', () => {
         evidencePool(state),
         owner,
         taskId,
-        'verify-6',
+        'verify-8',
         verification,
       ),
     ).rejects.toMatchObject({ code: 'not_found' });
@@ -790,7 +990,7 @@ describe('verifyEvidence', () => {
         evidencePool(state2),
         owner,
         taskId,
-        'verify-7',
+        'verify-9',
         verification,
       ),
     ).rejects.toMatchObject({ code: 'not_found' });
@@ -805,7 +1005,7 @@ describe('verifyEvidence', () => {
       evidencePool(state),
       owner,
       taskId,
-      'verify-8',
+      'verify-10',
       verification,
     );
 
@@ -820,7 +1020,7 @@ describe('verifyEvidence', () => {
         evidencePool(state),
         owner,
         taskId,
-        'verify-8',
+        'verify-10',
         verification,
       ),
     ).rejects.toMatchObject({ code: 'forbidden' });
@@ -836,7 +1036,7 @@ describe('verifyEvidence', () => {
         evidencePool(state),
         owner,
         taskId,
-        'verify-9',
+        'verify-11',
         verification,
       ),
     ).rejects.toMatchObject({ code: 'unauthenticated' });

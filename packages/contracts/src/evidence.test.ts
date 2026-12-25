@@ -13,6 +13,7 @@ import {
 
 const instant = '2026-12-16T00:00:00.000Z';
 const digest = 'a'.repeat(64);
+const artifactId = '00000000-0000-4000-8000-000000000009';
 
 function githubSnapshot(overrides: Record<string, unknown> = {}) {
   return {
@@ -129,61 +130,34 @@ describe('evidence provenance and verdict', () => {
 });
 
 describe('taskSubmissionCreateSchema', () => {
-  const valid = {
-    criterion_ref: 'acceptance-1',
-    criterion_version: '1',
-    criterion_digest: digest,
-    result: 'done',
-  };
-
-  it('accepts bounded criteria and result', () => {
-    expect(taskSubmissionCreateSchema.safeParse(valid).success).toBe(true);
+  it('accepts only the reporter result annotation', () => {
+    expect(
+      taskSubmissionCreateSchema.safeParse({ result: 'done' }).success,
+    ).toBe(true);
   });
 
-  it('bounds the criterion reference and version', () => {
+  it('rejects caller-supplied criterion identity or digest', () => {
     expect(
       taskSubmissionCreateSchema.safeParse({
-        ...valid,
-        criterion_ref: 'x'.repeat(121),
-      }).success,
-    ).toBe(false);
-    expect(
-      taskSubmissionCreateSchema.safeParse({
-        ...valid,
-        criterion_version: 'x'.repeat(65),
-      }).success,
-    ).toBe(false);
-    expect(
-      taskSubmissionCreateSchema.safeParse({ ...valid, criterion_ref: '  ' })
-        .success,
-    ).toBe(false);
-  });
-
-  it('requires a lowercase sha256 criterion digest', () => {
-    expect(
-      taskSubmissionCreateSchema.safeParse({
-        ...valid,
-        criterion_digest: 'A'.repeat(64),
+        result: 'done',
+        criterion_ref: 'acceptance-1',
+        criterion_version: '1',
+        criterion_digest: digest,
       }).success,
     ).toBe(false);
   });
 
   it('bounds the result', () => {
     expect(
-      taskSubmissionCreateSchema.safeParse({
-        ...valid,
-        result: 'x'.repeat(20001),
-      }).success,
+      taskSubmissionCreateSchema.safeParse({ result: 'x'.repeat(20001) })
+        .success,
     ).toBe(false);
   });
 });
 
 describe('taskEvidenceCreateSchema', () => {
   const valid = {
-    artifact: githubSnapshot(),
-    criterion_ref: 'acceptance-1',
-    criterion_version: '1',
-    criterion_digest: digest,
+    artifact_id: artifactId,
     verdict: 'satisfied',
   };
 
@@ -191,6 +165,25 @@ describe('taskEvidenceCreateSchema', () => {
     const parsed = taskEvidenceCreateSchema.parse(valid);
     expect(parsed.progress_id).toBeNull();
     expect(parsed.submission_id).toBeNull();
+  });
+
+  it('requires an exact scoped artifact id and never a reporter snapshot', () => {
+    expect(
+      taskEvidenceCreateSchema.safeParse({ ...valid, artifact_id: 'nope' })
+        .success,
+    ).toBe(false);
+    expect(
+      taskEvidenceCreateSchema.safeParse({
+        ...valid,
+        artifact: githubSnapshot(),
+      }).success,
+    ).toBe(false);
+    expect(
+      taskEvidenceCreateSchema.safeParse({
+        ...valid,
+        artifact_id: undefined,
+      }).success,
+    ).toBe(false);
   });
 
   it('keeps the verdict free to contradict an earlier observation', () => {
@@ -214,7 +207,7 @@ describe('taskEvidenceVerificationCreateSchema', () => {
 });
 
 describe('taskEvidenceSchema', () => {
-  it('parses a self-report row with an inline artifact snapshot', () => {
+  it('parses a self-report row with a canonical artifact snapshot', () => {
     expect(
       taskEvidenceSchema.safeParse({
         id: '00000000-0000-4000-8000-000000000001',
@@ -222,6 +215,7 @@ describe('taskEvidenceSchema', () => {
         project_id: '00000000-0000-4000-8000-000000000003',
         task_id: '00000000-0000-4000-8000-000000000004',
         provenance: 'self_report',
+        artifact_id: artifactId,
         author_id: '00000000-0000-4000-8000-000000000005',
         subject_id: null,
         evidence_id: null,
@@ -229,16 +223,18 @@ describe('taskEvidenceSchema', () => {
         progress_id: null,
         task_version: 3,
         artifact: githubSnapshot(),
-        criterion_ref: 'acceptance-1',
-        criterion_version: '1',
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
         criterion_digest: digest,
+        criterion_text: 'It works',
+        criteria_missing: false,
         verdict: 'satisfied',
         created_at: instant,
       }).success,
     ).toBe(true);
   });
 
-  it('parses a verified row without artifact or criterion fields', () => {
+  it('parses a verified row bound to an immutable submission', () => {
     expect(
       taskEvidenceSchema.safeParse({
         id: '00000000-0000-4000-8000-000000000001',
@@ -246,6 +242,7 @@ describe('taskEvidenceSchema', () => {
         project_id: '00000000-0000-4000-8000-000000000003',
         task_id: '00000000-0000-4000-8000-000000000004',
         provenance: 'verified',
+        artifact_id: null,
         author_id: '00000000-0000-4000-8000-000000000005',
         subject_id: '00000000-0000-4000-8000-000000000006',
         evidence_id: '00000000-0000-4000-8000-000000000007',
@@ -253,9 +250,11 @@ describe('taskEvidenceSchema', () => {
         progress_id: null,
         task_version: 3,
         artifact: null,
-        criterion_ref: null,
-        criterion_version: null,
-        criterion_digest: null,
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '3',
+        criterion_digest: digest,
+        criterion_text: 'It works',
+        criteria_missing: false,
         verdict: 'satisfied',
         created_at: instant,
       }).success,
@@ -264,7 +263,7 @@ describe('taskEvidenceSchema', () => {
 });
 
 describe('taskSubmissionSchema', () => {
-  it('parses a submission snapshot', () => {
+  it('parses a submission snapshot with server-derived criteria', () => {
     expect(
       taskSubmissionSchema.safeParse({
         id: '00000000-0000-4000-8000-000000000001',
@@ -273,9 +272,31 @@ describe('taskSubmissionSchema', () => {
         task_id: '00000000-0000-4000-8000-000000000004',
         task_version: 5,
         submitter_id: '00000000-0000-4000-8000-000000000006',
-        criterion_ref: 'acceptance-1',
-        criterion_version: '1',
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '5',
         criterion_digest: digest,
+        criterion_text: 'It works',
+        criteria_missing: false,
+        result: 'done',
+        created_at: instant,
+      }).success,
+    ).toBe(true);
+  });
+
+  it('parses an explicitly missing criterion snapshot', () => {
+    expect(
+      taskSubmissionSchema.safeParse({
+        id: '00000000-0000-4000-8000-000000000001',
+        workspace_id: '00000000-0000-4000-8000-000000000002',
+        project_id: '00000000-0000-4000-8000-000000000003',
+        task_id: '00000000-0000-4000-8000-000000000004',
+        task_version: 5,
+        submitter_id: '00000000-0000-4000-8000-000000000006',
+        criterion_ref: 'acceptance_criteria',
+        criterion_version: '5',
+        criterion_digest: digest,
+        criterion_text: '',
+        criteria_missing: true,
         result: 'done',
         created_at: instant,
       }).success,

@@ -4,6 +4,7 @@ CREATE TABLE "task_evidence" (
 	"project_id" uuid NOT NULL,
 	"task_id" uuid NOT NULL,
 	"provenance" text NOT NULL,
+	"artifact_id" uuid,
 	"author_id" uuid,
 	"subject_id" uuid,
 	"evidence_id" uuid,
@@ -22,6 +23,8 @@ CREATE TABLE "task_evidence" (
 	"criterion_ref" text,
 	"criterion_version" text,
 	"criterion_digest" text,
+	"criterion_text" text,
+	"criteria_missing" boolean,
 	"verdict" text NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "task_evidence_workspace_project_task_id_unique" UNIQUE("workspace_id","project_id","task_id","id"),
@@ -29,12 +32,13 @@ CREATE TABLE "task_evidence" (
 	CONSTRAINT "task_evidence_verdict_valid" CHECK ("task_evidence"."verdict" in ('satisfied', 'not_satisfied', 'unknown')),
 	CONSTRAINT "task_evidence_task_version_positive" CHECK ("task_evidence"."task_version" > 0),
 	CONSTRAINT "task_evidence_author_shape" CHECK ("task_evidence"."provenance" = 'external_observation' or "task_evidence"."author_id" is not null),
-	CONSTRAINT "task_evidence_self_report_shape" CHECK ("task_evidence"."provenance" <> 'self_report' or ("task_evidence"."artifact_provider" is not null and "task_evidence"."criterion_ref" is not null and "task_evidence"."criterion_version" is not null and "task_evidence"."criterion_digest" is not null and "task_evidence"."evidence_id" is null)),
-	CONSTRAINT "task_evidence_observation_shape" CHECK ("task_evidence"."provenance" <> 'external_observation' or "task_evidence"."artifact_provider" is not null),
-	CONSTRAINT "task_evidence_verified_shape" CHECK ("task_evidence"."provenance" <> 'verified' or ("task_evidence"."artifact_provider" is null and "task_evidence"."criterion_ref" is null and "task_evidence"."evidence_id" is not null and "task_evidence"."submission_id" is not null and "task_evidence"."subject_id" is not null and "task_evidence"."author_id" is not null and "task_evidence"."author_id" <> "task_evidence"."subject_id")),
+	CONSTRAINT "task_evidence_self_report_shape" CHECK ("task_evidence"."provenance" <> 'self_report' or ("task_evidence"."artifact_id" is not null and "task_evidence"."artifact_provider" is not null and "task_evidence"."criterion_ref" is not null and "task_evidence"."criterion_version" is not null and "task_evidence"."criterion_digest" is not null and "task_evidence"."criterion_text" is not null and "task_evidence"."criteria_missing" is not null and "task_evidence"."evidence_id" is null)),
+	CONSTRAINT "task_evidence_observation_shape" CHECK ("task_evidence"."provenance" <> 'external_observation' or ("task_evidence"."artifact_id" is not null and "task_evidence"."artifact_provider" is not null)),
+	CONSTRAINT "task_evidence_verified_shape" CHECK ("task_evidence"."provenance" <> 'verified' or ("task_evidence"."artifact_id" is null and "task_evidence"."artifact_provider" is null and "task_evidence"."evidence_id" is not null and "task_evidence"."submission_id" is not null and "task_evidence"."subject_id" is not null and "task_evidence"."author_id" is not null and "task_evidence"."author_id" <> "task_evidence"."subject_id" and "task_evidence"."criterion_ref" is not null and "task_evidence"."criterion_version" is not null and "task_evidence"."criterion_digest" is not null and "task_evidence"."criterion_text" is not null and "task_evidence"."criteria_missing" is not null)),
 	CONSTRAINT "task_evidence_criterion_ref_bounded" CHECK ("task_evidence"."criterion_ref" is null or char_length("task_evidence"."criterion_ref") between 1 and 120),
 	CONSTRAINT "task_evidence_criterion_version_bounded" CHECK ("task_evidence"."criterion_version" is null or char_length("task_evidence"."criterion_version") between 1 and 64),
 	CONSTRAINT "task_evidence_criterion_digest_shape" CHECK ("task_evidence"."criterion_digest" is null or "task_evidence"."criterion_digest" ~ '^[0-9a-f]{64}$'),
+	CONSTRAINT "task_evidence_criterion_text_bounded" CHECK ("task_evidence"."criterion_text" is null or char_length("task_evidence"."criterion_text") <= 20000),
 	CONSTRAINT "task_evidence_artifact_shape" CHECK (("task_evidence"."artifact_provider" is null and "task_evidence"."artifact_kind" is null and "task_evidence"."artifact_url" is null) or ("task_evidence"."artifact_provider" is not null and "task_evidence"."artifact_kind" is not null and "task_evidence"."artifact_url" is not null)),
 	CONSTRAINT "task_evidence_artifact_provider_kind_valid" CHECK ("task_evidence"."artifact_provider" is null or ("task_evidence"."artifact_provider" = 'github' and "task_evidence"."artifact_kind" in ('pull_request', 'commit', 'ci_run')) or ("task_evidence"."artifact_provider" = 'https' and "task_evidence"."artifact_kind" in ('document_url', 'report_url', 'generic_reference'))),
 	CONSTRAINT "task_evidence_artifact_repo_nonblank" CHECK ("task_evidence"."artifact_provider" <> 'github' or (char_length("task_evidence"."artifact_repo_owner") between 1 and 100 and char_length("task_evidence"."artifact_repo_name") between 1 and 100)),
@@ -56,6 +60,8 @@ CREATE TABLE "task_submissions" (
 	"criterion_ref" text NOT NULL,
 	"criterion_version" text NOT NULL,
 	"criterion_digest" text NOT NULL,
+	"criterion_text" text DEFAULT '' NOT NULL,
+	"criteria_missing" boolean DEFAULT false NOT NULL,
 	"result" text DEFAULT '' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "task_submissions_workspace_project_task_id_unique" UNIQUE("workspace_id","project_id","task_id","id"),
@@ -63,6 +69,7 @@ CREATE TABLE "task_submissions" (
 	CONSTRAINT "task_submissions_criterion_ref_bounded" CHECK (char_length("task_submissions"."criterion_ref") between 1 and 120),
 	CONSTRAINT "task_submissions_criterion_version_bounded" CHECK (char_length("task_submissions"."criterion_version") between 1 and 64),
 	CONSTRAINT "task_submissions_criterion_digest_shape" CHECK ("task_submissions"."criterion_digest" ~ '^[0-9a-f]{64}$'),
+	CONSTRAINT "task_submissions_criterion_text_bounded" CHECK (char_length("task_submissions"."criterion_text") <= 20000),
 	CONSTRAINT "task_submissions_result_bounded" CHECK (char_length("task_submissions"."result") <= 20000)
 );
 --> statement-breakpoint
@@ -77,34 +84,12 @@ ALTER TABLE "task_submissions" ADD CONSTRAINT "task_submissions_workspace_submit
 CREATE INDEX "task_evidence_task_order_idx" ON "task_evidence" USING btree ("workspace_id","project_id","task_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "task_submissions_task_order_idx" ON "task_submissions" USING btree ("workspace_id","project_id","task_id","created_at","id");
 --> statement-breakpoint
-CREATE FUNCTION public.reject_task_evidence_history_mutation()
-RETURNS trigger
-LANGUAGE plpgsql
-SET search_path = pg_catalog
-AS $function$
-BEGIN
-  RAISE EXCEPTION USING
-    ERRCODE = '55000',
-    MESSAGE = 'Task evidence history is append-only.';
-END;
-$function$;
+CREATE FUNCTION public.reject_task_evidence_history_mutation() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog AS $function$ BEGIN RAISE EXCEPTION USING ERRCODE = '55000', MESSAGE = 'Task evidence history is append-only.'; END; $function$;
 --> statement-breakpoint
-CREATE TRIGGER task_evidence_reject_update_delete
-BEFORE UPDATE OR DELETE ON public.task_evidence
-FOR EACH ROW
-EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
+CREATE TRIGGER task_evidence_reject_update_delete BEFORE UPDATE OR DELETE ON public.task_evidence FOR EACH ROW EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
 --> statement-breakpoint
-CREATE TRIGGER task_evidence_reject_truncate
-BEFORE TRUNCATE ON public.task_evidence
-FOR EACH STATEMENT
-EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
+CREATE TRIGGER task_evidence_reject_truncate BEFORE TRUNCATE ON public.task_evidence FOR EACH STATEMENT EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
 --> statement-breakpoint
-CREATE TRIGGER task_submissions_reject_update_delete
-BEFORE UPDATE OR DELETE ON public.task_submissions
-FOR EACH ROW
-EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
+CREATE TRIGGER task_submissions_reject_update_delete BEFORE UPDATE OR DELETE ON public.task_submissions FOR EACH ROW EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
 --> statement-breakpoint
-CREATE TRIGGER task_submissions_reject_truncate
-BEFORE TRUNCATE ON public.task_submissions
-FOR EACH STATEMENT
-EXECUTE FUNCTION public.reject_task_evidence_history_mutation();
+CREATE TRIGGER task_submissions_reject_truncate BEFORE TRUNCATE ON public.task_submissions FOR EACH STATEMENT EXECUTE FUNCTION public.reject_task_evidence_history_mutation();

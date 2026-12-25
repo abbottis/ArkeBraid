@@ -1,5 +1,5 @@
 {
-  "id": "0d152095-17af-4de4-853a-dbacde943212",
+  "id": "716296c0-67a7-4ce3-8eeb-3fff36b679ed",
   "prevId": "2123cb83-2f2e-475a-92bb-a3c35e7e3932",
   "version": "7",
   "dialect": "postgresql",
@@ -5711,6 +5711,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "artifact_id": {
+          "name": "artifact_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "author_id": {
           "name": "author_id",
           "type": "uuid",
@@ -5816,6 +5822,18 @@
         "criterion_digest": {
           "name": "criterion_digest",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "criterion_text": {
+          "name": "criterion_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "criteria_missing": {
+          "name": "criteria_missing",
+          "type": "boolean",
           "primaryKey": false,
           "notNull": false
         },
@@ -6013,15 +6031,15 @@
         },
         "task_evidence_self_report_shape": {
           "name": "task_evidence_self_report_shape",
-          "value": "\"task_evidence\".\"provenance\" <> 'self_report' or (\"task_evidence\".\"artifact_provider\" is not null and \"task_evidence\".\"criterion_ref\" is not null and \"task_evidence\".\"criterion_version\" is not null and \"task_evidence\".\"criterion_digest\" is not null and \"task_evidence\".\"evidence_id\" is null)"
+          "value": "\"task_evidence\".\"provenance\" <> 'self_report' or (\"task_evidence\".\"artifact_id\" is not null and \"task_evidence\".\"artifact_provider\" is not null and \"task_evidence\".\"criterion_ref\" is not null and \"task_evidence\".\"criterion_version\" is not null and \"task_evidence\".\"criterion_digest\" is not null and \"task_evidence\".\"criterion_text\" is not null and \"task_evidence\".\"criteria_missing\" is not null and \"task_evidence\".\"evidence_id\" is null)"
         },
         "task_evidence_observation_shape": {
           "name": "task_evidence_observation_shape",
-          "value": "\"task_evidence\".\"provenance\" <> 'external_observation' or \"task_evidence\".\"artifact_provider\" is not null"
+          "value": "\"task_evidence\".\"provenance\" <> 'external_observation' or (\"task_evidence\".\"artifact_id\" is not null and \"task_evidence\".\"artifact_provider\" is not null)"
         },
         "task_evidence_verified_shape": {
           "name": "task_evidence_verified_shape",
-          "value": "\"task_evidence\".\"provenance\" <> 'verified' or (\"task_evidence\".\"artifact_provider\" is null and \"task_evidence\".\"criterion_ref\" is null and \"task_evidence\".\"evidence_id\" is not null and \"task_evidence\".\"submission_id\" is not null and \"task_evidence\".\"subject_id\" is not null and \"task_evidence\".\"author_id\" is not null and \"task_evidence\".\"author_id\" <> \"task_evidence\".\"subject_id\")"
+          "value": "\"task_evidence\".\"provenance\" <> 'verified' or (\"task_evidence\".\"artifact_id\" is null and \"task_evidence\".\"artifact_provider\" is null and \"task_evidence\".\"evidence_id\" is not null and \"task_evidence\".\"submission_id\" is not null and \"task_evidence\".\"subject_id\" is not null and \"task_evidence\".\"author_id\" is not null and \"task_evidence\".\"author_id\" <> \"task_evidence\".\"subject_id\" and \"task_evidence\".\"criterion_ref\" is not null and \"task_evidence\".\"criterion_version\" is not null and \"task_evidence\".\"criterion_digest\" is not null and \"task_evidence\".\"criterion_text\" is not null and \"task_evidence\".\"criteria_missing\" is not null)"
         },
         "task_evidence_criterion_ref_bounded": {
           "name": "task_evidence_criterion_ref_bounded",
@@ -6034,6 +6052,10 @@
         "task_evidence_criterion_digest_shape": {
           "name": "task_evidence_criterion_digest_shape",
           "value": "\"task_evidence\".\"criterion_digest\" is null or \"task_evidence\".\"criterion_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "task_evidence_criterion_text_bounded": {
+          "name": "task_evidence_criterion_text_bounded",
+          "value": "\"task_evidence\".\"criterion_text\" is null or char_length(\"task_evidence\".\"criterion_text\") <= 20000"
         },
         "task_evidence_artifact_shape": {
           "name": "task_evidence_artifact_shape",
@@ -6863,6 +6885,20 @@
           "primaryKey": false,
           "notNull": true
         },
+        "criterion_text": {
+          "name": "criterion_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "criteria_missing": {
+          "name": "criteria_missing",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "result": {
           "name": "result",
           "type": "text",
@@ -6983,6 +7019,10 @@
         "task_submissions_criterion_digest_shape": {
           "name": "task_submissions_criterion_digest_shape",
           "value": "\"task_submissions\".\"criterion_digest\" ~ '^[0-9a-f]{64}$'"
+        },
+        "task_submissions_criterion_text_bounded": {
+          "name": "task_submissions_criterion_text_bounded",
+          "value": "char_length(\"task_submissions\".\"criterion_text\") <= 20000"
         },
         "task_submissions_result_bounded": {
           "name": "task_submissions_result_bounded",
