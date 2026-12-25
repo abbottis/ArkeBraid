@@ -123,14 +123,16 @@ release and publication remain owner-approved.
 
 ### Work Record
 
-- **Evidence and provenance (WP08).** In progress locally, not yet released.
+- **Evidence and provenance (WP08).** Implemented on main. Publication pending.
   Append-only evidence records with explicit provenance (self-reported,
   server-attributed provider observation, local human verification and restored
   history), immutable result submissions, and a human-only verification of
   another principal's submission. Evidence is separate from task completion and
   never changes lifecycle, claims or versions. Project portability carries the
   full evidence graph only under explicit `format=v4`; the V1–V3 bodies and
-  reports are unchanged. See [Evidence API](EVIDENCE_API.md).
+  reports are unchanged. Product PR:
+  [PR 45](https://github.com/abbottis/ArkeBraid/pull/45). See
+  [Evidence API](EVIDENCE_API.md).
 - **Review and approval policies (WP09).** Proposed. Optional human review and
   approval steps before defined transitions.
 - **Recurring work, workflow and task templates (WP12).** Proposed. Repeat a
