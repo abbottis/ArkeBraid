@@ -313,3 +313,16 @@ rollback, immutable audit rows and the deployed local CLI. The
 versioned own-profile preferences. Project grants do not permit editing another
 participant’s preferences. For deployment safety checks, see the [runtime
 guide](RUNTIME.md).
+
+## Evidence verification
+
+Evidence writes are scoped like any other task write, with one extra rule for
+verification. `POST /tasks/{task_id}/evidence/verifications` requires an active
+authenticated human session that is either the workspace owner or a maintainer of
+that project, and the verifier must differ from the submitter. The rule is
+re-checked inside the project lock before replay, and the operation records the
+immutable submitted version rather than the current task revision. Restored
+history is never a verification subject and never grants local authority; a
+restored attestation is exposed as `restored_verified` history only. Agents and
+non-maintainer project roles are refused. See
+[Evidence API](EVIDENCE_API.md#verification).

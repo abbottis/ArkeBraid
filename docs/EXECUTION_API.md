@@ -209,3 +209,13 @@ The execution suite uses real PostgreSQL and production HTTP for races,
 generation/actor/version fences, current access before replay, expiry during
 locks/commit, strict input, durable results/reasons and rollback. See the
 [runtime guide](RUNTIME.md) for the migration and recovery rehearsal.
+
+## Evidence is not completion
+
+A result submission and a verification are evidence records, not completions. They
+do not claim a task, do not release a claim, do not change `lifecycle` and do not
+increment the task version, so a task with submissions and verified evidence can
+still be open and still be completed through the ordinary `complete` route. A
+verification attests that a submission meets a criterion; it never completes the
+task and never grants release or approval authority. See
+[Evidence API](EVIDENCE_API.md).

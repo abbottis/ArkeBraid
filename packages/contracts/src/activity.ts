@@ -101,7 +101,12 @@ const activityFlagSchema = z.union([
 export const activityListQuerySchema = z.strictObject({
   limit,
   cursor,
-  evidence: activityFlagSchema.default(false),
+  /**
+   * Strictly opt-in evidence activity. The flag is absent by default so the
+   * released default query and its parsed shape stay byte-identical; only an
+   * explicit selection adds the evidence event set and its own cursor domain.
+   */
+  evidence: activityFlagSchema.optional(),
 });
 export const activityListResponseSchema = z.strictObject({
   activity: z.array(activitySchema).max(100),

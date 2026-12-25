@@ -1083,6 +1083,41 @@ describe('V4 evidence validation', () => {
 });
 
 describe('V4 evidence export schema', () => {
+  it('accepts microsecond precision and rejects unsupported precision', () => {
+    const bundle = makeV4Bundle();
+    const withFraction = (value: string) => ({
+      ...bundle,
+      task_evidence: [{ ...bundle.task_evidence[0]!, created_at: value }],
+    });
+
+    expect(
+      projectExportV4Schema.safeParse(withFraction('2026-11-16T17:00:00Z'))
+        .success,
+    ).toBe(true);
+    expect(
+      projectExportV4Schema.safeParse(
+        withFraction('2026-11-16T17:00:00.123456Z'),
+      ).success,
+    ).toBe(true);
+    // Seven digits is more than PostgreSQL timestamps can hold, so a V4 body
+    // carrying it is rejected instead of silently truncated to a match.
+    expect(
+      projectExportV4Schema.safeParse(
+        withFraction('2026-11-16T17:00:00.1234567Z'),
+      ).success,
+    ).toBe(false);
+    expect(
+      projectExportV4Schema.safeParse({
+        ...bundle,
+        task_submissions: [
+          {
+            ...bundle.task_submissions[0]!,
+            created_at: '2026-11-16T17:00:00.1234567Z',
+          },
+        ],
+      }).success,
+    ).toBe(false);
+  });
   it('accepts a well-formed V4 bundle and rejects unsupported formats', () => {
     const bundle = makeV4Bundle();
     expect(projectExportV4Schema.parse(bundle).schema_version).toBe(4);

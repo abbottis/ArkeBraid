@@ -47,8 +47,10 @@ describe('activity event classification', () => {
 });
 
 describe('activityListQuerySchema', () => {
-  it('defaults the evidence projection off', () => {
-    expect(activityListQuerySchema.parse({}).evidence).toBe(false);
+  it('leaves the evidence projection absent by default', () => {
+    // The released default query must keep its exact parsed shape, so the flag
+    // is absent rather than coerced to `false`.
+    expect(activityListQuerySchema.parse({})).toEqual({ limit: 25 });
   });
 
   it('accepts the boolean and HTTP string forms of the opt-in', () => {

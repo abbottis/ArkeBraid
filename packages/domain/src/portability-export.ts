@@ -56,7 +56,10 @@ interface ExportTaskSubmissionRow {
   restored: boolean;
   source_author_id: string | null;
   source_created_at: Date | string | null;
-  created_at: Date | string;
+  /** Six-digit UTC projection of `source_created_at`, null when absent. */
+  source_created_at_iso: string | null;
+  /** Six-digit UTC projection of `created_at`; never truncated to milliseconds. */
+  created_at_iso: string;
 }
 
 interface ExportTaskEvidenceRow {
@@ -92,7 +95,8 @@ interface ExportTaskEvidenceRow {
   source_subject_id: string | null;
   source_artifact_id: string | null;
   source_created_at: Date | string | null;
-  created_at: Date | string;
+  /** Six-digit UTC projection of `created_at`; never truncated to milliseconds. */
+  created_at_iso: string;
 }
 
 interface ExportLabelRow {
@@ -493,8 +497,7 @@ export function exportTaskSubmission(row: ExportTaskSubmissionRow) {
     criterion_text: row.criterion_text,
     criteria_missing: row.criteria_missing,
     result: row.result,
-    created_at:
-      instantTextOrNull(row.source_created_at) ?? instantText(row.created_at),
+    created_at: row.source_created_at_iso ?? row.created_at_iso,
     restored: row.restored,
   };
 }
@@ -536,8 +539,7 @@ export function exportTaskEvidence(row: ExportTaskEvidenceRow) {
     criterion_text: row.criterion_text,
     criteria_missing: row.criteria_missing,
     verdict: row.verdict,
-    created_at:
-      instantTextOrNull(row.source_created_at) ?? instantText(row.created_at),
+    created_at: row.created_at_iso,
     restored: row.restored,
   };
 }
@@ -729,7 +731,9 @@ export async function exportProject(
     const taskSubmissions = isV4
       ? (
           await client.query<ExportTaskSubmissionRow>(
-            `SELECT ${SUBMISSION_SELECT_COLUMNS}
+            `SELECT ${SUBMISSION_SELECT_COLUMNS},
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
              FROM public.task_submissions
              WHERE workspace_id=$1 AND project_id=$2
              ORDER BY created_at ASC, id ASC`,
@@ -741,7 +745,8 @@ export async function exportProject(
     const taskEvidence = isV4
       ? (
           await client.query<ExportTaskEvidenceRow>(
-            `SELECT ${EVIDENCE_SELECT_COLUMNS}
+            `SELECT ${EVIDENCE_SELECT_COLUMNS},
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
              FROM public.task_evidence
              WHERE workspace_id=$1 AND project_id=$2
              ORDER BY created_at ASC, id ASC`,

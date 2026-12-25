@@ -62,6 +62,7 @@ function render(overrides: Partial<Parameters<typeof TaskDetail>[0]> = {}) {
         revision={0}
         projectLabels={[]}
         writing
+        canVerify={false}
         onBack={vi.fn()}
         onTaskOpen={vi.fn()}
         onSaved={vi.fn()}

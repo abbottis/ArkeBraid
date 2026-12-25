@@ -37,6 +37,7 @@ export function TaskSection({
   actorId,
   actorKind,
   status,
+  canVerify,
   draft,
   draftStore,
   revision,
@@ -48,6 +49,8 @@ export function TaskSection({
   actorId: string;
   actorKind: 'human' | 'agent';
   status: Project['status'];
+  /** Effective human project role may verify another principal's submission. */
+  canVerify: boolean;
   draft: PreferenceDraft;
   draftStore: DraftStore;
   revision: number;
@@ -256,6 +259,7 @@ export function TaskSection({
         revision={revision}
         projectLabels={projectLabels}
         writing={status !== 'archived'}
+        canVerify={canVerify}
         onBack={closeTask}
         onTaskOpen={openTask}
         onSaved={() => {

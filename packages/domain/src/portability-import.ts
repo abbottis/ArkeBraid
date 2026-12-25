@@ -677,12 +677,22 @@ type SubmissionExport = ReturnType<typeof exportTaskSubmission>;
 type EvidenceExport = ReturnType<typeof exportTaskEvidence>;
 type ExportedArtifact = EvidenceExport['artifact'];
 
-function sameInstant(
-  left: Date | string | null,
-  right: Date | string | null,
-): boolean {
+/**
+ * Existing rows are compared through their six-digit UTC projection. The
+ * driver would otherwise hand back a `Date`, which erases sub-millisecond
+ * precision and lets a different source instant compare as an immutable
+ * native match. `canonicalInstant` also rejects unsupported precision.
+ */
+type StoredSubmission = SubmissionRow & {
+  created_at_iso: string;
+  source_created_at_iso: string | null;
+};
+
+type StoredEvidence = EvidenceRow & { created_at_iso: string };
+
+function sameInstant(left: string | null, right: string | null): boolean {
   if (left === null || right === null) return left === right;
-  return new Date(left).getTime() === new Date(right).getTime();
+  return canonicalInstant(left) === canonicalInstant(right);
 }
 
 function sameArtifactSnapshot(
@@ -768,7 +778,7 @@ function sameEvidenceExport(
  * changed record and must be rejected before any write.
  */
 function submissionMatches(
-  stored: SubmissionRow,
+  stored: StoredSubmission,
   entry: ExportTaskSubmission,
   taskId: string,
   submitterId: string,
@@ -797,12 +807,15 @@ function submissionMatches(
     stored.criteria_missing === entry.criteria_missing &&
     stored.result === entry.result &&
     stored.source_author_id === entry.submitter_id &&
-    sameInstant(stored.source_created_at ?? stored.created_at, entry.created_at)
+    sameInstant(
+      stored.source_created_at_iso ?? stored.created_at_iso,
+      entry.created_at,
+    )
   );
 }
 
 function evidenceMatches(
-  stored: EvidenceRow,
+  stored: StoredEvidence,
   planned: PlannedEvidenceRow,
   taskId: string,
 ): boolean {
@@ -854,7 +867,7 @@ function evidenceMatches(
     stored.criterion_text === entry.criterion_text &&
     stored.criteria_missing === entry.criteria_missing &&
     stored.verdict === entry.verdict &&
-    sameInstant(stored.source_created_at ?? stored.created_at, entry.created_at)
+    sameInstant(stored.created_at_iso, entry.created_at)
   );
 }
 
@@ -908,13 +921,18 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
    * native id, an inconsistent link or a cross-task reference cannot leave a
    * partial evidence graph behind.
    */
-  const existingSubmissions = await client.query<SubmissionRow>(
-    `SELECT ${SUBMISSION_SELECT_COLUMNS} FROM public.task_submissions
+  const existingSubmissions = await client.query<StoredSubmission>(
+    `SELECT ${SUBMISSION_SELECT_COLUMNS},
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+            to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+     FROM public.task_submissions
      WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
-  const existingEvidence = await client.query<EvidenceRow>(
-    `SELECT ${EVIDENCE_SELECT_COLUMNS} FROM public.task_evidence
+  const existingEvidence = await client.query<StoredEvidence>(
+    `SELECT ${EVIDENCE_SELECT_COLUMNS},
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
+     FROM public.task_evidence
      WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );

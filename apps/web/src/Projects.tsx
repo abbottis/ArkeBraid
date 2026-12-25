@@ -468,6 +468,7 @@ export function ProjectDetail({
           actorId={actorId}
           actorKind={actorKind}
           status={item.status}
+          canVerify={canMaintain && actorKind === 'human'}
           draft={draft}
           draftStore={draftStore}
           revision={revision}

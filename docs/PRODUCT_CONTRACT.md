@@ -139,3 +139,14 @@ Only verified current behaviour is described as current. This contract does not
 claim tested lifecycle hooks, actual worker isolation, formal review or
 automatic handoff by external agents. Those would be proposals with their own
 evidence and owner approval; see the [roadmap](ROADMAP.md).
+
+## Evidence and provenance
+
+Recorded evidence is append-only and separated from completion. A task can hold
+self-reported evidence, a bounded server-attributed provider observation and a
+local human verification of another principal's submission without any of them
+changing the task lifecycle or claiming the task. Provenance is explicit:
+self-reported, observed, verified and restored history are distinguishable, and
+restored history never grants local authority. Verification is limited to the
+workspace owner or a maintainer of that project and never applies to the
+verifier's own submission. See [Evidence API](EVIDENCE_API.md).

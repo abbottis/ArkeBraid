@@ -274,6 +274,7 @@ describe('taskEvidenceSchema', () => {
         criterion_text: 'It works',
         criteria_missing: false,
         verdict: 'satisfied',
+        restored: false,
         created_at: instant,
       }).success,
     ).toBe(true);
@@ -301,6 +302,7 @@ describe('taskEvidenceSchema', () => {
         criterion_text: 'It works',
         criteria_missing: false,
         verdict: 'satisfied',
+        restored: false,
         created_at: instant,
       }).success,
     ).toBe(true);
@@ -323,6 +325,7 @@ describe('taskSubmissionSchema', () => {
         criterion_text: 'It works',
         criteria_missing: false,
         result: 'done',
+        restored: false,
         created_at: instant,
       }).success,
     ).toBe(true);
@@ -343,6 +346,7 @@ describe('taskSubmissionSchema', () => {
         criterion_text: '',
         criteria_missing: true,
         result: 'done',
+        restored: false,
         created_at: instant,
       }).success,
     ).toBe(true);
@@ -439,6 +443,7 @@ describe('taskEvidenceContextPageSchema', () => {
       criterion_digest: digest,
       criteria_missing: false,
       verdict: 'satisfied',
+      restored: false,
       created_at: instant,
       task_number: 7,
       task_title: 'Fixture task',

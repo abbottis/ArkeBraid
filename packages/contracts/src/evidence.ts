@@ -203,6 +203,12 @@ export const taskSubmissionSchema = z.strictObject({
   criterion_text: text(20000),
   criteria_missing: z.boolean(),
   result: text(20000),
+  /**
+   * Read-only projection: this submission arrived through a V4 restore and is
+   * historical, so it must never be offered as the subject of a new local
+   * verification. It is never accepted from a caller.
+   */
+  restored: z.boolean(),
   created_at: z.iso.datetime(),
 });
 
@@ -235,6 +241,12 @@ export const taskEvidenceSchema = z.strictObject({
   criterion_text: text(20000).nullable(),
   criteria_missing: z.boolean().nullable(),
   verdict: evidenceVerdictSchema,
+  /**
+   * Read-only projection: this row arrived through a V4 restore. A restored
+   * `verified` attestation is preserved as `restored_verified` history and
+   * grants no local verification authority.
+   */
+  restored: z.boolean(),
   created_at: z.iso.datetime(),
 });
 

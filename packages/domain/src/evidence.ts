@@ -147,6 +147,7 @@ function submission(row: SubmissionRow): TaskSubmission {
     criterion_text: row.criterion_text,
     criteria_missing: row.criteria_missing,
     result: row.result,
+    restored: row.restored,
     created_at: new Date(row.created_at).toISOString(),
   });
 }
@@ -178,6 +179,7 @@ function evidence(row: EvidenceRow): TaskEvidence {
     criterion_text: row.criterion_text,
     criteria_missing: row.criteria_missing,
     verdict: row.verdict,
+    restored: row.restored,
     created_at: new Date(row.created_at).toISOString(),
   });
 }
@@ -486,6 +488,10 @@ export async function verifyEvidence(
       // `fenceActor` already guarantees a session maps to an active human
       // principal, and `asTask` gates the maintain role under the project lock.
       if (current.proof.kind !== 'session') throw new DomainError('forbidden');
+      // Reuse the locked project/task guard so an attestation inherits the same
+      // read-only archive and trash semantics as report and submit, on the
+      // first write and on replay.
+      liveTask(project, previous);
       await currentProof(client, current);
       const evidenceRow = await client.query<EvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS} FROM public.task_evidence
@@ -537,6 +543,7 @@ export async function verifyEvidence(
         200,
         taskEvidenceSchema,
         async () => {
+          liveTask(project, previous);
           await currentProof(client, current);
           const inserted = await client.query<EvidenceRow>(
             `INSERT INTO public.task_evidence

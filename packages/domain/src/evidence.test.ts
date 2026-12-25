@@ -94,7 +94,9 @@ interface EvidenceState {
   queries: RecordedQuery[];
 }
 
-function makeProjectRow(): Record<string, unknown> {
+function makeProjectRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
   return {
     id: projectId,
     workspace_id: workspaceId,
@@ -114,6 +116,7 @@ function makeProjectRow(): Record<string, unknown> {
     version: 1,
     created_at: instant,
     updated_at: instant,
+    ...overrides,
   };
 }
 
@@ -1138,6 +1141,42 @@ describe('verifyEvidence', () => {
     ).rejects.toMatchObject({ code: 'forbidden' });
   });
 
+  it('refuses to verify against an archived project', async () => {
+    const state = seedState();
+    state.project = makeProjectRow({ status: 'archived' });
+    state.submissions = [makeSubmissionRow()];
+    state.evidence = [makeEvidenceRow()];
+    await expect(
+      verifyEvidence(evidencePool(state), owner, taskId, 'verify-12', {
+        ...verification,
+        submission_id: submissionId,
+      }),
+    ).rejects.toMatchObject({ code: 'project_archived' });
+    expect(
+      state.queries.some((insert) =>
+        insert.sql.includes('INSERT INTO public.task_evidence'),
+      ),
+    ).toBe(false);
+  });
+
+  it('refuses to verify against a trashed task', async () => {
+    const state = seedState();
+    state.task = makeTaskRow({ trashed_at: instant });
+    state.submissions = [makeSubmissionRow()];
+    state.evidence = [makeEvidenceRow()];
+    await expect(
+      verifyEvidence(evidencePool(state), owner, taskId, 'verify-13', {
+        ...verification,
+        submission_id: submissionId,
+      }),
+    ).rejects.toMatchObject({ code: 'task_trashed' });
+    expect(
+      state.queries.some((insert) =>
+        insert.sql.includes('INSERT INTO public.task_evidence'),
+      ),
+    ).toBe(false);
+  });
+
   it('rejects an unauthenticated session', async () => {
     const state = seedState();
     state.proofValid = false;
@@ -1175,6 +1214,27 @@ describe('list queries', () => {
     expect(evidenceList.evidence[0]?.id).toBe(evidenceId);
     expect(submissionList.submissions).toHaveLength(1);
     expect(submissionList.submissions[0]?.id).toBe(submissionId);
+  });
+
+  it('projects the read-only restored flag on both DTOs', async () => {
+    const state = seedState();
+    state.submissions = [makeSubmissionRow({ restored: true })];
+    state.evidence = [makeEvidenceRow({ restored: true })];
+    const evidenceList = await listTaskEvidence(
+      evidencePool(state),
+      owner,
+      taskId,
+    );
+    const submissionList = await listTaskSubmissions(
+      evidencePool(state),
+      owner,
+      taskId,
+    );
+
+    // A restored row is historical and must never be offered as the subject of
+    // a new local verification.
+    expect(evidenceList.evidence[0]?.restored).toBe(true);
+    expect(submissionList.submissions[0]?.restored).toBe(true);
   });
 });
 

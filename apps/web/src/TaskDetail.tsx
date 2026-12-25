@@ -48,6 +48,7 @@ import {
 import { TaskPlanning } from './TaskPlanning.js';
 import { TaskLinks } from './TaskLinks.js';
 import { TaskArtifactReferences } from './TaskArtifactReferences.js';
+import { TaskEvidence } from './TaskEvidence.js';
 import { TaskAssignee } from './TaskAssignee.js';
 import { TaskLabelChips, TaskLabelPicker } from './TaskLabelPicker.js';
 import { TaskExecutionPanel } from './TaskExecutionPanel.js';
@@ -76,6 +77,7 @@ export function TaskDetail({
   revision,
   projectLabels,
   writing,
+  canVerify,
   onBack,
   onTaskOpen,
   onSaved,
@@ -94,6 +96,11 @@ export function TaskDetail({
   revision: number;
   projectLabels: readonly ProjectLabel[];
   writing: boolean;
+  /**
+   * Effective human project role may verify another principal's submission.
+   * Agents and non-maintainer roles never receive the affordance.
+   */
+  canVerify: boolean;
   onBack: () => void;
   onTaskOpen: (id: string) => void;
   onSaved: () => void;
@@ -1159,6 +1166,16 @@ export function TaskDetail({
         api={api}
         task={item}
         canWrite={writing && !isTrashed}
+        onTaskChanged={() => void refreshRelations()}
+      />
+      <TaskEvidence
+        api={api}
+        task={item}
+        locale={draft.locale}
+        timezone={draft.timezone}
+        actorId={actorId}
+        canWrite={writing && !isTrashed}
+        canVerify={canVerify && !isTrashed}
         onTaskChanged={() => void refreshRelations()}
       />
       <Comments

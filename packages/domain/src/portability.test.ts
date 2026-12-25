@@ -18,6 +18,8 @@ import { exportProject } from './portability-export.js';
 import { type Actor } from './context.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
+/** Canonical six-digit projection the database returns for `instant`. */
+const instantMicro = '2026-11-16T17:00:00.000000Z';
 const workspaceId = '00000000-0000-4000-8000-000000000001';
 const ownerId = '00000000-0000-4000-8000-000000000002';
 const agentId = '00000000-0000-4000-8000-000000000003';
@@ -437,7 +439,9 @@ function makeStoredSubmission(
     restored: true,
     source_author_id: participantId,
     source_created_at: instant,
+    source_created_at_iso: instantMicro,
     created_at: instant,
+    created_at_iso: instantMicro,
     ...overrides,
   };
 }
@@ -481,7 +485,9 @@ function makeStoredEvidenceRow(
     source_author_id: participantId,
     source_subject_id: null,
     source_created_at: instant,
+    source_created_at_iso: instantMicro,
     created_at: instant,
+    created_at_iso: instantMicro,
     ...overrides,
   };
 }
@@ -1912,7 +1918,6 @@ describe('V4 evidence graph', () => {
   });
 
   it('rejects a cross-task submission link before any write', async () => {
-    const state = seedState();
     const bundle = makeV4Bundle();
     const malformed: ProjectExportV4 = {
       ...bundle,
@@ -1987,7 +1992,9 @@ describe('V4 evidence graph', () => {
         restored: false,
         source_author_id: null,
         source_created_at: null,
+        source_created_at_iso: null,
         created_at: instant,
+        created_at_iso: instantMicro,
       },
     ];
     state.evidence = [
@@ -2024,7 +2031,9 @@ describe('V4 evidence graph', () => {
         source_subject_id: null,
         source_artifact_id: originalArtifactReferenceId,
         source_created_at: instant,
+        source_created_at_iso: instantMicro,
         created_at: instant,
+        created_at_iso: instantMicro,
       },
     ];
 
@@ -2066,6 +2075,7 @@ const nativeReportEvidenceId = '00000000-0000-4000-8000-0000000000d3';
 const nativeObservationId = '00000000-0000-4000-8000-0000000000d4';
 const nativeVerificationId = '00000000-0000-4000-8000-0000000000d5';
 const nativeVerifierId = '00000000-0000-4000-8000-0000000000d6';
+const precisionSubmissionId = '00000000-0000-4000-8000-0000000000d7';
 
 function makeNativeSubmission(): Record<string, unknown> {
   return {
@@ -2082,7 +2092,9 @@ function makeNativeSubmission(): Record<string, unknown> {
     restored: false,
     source_author_id: null,
     source_created_at: null,
+    source_created_at_iso: null,
     created_at: instant,
+    created_at_iso: instantMicro,
   };
 }
 
@@ -2121,7 +2133,9 @@ function makeNativeReportEvidence(): Record<string, unknown> {
     source_author_id: null,
     source_subject_id: null,
     source_created_at: null,
+    source_created_at_iso: null,
     created_at: instant,
+    created_at_iso: instantMicro,
   };
 }
 
@@ -2404,6 +2418,78 @@ describe('V4 native self-merge', () => {
           sql.includes('public.task_evidence'),
       ),
     ).toEqual([]);
+  });
+
+  it('compares immutable source time at full microseconds', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.members = [ownerId, agentId, nativeVerifierId];
+    // A live row whose stored instant carries microseconds.
+    const micro = '2026-11-16T17:00:00.123456Z';
+    state.submissions = [
+      makeNativeSubmission(),
+      {
+        ...makeNativeSubmission(),
+        id: precisionSubmissionId,
+        created_at_iso: micro,
+      },
+    ];
+    state.evidence = [
+      makeNativeReportEvidence(),
+      makeNativeObservationEvidence(),
+      makeNativeVerification(),
+    ];
+    const bundle: ProjectExportV4 = {
+      ...makeNativeBundle(),
+      questions: [],
+      comments: [],
+      task_progress: [],
+      task_submissions: [
+        ...makeNativeBundle().task_submissions,
+        {
+          ...makeNativeBundle().task_submissions[0]!,
+          id: precisionSubmissionId,
+          created_at: micro,
+        },
+      ],
+    };
+
+    // The exact microsecond is an immutable native match and stays a no-op.
+    const exact = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    const exactSkipped = exact.value.skipped as ProjectImportV4Counts;
+    expect(exactSkipped.task_submissions).toBe(2);
+    expect(writes(state)).toEqual([]);
+
+    // A different source instant inside the same millisecond is not a match:
+    // Date conversion would erase the difference and wrongly accept it.
+    const changed = {
+      ...bundle,
+      task_submissions: bundle.task_submissions.map((row) =>
+        row.id === precisionSubmissionId
+          ? { ...row, created_at: '2026-11-16T17:00:00.123457Z' }
+          : row,
+      ),
+    };
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: changed,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
   });
 
   it('rejects a restored entry claiming a live native row', async () => {

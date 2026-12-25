@@ -266,6 +266,7 @@ const evidenceRow = {
   criterion_text: 'It works',
   criteria_missing: false,
   verdict: 'satisfied',
+  restored: false,
   created_at: instant,
   cursor_at: '2026-12-16T00:00:00.000000Z',
   task_number: 12,

@@ -212,6 +212,7 @@ const taskSubmission = {
   criterion_text: 'It works',
   criteria_missing: false,
   result: 'done',
+  restored: false,
   created_at: instant,
 } as const;
 const taskEvidence = {
@@ -244,6 +245,7 @@ const taskEvidence = {
   criterion_text: 'It works',
   criteria_missing: false,
   verdict: 'satisfied',
+  restored: false,
   created_at: instant,
 } as const;
 const decision = {

@@ -442,3 +442,13 @@ authority re-checked inside the import transaction before preview, write and
 replay. The V2 report adds `schema_version: 2` and decision counters; the V1
 report shape is preserved. `external_dependencies` cannot be linked during a
 project-scoped import and are surfaced as warnings rather than imported.
+
+## Task evidence
+
+Task evidence is a separate, append-only record of what is known about a task and
+where it came from. It never changes task lifecycle, claims or versions. The six
+routes, their provenance classes and the human-only verification rule are
+documented in [Evidence API](EVIDENCE_API.md). Project export and import preserve
+the full evidence graph only under explicit `format=v4`; the V1–V3 bodies and
+their reports are unchanged, as described in
+[project portability](PROJECT_PORTABILITY.md).

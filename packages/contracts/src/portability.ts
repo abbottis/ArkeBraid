@@ -30,6 +30,18 @@ const nonNegInt = integer;
 const positiveInt = integer.min(1);
 const uuid = z.uuid();
 const instant = z.iso.datetime();
+/**
+ * UTC instant as the database projects it for V4 evidence matching: at most
+ * six fractional digits. PostgreSQL timestamps have microsecond precision, so
+ * more precision is unsupported and must be rejected rather than truncated.
+ */
+const sourceInstant = instant.refine(
+  (value) => {
+    const fraction = /\.(\d+)Z$/u.exec(value)?.[1];
+    return fraction === undefined || fraction.length <= 6;
+  },
+  { message: 'At most six fractional digits are supported.' },
+);
 // PostgreSQL DATE has no year zero; calendar strings stay timezone independent.
 const calendarDate = z.iso.date().regex(/^(?!0000-)/);
 
@@ -337,7 +349,7 @@ export const exportTaskSubmissionSchema = z.strictObject({
   criterion_text: authoredTextSchema(20_000),
   criteria_missing: z.boolean(),
   result: authoredTextSchema(20_000),
-  created_at: instant,
+  created_at: sourceInstant,
   restored: z.boolean(),
 });
 
@@ -369,7 +381,7 @@ export const exportTaskEvidenceSchema = z.strictObject({
   criterion_text: authoredTextSchema(20_000).nullable(),
   criteria_missing: z.boolean().nullable(),
   verdict: evidenceVerdictSchema,
-  created_at: instant,
+  created_at: sourceInstant,
   restored: z.boolean(),
 });
 

@@ -109,6 +109,7 @@ const submission = taskSubmissionSchema.parse({
   criterion_text: 'It works',
   criteria_missing: false,
   result: 'done',
+  restored: false,
   created_at: instant,
 });
 const evidence = taskEvidenceSchema.parse({
@@ -141,6 +142,7 @@ const evidence = taskEvidenceSchema.parse({
   criterion_text: 'It works',
   criteria_missing: false,
   verdict: 'satisfied',
+  restored: false,
   created_at: instant,
 });
 const pool = {
