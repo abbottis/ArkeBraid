@@ -4682,18 +4682,35 @@ try {
         });
         assert.equal(accepted.status, 201);
         const contributorId = accepted.value.principal.id;
+        // Acceptance rotates the cookie context, so the login write needs the
+        // ordinary fresh CSRF token exactly like the decisions fixture.
         contributorCsrf = null;
         const signedIn = await contributorApi('POST', '/auth/login', {
           login: inviteLogin,
           password: invitePassword,
         });
         assert.equal(signedIn.status, 200);
+        // Login rotates the session cookie again: the token cached for the
+        // anonymous login write is stale, so the next contributor write must
+        // re-fetch CSRF under the authenticated session.
+        contributorCsrf = null;
         const granted = await coreApi(
           'PUT',
           `/projects/${evidenceProject.id}/members/${contributorId}`,
           { role: 'contributor' },
         );
         assert.equal(granted.role, 'contributor');
+        // A status assertion with a redacted failure context, so a rejected
+        // contributor write names the status and error code without leaking the
+        // body.
+        const expectStatus = (response, expected, label) =>
+          assert.equal(
+            response.status,
+            expected,
+            `${label}: expected ${expected}, got ${response.status} (${scrub(
+              response.value?.error?.code ?? 'no error code',
+            )})`,
+          );
         // The contributor reports a result and links a scoped evidence report to
         // that exact immutable submission, so the owner can verify it.
         const submission = await contributorApi(
@@ -4701,7 +4718,7 @@ try {
           `/tasks/${evidenceTask.id}/submissions`,
           { result: 'The evidence panel is wired' },
         );
-        assert.equal(submission.status, 201);
+        expectStatus(submission, 201, 'contributor submission');
         const report = await contributorApi(
           'POST',
           `/tasks/${evidenceTask.id}/evidence`,
@@ -4711,7 +4728,7 @@ try {
             verdict: 'satisfied',
           },
         );
-        assert.equal(report.status, 201);
+        expectStatus(report, 201, 'contributor report');
         assert.equal(report.value.provenance, 'self_report');
         assert.equal(report.value.restored, false);
         assert.equal(report.value.submission_id, submission.value.id);
