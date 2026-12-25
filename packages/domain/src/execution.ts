@@ -503,6 +503,9 @@ export async function completeTask(
       }
       return taskRow(client, current, previous.id, project.id);
     },
+    // Quick completion is a human-only decision; the capability gate must not
+    // treat it as the agent-reachable `complete` action.
+    input.mode === 'quick' ? 'task.quick-complete' : undefined,
   );
 }
 

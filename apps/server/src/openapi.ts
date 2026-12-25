@@ -6,6 +6,8 @@ import {
   acceptInviteResponseSchema,
   agentCreateSchema,
   agentDetailResponseSchema,
+  agentGrantCapabilitiesResponseSchema,
+  agentGrantCapabilitiesSchema,
   agentGrantMetadataSchema,
   agentGrantResponseSchema,
   agentGrantRevokeResponseSchema,
@@ -585,6 +587,10 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     AgentTokenIssueResponse: jsonSchema(agentTokenIssueResponseSchema),
     AgentTokenRevokeResponse: jsonSchema(agentTokenRevokeResponseSchema),
     AgentGrant: jsonSchema(agentGrantSchema, 'input'),
+    AgentGrantCapabilities: jsonSchema(agentGrantCapabilitiesSchema),
+    AgentGrantCapabilitiesResponse: jsonSchema(
+      agentGrantCapabilitiesResponseSchema,
+    ),
     AgentGrantResponse: jsonSchema(agentGrantResponseSchema),
     AgentGrantRevokeResponse: jsonSchema(agentGrantRevokeResponseSchema),
     ProjectMember: jsonSchema(projectMemberSchema),
@@ -1488,6 +1494,22 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ),
       },
       '/api/v1/projects/{project_id}/grants/{agent_id}': {
+        get: operation(
+          'getProjectGrant',
+          'Read one agent’s project grant including its stored capability preset',
+          {
+            200: response(
+              'AgentGrantCapabilitiesResponse',
+              'The stored grant with its preset (null is legacy) and the capability set currently reachable. A read-level grant leaves a stored preset dormant, so only read is listed.',
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [parameter('ProjectId'), parameter('AgentId')],
+            description:
+              'Requires a live human owner session. Distinguishes a missing grant (not_found) from an existing one without guessing.',
+          },
+        ),
         put: operation(
           'setProjectGrant',
           'Grant an agent explicit project read/write/pull access',

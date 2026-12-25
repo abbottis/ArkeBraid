@@ -12,15 +12,20 @@ import {
   type AuthAdminScope,
 } from '@arkebraid/db';
 import {
+  agentCapabilitiesForPreset,
   agentGrantLevelSchema,
   agentNameSchema,
   agentTokenLabelSchema,
+  isAgentPreset,
+  type AgentCapability,
+  type AgentPreset,
 } from '@arkebraid/contracts';
 import {
   DomainError,
   asActor,
   authorizedProject,
   exactKeys,
+  grantAuditState,
   uuid,
   type Actor,
   type Pool,
@@ -42,6 +47,26 @@ export interface ProjectGrantForOwnerInput {
   readonly agentId: string;
   readonly level: 'read' | 'write';
   readonly pullEnabled: boolean;
+  /**
+   * Omitted preserves the stored preset (legacy when the grant has none);
+   * an explicit null is the owner's authorized clear. A null is allowed on a
+   * read grant so a dormant preset survives a downgrade.
+   */
+  readonly preset?: AgentPreset | null;
+}
+
+/**
+ * Explicit owner read of one agent's grant including its stored preset and
+ * the capability set it currently grants. Distinct from the legacy grant
+ * metadata shape, which never carries a preset.
+ */
+export interface AgentGrantCapabilities {
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly level: 'read' | 'write';
+  readonly pullEnabled: boolean;
+  readonly preset: AgentPreset | null;
+  readonly capabilities: AgentCapability[];
 }
 
 function ownerScope(actor: Actor): AuthAdminScope {
@@ -211,18 +236,101 @@ export async function revokeAgentTokenForOwner(
   });
 }
 
+/**
+ * Explicit owner-session read of one agent's grant. Returns `not_found` when
+ * the agent holds no grant on the project, so an owner client can tell a new
+ * grant from an existing one without guessing. A persisted preset that is not
+ * a known preset fails closed (`service_unavailable`) instead of being
+ * displayed as legacy.
+ */
+export async function getProjectGrantForOwner(
+  pool: Pool,
+  actor: Actor,
+  projectId: string,
+  agentId: string,
+): Promise<{ grant: AgentGrantCapabilities }> {
+  const projectUuid = uuid(projectId);
+  const agent = uuid(agentId);
+  return asActor(pool, actor, projectUuid, async (client, current, owner) => {
+    requireOwnerSession(owner, current.proof.kind);
+    const project = await authorizedProject(
+      client,
+      current,
+      owner,
+      projectUuid,
+      'read',
+    );
+    const detail = await call(() =>
+      getAgentDetailInTransaction(client, ownerScope(current), agent),
+    );
+    if (detail === null) throw new DomainError('not_found');
+    const existing = await client.query<{
+      level: string;
+      pull_enabled: boolean;
+      preset: string | null;
+    }>(
+      `SELECT level, pull_enabled, preset
+         FROM public.project_access
+        WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3`,
+      [current.workspaceId, projectUuid, agent],
+    );
+    const row = existing.rows[0];
+    if (row === undefined) throw new DomainError('not_found');
+    const level = parsed(agentGrantLevelSchema, row.level);
+    const preset: AgentPreset | null =
+      row.preset === null
+        ? null
+        : isAgentPreset(row.preset)
+          ? row.preset
+          : (() => {
+              throw new DomainError('service_unavailable');
+            })();
+    // A read grant leaves a stored preset dormant: only the read capability is
+    // currently reachable, and the preset is retained so an owner can restore
+    // it with a later write upgrade. The preset never overrides the existing
+    // pull, task, human or lifecycle checks.
+    const capabilities: AgentCapability[] =
+      level === 'read' ? ['read'] : agentCapabilitiesForPreset(preset);
+    return {
+      grant: {
+        projectId: projectUuid,
+        projectName: project.name,
+        level,
+        pullEnabled: row.pull_enabled,
+        preset,
+        capabilities,
+      },
+    };
+  });
+}
+
 export async function setProjectGrantForOwner(
   pool: Pool,
   actor: Actor,
   input: ProjectGrantForOwnerInput,
 ): Promise<{ grant: AgentGrantMetadata; changed: boolean }> {
-  if (!exactKeys(input, ['projectId', 'agentId', 'level', 'pullEnabled'])) {
+  if (
+    !exactKeys(input, [
+      'projectId',
+      'agentId',
+      'level',
+      'pullEnabled',
+      'preset',
+    ])
+  ) {
     throw new DomainError('validation_failed');
   }
   const projectId = uuid(input.projectId);
   const agentId = uuid(input.agentId);
   const level = parsed(agentGrantLevelSchema, input.level);
   if (typeof input.pullEnabled !== 'boolean') {
+    throw new DomainError('validation_failed');
+  }
+  if (
+    input.preset !== undefined &&
+    input.preset !== null &&
+    !isAgentPreset(input.preset)
+  ) {
     throw new DomainError('validation_failed');
   }
   const pullEnabled = input.pullEnabled;
@@ -248,15 +356,20 @@ export async function setProjectGrantForOwner(
     const existing = await client.query<{
       level: string;
       pull_enabled: boolean;
+      preset: string | null;
     }>(
-      `SELECT level, pull_enabled
+      `SELECT level, pull_enabled, preset
          FROM public.project_access
         WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3
         FOR UPDATE`,
       [current.workspaceId, projectId, agentId],
     );
     const before = existing.rows[0] ?? null;
-    const after = { level, pull_enabled: pullEnabled };
+    // Omitted keeps the stored preset; an explicit null clears it. A new
+    // grant with no preset stays legacy-equivalent.
+    const preset =
+      input.preset === undefined ? (before?.preset ?? null) : input.preset;
+    const after = { level, pull_enabled: pullEnabled, preset };
     const grant: AgentGrantMetadata = {
       projectId,
       projectName: project.name,
@@ -266,23 +379,32 @@ export async function setProjectGrantForOwner(
     if (
       before !== null &&
       before.level === level &&
-      before.pull_enabled === pullEnabled
+      before.pull_enabled === pullEnabled &&
+      before.preset === preset
     ) {
       return { grant, changed: false };
     }
 
     await client.query(
       `INSERT INTO public.project_access
-         (workspace_id, project_id, principal_id, level, role, pull_enabled)
-       VALUES ($1, $2, $3, $4, $5, $6)
+         (workspace_id, project_id, principal_id, level, role, pull_enabled, preset)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (project_id, principal_id)
-       DO UPDATE SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled`,
-      [current.workspaceId, projectId, agentId, level, role, pullEnabled],
+       DO UPDATE SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled, preset = EXCLUDED.preset`,
+      [
+        current.workspaceId,
+        projectId,
+        agentId,
+        level,
+        role,
+        pullEnabled,
+        preset,
+      ],
     );
     await audit(client, current, 'project_access_granted', projectId, {
       target_principal_id: agentId,
-      before,
-      after,
+      before: grantAuditState(before),
+      after: grantAuditState(after),
     });
     return { grant, changed: true };
   });
@@ -303,8 +425,9 @@ export async function revokeProjectGrantForOwner(
     const existing = await client.query<{
       level: string;
       pull_enabled: boolean;
+      preset: string | null;
     }>(
-      `SELECT level, pull_enabled
+      `SELECT level, pull_enabled, preset
          FROM public.project_access
         WHERE workspace_id = $1 AND project_id = $2 AND principal_id = $3
         FOR UPDATE`,
@@ -322,7 +445,7 @@ export async function revokeProjectGrantForOwner(
     );
     await audit(client, current, 'project_access_revoked', projectUuid, {
       target_principal_id: agent,
-      before,
+      before: grantAuditState(before),
       after: null,
     });
     return { projectId: projectUuid, agentId: agent, revoked: true };

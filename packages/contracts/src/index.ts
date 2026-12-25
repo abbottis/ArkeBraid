@@ -175,6 +175,7 @@ export const projectListQuerySchema = z.strictObject({
 export type ProjectPatch = z.infer<typeof projectPatchSchema>;
 
 export * from './agents.js';
+export * from './agent-capabilities.js';
 export * from './preferences.js';
 export * from './project-view-preferences.js';
 export * from './saved-views.js';

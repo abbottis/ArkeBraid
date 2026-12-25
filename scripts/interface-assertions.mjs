@@ -5201,6 +5201,79 @@ try {
     },
   );
   await check(
+    'owner selects a capability preset and keeps it dormant after a read downgrade',
+    async () => {
+      const agentId = fixture.assignedAgentId;
+      const projectId = fixture.projectId;
+      const previousLocale = await page.locator('html').getAttribute('lang');
+      const previousTheme = await page
+        .locator('html')
+        .getAttribute('data-theme-preference');
+      const preset = page.getByTestId(`grant-preset-${agentId}`);
+      const save = page.getByTestId(`agent-grant-save-${agentId}`);
+      const capability = (name) =>
+        page.getByTestId(`grant-capability-${agentId}-${name}`);
+      await settings();
+      await display('en', undefined);
+      // Expand the fixture agent; its stored grant loads through the new
+      // owner-session read, never a client-side guess.
+      await page.getByTestId(`agent-manage-${agentId}`).click();
+      await expect(page.getByTestId(`agent-card-${agentId}`)).toBeVisible();
+      await page.locator(`#grant-project-${agentId}`).selectOption(projectId);
+      // The authoritative read has resolved: the stored write level is
+      // displayed before any preset-only submission.
+      const levelSelect = page.locator(`#grant-level-${agentId}`);
+      await expect(preset).toBeEnabled();
+      await expect(levelSelect).toHaveValue('write');
+      // A preset-only edit keeps the stored write level and pull.
+      await preset.selectOption('worker');
+      await save.click();
+      // Wait for the authoritative reread of the stored Worker grant before
+      // checking capabilities or downgrading.
+      await expect.poll(async () => capability('execute').count()).toBe(1);
+      await expect(capability('read')).toBeVisible();
+      await expect(capability('reference')).toBeVisible();
+      await expect(capability('collaborate')).toBeVisible();
+      await expect(capability('plan')).toHaveCount(0);
+      await expect(levelSelect).toHaveValue('write');
+      // The read downgrade keeps the stored preset but only leaves read live.
+      await expect(preset).toHaveValue('worker');
+      // The successful Worker save owns its preset, so this level-only edit
+      // must omit preset and let the server preserve the stored choice.
+      const downgrade = page.waitForRequest(
+        (request) =>
+          request.method() === 'PUT' &&
+          request
+            .url()
+            .endsWith(`/api/v1/projects/${projectId}/grants/${agentId}`),
+      );
+      await levelSelect.selectOption('read');
+      await save.click();
+      assert.deepEqual(
+        JSON.parse((await downgrade).postData() ?? '{}'),
+        { level: 'read', pull_enabled: false },
+        'a level-only edit must not re-send the saved preset',
+      );
+      await expect.poll(async () => capability('execute').count()).toBe(0);
+      await expect(capability('read')).toBeVisible();
+      await expect(
+        page.getByText(
+          'This grant is read-only, so the stored preset is dormant; only read is available until the level is raised.',
+        ),
+      ).toBeVisible();
+      // The chosen preset survives the downgrade instead of resetting.
+      await expect(preset).toHaveValue('worker');
+      // Restore the fixture's actual seeded state: a write-level legacy grant
+      // with pull disabled, so the shared fixture is unchanged.
+      await preset.selectOption('legacy');
+      await levelSelect.selectOption('write');
+      await save.click();
+      await expect(capability('maintain')).toBeVisible();
+      await display(previousLocale, previousTheme);
+    },
+    { responsive: true },
+  );
+  await check(
     'browser execution has no unhandled errors, broken assets or external asset requests',
     async () => {
       assert.equal(runtime.pageErrors, 0);

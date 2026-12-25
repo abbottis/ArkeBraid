@@ -67,6 +67,15 @@ header selects the token path; invalid Bearer credentials never fall back to a
 simultaneously supplied owner cookie. Cookie-authenticated writes require CSRF
 and the configured Origin checks still apply.
 
+The owner grant administration also exposes a distinct read of one agent's
+grant: `GET /api/v1/projects/:project_id/grants/:agent_id` returns the stored
+level, pull flag, capability preset and the capabilities available right now,
+and is owner-session only. A missing grant is `404 not_found`. Every released
+JSON route carries an explicit agent-route classification at startup: only
+`GET`/`HEAD` may inherit a read class, and any mutating route under a read policy
+must be classified explicitly, so a newly registered write can never inherit
+agent reach by accident.
+
 ## Project role model
 
 Human subusers are granted project access through `project_access.role`, one of
@@ -82,6 +91,39 @@ settings, lifecycle actions, labels, and project member administration;
 receive explicit `read` or `write` grants at most (`write` never implies pull),
 and are never granted `maintainer`, so agent tokens cannot administer members,
 project settings, labels, or lifecycle state.
+
+## Capability presets
+
+An agent grant may carry an optional capability preset (`planner`, `worker` or
+`reviewer`) beside its level and pull flag. `NULL` is the legacy agent reach. A
+preset narrows the legacy reach and never widens it; no preset reaches review
+decisions, owner recovery, quick completion, project settings, labels, member
+administration or lifecycle state. `reviewer` is nonbinding: it reaches only read
+and collaboration, so it can read, comment and answer permitted questions but
+cannot bind or recover work. Human-only and owner-only actions are re-checked
+inside the locked transaction, so a coarse write grant never becomes one of them
+through a preset.
+
+The preset is enforced by the locked domain grant, not by the coarse route
+precheck. A route policy such as `project:write` only decides whether a caller
+reaches the handler; the domain action gate then decides whether the agent's
+preset permits that specific action. This is why an owner-only route such as
+project import stays closed to an agent even though its coarse precheck is a
+project-level policy: the import command re-checks owner authority and a session
+proof inside its transaction.
+
+A read-level grant keeps a stored preset dormant: the grant read reports the
+stored preset but only the `read` capability, and no shared write is possible
+until the level is raised. A read grant cannot perform shared writes at all; the
+read-level entry points expose either shared reads or caller-scoped personal
+data, never shared writes. Saved-view and view-preference mutations are
+caller-scoped even though their route policy is a read policy: they only ever
+write the caller's own personal rows, never shared project data.
+
+Owner grant writes send a preset only when the owner changes it. An omitted
+preset preserves whatever is stored, an explicit `null` clears it to the legacy
+reach, and an omitted preset on a brand-new grant defaults to legacy. A
+concurrent owner change is never silently overwritten by a stale form.
 
 ## Transaction and revocation semantics
 
@@ -148,7 +190,10 @@ needs `DATABASE_URL` and those variables in its environment. Commands validate
 their arguments before opening a pool, never read stdin, return generic JSON
 errors with a nonzero exit status and close the database pool. Grants accept
 `read` or `write`; `PROJECT_PULL_ENABLED` defaults to false and accepts only
-`true`/`false`. A read grant cannot enable pull.
+`true`/`false`. A read grant cannot enable pull. The local commands grant the
+legacy reach and do not set a capability preset; on an existing grant an omitted
+preset preserves whatever is stored, so a local regrant never clears a browser
+preset.
 
 Targets must be named agents in the initial workspace. New grants require an
 active agent; existing access can be revoked while the agent is disabled without

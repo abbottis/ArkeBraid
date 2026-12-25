@@ -58,7 +58,12 @@ describe('explicit route access policies', () => {
     await app.close();
   });
   it('accepts the released API inventory and generated HEAD policies', async () => {
-    expect(Object.keys(JSON_API_ROUTE_POLICIES)).toHaveLength(140);
+    expect(Object.keys(JSON_API_ROUTE_POLICIES)).toHaveLength(141);
+    expect(
+      JSON_API_ROUTE_POLICIES[
+        'GET /api/v1/projects/:project_id/grants/:agent_id'
+      ],
+    ).toBe('owner');
     const app = fastify();
     installRoutePolicies(app);
     app.decorate('authenticatedScope', true);

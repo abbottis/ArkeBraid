@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(140);
+    expect(operations()).toHaveLength(141);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );

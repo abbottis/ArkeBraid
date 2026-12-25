@@ -2319,6 +2319,8 @@ export async function importProjectMerge(
       owner,
       projectId,
       'write',
+      false,
+      'import',
     );
     writable(targetProject);
     if (input.dry_run) {

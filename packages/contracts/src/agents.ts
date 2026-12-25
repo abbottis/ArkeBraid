@@ -1,4 +1,8 @@
 import { z } from 'zod';
+import {
+  agentCapabilitySchema,
+  agentPresetSchema,
+} from './agent-capabilities.js';
 import { authoredNameSchema, authoredTextSchema } from './core.js';
 import { projectIdSchema } from './projects.js';
 
@@ -70,6 +74,10 @@ export const agentGrantSchema = z
   .strictObject({
     level: agentGrantLevelSchema,
     pull_enabled: z.boolean(),
+    // Omitted keeps the stored preset (legacy for a new grant); an explicit
+    // null is the owner's authorized clear. Null is allowed on a read grant
+    // so a dormant preset survives a downgrade.
+    preset: agentPresetSchema.nullish(),
   })
   .refine((value) => value.level === 'write' || !value.pull_enabled, {
     message: 'Pull access requires write.',
@@ -78,6 +86,25 @@ export const agentGrantSchema = z
 export const agentGrantResponseSchema = z.strictObject({
   grant: agentGrantMetadataSchema,
   changed: z.boolean(),
+});
+
+/**
+ * Explicit owner-session read of one agent's grant, including the stored
+ * preset (`null` is legacy) and the capability set it currently grants.
+ * Distinct from the legacy grant metadata shape, which never carries a
+ * preset.
+ */
+export const agentGrantCapabilitiesSchema = z.strictObject({
+  project_id: projectIdSchema,
+  project_name: authoredNameSchema,
+  level: agentGrantLevelSchema,
+  pull_enabled: z.boolean(),
+  preset: agentPresetSchema.nullable(),
+  capabilities: z.array(agentCapabilitySchema),
+});
+
+export const agentGrantCapabilitiesResponseSchema = z.strictObject({
+  grant: agentGrantCapabilitiesSchema,
 });
 
 export const agentGrantRevokeResponseSchema = z.strictObject({

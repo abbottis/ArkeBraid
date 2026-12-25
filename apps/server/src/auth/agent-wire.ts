@@ -1,5 +1,7 @@
 import {
   agentDetailResponseSchema,
+  agentGrantCapabilitiesResponseSchema,
+  agentGrantCapabilitiesSchema,
   agentGrantMetadataSchema,
   agentGrantResponseSchema,
   agentGrantRevokeResponseSchema,
@@ -16,6 +18,7 @@ import type {
   AgentSummary,
   AgentTokenMetadata,
 } from '@arkebraid/db';
+import type { AgentGrantCapabilities } from '@arkebraid/domain';
 
 /**
  * The domain and database layers use internal camelCase DTOs. The HTTP API is
@@ -122,5 +125,25 @@ export function agentGrantRevokeResponse(value: {
     project_id: value.projectId,
     agent_id: value.agentId,
     revoked: value.revoked,
+  });
+}
+
+function serializeAgentGrantCapabilities(value: AgentGrantCapabilities) {
+  return agentGrantCapabilitiesSchema.parse({
+    project_id: value.projectId,
+    project_name: value.projectName,
+    level: value.level,
+    pull_enabled: value.pullEnabled,
+    preset: value.preset,
+    capabilities: value.capabilities,
+  });
+}
+
+/** Explicit owner read of one agent's grant, including its stored preset. */
+export function agentGrantCapabilitiesResponse(value: {
+  readonly grant: AgentGrantCapabilities;
+}) {
+  return agentGrantCapabilitiesResponseSchema.parse({
+    grant: serializeAgentGrantCapabilities(value.grant),
   });
 }

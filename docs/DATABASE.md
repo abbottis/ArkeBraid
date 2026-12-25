@@ -43,7 +43,7 @@ task contents or result rows.
 | project_view_preferences        | Private per-person/project view, sort, list mode, expanded groups and version                                                                                     |
 | project_saved_views             | Private per-person/project saved filter and list/board presentation selection with version                                                                        |
 | projects                        | Versioned active/paused/archived project metadata; repository fields optional                                                                                     |
-| project_access                  | Scoped read/write access and explicit pull eligibility                                                                                                            |
+| project_access                  | Scoped read/write access, explicit pull eligibility and an optional capability preset                                                                             |
 | project_labels                  | Project-scoped label definitions with colour, description and positive version                                                                                    |
 | task_labels                     | Task-to-label assignments within the owning project                                                                                                               |
 | idea_labels                     | Idea-to-label assignments within the owning project                                                                                                               |
@@ -105,6 +105,14 @@ project permission inside a transaction, under project advisory and row locks.
 The change and attributed audit event commit together. Owners are confined to
 their own workspace and agents need explicit project grants. See
 [authorisation](AUTHORIZATION.md) for the endpoint and permission boundaries.
+
+An agent grant may carry an optional capability preset (`planner`, `worker` or
+`reviewer`) beside its read/write level and pull flag. A `NULL` preset is the
+legacy agent reach and is never migrated; migration `0027_agent_capability_presets`
+only adds the nullable column and a `CHECK` that admits those three values, with
+no backfill, no new table and no privilege change. A preset narrows the legacy
+reach and never widens it, and a read-level grant keeps any stored preset
+dormant rather than rewriting it.
 
 Decisions add a project-scoped current record plus three append-only history
 tables. `decisions` keeps the state, the bounded title/body, the typed origin
@@ -178,6 +186,8 @@ migration, malformed journal, unexpected SQL file or ahead/unknown ledger fails
 closed. A rerun applies only pending entries. Health never migrates implicitly.
 The infrastructure ledger is managed by the migration runner, outside Drizzle's
 business schema; use the repository runner rather than `drizzle-kit push/migrate`.
+The current head is `0027_agent_capability_presets`; its runtime inventory entry
+is asserted by the runtime suite so the released tag list cannot drift.
 
 Production migrations remain forward-only. Use expand/contract changes and a
 verified pre-migration backup. Before updating a live deployment, rehearse

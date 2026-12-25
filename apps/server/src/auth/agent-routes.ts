@@ -8,6 +8,7 @@ import {
 import {
   createAgentForOwner,
   getAgentForOwner,
+  getProjectGrantForOwner,
   issueAgentTokenForOwner,
   listAgentsForOwner,
   revokeAgentTokenForOwner,
@@ -20,6 +21,7 @@ import { generateAgentToken, hashAgentToken } from './credentials.js';
 import { authenticatedActor } from '../authorization/requests.js';
 import {
   agentDetailResponse,
+  agentGrantCapabilitiesResponse,
   agentGrantResponse,
   agentGrantRevokeResponse,
   agentListResponse,
@@ -156,6 +158,7 @@ export const agentRoutes: FastifyPluginAsync<{
           'validation_failed',
           'Invalid project grant.',
         );
+      const preset = parsed.data.preset;
       const result = await setProjectGrantForOwner(
         pool,
         authenticatedActor(request),
@@ -164,9 +167,26 @@ export const agentRoutes: FastifyPluginAsync<{
           agentId: request.params.agent_id,
           level: parsed.data.level,
           pullEnabled: parsed.data.pull_enabled,
+          // Omitted preserves the stored preset; an explicit null clears it.
+          ...(preset === undefined ? {} : { preset }),
         },
       );
       return agentGrantResponse(result);
+    },
+  );
+
+  app.get<{ Params: { project_id: string; agent_id: string } }>(
+    '/projects/:project_id/grants/:agent_id',
+    { config: routeConfig },
+    async (request) => {
+      checkNoQuery(request);
+      const result = await getProjectGrantForOwner(
+        pool,
+        authenticatedActor(request),
+        request.params.project_id,
+        request.params.agent_id,
+      );
+      return agentGrantCapabilitiesResponse(result);
     },
   );
 

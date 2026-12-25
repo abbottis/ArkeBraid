@@ -5,6 +5,8 @@ import {
   AGENT_PROJECT_PAGE_LIMIT,
   agentProjectPageUrl,
   appendAgentProjects,
+  grantUpdateBody,
+  orderedCapabilities,
   requestAgentProjectPage,
 } from './Agents.js';
 
@@ -97,5 +99,45 @@ describe('agent project pagination', () => {
       next_cursor: null,
     });
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+});
+
+describe('agent grant preset handling', () => {
+  it('omits an untouched preset so an older client never overwrites one', () => {
+    expect(
+      grantUpdateBody({
+        level: 'write',
+        pullEnabled: true,
+        preset: 'worker',
+        presetTouched: false,
+      }),
+    ).toEqual({ level: 'write', pull_enabled: true });
+  });
+
+  it('sends the selected preset and an explicit null to clear to legacy', () => {
+    expect(
+      grantUpdateBody({
+        level: 'write',
+        pullEnabled: false,
+        preset: 'planner',
+        presetTouched: true,
+      }),
+    ).toEqual({ level: 'write', pull_enabled: false, preset: 'planner' });
+    expect(
+      grantUpdateBody({
+        level: 'read',
+        pullEnabled: false,
+        preset: null,
+        presetTouched: true,
+      }),
+    ).toEqual({ level: 'read', pull_enabled: false, preset: null });
+  });
+
+  it('lists capabilities in the fixed order, never the server order', () => {
+    expect(
+      orderedCapabilities(['execute', 'read', 'reference', 'collaborate']),
+    ).toEqual(['read', 'reference', 'collaborate', 'execute']);
+    expect(orderedCapabilities(['read'])).toEqual(['read']);
+    expect(orderedCapabilities([])).toEqual([]);
   });
 });

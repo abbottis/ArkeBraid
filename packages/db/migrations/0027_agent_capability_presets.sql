@@ -1,0 +1,2 @@
+ALTER TABLE "project_access" ADD COLUMN "preset" text DEFAULT null;--> statement-breakpoint
+ALTER TABLE "project_access" ADD CONSTRAINT "project_access_preset_valid" CHECK ("project_access"."preset" is null or "project_access"."preset" in ('planner', 'worker', 'reviewer'));

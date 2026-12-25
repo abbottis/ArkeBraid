@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { classifyAgentRoute } from './route-capabilities.js';
 
 export type AccessPolicy =
   | 'public'
@@ -176,6 +177,7 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'POST /api/v1/agents/:agent_id/tokens': 'owner',
   'POST /api/v1/agents/:agent_id/tokens/:token_id/revoke': 'owner',
   'PUT /api/v1/projects/:project_id/grants/:agent_id': 'owner',
+  'GET /api/v1/projects/:project_id/grants/:agent_id': 'owner',
   'DELETE /api/v1/projects/:project_id/grants/:agent_id': 'owner',
   'GET /api/v1/webhooks': 'owner',
   'POST /api/v1/webhooks': 'owner',
@@ -238,6 +240,8 @@ export function installRoutePolicies(app: FastifyInstance): void {
           throw new Error(
             'JSON API routes require their released access policy',
           );
+        // Every released route must classify without a silent default.
+        classifyAgentRoute(operation, policy);
       }
       if (
         policy !== 'public' &&

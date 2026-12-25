@@ -92,6 +92,7 @@ export async function listTaskDependencies(
     actor,
     id,
     'read',
+    'read',
     async (client, current, project, task, owner) => {
       const scope = [
         current.workspaceId,
@@ -214,6 +215,7 @@ async function changeDependency(
       dependentProjectId,
       'write',
       true,
+      add ? 'dependency.add' : 'dependency.remove',
     );
     const previous = await taskRow(client, actor, taskId, project.id, true);
     const result = await idempotent(

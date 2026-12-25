@@ -58,7 +58,15 @@ export async function listProjectMembers(
 ): Promise<ProjectMemberListResponse> {
   const projectId = uuid(suppliedProjectId);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
-    await authorizedProject(client, current, owner, projectId, 'maintain');
+    await authorizedProject(
+      client,
+      current,
+      owner,
+      projectId,
+      'maintain',
+      false,
+      'member.list',
+    );
     if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     const scope = [current.workspaceId, projectId];
     const members = await client.query<{
@@ -116,6 +124,7 @@ export async function setProjectMemberRole(
       projectId,
       'maintain',
       true,
+      'member.grant',
     );
     if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     const row = await targetPrincipal(client, current.workspaceId, principalId);
@@ -128,10 +137,10 @@ export async function setProjectMemberRole(
     );
     const before = existing.rows[0] ?? null;
     await client.query(
-      `INSERT INTO public.project_access (workspace_id, project_id, principal_id, level, role, pull_enabled)
-       VALUES ($1, $2, $3, $4, $5, false)
+      `INSERT INTO public.project_access (workspace_id, project_id, principal_id, level, role, pull_enabled, preset)
+       VALUES ($1, $2, $3, $4, $5, false, NULL)
        ON CONFLICT (project_id, principal_id) DO UPDATE
-       SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled`,
+       SET level = EXCLUDED.level, role = EXCLUDED.role, pull_enabled = EXCLUDED.pull_enabled, preset = NULL`,
       [current.workspaceId, projectId, principalId, level, input.role],
     );
     if (
@@ -171,6 +180,7 @@ export async function removeProjectMember(
       projectId,
       'maintain',
       true,
+      'member.revoke',
     );
     if (current.proof.kind !== 'session') throw new DomainError('forbidden');
     await targetPrincipal(client, current.workspaceId, principalId);

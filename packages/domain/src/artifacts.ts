@@ -165,6 +165,7 @@ export async function listTaskArtifactReferences(
     actor,
     taskId,
     'read',
+    'read',
     async (client, current, project, previous) => {
       const bound = fingerprint(current, project.id, 'task_references', [
         previous.id,
@@ -308,6 +309,7 @@ export async function addTaskArtifactReference(
     actor,
     taskId,
     'write',
+    'reference.add',
     async (client, current, project, previous) =>
       idempotent(
         client,
@@ -445,6 +447,7 @@ export async function removeTaskArtifactReference(
     actor,
     taskId,
     'write',
+    'reference.remove',
     async (client, current, project, previous) =>
       idempotent(
         client,

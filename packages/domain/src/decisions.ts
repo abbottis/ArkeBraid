@@ -20,6 +20,7 @@ import {
   searchDecisionQuerySchema,
   searchDecisionResponseSchema,
   idempotencyKeySchema,
+  type AgentAction,
   type Decision,
   type DecisionHistoryItem,
   type DecisionOrigin,
@@ -278,6 +279,7 @@ async function authorizeDecisionCommand(
   actor: Actor,
   owner: boolean,
   projectId: string,
+  action: AgentAction,
 ): Promise<ProjectRow> {
   const project = await authorizedProject(
     client,
@@ -285,6 +287,8 @@ async function authorizeDecisionCommand(
     owner,
     projectId,
     'maintain',
+    false,
+    action,
   );
   if (actor.proof.kind !== 'session') throw new DomainError('forbidden');
   return project;
@@ -614,6 +618,8 @@ export async function createDecision(
       owner,
       projectId,
       'write',
+      false,
+      'decision.propose',
     );
     await writable(project);
     return idempotent(
@@ -711,6 +717,8 @@ export async function updateDecision(
       owner,
       projectId,
       'write',
+      false,
+      'decision.revise',
     );
     await writable(project);
     const before = await decisionDetail(client, current, projectId, decisionId);
@@ -840,6 +848,7 @@ async function bindDecision(
       current,
       owner,
       projectId,
+      action === 'accepted' ? 'decision.accept' : 'decision.reject',
     );
     await writable(project);
     return idempotent(
@@ -967,6 +976,7 @@ export async function supersedeDecision(
       current,
       owner,
       projectId,
+      'decision.supersede',
     );
     await writable(project);
     return idempotent(

@@ -164,8 +164,19 @@ release and publication remain owner-approved.
   control an external process, so test lost connectivity, late renewal and
   concurrent takeover before enabling expiry-based recovery. This remains a
   proposal; claims have no automatic expiry today.
-- **Granular agent capabilities (WP07).** Proposed. Finer-grained agent
-  permissions than the current project grant.
+- **Granular agent capabilities (WP07).** In progress on the
+  `feat/agent-capabilities` branch (not released). An optional capability preset
+  (`planner`, `worker`, `reviewer`) beside the existing read/write grant and pull
+  flag; `NULL` stays the legacy reach. A preset narrows but never widens the
+  legacy reach, no preset reaches review decisions, owner recovery, quick
+  completion or project administration, and `reviewer` is nonbinding (read and
+  collaboration only). The owner grant administration gains a distinct
+  owner-session read, `GET /api/v1/projects/:project_id/grants/:agent_id`,
+  returning the stored preset and the capabilities available now; `PUT` preserves
+  an untouched preset and clears on an explicit `null`. Every released JSON route
+  carries an explicit agent-route classification at startup, and only `GET`/`HEAD`
+  may inherit a read class. Broader client support and performance work remain
+  open.
 - **Context snapshots (WP14).** Proposed. Captured, reproducible views of project
   context for an agent session.
 

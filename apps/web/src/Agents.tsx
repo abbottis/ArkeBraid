@@ -14,8 +14,9 @@ import {
   agentTokenMetadataSchema,
   projectListResponseSchema,
 } from '@arkebraid/contracts';
+import type { AgentCapability, AgentPreset } from '@arkebraid/contracts';
 import { formatInstant, type Locale } from '@arkebraid/i18n';
-import { ApiClient, aborted } from './api.js';
+import { ApiClient, ApiFailure, aborted } from './api.js';
 import { errorCode, ErrorNotice, Spinner } from './components.js';
 
 type AgentSummary = ReturnType<typeof agentSummarySchema.parse>;
@@ -32,6 +33,99 @@ interface GrantDraft {
   projectId: string;
   level: 'read' | 'write';
   pullEnabled: boolean;
+  preset: AgentPreset | null;
+  /** Only a touched preset is sent, so an older client never overwrites one. */
+  presetTouched: boolean;
+  /** True once the owner edits this project's draft; blocks re-seeding. */
+  dirty: boolean;
+}
+
+/** The explicit owner read for one agent/project pair. */
+type GrantCapabilities =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'missing' }
+  | { status: 'error' }
+  | {
+      status: 'ready';
+      preset: AgentPreset | null;
+      level: 'read' | 'write';
+      capabilities: AgentCapability[];
+    };
+
+const CAPABILITIES: readonly AgentCapability[] = [
+  'read',
+  'plan',
+  'reference',
+  'collaborate',
+  'execute',
+  'propose',
+  'maintain',
+  'review',
+  'human',
+];
+
+function grantKey(agentId: string, projectId: string): string {
+  return `${agentId}\u0000${projectId}`;
+}
+
+/**
+ * Seed a freshly selected project's draft from the authoritative read (or the
+ * safe new-grant defaults once confirmed absent), but never clobber an edit
+ * the owner already made for that same project.
+ */
+function seedGrantDraft(
+  previous: Record<string, GrantDraft>,
+  agentId: string,
+  projectId: string,
+  seed: {
+    level: 'read' | 'write';
+    pullEnabled: boolean;
+    preset: AgentPreset | null;
+  },
+): Record<string, GrantDraft> {
+  const draft = previous[agentId];
+  if (draft === undefined || draft.projectId !== projectId || draft.dirty)
+    return previous;
+  return {
+    ...previous,
+    [agentId]: {
+      ...draft,
+      level: seed.level,
+      pullEnabled: seed.pullEnabled,
+      preset: seed.preset,
+      presetTouched: false,
+    },
+  };
+}
+
+/**
+ * The PUT body for a grant. An untouched preset is omitted so an older owner
+ * client can never overwrite a preset a newer one stored; an explicit Legacy
+ * selection sends null to clear it.
+ */
+export function grantUpdateBody(draft: {
+  level: 'read' | 'write';
+  pullEnabled: boolean;
+  preset: AgentPreset | null;
+  presetTouched: boolean;
+}): {
+  level: 'read' | 'write';
+  pull_enabled: boolean;
+  preset?: AgentPreset | null;
+} {
+  return {
+    level: draft.level,
+    pull_enabled: draft.pullEnabled,
+    ...(draft.presetTouched ? { preset: draft.preset } : {}),
+  };
+}
+
+/** Capabilities in the fixed display order, never the server's order. */
+export function orderedCapabilities(
+  capabilities: readonly AgentCapability[],
+): AgentCapability[] {
+  return CAPABILITIES.filter((capability) => capabilities.includes(capability));
 }
 
 interface Disclosure {
@@ -238,6 +332,9 @@ export function Agents({
   const [grantDrafts, setGrantDrafts] = useState<Record<string, GrantDraft>>(
     {},
   );
+  const [grantCapabilities, setGrantCapabilities] = useState<
+    Record<string, GrantCapabilities>
+  >({});
   const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
   const [disclosure, setDisclosure] = useState<Disclosure | null>(null);
   const [copied, setCopied] = useState(false);
@@ -471,16 +568,72 @@ export function Agents({
     }
   }
 
+  function loadGrantCapabilities(agentId: string, projectId: string) {
+    if (projectId.length === 0) return;
+    const key = grantKey(agentId, projectId);
+    setGrantCapabilities((previous) => ({
+      ...previous,
+      [key]: { status: 'loading' },
+    }));
+    void (async () => {
+      try {
+        const result = await api.getProjectGrant(projectId, agentId);
+        setGrantCapabilities((previous) => {
+          if (previous[key]?.status !== 'loading') return previous;
+          return {
+            ...previous,
+            [key]: {
+              status: 'ready',
+              preset: result.grant.preset,
+              level: result.grant.level,
+              capabilities: result.grant.capabilities,
+            },
+          };
+        });
+        // Seed the whole draft from the authoritative read unless the owner
+        // already edited this project, so a preset-only save keeps the real
+        // level and pull instead of read/false.
+        setGrantDrafts((previous) =>
+          seedGrantDraft(previous, agentId, projectId, {
+            level: result.grant.level,
+            pullEnabled: result.grant.pull_enabled,
+            preset: result.grant.preset,
+          }),
+        );
+      } catch (failure) {
+        if (!aborted(failure)) {
+          const missing =
+            failure instanceof ApiFailure && failure.code === 'not_found';
+          setGrantCapabilities((previous) => ({
+            ...previous,
+            [key]: missing ? { status: 'missing' } : { status: 'error' },
+          }));
+          if (missing)
+            // Confirmed absent: seed the safe new-grant defaults, still
+            // guarded by any edit the owner already made for this project.
+            setGrantDrafts((previous) =>
+              seedGrantDraft(previous, agentId, projectId, {
+                level: 'read',
+                pullEnabled: false,
+                preset: null,
+              }),
+            );
+        }
+      }
+    })();
+  }
+
   async function saveGrant(agentId: string) {
     const draft = grantDrafts[agentId];
     if (draft === undefined || draft.projectId.length === 0) return;
     const key = `grant:${agentId}`;
     markBusy(key, true);
     try {
-      const result = await api.setProjectGrant(draft.projectId, agentId, {
-        level: draft.level,
-        pull_enabled: draft.pullEnabled,
-      });
+      const result = await api.setProjectGrant(
+        draft.projectId,
+        agentId,
+        grantUpdateBody(draft),
+      );
       setDetails((previous) => {
         const current = previous[agentId];
         if (current === undefined) return previous;
@@ -493,6 +646,28 @@ export function Agents({
         );
         return { ...previous, [agentId]: { ...current, grants } };
       });
+      // A successful save owns the preset it sent. Clear the touched flag so
+      // the next level/pull-only edit omits the field and never re-sends a
+      // stale preset over another owner's newer choice. Clear only when the
+      // same selection still carries the same preset; a newer local change is
+      // preserved and stays explicit.
+      setGrantDrafts((previous) => {
+        const current = previous[agentId];
+        if (
+          current === undefined ||
+          current.projectId !== draft.projectId ||
+          current.preset !== draft.preset ||
+          !current.presetTouched
+        )
+          return previous;
+        return {
+          ...previous,
+          [agentId]: { ...current, presetTouched: false },
+        };
+      });
+      // Re-read the explicit grant so the shown preset and capabilities are
+      // the stored ones, never a client-side guess.
+      loadGrantCapabilities(agentId, draft.projectId);
       setStatus(
         result.changed ? t('statusGrantSaved') : t('statusGrantUnchanged'),
       );
@@ -521,6 +696,31 @@ export function Agents({
             grants: current.grants.filter(
               (grant) => grant.project_id !== projectId,
             ),
+          },
+        };
+      });
+      // Invalidate this project's cached read and draft so a stale grant
+      // cannot silently recreate the revoked grant.
+      setGrantCapabilities((previous) => {
+        const cacheKey = grantKey(agentId, projectId);
+        if (!(cacheKey in previous)) return previous;
+        const next = { ...previous };
+        delete next[cacheKey];
+        return next;
+      });
+      setGrantDrafts((previous) => {
+        const draft = previous[agentId];
+        if (draft === undefined || draft.projectId !== projectId)
+          return previous;
+        return {
+          ...previous,
+          [agentId]: {
+            projectId,
+            level: 'read',
+            pullEnabled: false,
+            preset: null,
+            presetTouched: false,
+            dirty: false,
           },
         };
       });
@@ -553,9 +753,17 @@ export function Agents({
     tokenDrafts[agentId] ?? defaultTokenDraft();
   const grantDraft = (agentId: string): GrantDraft =>
     grantDrafts[agentId] ?? {
-      projectId: projects[0]?.id ?? '',
+      projectId: '',
       level: 'read',
       pullEnabled: false,
+      preset: null,
+      presetTouched: false,
+      dirty: false,
+    };
+
+  const grantCapabilitiesFor = (agentId: string): GrantCapabilities =>
+    grantCapabilities[grantKey(agentId, grantDraft(agentId).projectId)] ?? {
+      status: 'idle',
     };
 
   return (
@@ -673,6 +881,10 @@ export function Agents({
                   const detail = details[agent.id];
                   const detailError = detailErrors[agent.id];
                   const isExpanded = expanded.has(agent.id);
+                  const grantState = grantCapabilitiesFor(agent.id);
+                  const presetLoadable =
+                    grantState.status === 'ready' ||
+                    grantState.status === 'missing';
                   return (
                     <li
                       key={agent.id}
@@ -917,15 +1129,24 @@ export function Agents({
                                   <select
                                     id={`grant-project-${agent.id}`}
                                     value={grantDraft(agent.id).projectId}
-                                    onChange={(event) =>
+                                    onChange={(event) => {
+                                      const projectId = event.target.value;
                                       setGrantDrafts((previous) => ({
                                         ...previous,
                                         [agent.id]: {
-                                          ...grantDraft(agent.id),
-                                          projectId: event.target.value,
+                                          projectId,
+                                          level: 'read',
+                                          pullEnabled: false,
+                                          preset: null,
+                                          presetTouched: false,
+                                          dirty: false,
                                         },
-                                      }))
-                                    }
+                                      }));
+                                      loadGrantCapabilities(
+                                        agent.id,
+                                        projectId,
+                                      );
+                                    }}
                                   >
                                     <option value="">
                                       {t('projectLabel')}
@@ -957,6 +1178,7 @@ export function Agents({
                                           pullEnabled:
                                             grantDraft(agent.id).pullEnabled &&
                                             event.target.value === 'write',
+                                          dirty: true,
                                         },
                                       }))
                                     }
@@ -969,6 +1191,95 @@ export function Agents({
                                     </option>
                                   </select>
                                 </div>
+                                <div className="form-field">
+                                  <label htmlFor={`grant-preset-${agent.id}`}>
+                                    {t('presetLabel')}
+                                  </label>
+                                  <select
+                                    id={`grant-preset-${agent.id}`}
+                                    data-testid={`grant-preset-${agent.id}`}
+                                    value={
+                                      grantDraft(agent.id).preset ?? 'legacy'
+                                    }
+                                    disabled={
+                                      !presetLoadable ||
+                                      busy.has(`grant:${agent.id}`)
+                                    }
+                                    onChange={(event) => {
+                                      const value = event.target.value;
+                                      setGrantDrafts((previous) => ({
+                                        ...previous,
+                                        [agent.id]: {
+                                          ...grantDraft(agent.id),
+                                          preset:
+                                            value === 'legacy'
+                                              ? null
+                                              : (value as AgentPreset),
+                                          presetTouched: true,
+                                          dirty: true,
+                                        },
+                                      }));
+                                    }}
+                                  >
+                                    <option value="legacy">
+                                      {t('presetLegacy')}
+                                    </option>
+                                    <option value="planner">
+                                      {t('presetPlanner')}
+                                    </option>
+                                    <option value="worker">
+                                      {t('presetWorker')}
+                                    </option>
+                                    <option value="reviewer">
+                                      {t('presetReviewer')}
+                                    </option>
+                                  </select>
+                                  <p className="field-help">
+                                    {t('presetHelp')}
+                                  </p>
+                                </div>
+                                {grantState.status === 'ready' && (
+                                  <div className="form-field">
+                                    <p className="field-label">
+                                      {t('capabilitiesTitle')}
+                                    </p>
+                                    <ul className="capability-list">
+                                      {orderedCapabilities(
+                                        grantState.capabilities,
+                                      ).map((capability) => (
+                                        <li
+                                          key={capability}
+                                          data-testid={`grant-capability-${agent.id}-${capability}`}
+                                        >
+                                          {t(
+                                            `capability${capability[0]!.toUpperCase()}${capability.slice(1)}`,
+                                          )}
+                                        </li>
+                                      ))}
+                                    </ul>
+                                    {grantState.level === 'read' &&
+                                    grantState.preset !== null ? (
+                                      <p className="field-help">
+                                        {t('presetDormant')}
+                                      </p>
+                                    ) : null}
+                                  </div>
+                                )}
+                                {grantState.status === 'missing' && (
+                                  <p className="field-help">
+                                    {t('grantNotConfigured')}
+                                  </p>
+                                )}
+                                {grantState.status === 'loading' && (
+                                  <p className="field-help">
+                                    {t('grantLoading')}
+                                  </p>
+                                )}
+                                {grantState.status === 'error' && (
+                                  <p className="field-help" role="alert">
+                                    {t('grantLoadFailed')}
+                                  </p>
+                                )}
                                 <div className="checkbox-field">
                                   <label>
                                     <input
@@ -983,6 +1294,7 @@ export function Agents({
                                           [agent.id]: {
                                             ...grantDraft(agent.id),
                                             pullEnabled: event.target.checked,
+                                            dirty: true,
                                           },
                                         }))
                                       }
@@ -997,7 +1309,10 @@ export function Agents({
                                   data-testid={`agent-grant-save-${agent.id}`}
                                   disabled={
                                     grantDraft(agent.id).projectId.length ===
-                                      0 || busy.has(`grant:${agent.id}`)
+                                      0 ||
+                                    busy.has(`grant:${agent.id}`) ||
+                                    grantState.status === 'loading' ||
+                                    grantState.status === 'error'
                                   }
                                   onClick={() => void saveGrant(agent.id)}
                                 >

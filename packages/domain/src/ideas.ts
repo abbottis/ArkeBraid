@@ -10,6 +10,7 @@ import {
   idempotencyKeySchema,
   taskCreateSchema,
   taskSchema,
+  type AgentAction,
   type Idea,
   type IdeaConvert,
   type IdeaCreate,
@@ -95,6 +96,7 @@ async function asIdea<T>(
   suppliedActor: Actor,
   suppliedId: string,
   level: AccessLevel,
+  action: AgentAction,
   operation: (
     client: PoolClient,
     actor: Actor,
@@ -119,6 +121,8 @@ async function asIdea<T>(
       owner,
       projectId,
       level,
+      false,
+      action,
     );
     const previous = await ideaRow(
       client,
@@ -237,6 +241,7 @@ export async function getIdea(
     actor,
     id,
     level,
+    'read',
     async (_client, _actor, _project, previous) => previous,
   );
 }
@@ -259,6 +264,8 @@ export async function createIdea(
       owner,
       id,
       'write',
+      false,
+      'idea.create',
     );
     return idempotent(
       client,
@@ -325,6 +332,7 @@ export async function updateIdea(
     actor,
     id,
     'write',
+    'idea.update',
     async (client, current, project, previous) => {
       editable(project, previous, version);
       const validLabelIds =
@@ -394,6 +402,7 @@ async function setIdeaTrashState(
     actor,
     id,
     'write',
+    restore ? 'idea.restore' : 'idea.trash',
     (client, current, project, previous) =>
       idempotent(
         client,
@@ -482,6 +491,7 @@ export async function convertIdea(
     actor,
     id,
     'write',
+    'idea.convert',
     (client, current, project, previous) =>
       idempotent(
         client,
