@@ -194,5 +194,6 @@ export * from './decisions.js';
 export * from './notifications.js';
 export * from './labels.js';
 export * from './portability.js';
+export * from './evidence.js';
 export * from './webhooks.js';
 export * from './security.js';

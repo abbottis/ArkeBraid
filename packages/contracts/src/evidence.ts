@@ -1,0 +1,253 @@
+import { z } from 'zod';
+import {
+  artifactReferenceKindSchema,
+  artifactReferenceProviderSchema,
+  isArtifactReferenceGitHubKind,
+  isArtifactReferenceHttpsKind,
+} from './artifacts.js';
+import { taskExternalLinkStateSchema } from './links.js';
+
+/**
+ * WP08 slice 1: immutable submission and evidence core contracts.
+ *
+ * These schemas describe two append-only records:
+ *
+ * - `task_submissions` is a minimal, independent, immutable snapshot of a task
+ *   result captured before completion (used later by WP09). It records the
+ *   actual task version, the bounded immutable criterion and result, and the
+ *   server-attributed submitter. It is deliberately separate from
+ *   `task_completions`, which keeps its existing completion semantics.
+ *
+ * - `task_evidence` is an append-only observation or attestation about a task.
+ *   `self_report` rows carry a bounded artifact identity/source snapshot and
+ *   optional progress plus submission linkage. `verified` rows are local
+ *   attestations that bind an immutable evidence row and another principal's
+ *   submission on the same task. `external_observation` is reserved for the
+ *   next slice's authentic observation transport and is never derived from
+ *   imported or cached GitHub fields here.
+ *
+ * Contradictory observations are preserved: the verdict is part of the
+ * natural shape of a row rather than a deduplication key, and nothing here
+ * collapses observations by content.
+ */
+
+const unpairedSurrogate =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u;
+
+const supportedText = (value: string): boolean =>
+  !value.includes('\0') && !unpairedSurrogate.test(value);
+
+const text = (limit: number) =>
+  z
+    .string()
+    .refine((value) => Array.from(value).length <= limit)
+    .refine(supportedText);
+
+const nonblankText = (limit: number) =>
+  text(limit).refine((value) => value.trim().length > 0);
+
+const integer = z.number().int().min(0).max(2_147_483_647);
+const positiveInteger = integer.min(1);
+
+const commitShape = /^[0-9a-f]{7,40}$/iu;
+
+export const criterionDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+
+export const evidenceProvenanceSchema = z.enum([
+  'self_report',
+  'external_observation',
+  'verified',
+]);
+
+export const evidenceVerdictSchema = z.enum([
+  'satisfied',
+  'not_satisfied',
+  'unknown',
+]);
+
+const artifactUrlShape = (value: string): boolean =>
+  Array.from(value).length >= 18 &&
+  Array.from(value).length <= 2048 &&
+  value.startsWith('https://') &&
+  !/@/.test(value);
+
+/**
+ * An immutable snapshot of the artifact a submission or observation refers to.
+ * Identity and source are captured at write time so later edits or deletions of
+ * the underlying task reference cannot mutate or orphan the evidence history.
+ */
+export const evidenceArtifactSnapshotSchema = z
+  .strictObject({
+    provider: artifactReferenceProviderSchema,
+    kind: artifactReferenceKindSchema,
+    repo_owner: nonblankText(39).nullable(),
+    repo_name: nonblankText(100).nullable(),
+    external_ref: text(64).nullable(),
+    url: text(2048).refine(artifactUrlShape),
+    revision: text(64).nullable(),
+    commit: text(40).regex(commitShape).nullable(),
+    observed_state: taskExternalLinkStateSchema.nullable(),
+  })
+  .superRefine((value, context) => {
+    const github = isArtifactReferenceGitHubKind(value.kind);
+    const https = isArtifactReferenceHttpsKind(value.kind);
+    if (!github && !https) {
+      context.addIssue({
+        code: 'custom',
+        message: 'An artifact snapshot kind is not supported.',
+        path: ['kind'],
+      });
+      return;
+    }
+    if (github) {
+      if (value.provider !== 'github') {
+        context.addIssue({
+          code: 'custom',
+          message: 'A GitHub artifact snapshot must use the github provider.',
+          path: ['provider'],
+        });
+      }
+      if (
+        value.repo_owner === null ||
+        value.repo_name === null ||
+        value.external_ref === null
+      ) {
+        context.addIssue({
+          code: 'custom',
+          message: 'A GitHub artifact snapshot requires owner, name and ref.',
+          path: ['external_ref'],
+        });
+      }
+      if (!value.url.startsWith('https://github.com/')) {
+        context.addIssue({
+          code: 'custom',
+          message: 'A GitHub artifact snapshot URL must be on github.com.',
+          path: ['url'],
+        });
+      }
+      return;
+    }
+    if (value.provider !== 'https') {
+      context.addIssue({
+        code: 'custom',
+        message: 'A generic artifact snapshot must use the https provider.',
+        path: ['provider'],
+      });
+    }
+    if (
+      value.repo_owner !== null ||
+      value.repo_name !== null ||
+      value.external_ref !== null ||
+      value.commit !== null
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'A generic artifact snapshot cannot carry GitHub fields.',
+        path: ['provider'],
+      });
+    }
+    if (/[?#]/.test(value.url)) {
+      context.addIssue({
+        code: 'custom',
+        message:
+          'A generic artifact snapshot URL cannot carry a query or fragment.',
+        path: ['url'],
+      });
+    }
+  });
+
+export type EvidenceArtifactSnapshot = z.infer<
+  typeof evidenceArtifactSnapshotSchema
+>;
+
+export const taskSubmissionSchema = z.strictObject({
+  id: z.uuid(),
+  workspace_id: z.uuid(),
+  project_id: z.uuid(),
+  task_id: z.uuid(),
+  task_version: positiveInteger,
+  submitter_id: z.uuid(),
+  criterion_ref: nonblankText(120),
+  criterion_version: nonblankText(64),
+  criterion_digest: criterionDigestSchema,
+  result: text(20000),
+  created_at: z.iso.datetime(),
+});
+
+export const taskSubmissionCreateSchema = z.strictObject({
+  criterion_ref: nonblankText(120),
+  criterion_version: nonblankText(64),
+  criterion_digest: criterionDigestSchema,
+  result: text(20000),
+});
+
+export const taskEvidenceSchema = z.strictObject({
+  id: z.uuid(),
+  workspace_id: z.uuid(),
+  project_id: z.uuid(),
+  task_id: z.uuid(),
+  provenance: evidenceProvenanceSchema,
+  author_id: z.uuid().nullable(),
+  subject_id: z.uuid().nullable(),
+  evidence_id: z.uuid().nullable(),
+  submission_id: z.uuid().nullable(),
+  progress_id: z.uuid().nullable(),
+  task_version: positiveInteger,
+  artifact: evidenceArtifactSnapshotSchema.nullable(),
+  criterion_ref: nonblankText(120).nullable(),
+  criterion_version: nonblankText(64).nullable(),
+  criterion_digest: criterionDigestSchema.nullable(),
+  verdict: evidenceVerdictSchema,
+  created_at: z.iso.datetime(),
+});
+
+export const taskEvidenceCreateSchema = z.strictObject({
+  artifact: evidenceArtifactSnapshotSchema,
+  progress_id: z.uuid().nullable().default(null),
+  submission_id: z.uuid().nullable().default(null),
+  criterion_ref: nonblankText(120),
+  criterion_version: nonblankText(64),
+  criterion_digest: criterionDigestSchema,
+  verdict: evidenceVerdictSchema,
+});
+
+export const taskEvidenceVerificationCreateSchema = z.strictObject({
+  evidence_id: z.uuid(),
+  submission_id: z.uuid(),
+  verdict: evidenceVerdictSchema,
+});
+
+export const taskEvidenceListQuerySchema = z.strictObject({
+  limit: z
+    .union([
+      z.string().regex(/^(?:[1-9]|[1-9][0-9]|100)$/),
+      z.number().int().min(1).max(100),
+    ])
+    .transform((value) => (typeof value === 'string' ? Number(value) : value))
+    .default(20),
+});
+
+export const taskEvidenceListResponseSchema = z.strictObject({
+  evidence: z.array(taskEvidenceSchema).max(100),
+});
+
+export const taskSubmissionListResponseSchema = z.strictObject({
+  submissions: z.array(taskSubmissionSchema).max(100),
+});
+
+export type TaskSubmission = z.infer<typeof taskSubmissionSchema>;
+export type TaskSubmissionCreate = z.input<typeof taskSubmissionCreateSchema>;
+export type TaskEvidence = z.infer<typeof taskEvidenceSchema>;
+export type TaskEvidenceCreate = z.input<typeof taskEvidenceCreateSchema>;
+export type TaskEvidenceVerificationCreate = z.input<
+  typeof taskEvidenceVerificationCreateSchema
+>;
+export type TaskEvidenceListQuery = z.output<
+  typeof taskEvidenceListQuerySchema
+>;
+export type TaskEvidenceListResponse = z.infer<
+  typeof taskEvidenceListResponseSchema
+>;
+export type TaskSubmissionListResponse = z.infer<
+  typeof taskSubmissionListResponseSchema
+>;

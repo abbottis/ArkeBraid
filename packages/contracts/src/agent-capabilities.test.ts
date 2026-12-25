@@ -48,6 +48,7 @@ describe('agent capability contract', () => {
       'decision.accept',
       'decision.reject',
       'decision.supersede',
+      'evidence.verify',
       'recover',
       'task.quick-complete',
     ]);
@@ -62,6 +63,7 @@ describe('agent capability contract', () => {
       expect(presetAllows(preset, 'decision.accept')).toBe(false);
       expect(presetAllows(preset, 'decision.reject')).toBe(false);
       expect(presetAllows(preset, 'decision.supersede')).toBe(false);
+      expect(presetAllows(preset, 'evidence.verify')).toBe(false);
       expect(presetAllows(preset, 'recover')).toBe(false);
       expect(presetAllows(preset, 'task.quick-complete')).toBe(false);
     }
@@ -92,6 +94,8 @@ describe('agent capability contract', () => {
       ['claim', 'execute'],
       ['result', 'execute'],
       ['handoff', 'execute'],
+      ['evidence.submit', 'execute'],
+      ['evidence.record', 'execute'],
       ['decision.propose', 'propose'],
       ['decision.revise', 'propose'],
       ['project.update', 'maintain'],
@@ -103,6 +107,7 @@ describe('agent capability contract', () => {
       ['reference.add', 'reference'],
       ['reference.remove', 'plan'],
       ['recover', 'human'],
+      ['evidence.verify', 'human'],
       ['task.quick-complete', 'human'],
     ];
     for (const [action, capability] of expected)

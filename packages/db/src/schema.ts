@@ -2228,6 +2228,264 @@ export const taskExternalLinks = pgTable(
   ],
 );
 
+// WP08 slice 1: immutable submission and evidence core.
+//
+// `task_submissions` is a minimal, independent, append-only snapshot of a task
+// result captured before completion for WP09. It never replaces or mutates
+// `task_completions`; completion keeps its own semantics.
+export const taskSubmissions = pgTable(
+  'task_submissions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    taskVersion: integer('task_version').notNull(),
+    submitterId: uuid('submitter_id').notNull(),
+    criterionRef: text('criterion_ref').notNull(),
+    criterionVersion: text('criterion_version').notNull(),
+    criterionDigest: text('criterion_digest').notNull(),
+    result: text('result').default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_submissions_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.submitterId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_submissions_workspace_submitter_fk',
+    }),
+    unique('task_submissions_workspace_project_task_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.id,
+    ),
+    index('task_submissions_task_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      'task_submissions_task_version_positive',
+      sql`${table.taskVersion} > 0`,
+    ),
+    check(
+      'task_submissions_criterion_ref_bounded',
+      sql`char_length(${table.criterionRef}) between 1 and 120`,
+    ),
+    check(
+      'task_submissions_criterion_version_bounded',
+      sql`char_length(${table.criterionVersion}) between 1 and 64`,
+    ),
+    check(
+      'task_submissions_criterion_digest_shape',
+      sql`${table.criterionDigest} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'task_submissions_result_bounded',
+      sql`char_length(${table.result}) <= 20000`,
+    ),
+  ],
+);
+
+// `task_evidence` is append-only evidence about a task. `self_report` rows
+// carry an immutable artifact identity/source snapshot and optional progress
+// plus submission linkage; `verified` rows are local attestations that bind an
+// immutable evidence row and another principal's submission. `external_observation`
+// is reserved for the next slice and is never derived from imported or cached
+// GitHub fields. There is deliberately no foreign key to the deletable
+// `task_external_links` table: the snapshot is captured inline so reference
+// edits and deletions cannot orphan or mutate evidence history.
+export const taskEvidence = pgTable(
+  'task_evidence',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    provenance: text('provenance').notNull(),
+    authorId: uuid('author_id'),
+    subjectId: uuid('subject_id'),
+    evidenceId: uuid('evidence_id'),
+    submissionId: uuid('submission_id'),
+    progressId: uuid('progress_id'),
+    taskVersion: integer('task_version').notNull(),
+    artifactProvider: text('artifact_provider'),
+    artifactKind: text('artifact_kind'),
+    artifactRepoOwner: text('artifact_repo_owner'),
+    artifactRepoName: text('artifact_repo_name'),
+    artifactExternalRef: text('artifact_external_ref'),
+    artifactUrl: text('artifact_url'),
+    artifactRevision: text('artifact_revision'),
+    artifactCommit: text('artifact_commit'),
+    artifactObservedState: text('artifact_observed_state'),
+    criterionRef: text('criterion_ref'),
+    criterionVersion: text('criterion_version'),
+    criterionDigest: text('criterion_digest'),
+    verdict: text('verdict').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_evidence_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_evidence_workspace_author_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.subjectId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_evidence_workspace_subject_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.submissionId,
+      ],
+      foreignColumns: [
+        taskSubmissions.workspaceId,
+        taskSubmissions.projectId,
+        taskSubmissions.taskId,
+        taskSubmissions.id,
+      ],
+      name: 'task_evidence_submission_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.progressId,
+      ],
+      foreignColumns: [
+        taskProgress.workspaceId,
+        taskProgress.projectId,
+        taskProgress.taskId,
+        taskProgress.id,
+      ],
+      name: 'task_evidence_progress_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.evidenceId,
+      ],
+      foreignColumns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.id,
+      ],
+      name: 'task_evidence_evidence_fk',
+    }),
+    unique('task_evidence_workspace_project_task_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.id,
+    ),
+    index('task_evidence_task_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.createdAt,
+      table.id,
+    ),
+    check(
+      'task_evidence_provenance_valid',
+      sql`${table.provenance} in ('self_report', 'external_observation', 'verified')`,
+    ),
+    check(
+      'task_evidence_verdict_valid',
+      sql`${table.verdict} in ('satisfied', 'not_satisfied', 'unknown')`,
+    ),
+    check('task_evidence_task_version_positive', sql`${table.taskVersion} > 0`),
+    check(
+      'task_evidence_author_shape',
+      sql`${table.provenance} = 'external_observation' or ${table.authorId} is not null`,
+    ),
+    check(
+      'task_evidence_self_report_shape',
+      sql`${table.provenance} <> 'self_report' or (${table.artifactProvider} is not null and ${table.criterionRef} is not null and ${table.criterionVersion} is not null and ${table.criterionDigest} is not null and ${table.evidenceId} is null)`,
+    ),
+    check(
+      'task_evidence_observation_shape',
+      sql`${table.provenance} <> 'external_observation' or ${table.artifactProvider} is not null`,
+    ),
+    check(
+      'task_evidence_verified_shape',
+      sql`${table.provenance} <> 'verified' or (${table.artifactProvider} is null and ${table.criterionRef} is null and ${table.evidenceId} is not null and ${table.submissionId} is not null and ${table.subjectId} is not null and ${table.authorId} is not null and ${table.authorId} <> ${table.subjectId})`,
+    ),
+    check(
+      'task_evidence_criterion_ref_bounded',
+      sql`${table.criterionRef} is null or char_length(${table.criterionRef}) between 1 and 120`,
+    ),
+    check(
+      'task_evidence_criterion_version_bounded',
+      sql`${table.criterionVersion} is null or char_length(${table.criterionVersion}) between 1 and 64`,
+    ),
+    check(
+      'task_evidence_criterion_digest_shape',
+      sql`${table.criterionDigest} is null or ${table.criterionDigest} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'task_evidence_artifact_shape',
+      sql`(${table.artifactProvider} is null and ${table.artifactKind} is null and ${table.artifactUrl} is null) or (${table.artifactProvider} is not null and ${table.artifactKind} is not null and ${table.artifactUrl} is not null)`,
+    ),
+    check(
+      'task_evidence_artifact_provider_kind_valid',
+      sql`${table.artifactProvider} is null or (${table.artifactProvider} = 'github' and ${table.artifactKind} in ('pull_request', 'commit', 'ci_run')) or (${table.artifactProvider} = 'https' and ${table.artifactKind} in ('document_url', 'report_url', 'generic_reference'))`,
+    ),
+    check(
+      'task_evidence_artifact_repo_nonblank',
+      sql`${table.artifactProvider} <> 'github' or (char_length(${table.artifactRepoOwner}) between 1 and 100 and char_length(${table.artifactRepoName}) between 1 and 100)`,
+    ),
+    check(
+      'task_evidence_artifact_ref_nonblank',
+      sql`${table.artifactProvider} <> 'github' or char_length(${table.artifactExternalRef}) between 1 and 64`,
+    ),
+    check(
+      'task_evidence_artifact_url_valid',
+      sql`${table.artifactUrl} is null or (char_length(${table.artifactUrl}) between 18 and 2048 and ${table.artifactUrl} ~ '^https://' and ${table.artifactUrl} !~ '://[^/]*@' and ((${table.artifactProvider} = 'github' and ${table.artifactUrl} ~ '^https://github\\.com/') or (${table.artifactProvider} = 'https' and ${table.artifactUrl} !~ '^https://github\\.com/' and ${table.artifactUrl} !~ '[?#]')))`,
+    ),
+    check(
+      'task_evidence_artifact_https_subtype_plain',
+      sql`${table.artifactProvider} <> 'https' or (${table.artifactRepoOwner} is null and ${table.artifactRepoName} is null and ${table.artifactExternalRef} is null and ${table.artifactCommit} is null)`,
+    ),
+    check(
+      'task_evidence_artifact_revision_bounded',
+      sql`${table.artifactRevision} is null or char_length(${table.artifactRevision}) between 1 and 64`,
+    ),
+    check(
+      'task_evidence_artifact_commit_shape',
+      sql`${table.artifactCommit} is null or ${table.artifactCommit} ~ '^[0-9a-f]{7,40}$'`,
+    ),
+    check(
+      'task_evidence_artifact_observed_state_valid',
+      sql`${table.artifactObservedState} is null or ${table.artifactObservedState} in ('open', 'draft', 'merged', 'closed')`,
+    ),
+  ],
+);
+
 export const userInvitations = pgTable(
   'user_invitations',
   {
