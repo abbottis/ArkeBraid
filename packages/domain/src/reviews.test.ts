@@ -88,6 +88,11 @@ interface ReviewState {
     review_required: boolean;
     review_policy_revision_id: string | null;
   } | null;
+  claim: {
+    principal_id: string;
+    review_required: boolean;
+    state: string;
+  } | null;
   decisions: Record<string, unknown>[];
   idempotency: Map<string, Record<string, unknown>>;
   queries: RecordedQuery[];
@@ -237,6 +242,7 @@ function seedState(): ReviewState {
     submission: null,
     pending: null,
     claimPin: null,
+    claim: null,
     decisions: [],
     idempotency: new Map(),
     queries: [],
@@ -336,6 +342,11 @@ function route(
       : { rows: [state.policy], rowCount: 1 };
 
   if (sql.includes('FROM public.task_reviews AS r')) return empty;
+
+  if (
+    sql.includes('SELECT principal_id,review_required,state FROM public.claims')
+  )
+    return state.claim === null ? empty : { rows: [state.claim], rowCount: 1 };
 
   if (sql.includes('SELECT review_required,review_policy_revision_id'))
     return state.claimPin === null
@@ -503,6 +514,11 @@ function seedPending(state: ReviewState): void {
   state.request = makeRequestRow();
   state.submission = makeSubmissionRow();
   state.pending = { request_id: requestId, expected_task_version: 2 };
+  state.claim = {
+    principal_id: ownerId,
+    review_required: true,
+    state: 'released',
+  };
   state.task = makeTaskRow({
     lifecycle: 'in_progress',
     assignee_id: ownerId,
@@ -736,6 +752,86 @@ describe('review decisions', () => {
     );
     expect(replayed.replayed).toBe(true);
     expect(replayed.value.decision?.id).toBe(accepted.value.decision?.id);
+  });
+
+  it('refuses a request whose generation is not the submitter claim', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.claim = {
+      principal_id: reviewerId,
+      review_required: true,
+      state: 'released',
+    };
+
+    await expect(
+      acceptTaskReview(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'accept-foreign-1',
+        { request_id: requestId },
+      ),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('refuses a request whose claim is still active or not review-pinned', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.claim = {
+      principal_id: ownerId,
+      review_required: true,
+      state: 'active',
+    };
+    await expect(
+      acceptTaskReview(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'accept-active-1',
+        {
+          request_id: requestId,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+
+    const unpinned = seedState();
+    seedPending(unpinned);
+    unpinned.claim = {
+      principal_id: ownerId,
+      review_required: false,
+      state: 'released',
+    };
+    await expect(
+      acceptTaskReview(
+        reviewPool(unpinned),
+        reviewer,
+        taskId,
+        2,
+        'accept-unpinned-1',
+        { request_id: requestId },
+      ),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('refuses a decision when the pending task is no longer in progress', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.task = { ...state.task, lifecycle: 'open' };
+
+    await expect(
+      acceptTaskReview(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'accept-open-1',
+        {
+          request_id: requestId,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'invalid_transition' });
   });
 
   it('rejects a second decision once the request is decided', async () => {

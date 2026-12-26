@@ -35,6 +35,7 @@ import {
   parsed,
   purgeExpired,
   versioned,
+  writable,
 } from './core.js';
 import { liveTask, taskCommand } from './task-command.js';
 import { insertSubmission } from './evidence.js';
@@ -123,6 +124,12 @@ interface SubmissionRow {
   result: string;
 }
 
+interface ClaimRow {
+  principal_id: string;
+  review_required: boolean;
+  state: string;
+}
+
 const REQUEST_COLUMNS = `id,workspace_id,project_id,task_id,submission_id,mode,request_version,
   task_version,expected_task_version,criterion_ref,criterion_version,criterion_digest,
   criterion_text,criteria_missing,generation,requested_by_id,created_at,restored`;
@@ -198,7 +205,7 @@ async function currentPolicyRow(
   const found = await client.query<PolicyRow>(
     `SELECT id,mode,revision_version,actor_id,created_at
     FROM public.project_review_policies
-    WHERE workspace_id=$1 AND project_id=$2
+    WHERE workspace_id=$1 AND project_id=$2 AND restored = false
     ORDER BY revision_version DESC,id DESC LIMIT 1`,
     [actor.workspaceId, projectId],
   );
@@ -236,7 +243,7 @@ async function latestDecision(
   const found = await client.query<{ decision: string }>(
     `SELECT d.decision FROM public.task_reviews AS r
     LEFT JOIN public.task_review_decisions AS d ON d.request_id = r.id
-    WHERE r.workspace_id=$1 AND r.task_id=$2
+    WHERE r.workspace_id=$1 AND r.task_id=$2 AND r.restored = false
     ORDER BY r.request_version DESC,r.id DESC LIMIT 1`,
     [actor.workspaceId, taskId],
   );
@@ -286,6 +293,26 @@ async function submissionRow(
     FROM public.task_submissions
     WHERE workspace_id=$1 AND project_id=$2 AND id=$3`,
     [actor.workspaceId, projectId, submissionId],
+  );
+  return found.rows[0];
+}
+
+/**
+ * A bindable claimed or quick request must resolve the exact scoped retired
+ * claim of its submitter: the holder, the review pin and a non-active state.
+ * Grouping has no generation at all.
+ */
+async function retiredReviewClaim(
+  client: PoolClient,
+  actor: Actor,
+  projectId: string,
+  taskId: string,
+  generation: string,
+): Promise<ClaimRow | undefined> {
+  const found = await client.query<ClaimRow>(
+    `SELECT principal_id,review_required,state FROM public.claims
+    WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4`,
+    [actor.workspaceId, projectId, taskId, generation],
   );
   return found.rows[0];
 }
@@ -435,6 +462,9 @@ export async function setProjectReviewPolicy(
       'read',
       true,
     );
+    // The existing project guard: a new policy revision is a project mutation,
+    // so an archived project refuses it while a legitimate replay still works.
+    writable(project);
     return idempotent(
       client,
       current,
@@ -767,12 +797,27 @@ async function decideTaskReview(
         submission.criterion_digest !== target.criterion_digest
       )
         throw new DomainError('validation_failed');
-      if (
-        target.mode === 'grouping'
-          ? target.generation !== null
-          : target.generation === null
-      )
-        throw new DomainError('validation_failed');
+      if (target.mode === 'grouping') {
+        if (target.generation !== null)
+          throw new DomainError('validation_failed');
+      } else {
+        if (target.generation === null)
+          throw new DomainError('validation_failed');
+        const claim = await retiredReviewClaim(
+          client,
+          current,
+          project.id,
+          previous.id,
+          target.generation,
+        );
+        if (
+          claim === undefined ||
+          claim.principal_id !== submission.submitter_id ||
+          !claim.review_required ||
+          claim.state === 'active'
+        )
+          throw new DomainError('validation_failed');
+      }
       return idempotent(
         client,
         current,
@@ -808,6 +853,14 @@ async function decideTaskReview(
             throw new DomainError('review_not_pending');
           if (pendingRow.expected_task_version !== target.expected_task_version)
             throw new DomainError('validation_failed');
+          // New intent requires the actual pending state: in progress, no live
+          // claim, and no current blocker that would make the decision stale.
+          if (
+            previous.lifecycle !== 'in_progress' ||
+            previous.active_claim !== null
+          )
+            throw new DomainError('invalid_transition');
+          unblocked(previous);
           versioned(previous, suppliedVersion);
           if (previous.version !== target.expected_task_version)
             throw new DomainError('conflict_stale_version');
