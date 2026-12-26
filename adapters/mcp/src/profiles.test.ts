@@ -59,9 +59,9 @@ describe('readMcpProfile', () => {
 
 describe('MCP profile tool sets', () => {
   it('defines cumulative profile sets of the documented sizes', () => {
-    expect(MCP_PROFILE_TOOLS.core.size).toBe(33);
-    expect(MCP_PROFILE_TOOLS.planning.size).toBe(69);
-    expect(MCP_PROFILE_TOOLS.full.size).toBe(75);
+    expect(MCP_PROFILE_TOOLS.core.size).toBe(32);
+    expect(MCP_PROFILE_TOOLS.planning.size).toBe(68);
+    expect(MCP_PROFILE_TOOLS.full.size).toBe(74);
     for (const tool of CORE_MCP_TOOLS) {
       expect(MCP_PROFILE_TOOLS.core.has(tool)).toBe(true);
       expect(MCP_PROFILE_TOOLS.planning.has(tool)).toBe(true);
@@ -69,7 +69,7 @@ describe('MCP profile tool sets', () => {
     }
   });
 
-  it('lists exactly the 33 core tools and keeps all resources', async () => {
+  it('lists exactly the 32 core tools and keeps all resources', async () => {
     const client = await start('core');
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
@@ -85,28 +85,28 @@ describe('MCP profile tool sets', () => {
     ]);
   });
 
-  it('lists exactly the 69 planning tools', async () => {
+  it('lists exactly the 68 planning tools', async () => {
     const client = await start('planning');
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [...MCP_PROFILE_TOOLS.planning].sort(),
     );
-    expect(tools).toHaveLength(69);
+    expect(tools).toHaveLength(68);
   });
 
-  it('lists exactly the 75 full tools, also by default', async () => {
+  it('lists exactly the 74 full tools, also by default', async () => {
     const explicit = await start('full');
     const explicitTools = await explicit.listTools();
     expect(explicitTools.tools.map((tool) => tool.name).sort()).toEqual(
       [...MCP_PROFILE_TOOLS.full].sort(),
     );
-    expect(explicitTools.tools).toHaveLength(75);
+    expect(explicitTools.tools).toHaveLength(74);
 
     const fallback = await start();
     const fallbackTools = await fallback.listTools();
     expect(fallbackTools.tools.map((tool) => tool.name).sort()).toEqual(
       explicitTools.tools.map((tool) => tool.name).sort(),
     );
-    expect(fallbackTools.tools).toHaveLength(75);
+    expect(fallbackTools.tools).toHaveLength(74);
   });
 });

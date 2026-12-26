@@ -859,7 +859,7 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(75);
+    expect(tools).toHaveLength(74);
     expect(byName.get('list_task_references')?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,
@@ -2148,7 +2148,7 @@ describe('review tools', () => {
     ]);
   });
 
-  it('reads the project policy and the scoped review queue', async () => {
+  it('reads the project policy and never advertises the scoped review queue', async () => {
     const { client, seen } = await testPair(reviewRoute);
     const readPolicy = await client.callTool({
       name: 'get_project_review_policy',
@@ -2159,13 +2159,21 @@ describe('review tools', () => {
       data: { mode: 'review' },
     });
 
-    const queue = await client.callTool({
+    // The human review queue is intentionally excluded from the MCP surface:
+    // it is not advertised, and calling it must not reach the HTTP route.
+    const advertised = await client.listTools();
+    expect(advertised.tools.map((tool) => tool.name)).not.toContain(
+      'list_review_queue',
+    );
+    const refused = await client.callTool({
       name: 'list_review_queue',
       arguments: { limit: 5, order: 'newest' },
     });
-    expect(queue.isError).not.toBe(true);
-    expect(seen.mock.calls[1]).toMatchObject([
-      '/review-queue?limit=5&order=newest',
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain('-32602');
+    expect(seen.mock.calls).toHaveLength(1);
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/projects/${projectId}/review-policy`,
       undefined,
     ]);
   });
