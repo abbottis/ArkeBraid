@@ -159,4 +159,21 @@ describe('email template rendering', () => {
     expect(rendered.text).toContain('Project:');
     expect(rendered.html).toContain('<html lang="en">');
   });
+
+  it('renders both review events as task links from the immutable snapshot', async () => {
+    for (const event of [
+      'task_review_requested',
+      'task_review_decided',
+    ] as const) {
+      const rendered = await renderNotificationEmail(inputFor('en', { event }));
+      expect(rendered.subject).toContain('[ArkeBraid]');
+      expect(rendered.html).toContain(
+        `${host}#projects/${projectId}/tasks/${taskId}`,
+      );
+      expect(rendered.text).toContain('Task #7');
+      // Only the ordinary snapshot is rendered; there is no authored review
+      // content in the payload contract to leak here.
+      expect(JSON.stringify(hostilePayload)).not.toContain('criterion');
+    }
+  });
 });

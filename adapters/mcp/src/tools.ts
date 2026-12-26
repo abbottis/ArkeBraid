@@ -51,7 +51,6 @@ import {
   readyTaskQuerySchema,
   readyTaskResponseSchema,
   reviewHistoryQuerySchema,
-  reviewQueueSchema,
   searchResponseSchema,
   taskClaimSchema,
   taskCompleteSchema,
@@ -821,25 +820,6 @@ export function registerArkeBraidTools(
       client.request(
         `/projects/${project_id}/review-policy`,
         projectReviewPolicySchema,
-      ),
-  );
-  register(
-    'list_review_queue',
-    'List pending task reviews the current identity may decide. Your own submissions are excluded and a non-owner must be a project maintainer. Read only; accepting and requesting changes stay outside the agent surface.',
-    z.strictObject({
-      limit,
-      cursor: z.string().min(1).max(1024).optional(),
-      order: z.enum(['oldest', 'newest']).optional(),
-    }),
-    'read',
-    ({ limit: pageSize, cursor, order }) =>
-      client.request(
-        queryPath('/review-queue', {
-          limit: pageSize,
-          ...(cursor === undefined ? {} : { cursor }),
-          ...(order === undefined ? {} : { order }),
-        }),
-        reviewQueueSchema,
       ),
   );
   register(

@@ -19,6 +19,11 @@ export interface TaskExecutionPanelProps {
   executionBusy: boolean;
   recoveryValidation: string | null;
   busy: boolean;
+  /**
+   * The server bound this task to a review policy, so ordinary completion is
+   * refused: the reviewer-facing submit flow replaces the done controls.
+   */
+  reviewBound?: boolean;
   onUpdateExecution: (patch: Partial<TaskExecutionDraft>) => void;
   onClearRecoveryValidation: () => void;
   onRetryExecution: () => void;
@@ -40,6 +45,7 @@ export function TaskExecutionPanel({
   executionBusy,
   recoveryValidation,
   busy,
+  reviewBound = false,
   onUpdateExecution,
   onClearRecoveryValidation,
   onRetryExecution,
@@ -127,7 +133,7 @@ export function TaskExecutionPanel({
           </button>
         </div>
       )}
-      {(canClaimDone || canUnclaimedDone) && (
+      {!reviewBound && (canClaimDone || canUnclaimedDone) && (
         <div className="form-field">
           <label htmlFor="task-result">{t('resultLabel')}</label>
           <textarea
@@ -167,7 +173,7 @@ export function TaskExecutionPanel({
           >
             {t('release')}
           </button>
-          {canClaimDone && (
+          {canClaimDone && !reviewBound && (
             <button
               type="button"
               className="button button-primary"
@@ -180,7 +186,7 @@ export function TaskExecutionPanel({
           )}
         </div>
       )}
-      {canUnclaimedDone && (
+      {canUnclaimedDone && !reviewBound && (
         <div className="execution-actions">
           <button
             type="button"

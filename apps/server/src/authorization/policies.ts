@@ -140,6 +140,7 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'POST /api/v1/tasks/:task_id/cancel': 'task:write',
   'POST /api/v1/tasks/:task_id/reopen': 'task:write',
   'GET /api/v1/tasks/:task_id/review': 'task:read',
+  'GET /api/v1/tasks/:task_id/review/status': 'task:read',
   'GET /api/v1/tasks/:task_id/review/history': 'task:read',
   'POST /api/v1/tasks/:task_id/review/submit': 'task:write',
   'POST /api/v1/tasks/:task_id/review/accept': 'task:write',

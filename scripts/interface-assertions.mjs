@@ -4891,6 +4891,286 @@ try {
       { responsive: true },
     );
   await check(
+    'WP09 task review binds the UI to the server policy and lets a different human maintainer decide and rework it',
+    async () => {
+      const narrow = { width: 390, height: 844 };
+      const reviewerContext = await newContext({
+        locale: 'en-US',
+        colorScheme: 'light',
+        viewport: narrow,
+      });
+      try {
+        await display('en', 'light');
+        await page.setViewportSize(narrow);
+        // Ordinary direct completion is unchanged: a fresh project without a
+        // review policy still offers the normal result and Done controls.
+        const directProject = await coreApi('POST', '/projects', {
+          name: 'WP09 direct completion',
+        });
+        const directTask = await coreApi('POST', '/tasks', {
+          project_id: directProject.id,
+          title: 'WP09 direct task',
+          acceptance_criteria: 'The direct path is unchanged',
+        });
+        await navigate(`#projects/${directProject.id}/tasks/${directTask.id}`);
+        await expect(page.getByTestId('task-result')).toBeVisible();
+        await expect(page.getByTestId('task-done')).toBeVisible();
+        await expect(page.getByTestId('task-review')).toHaveCount(0);
+        // The old path still completes in this engine: fill the ordinary
+        // result, press Done and verify the persisted completion.
+        await page.getByTestId('task-result').fill('Direct completion');
+        const directDone = await executionClick(
+          directTask.id,
+          'complete',
+          'task-done',
+        );
+        assert.deepEqual(directDone.intent.body, {
+          mode: 'quick',
+          result: 'Direct completion',
+        });
+        assert.equal(directDone.value.lifecycle, 'done');
+        const directFinished = await coreApi('GET', `/tasks/${directTask.id}`);
+        assert.equal(directFinished.completion.result, 'Direct completion');
+        // The review project: the policy and a claimed task go through the
+        // ordinary protected routes; the submission uses the displayed card.
+        const reviewProject = await coreApi('POST', '/projects', {
+          name: 'WP09 review workflow',
+        });
+        const reviewTask = await coreApi('POST', '/tasks', {
+          project_id: reviewProject.id,
+          title: 'WP09 review task',
+          acceptance_criteria: 'The criterion must hold',
+        });
+        const policy = await coreApi(
+          'PUT',
+          `/projects/${reviewProject.id}/review-policy`,
+          { mode: 'review' },
+        );
+        assert.equal(policy.mode, 'review');
+        assert.equal(policy.revision_version, 1);
+        const claimed = await coreApi(
+          'POST',
+          `/tasks/${reviewTask.id}/claim`,
+          {},
+          reviewTask.version,
+        );
+        const generation = claimed.active_claim?.generation;
+        assert.equal(typeof generation, 'string');
+        // The claim is pinned to the review policy, so the card replaces the
+        // ordinary Done control and submits the claimed result.
+        await navigate(`#projects/${reviewProject.id}/tasks/${reviewTask.id}`);
+        await expect(page.getByTestId('task-review')).toBeVisible();
+        await expect(page.getByTestId('task-done')).toHaveCount(0);
+        await page.getByTestId('task-review-result').fill('First attempt');
+        const submitResponse = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            response
+              .url()
+              .endsWith(`/api/v1/tasks/${reviewTask.id}/review/submit`),
+        );
+        await page.getByTestId('task-review-submit').click();
+        assert.equal((await submitResponse).status(), 200);
+        await expect(page.getByTestId('task-review-waiting')).toBeVisible();
+        // The task-scoped read is the authoritative record: it carries the
+        // immutable submitted result and criterion the reviewer must decide on.
+        const pendingView = await coreApi(
+          'GET',
+          `/tasks/${reviewTask.id}/review/status`,
+        );
+        assert.equal(pendingView.status, 'pending');
+        assert.equal(pendingView.request.result, 'First attempt');
+        assert.equal(
+          pendingView.request.criterion_text,
+          'The criterion must hold',
+        );
+        assert.equal(pendingView.eligibility.binding, 'review');
+        assert.equal(pendingView.eligibility.can_submit, false);
+        assert.equal(pendingView.eligibility.can_decide, false);
+        // The submitter never gets the decision control.
+        await expect(page.getByTestId('task-review-decision')).toHaveCount(0);
+        // A distinct real human maintainer through the ordinary invitation
+        // flow, with the project role granted over the ordinary member route.
+        const invitePassword = globalThis.crypto.randomUUID();
+        redactions.add(invitePassword);
+        const issued = await coreApi('POST', '/users/invitations', {
+          login: `wp09.${globalThis.crypto.randomUUID().slice(0, 8)}`,
+          display_name: 'WP09 Reviewer',
+        });
+        const inviteLogin = issued.invitation.login;
+        let reviewerCsrf = null;
+        const reviewerApi = async (method, path, body) => {
+          const headers = { origin: fixture.origin };
+          if (method !== 'GET') {
+            if (reviewerCsrf === null) {
+              const csrf = await reviewerContext.request.get(
+                `${fixture.origin}/api/v1/auth/csrf`,
+              );
+              assert.equal(csrf.status(), 200);
+              reviewerCsrf = (await csrf.json()).csrf_token;
+              redactions.add(reviewerCsrf);
+            }
+            headers['x-csrf-token'] = reviewerCsrf;
+            headers['idempotency-key'] = globalThis.crypto.randomUUID();
+          }
+          const response = await reviewerContext.request.fetch(
+            `${fixture.origin}/api/v1${path}`,
+            { method, headers, ...(body === undefined ? {} : { data: body }) },
+          );
+          return { status: response.status(), value: await response.json() };
+        };
+        const accepted = await reviewerApi('POST', '/auth/accept-invite', {
+          token: issued.invite_token,
+          password: invitePassword,
+          display_name: 'WP09 Reviewer',
+        });
+        assert.equal(accepted.status, 201);
+        const reviewerId = accepted.value.principal.id;
+        // Acceptance rotates the cookie context, so the login write needs a
+        // fresh CSRF token exactly like the decisions fixture.
+        reviewerCsrf = null;
+        const signedIn = await reviewerApi('POST', '/auth/login', {
+          login: inviteLogin,
+          password: invitePassword,
+        });
+        assert.equal(signedIn.status, 200);
+        // Login rotates the session cookie again: the next reviewer write
+        // must re-fetch CSRF under the authenticated session.
+        reviewerCsrf = null;
+        const granted = await coreApi(
+          'PUT',
+          `/projects/${reviewProject.id}/members/${reviewerId}`,
+          { role: 'maintainer' },
+        );
+        assert.equal(granted.role, 'maintainer');
+        assert.notEqual(pendingView.request.requested_by_id, reviewerId);
+        // The reviewer reaches the exact task route from the real Home queue.
+        const reviewerPage = await reviewerContext.newPage();
+        await reviewerPage.goto(`${fixture.origin}/#home`);
+        await reviewerPage.getByTestId('locale-select').selectOption('en');
+        await expect(reviewerPage.locator('html')).toHaveAttribute(
+          'lang',
+          'en',
+        );
+        const queueItem = reviewerPage.getByTestId(
+          `home-review-${pendingView.request.id}`,
+        );
+        await expect(queueItem).toBeVisible();
+        await queueItem.click();
+        await expect(reviewerPage).toHaveURL(
+          new RegExp(`#projects/${reviewProject.id}/tasks/${reviewTask.id}$`),
+        );
+        await expect(
+          reviewerPage.getByTestId('task-review-decision'),
+        ).toBeVisible();
+        await expect(
+          reviewerPage.getByTestId('task-review-criterion'),
+        ).toHaveText('The criterion must hold');
+        await expect(
+          reviewerPage
+            .getByTestId('task-review-result-text')
+            .filter({ hasText: 'First attempt' }),
+        ).toHaveCount(1);
+        // A blank reason never enables the change request.
+        await expect(
+          reviewerPage.getByTestId('task-review-changes'),
+        ).toBeDisabled();
+        await reviewerPage
+          .getByTestId('task-review-reason')
+          .fill('The criterion needs the second half.');
+        const changeResponse = reviewerPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            response
+              .url()
+              .endsWith(`/api/v1/tasks/${reviewTask.id}/review/changes`),
+        );
+        await reviewerPage.getByTestId('task-review-changes').click();
+        assert.equal((await changeResponse).status(), 200);
+        await expect(reviewerPage.getByTestId('task-review-notice')).toHaveText(
+          'Decision saved.',
+        );
+        // Rework: the task is open again with the recorded reason and history.
+        const rework = await coreApi('GET', `/tasks/${reviewTask.id}`);
+        assert.equal(rework.lifecycle, 'open');
+        assert.equal(rework.active_claim, null);
+        const reworkHistory = await coreApi(
+          'GET',
+          `/tasks/${reviewTask.id}/review/history`,
+        );
+        assert.equal(reworkHistory.items[0].status, 'changes_requested');
+        assert.equal(
+          reworkHistory.items[0].decision.reason,
+          'The criterion needs the second half.',
+        );
+        // The submitter answers the rework through the ordinary transport.
+        const resubmitted = await coreApi(
+          'POST',
+          `/tasks/${rework.id}/review/submit`,
+          { mode: 'quick', result: 'Second attempt' },
+          rework.version,
+        );
+        assert.equal(resubmitted.status, 'pending');
+        assert.equal(resubmitted.decision, null);
+        await reviewerPage.reload();
+        await expect(reviewerPage.getByTestId('protected-shell')).toBeVisible();
+        await expect(
+          reviewerPage
+            .getByTestId('task-review-result-text')
+            .filter({ hasText: 'Second attempt' }),
+        ).toHaveCount(1);
+        await reviewerPage
+          .getByTestId('task-review-reason')
+          .fill('Both halves hold.');
+        const acceptResponse = reviewerPage.waitForResponse(
+          (response) =>
+            response.request().method() === 'POST' &&
+            response
+              .url()
+              .endsWith(`/api/v1/tasks/${reviewTask.id}/review/accept`),
+        );
+        await reviewerPage.getByTestId('task-review-accept').click();
+        assert.equal((await acceptResponse).status(), 200);
+        const finished = await coreApi('GET', `/tasks/${reviewTask.id}`);
+        assert.equal(finished.lifecycle, 'done');
+        assert.equal(finished.active_claim, null);
+        assert.equal(finished.completion.result, 'Second attempt');
+        const decided = await coreApi(
+          'GET',
+          `/tasks/${reviewTask.id}/review/history`,
+        );
+        assert.deepEqual(
+          decided.items.map((item) => item.status),
+          ['accepted', 'changes_requested'],
+        );
+        assert.equal(decided.items[0].decision.reason, 'Both halves hold.');
+        // The decided request leaves the reviewer queue.
+        await reviewerPage.goto(`${fixture.origin}/#home`);
+        await expect(reviewerPage.getByTestId('home-reviews')).toHaveCount(0);
+        await reviewerPage.close();
+        // The owner's own task view now shows the recorded history read-only
+        // and the completion result, with no decision control.
+        await page.reload();
+        await expect(page.getByTestId('protected-shell')).toBeVisible();
+        await expect(page.getByTestId('task-completion-result')).toHaveText(
+          'Second attempt',
+        );
+        await expect(page.getByTestId('task-review-history-item')).toHaveCount(
+          2,
+        );
+        await expect(page.getByTestId('task-review-decision')).toHaveCount(0);
+        await noOverflow();
+      } finally {
+        await reviewerContext.close();
+        // Restore the narrow Kanban board the downstream touch case depends on.
+        await display('de', 'dark');
+        await page.setViewportSize({ width: 540, height: 820 });
+        await openKanban(responsiveProject.id, page);
+      }
+    },
+    { responsive: true },
+  );
+  await check(
     'P4.4 project view, collapse state and ordering survive a fresh sign-in and stay project-scoped',
     async () => {
       await page.setViewportSize({ width: 1440, height: 960 });

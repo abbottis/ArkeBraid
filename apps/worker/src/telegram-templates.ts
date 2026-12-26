@@ -24,6 +24,8 @@ const NOTIFICATION_EVENTS = [
   'question_reassigned',
   'question_answered',
   'task_assigned',
+  'task_review_requested',
+  'task_review_decided',
 ] as const;
 
 type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];

@@ -19,6 +19,8 @@ const NOTIFICATION_EVENTS = [
   'question_reassigned',
   'question_answered',
   'task_assigned',
+  'task_review_requested',
+  'task_review_decided',
 ] as const;
 
 type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
@@ -130,11 +132,16 @@ export function buildProtectedNotificationLink(
       ? `#projects/${projectId}/questions/${questionId}`
       : null;
 
-  // Match the inbox notificationHref priority: a task assignment opens its
-  // task; every question event opens its question even when linked to a task.
-  // The other reference is only a defensive fallback for a malformed snapshot.
-  const preferred = event === 'task_assigned' ? taskFragment : questionFragment;
-  const fallback = event === 'task_assigned' ? questionFragment : taskFragment;
+  // Match the inbox notificationHref priority: a task assignment and both
+  // review events open their task; every question event opens its question
+  // even when linked to a task. The other reference is only a defensive
+  // fallback for a malformed snapshot.
+  const taskScoped =
+    event === 'task_assigned' ||
+    event === 'task_review_requested' ||
+    event === 'task_review_decided';
+  const preferred = taskScoped ? taskFragment : questionFragment;
+  const fallback = taskScoped ? questionFragment : taskFragment;
   return `${origin}${preferred ?? fallback ?? '#inbox'}`;
 }
 

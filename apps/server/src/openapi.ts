@@ -59,7 +59,8 @@ import {
   mfaStatusResponseSchema,
   notificationChannelSchema,
   notificationIdSchema,
-  notificationInboxQuerySchema,
+  notificationInboxHttpQuerySchema,
+  notificationReadHttpQuerySchema,
   notificationListResponseSchema,
   notificationDeliveryListQuerySchema,
   notificationDeliveryListResponseSchema,
@@ -196,6 +197,7 @@ import {
   taskReviewHistorySchema,
   taskReviewRequestSchema,
   taskReviewSchema,
+  taskReviewStatusViewSchema,
   taskReviewSubmitSchema,
   webhookDeliveryListQuerySchema,
   webhookDeliveryListResponseSchema,
@@ -514,6 +516,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskReviewRequest: jsonSchema(taskReviewRequestSchema),
     TaskReviewDecision: jsonSchema(taskReviewDecisionSchema),
     TaskReview: jsonSchema(taskReviewSchema),
+    TaskReviewStatusView: jsonSchema(taskReviewStatusViewSchema),
     TaskReviewHistory: jsonSchema(taskReviewHistorySchema),
     TaskReviewAcceptance: jsonSchema(taskReviewAcceptanceSchema, 'input'),
     TaskReviewChangeRequest: jsonSchema(taskReviewChangeRequestSchema, 'input'),
@@ -941,7 +944,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     info: {
       title: 'ArkeBraid JSON API',
       version: '0.0.0',
-      description: `Implemented surface under /api/v1. Ordinary task and question comments and project activity are scoped to current access. Trashed ideas and tasks have explicit restore commands. Every GET also supports an automatic HEAD with the same access checks and no response body. HEAD operations are omitted here. Browser sessions require X-CSRF-Token for mutations; bearer tokens do not. An Authorization header always takes precedence and never falls back to a cookie. Declared collection queries and authored JSON bodies reject unknown fields. Leaf execution includes claim/release/complete/recover, current-generation results and atomic question/handoff/release. Project-scoped hierarchy supports child creation, moves, claim-free grouping completion, cancellation and reopening. Project-scoped dependencies and attributed manual blockers participate in the same project transaction as execution. Unsatisfied prerequisites, active manual blockers and open blocking questions gate ready selection, claims and completion. Project ideas support explicit, single-task conversion with source attribution. Durable task/project questions have explicit answers, revision history and withdraw/reopen/reassign actions. The human inbox stores question events and direct assignments. Current per-channel preferences and verified bindings govern independent email/Telegram obligations stored in the same transaction. Listing never marks items read. The human owner can explicitly mark an inbox record read. Delivery is a later package. The global IP limit is 300/minute; login is ${AUTH_LIMITS.loginIpMax}/minute per client IP (IPv6 grouped by /64), CSRF setup is ${AUTH_LIMITS.csrfMax}/minute per IP, and agent reads/writes are ${AUTH_LIMITS.agentTokenMax}/minute per token. Health endpoints and static build assets are documented separately.`,
+      description: `Implemented surface under /api/v1. Ordinary task and question comments and project activity are scoped to current access. Trashed ideas and tasks have explicit restore commands. Every GET also supports an automatic HEAD with the same access checks and no response body. HEAD operations are omitted here. Browser sessions require X-CSRF-Token for mutations; bearer tokens do not. An Authorization header always takes precedence and never falls back to a cookie. Declared collection queries and authored JSON bodies reject unknown fields. Leaf execution includes claim/release/complete/recover, current-generation results and atomic question/handoff/release. Project-scoped hierarchy supports child creation, moves, claim-free grouping completion, cancellation and reopening. Project-scoped dependencies and attributed manual blockers participate in the same project transaction as execution. Unsatisfied prerequisites, active manual blockers and open blocking questions gate ready selection, claims and completion. Project ideas support explicit, single-task conversion with source attribution. Durable task/project questions have explicit answers, revision history and withdraw/reopen/reassign actions. The human inbox stores question events and direct assignments, with an explicit opt-in projection for the two human task-review events. Current per-channel preferences and verified bindings govern independent email/Telegram obligations stored in the same transaction. Listing never marks items read. The human owner can explicitly mark an inbox record read. Delivery is a later package. The global IP limit is 300/minute; login is ${AUTH_LIMITS.loginIpMax}/minute per client IP (IPv6 grouped by /64), CSRF setup is ${AUTH_LIMITS.csrfMax}/minute per IP, and agent reads/writes are ${AUTH_LIMITS.agentTokenMax}/minute per token. Health endpoints and static build assets are documented separately.`,
     },
     servers: [{ url: config.origin }],
     security: [{ bearerAuth: [] }, { cookieAuth: [] }],
@@ -1723,7 +1726,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           { 200: response('NotificationListResponse', 'Visible inbox page.') },
           {
             security: cookie,
-            parameters: queryParameters(notificationInboxQuerySchema),
+            parameters: queryParameters(notificationInboxHttpQuerySchema),
             description:
               'Current owner session only. Filtering precedes pagination. GET and HEAD leave read state unchanged.',
           },
@@ -1749,10 +1752,11 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
                 schema: jsonSchema(notificationIdSchema),
               },
               { ...createCsrfParameter(), required: true },
+              ...queryParameters(notificationReadHttpQuerySchema),
             ],
             ...mutation,
             description:
-              'Accepts no body or query fields. Repeating the command preserves the first read timestamp. A read marker does not answer a question or alter external delivery.',
+              'Accepts no body. Repeating the command preserves the first read timestamp. A review event is reachable and returned only through the explicit `review=true` selector, so an unchanged legacy parser never receives one. A read marker does not answer a question or alter external delivery.',
           },
         ),
       },
@@ -3316,6 +3320,23 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             parameters: [taskId],
             description:
               'Task read ACL required. Returns 404 not_found when the task has never been submitted for review. The request is the immutable server-attributed submission binding (criterion reference/version/digest and generation); the decision is the at-most-one immutable human outcome. Pending means the request has no decision yet.',
+          },
+        ),
+      },
+      '/api/v1/tasks/{task_id}/review/status': {
+        get: operation(
+          'getTaskReviewStatus',
+          'Read the task-scoped review binding and the caller eligibility',
+          {
+            200: response(
+              'TaskReviewStatusView',
+              'Current binding, pending request with its immutable result, latest decision and the caller eligibility.',
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read ACL required. The binding is the server decision for this task: a pending request, a claim pinned to review or a retained rework obligation. The request detail carries the immutable submitted result and criterion text a reviewer must decide on; can_decide is the authority half only and the decision kernel re-checks every mutable precondition under the project lock.',
           },
         ),
       },

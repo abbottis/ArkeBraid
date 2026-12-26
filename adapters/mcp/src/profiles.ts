@@ -9,7 +9,6 @@ export const CORE_MCP_TOOLS = [
   'get_project',
   'get_project_context',
   'get_project_review_policy',
-  'list_review_queue',
   'list_assigned_tasks',
   'list_ready_tasks',
   'get_task',

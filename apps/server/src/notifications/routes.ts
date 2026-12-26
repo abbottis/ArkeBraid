@@ -2,6 +2,8 @@ import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import type { Database } from '@arkebraid/db';
 import {
   notificationDeliveryListQuerySchema,
+  notificationInboxHttpQuerySchema,
+  notificationReadHttpQuerySchema,
   type NotificationChannel,
 } from '@arkebraid/contracts';
 import {
@@ -75,15 +77,33 @@ export const notificationRoutes: FastifyPluginAsync<{
 }> = async (app, { pool, deliverVerificationCode }) => {
   const config = { accessPolicy: 'identity' } as const;
   const deliverCode = deliverVerificationCode ?? deliverVerificationCodeDefault;
-  app.get('/notifications', { config }, (request) =>
-    listNotifications(pool, authenticatedActor(request), request.query),
-  );
+  app.get('/notifications', { config }, (request) => {
+    const parsed = notificationInboxHttpQuerySchema.safeParse(request.query);
+    if (!parsed.success)
+      throw new AuthHttpError(
+        400,
+        'validation_failed',
+        'Invalid notification query.',
+      );
+    return listNotifications(pool, authenticatedActor(request), {
+      ...parsed.data,
+      // The review projection is explicit: an omitted selector keeps the
+      // legacy inbox result exactly as it was.
+      review: parsed.data.review ?? false,
+    });
+  });
 
   app.put<{ Params: { notification_id: string } }>(
     '/notifications/:notification_id/read',
     { config, bodyLimit: 1024 },
     (request) => {
-      checkNoQuery(request);
+      const parsed = notificationReadHttpQuerySchema.safeParse(request.query);
+      if (!parsed.success)
+        throw new AuthHttpError(
+          400,
+          'validation_failed',
+          'Invalid notification query.',
+        );
       if (request.body !== undefined)
         throw new AuthHttpError(
           400,
@@ -94,6 +114,9 @@ export const notificationRoutes: FastifyPluginAsync<{
         pool,
         authenticatedActor(request),
         request.params.notification_id,
+        // A review row is only reachable and only returned through the same
+        // explicit selector the inbox list uses.
+        parsed.data.review ?? false,
       );
     },
   );

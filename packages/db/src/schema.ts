@@ -1630,6 +1630,8 @@ export const notifications = pgTable(
         'question_reassigned',
         'question_answered',
         'task_assigned',
+        'task_review_requested',
+        'task_review_decided',
       ],
     }).notNull(),
     questionVersion: integer('question_version'),
@@ -1713,7 +1715,7 @@ export const notifications = pgTable(
         )
         or
         (
-          ${table.event} = 'task_assigned'
+          ${table.event} in ('task_assigned', 'task_review_requested', 'task_review_decided')
           and ${table.taskId} is not null and ${table.taskVersion} is not null and ${table.taskVersion} > 0
           and ${table.questionId} is null and ${table.questionVersion} is null
         )

@@ -272,6 +272,12 @@ export const de = {
     conflict_open_children:
       'Schließe offene Unteraufgaben ab, brich sie ab oder verschiebe sie zuerst.',
     conflict_hierarchy: 'Die Aufgabenhierarchie verhindert diese Änderung.',
+    review_required: 'Diese Aufgabe muss vor dem Abschluss geprüft werden.',
+    review_not_pending:
+      'Für diese Aufgabe gibt es keine ausstehende Prüfanfrage.',
+    review_not_required: 'Diese Aufgabe erfordert keine Prüfung.',
+    review_stale_criterion:
+      'Die Akzeptanzkriterien haben sich geändert. Lade die Aufgabe neu, bevor du erneut einreichst.',
   },
   tasks: {
     title: 'Aufgaben',
@@ -432,6 +438,39 @@ export const de = {
       'Aufgabe geschlossen, im Papierkorb oder Projekt inaktiv',
     decisionLinkLabel: 'Verknüpfte Entscheidungen',
     linkDecision: 'Entscheidung verknüpfen',
+    reviewTitle: 'Prüfung',
+    reviewRole: 'Deine Rolle: {{role}} · Aufgabenversion {{version}}',
+    reviewRoleNone: 'Keine Prüfrolle',
+    reviewWaiting: 'Warten auf die Entscheidung einer prüfenden Person.',
+    reviewSubmit: 'Zur Prüfung einreichen',
+    reviewSubmitting: 'Wird eingereicht…',
+    reviewSubmitted: 'Zur Prüfung eingereicht.',
+    reviewDecisionTitle: 'Über diese Einreichung entscheiden',
+    reviewCriterion: 'Akzeptanzkriterium',
+    reviewResult: 'Eingereichtes Ergebnis',
+    reviewReason: 'Begründung',
+    reviewReasonRequired:
+      'Für eine Änderungsanforderung ist eine Begründung erforderlich.',
+    reviewAccept: 'Annehmen',
+    reviewAccepting: 'Wird angenommen…',
+    reviewChanges: 'Änderungen anfordern',
+    reviewRequestingChanges: 'Änderungen werden angefordert…',
+    reviewDecided: 'Entscheidung gespeichert.',
+    reviewHistoryTitle: 'Prüfverlauf',
+    reviewHistoryEmpty: 'Noch keine Entscheidungen erfasst.',
+    reviewStatusPending: 'Wartet auf eine Entscheidung',
+    reviewStatusAccepted: 'Angenommen',
+    reviewStatusChangesRequested: 'Änderungen angefordert',
+    reviewBlocked_submitter:
+      'Du kannst nicht über deine eigene Einreichung entscheiden.',
+    reviewBlocked_not_human:
+      'Nur eine angemeldete Person kann über eine Einreichung entscheiden.',
+    reviewBlocked_not_pending: 'Es gibt keine offene Prüfanfrage.',
+    reviewBlocked_not_reviewer:
+      'Nur eine andere Eigentümerin oder ein anderer Betreuer kann entscheiden.',
+    reviewBlocked_unavailable:
+      'Die Aufgabe oder das Projekt ist gerade nicht entscheidbar.',
+    reviewLoadError: 'Der Prüfstatus konnte nicht geladen werden.',
   },
   questions: {
     title: 'Fragen',

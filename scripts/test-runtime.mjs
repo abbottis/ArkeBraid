@@ -59,6 +59,8 @@ const addedMigrationTags = [
   '0026_artifact_references',
   '0027_agent_capability_presets',
   '0028_task_evidence',
+  '0029_task_review_kernel',
+  '0030_review_notifications',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;

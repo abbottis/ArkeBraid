@@ -74,6 +74,8 @@ export {
 export {
   writeQuestionNotification,
   writeTaskAssignmentNotification,
+  writeReviewRequestNotifications,
+  writeReviewDecisionNotification,
 } from './notification-writer.js';
 export type { DeliveryListQuery } from './deliveries.js';
 export {
@@ -204,6 +206,7 @@ export {
   requestReviewChanges,
   getTaskReview,
   getTaskReviewHistory,
+  getTaskReviewStatus,
   listProjectReviewsForContext,
   listReviewQueue,
 } from './reviews.js';

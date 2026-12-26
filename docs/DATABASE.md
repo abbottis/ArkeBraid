@@ -63,7 +63,7 @@ task contents or result rows.
 | question_events                 | Append-only state/reassignment history with authored reasons                                                                                                      |
 | task_progress                   | Append-only generation-bound intermediate results and handoffs                                                                                                    |
 | comments                        | Append-only authored text for exactly one scoped task or question                                                                                                 |
-| notifications                   | Scoped human inbox and read markers for a versioned question or assigned task                                                                                     |
+| notifications                   | Scoped human inbox and read markers for a versioned question, assigned task or human task-review request/outcome                                                  |
 | notification_deliveries         | Durable channel obligations: pending/processing/sent/failed/dead_letter, expiring lease, attempt/backoff/error state and captured binding/locale/template version |
 | notification_channels           | Private recipient settings and verified destination bindings, keyed by workspace, person and channel                                                              |
 | webhook_endpoints               | Workspace/project-scoped HTTPS endpoints with encrypted current and rotating previous secret, event types and version                                             |
@@ -93,7 +93,13 @@ A SQL helper validates bounded distinct choices; answer, question-event and
 progress guards reject ordinary update/delete/truncate with SQLSTATE 55000.
 Human inbox records and each eligible channel obligation commit with the
 source mutation. Assignment notifications share the same table, with a
-versioned task source. Private bindings use scoped membership keys and keep
+versioned task source. The two human task-review events share it as well:
+`task_review_requested` targets the current owner/maintainer audience and
+`task_review_decided` the human submitter, both on the same versioned task
+source, and neither payload carries the criterion, result or reason. Review
+rows stay outside the default inbox projection and the default read marker
+until the caller opts in with `review=true`, and their reads re-check the live
+project ACL. Private bindings use scoped membership keys and keep
 verified destination, binding UUID and verification time together. Existing
 pending obligations retain a null binding and are ineligible for dispatch.
 Delivery records hold state, bounded attempts, a retry schedule and an expiring

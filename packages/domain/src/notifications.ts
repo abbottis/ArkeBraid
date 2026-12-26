@@ -38,6 +38,41 @@ const defaultPreference: NotificationPreference = {
 const preferenceColumns = 'enabled,binding_id IS NOT NULL AS verified,version';
 
 /**
+ * Live project ACL for the two review events, applied before any projection.
+ *
+ * A `task_review_requested` row belongs to the reviewer audience, so a
+ * demoted maintainer or a removed member loses it immediately. The
+ * `task_review_decided` row is the ordinary authorized read of the submitter,
+ * which only needs live project access.
+ */
+const reviewReadAcl = `(
+  (
+    n.event = 'task_review_requested'
+    AND (
+      EXISTS (SELECT 1 FROM public.memberships rm
+        WHERE rm.workspace_id=n.workspace_id AND rm.principal_id=n.recipient_id
+          AND rm.role='owner')
+      OR EXISTS (SELECT 1 FROM public.project_access rpa
+        WHERE rpa.workspace_id=n.workspace_id AND rpa.project_id=n.project_id
+          AND rpa.principal_id=n.recipient_id AND rpa.level='write'
+          AND rpa.role='maintainer')
+    )
+  )
+  OR
+  (
+    n.event = 'task_review_decided'
+    AND (
+      EXISTS (SELECT 1 FROM public.memberships rm
+        WHERE rm.workspace_id=n.workspace_id AND rm.principal_id=n.recipient_id
+          AND rm.role='owner')
+      OR EXISTS (SELECT 1 FROM public.project_access rpa
+        WHERE rpa.workspace_id=n.workspace_id AND rpa.project_id=n.project_id
+          AND rpa.principal_id=n.recipient_id)
+    )
+  )
+)`;
+
+/**
  * A destination is acceptable when it fits the channel's stored shape: an
  * email within 254 UTF-8 bytes matching the local@domain form, or a Telegram
  * chat id of 1-16 significant digits.
@@ -72,12 +107,12 @@ export async function listNotifications(
 ) {
   const input = pageInput(notificationInboxQuerySchema, supplied);
   return asHuman(pool, actor, async (client, current) => {
-    const bound = fingerprint(
-      current,
-      current.workspaceId,
-      'inbox',
-      input.state,
-    );
+    // The review projection gets a stable distinct selector; an omitted
+    // selector keeps the exact legacy cursor fingerprint, so an old
+    // continuation never mixes with the review projection.
+    const bound = input.review
+      ? fingerprint(current, current.workspaceId, 'review-inbox', input.state)
+      : fingerprint(current, current.workspaceId, 'inbox', input.state);
     const selected = cursor(input.cursor, bound, 'time');
     if (selected && !('at' in selected))
       throw new DomainError('validation_failed');
@@ -88,6 +123,11 @@ export async function listNotifications(
       WHERE n.workspace_id=$1 AND n.recipient_id=$2
       AND (NOT $3::boolean OR n.read_at IS NULL)
       AND ($4::timestamptz IS NULL OR (n.created_at,n.id)<($4,$5::uuid))
+      AND (
+        n.event IN ('question_created','question_reopened',
+          'question_reassigned','question_answered','task_assigned')
+        OR ($7::boolean AND ${reviewReadAcl})
+      )
       ORDER BY n.created_at DESC,n.id DESC LIMIT $6`,
       [
         current.workspaceId,
@@ -96,6 +136,9 @@ export async function listNotifications(
         selected?.at ?? null,
         selected?.id ?? null,
         input.limit + 1,
+        // Legacy default: the two review events stay out of the unchanged
+        // inbox unless the caller explicitly opts in to the review projection.
+        input.review,
       ],
     );
     const notifications = result.rows
@@ -117,16 +160,32 @@ export async function markNotificationRead(
   pool: Pool,
   actor: Actor,
   suppliedId: string,
+  review = false,
 ) {
   const id = uuid(suppliedId);
   return asHuman(pool, actor, async (client, current) => {
-    const select = `SELECT ${inboxColumns} FROM public.notifications n
+    const select = `SELECT ${inboxColumns}, ${reviewReadAcl} AS review_visible
+      FROM public.notifications n
       JOIN public.projects p ON p.workspace_id=n.workspace_id AND p.id=n.project_id
       WHERE n.workspace_id=$1 AND n.recipient_id=$2 AND n.id=$3`;
     const values = [current.workspaceId, current.principalId, id];
     const result = await client.query(`${select} FOR UPDATE OF n`, values);
-    if (!result.rows[0]) throw new DomainError('not_found');
-    const notification = notificationItemSchema.parse(result.rows[0]);
+    const row = result.rows[0] as
+      | (Record<string, unknown> & { event: string; review_visible: boolean })
+      | undefined;
+    if (!row) throw new DomainError('not_found');
+    const reviewEvent =
+      row.event === 'task_review_requested' ||
+      row.event === 'task_review_decided';
+    // A review row is reachable only through the explicit opt-in, and only
+    // while the recipient still holds the authority its audience requires.
+    // Without the selector it is indistinguishable from a missing record, so
+    // a strict legacy parser never sees a review event here.
+    if (reviewEvent && (!review || row.review_visible !== true))
+      throw new DomainError('not_found');
+    const { review_visible: _reviewVisible, ...item } = row;
+    void _reviewVisible;
+    const notification = notificationItemSchema.parse(item);
     if (notification.read_at !== null) return { notification };
     await currentProof(client, current);
     const saved = await client.query(
@@ -134,8 +193,13 @@ export async function markNotificationRead(
       FROM public.projects p
       WHERE n.workspace_id=$1 AND n.recipient_id=$2 AND n.id=$3
         AND p.workspace_id=n.workspace_id AND p.id=n.project_id
+        AND (
+          n.event IN ('question_created','question_reopened',
+            'question_reassigned','question_answered','task_assigned')
+          OR ($4::boolean AND ${reviewReadAcl})
+        )
       RETURNING ${inboxColumns}`,
-      values,
+      [...values, review],
     );
     return { notification: notificationItemSchema.parse(saved.rows[0]) };
   });

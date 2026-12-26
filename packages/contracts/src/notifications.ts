@@ -63,6 +63,46 @@ export const notificationPreferenceResponseSchema = z.strictObject({
 
 export const notificationInboxQuerySchema = questionHistoryQuerySchema.extend({
   state: z.enum(['all', 'unread']).default('all'),
+  /**
+   * Opt-in projection: the legacy default inbox never contains the review
+   * events, so an existing parser keeps seeing exactly the items it saw
+   * before. Only the human inbox opts in explicitly.
+   */
+  review: z.boolean().default(false),
+});
+
+/**
+ * HTTP query values are strings. An omitted `review` selector keeps the legacy
+ * inbox result byte-for-byte; only an explicit `review=true` projects the two
+ * review events, which share the physical table but not the default shape.
+ */
+export const notificationInboxHttpQuerySchema = z.strictObject({
+  // Paging values stay textual here; the domain re-validates them with the
+  // shared strict limit contract.
+  limit: z.string().optional(),
+  cursor: z.string().optional(),
+  state: z.enum(['all', 'unread']).default('all'),
+  review: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
+});
+
+export const notificationReviewEventSchema = z.enum([
+  'task_review_requested',
+  'task_review_decided',
+]);
+
+/**
+ * The read marker uses the same explicit selector: a review row is only
+ * reachable, and only returned, when the caller opts in. A legacy parser can
+ * therefore never receive a review event from the unchanged default command.
+ */
+export const notificationReadHttpQuerySchema = z.strictObject({
+  review: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
 });
 const fields = {
   id: notificationIdSchema,
@@ -75,6 +115,12 @@ export const notificationItemSchema = z.discriminatedUnion('event', [
   z.strictObject({
     ...fields,
     event: z.literal('task_assigned'),
+    task_id: taskIdSchema,
+    question_id: z.null(),
+  }),
+  z.strictObject({
+    ...fields,
+    event: notificationReviewEventSchema,
     task_id: taskIdSchema,
     question_id: z.null(),
   }),
@@ -161,6 +207,15 @@ export type NotificationPreferenceResponse = z.infer<
 >;
 export type NotificationInboxQuery = z.infer<
   typeof notificationInboxQuerySchema
+>;
+export type NotificationInboxHttpQuery = z.input<
+  typeof notificationInboxHttpQuerySchema
+>;
+export type NotificationReviewEvent = z.infer<
+  typeof notificationReviewEventSchema
+>;
+export type NotificationReadHttpQuery = z.input<
+  typeof notificationReadHttpQuerySchema
 >;
 export type NotificationItem = z.infer<typeof notificationItemSchema>;
 export type NotificationListResponse = z.infer<

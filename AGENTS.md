@@ -164,7 +164,7 @@ changes. Key references in `docs/`:
   `adr/README.md`
 - **API and domain:** `CORE_API.md`, `EXECUTION_API.md`, `READINESS_API.md`,
   `QUESTIONS_API.md`, `IDEAS_API.md`, `COLLABORATION_API.md`,
-  `NOTIFICATIONS_API.md`
+  `NOTIFICATIONS_API.md`, `REVIEW_API.md`
 - **Security and data:** `AUTHENTICATION.md`, `AUTHORIZATION.md`, `DATABASE.md`,
   `DATABASE_PRIVILEGES.md`
 - **UI and operations:** `INTERFACE.md`, `RUNTIME.md`, `operations-runbook.md`,

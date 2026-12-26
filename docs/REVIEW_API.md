@@ -57,6 +57,7 @@ inserts the single pending pointer for the task. It returns
 
 ```
 GET  /api/v1/tasks/{task_id}/review
+GET  /api/v1/tasks/{task_id}/review/status
 GET  /api/v1/tasks/{task_id}/review/history
 GET  /api/v1/review-queue
 ```
@@ -64,6 +65,26 @@ GET  /api/v1/review-queue
 - `/review` is `task:read` and returns the latest request with its decision
   (`status: pending | accepted | changes_requested`), or `404 not_found` when
   the task has never been submitted.
+- `/review/status` is `task:read` and returns the additive task-scoped
+  projection the human UI needs:
+  `{task_id, task_version, request, decision, status, eligibility}`. `binding`
+  is the server's own answer for this task and never an inference from the
+  project policy or from an unrelated submission list: a pending request binds
+  first, then a live claim's stored pin decides (a claim pinned `direct` stays
+  `direct` even after activation), and only a claim-free task consults the
+  current policy and any retained rework obligation. `pinned` reports the
+  stored claim pin and `review_policy_revision_id` the revision that produced
+  it (nullable for a grouping claim or a pre-existing direct claim). `request`
+  carries the immutable submitted `result` and `criterion_text` a reviewer must
+  decide on. `eligibility` reports `can_submit` (current project write access
+  plus the quick, claimed or grouping form the caller actually holds — never a
+  viewer or a foreign assignment), `can_decide`, the caller's `project_role`
+  (`owner | maintainer | null`) and a `decision_blocked_reason`
+  (`submitter | not_human | not_pending | not_reviewer | unavailable`), where
+  `unavailable` covers a paused project, a trashed task or an unresolved
+  blocker while the recorded history stays readable. `can_decide` is only the
+  authority half: the decision kernel re-checks every mutable precondition
+  under the project lock.
 - `/review/history` is `task:read` and returns
   `{items, next_cursor, has_more}` newest-first by default. `limit` is 1–50
   (default 20); `order=oldest` pages forward; `cursor` is an opaque
@@ -72,7 +93,9 @@ GET  /api/v1/review-queue
   requests for active projects where the caller is the workspace owner or a
   project maintainer, excluding requests the caller submitted themselves. Items
   carry `project_role: owner | maintainer` and the request fields needed to
-  decide. It uses the same `limit`, `cursor` and `order` parameters.
+  decide. It uses the same `limit`, `cursor` and `order` parameters. It stays
+  outside the agent tool surface: agent identities can never receive a queue
+  entry, and the human decision routes are excluded from MCP as well.
 
 Review history is append-only at the storage layer; a request and its decision
 are never mutated, only added to.
@@ -149,6 +172,24 @@ Review conflicts use HTTP 409 and the existing generic error envelope:
   the ordinary mutable-state guards, applied to new intents only.
 
 Agent credentials cannot accept or request changes (`403 forbidden`).
+
+## Review notifications
+
+A submission notifies the current human reviewers of the project inside the
+same transaction, and a decision notifies the human submitter. Both reuse the
+ordinary notification writer, outbox and worker with the same verified channel
+bindings and the ordinary immutable payload snapshot; the criterion text, the
+submitted result and any reason are never copied into a notification. The two
+events are `task_review_requested` (audience: workspace owner and human
+maintainers with write access, excluding the submitter) and
+`task_review_decided` (audience: the submission's human submitter). They share
+the physical inbox table but not the default projection: `GET /notifications`
+and `PUT /notifications/{id}/read` only expose them with the explicit
+`review=true` selector, and both re-check the live project ACL before any
+projection, so a demoted maintainer or removed member loses a pending review
+notification immediately. The outbox applies the same authority check before a
+review request is handed to a provider. See
+[NOTIFICATIONS_API.md](NOTIFICATIONS_API.md).
 
 ## Opt-in project context
 

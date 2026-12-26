@@ -53,6 +53,11 @@ import { TaskAssignee } from './TaskAssignee.js';
 import { TaskLabelChips, TaskLabelPicker } from './TaskLabelPicker.js';
 import { TaskExecutionPanel } from './TaskExecutionPanel.js';
 import { TaskReadinessSummary } from './TaskReadinessSummary.js';
+import {
+  TaskReviewView,
+  reviewSubmitMode,
+  useTaskReviewStatus,
+} from './TaskReview.js';
 import { taskExecutionAvailability } from './taskExecutionAvailability.js';
 import { formatTaskInstant } from './taskInstant.js';
 
@@ -158,6 +163,9 @@ export function TaskDetail({
     useProjectDrafts(draftStore)[projectId] ?? emptyProjectDrafts();
   const stored = projectDrafts.edit[taskId];
   const [edit, setEdit] = useState<TaskEditDraft | null>(stored ?? null);
+  // One status read both exposes the binding to TaskExecutionPanel and drives
+  // the review surface. It skips the request until the task is known.
+  const review = useTaskReviewStatus(api, taskId, task?.version ?? 0);
 
   useEffect(
     () => () => {
@@ -244,6 +252,8 @@ export function TaskDetail({
   });
   const claim = item.active_claim;
   const ownClaim = claim !== null && claim.principal_id === actorId;
+  const reviewMode = reviewSubmitMode(item, actorId);
+  const reviewBound = review.status?.eligibility.binding === 'review';
   const foreignClaim = claim !== null && claim.principal_id !== actorId;
   const foreignAssignee =
     item.assignee_id !== null && item.assignee_id !== actorId;
@@ -863,30 +873,75 @@ export function TaskDetail({
           )}
         </Notice>
       ))}
-      <TaskReadinessSummary readiness={item.readiness} />
-      {writing && !isTrashed && (
-        <TaskExecutionPanel
-          task={item}
-          actorId={actorId}
-          actorKind={actorKind}
-          projectStatus={status}
-          draft={draft}
-          execution={execution}
-          executionIntent={executionIntent}
-          executionError={executionError}
-          executionBusy={executionBusy}
-          recoveryValidation={recoveryValidation}
-          busy={busy}
-          onUpdateExecution={(patch) =>
-            draftStore.updateExecution(projectId, taskId, patch)
-          }
-          onClearRecoveryValidation={() => setRecoveryValidation(null)}
-          onRetryExecution={() => void retryExecution()}
-          onClaim={submitClaim}
-          onRelease={submitRelease}
-          onComplete={submitComplete}
-          onRecover={submitRecovery}
-        />
+      <TaskReadinessSummary
+        readiness={item.readiness}
+        pendingReview={review.status?.status === 'pending'}
+      />
+      {/* The review record stays readable for archived projects and read-only
+          roles; only the forms inside it are gated by the server eligibility. */}
+      {!isTrashed && (
+        <>
+          <TaskReviewView
+            status={review.status}
+            history={review.history}
+            actorId={actorId}
+            actorKind={actorKind}
+            canVerify={canVerify}
+            busy={review.busy}
+            error={review.error}
+            notice={review.notice}
+            onReload={review.reload}
+            onSubmit={(result) => {
+              void review.submit(reviewMode, result).then((ok) => {
+                if (ok) {
+                  onSaved();
+                  setReload((value) => value + 1);
+                }
+              });
+            }}
+            onAccept={(reason) => {
+              void review.accept(reason).then((ok) => {
+                if (ok) {
+                  onSaved();
+                  setReload((value) => value + 1);
+                }
+              });
+            }}
+            onChanges={(reason) => {
+              void review.changes(reason).then((ok) => {
+                if (ok) {
+                  onSaved();
+                  setReload((value) => value + 1);
+                }
+              });
+            }}
+          />
+          {writing && (
+            <TaskExecutionPanel
+              task={item}
+              actorId={actorId}
+              actorKind={actorKind}
+              projectStatus={status}
+              draft={draft}
+              execution={execution}
+              executionIntent={executionIntent}
+              executionError={executionError}
+              executionBusy={executionBusy}
+              recoveryValidation={recoveryValidation}
+              busy={busy}
+              reviewBound={reviewBound}
+              onUpdateExecution={(patch) =>
+                draftStore.updateExecution(projectId, taskId, patch)
+              }
+              onClearRecoveryValidation={() => setRecoveryValidation(null)}
+              onRetryExecution={() => void retryExecution()}
+              onClaim={submitClaim}
+              onRelease={submitRelease}
+              onComplete={submitComplete}
+              onRecover={submitRecovery}
+            />
+          )}
+        </>
       )}
       {(keptResult || keptReason) && (
         <section

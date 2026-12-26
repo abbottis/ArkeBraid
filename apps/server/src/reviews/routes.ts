@@ -14,6 +14,7 @@ import {
   getTask,
   getTaskReview,
   getTaskReviewHistory,
+  getTaskReviewStatus,
   listReviewQueue,
   readTransaction,
   requestReviewChanges,
@@ -101,6 +102,21 @@ export const reviewRoutes: FastifyPluginAsync<{
       if (review === null)
         throw new AuthHttpError(404, 'not_found', 'No review for this task.');
       return review;
+    },
+  );
+
+  app.get(
+    '/tasks/:task_id/review/status',
+    { config: { accessPolicy: 'task:read' } },
+    async (request) => {
+      const task = request.authorizedTask;
+      if (!task)
+        throw new AuthHttpError(
+          401,
+          'unauthenticated',
+          'Authentication required.',
+        );
+      return getTaskReviewStatus(pool, authenticatedActor(request), task.id);
     },
   );
 

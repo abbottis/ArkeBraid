@@ -263,6 +263,13 @@ export const es = {
     conflict_open_children:
       'Completa, cancela o mueve primero las subtareas abiertas.',
     conflict_hierarchy: 'La jerarquía de tareas impide este cambio.',
+    review_required:
+      'Esta tarea requiere una revisión antes de poder completarse.',
+    review_not_pending:
+      'No hay ninguna solicitud de revisión pendiente para esta tarea.',
+    review_not_required: 'Esta tarea no requiere revisión.',
+    review_stale_criterion:
+      'Los criterios de aceptación cambiaron. Recarga la tarea antes de volver a enviar.',
   },
   tasks: {
     title: 'Tareas',
@@ -422,6 +429,38 @@ export const es = {
       'Tarea cerrada, en la papelera o proyecto inactivo',
     decisionLinkLabel: 'Decisiones vinculadas',
     linkDecision: 'Vincular decisión',
+    reviewTitle: 'Revisión',
+    reviewRole: 'Tu rol: {{role}} · versión de la tarea {{version}}',
+    reviewRoleNone: 'Sin rol de revisión',
+    reviewWaiting: 'Esperando la decisión de una persona revisoría.',
+    reviewSubmit: 'Enviar a revisión',
+    reviewSubmitting: 'Enviando…',
+    reviewSubmitted: 'Enviado a revisión.',
+    reviewDecisionTitle: 'Decidir sobre este envío',
+    reviewCriterion: 'Criterio de aceptación',
+    reviewResult: 'Resultado enviado',
+    reviewReason: 'Motivo',
+    reviewReasonRequired: 'Se requiere un motivo para solicitar cambios.',
+    reviewAccept: 'Aceptar',
+    reviewAccepting: 'Aceptando…',
+    reviewChanges: 'Solicitar cambios',
+    reviewRequestingChanges: 'Solicitando cambios…',
+    reviewDecided: 'Decisión guardada.',
+    reviewHistoryTitle: 'Historial de revisiones',
+    reviewHistoryEmpty: 'Todavía no hay decisiones registradas.',
+    reviewStatusPending: 'Esperando una decisión',
+    reviewStatusAccepted: 'Aceptado',
+    reviewStatusChangesRequested: 'Cambios solicitados',
+    reviewBlocked_submitter: 'No puedes decidir sobre tu propio envío.',
+    reviewBlocked_not_human:
+      'Solo una persona con sesión iniciada puede decidir sobre un envío.',
+    reviewBlocked_not_pending:
+      'No hay ninguna solicitud de revisión pendiente.',
+    reviewBlocked_not_reviewer:
+      'Solo otra persona propietaria o mantenedora puede decidir.',
+    reviewBlocked_unavailable:
+      'La tarea o el proyecto no se pueden decidir en este momento.',
+    reviewLoadError: 'No se pudo cargar el estado de revisión.',
   },
   questions: {
     title: 'Preguntas',

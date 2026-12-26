@@ -12,18 +12,24 @@ import {
   taskReviewChangeRequestSchema,
   taskReviewDecisionSchema,
   taskReviewHistorySchema,
+  taskReviewRequestDetailSchema,
   taskReviewRequestSchema,
   taskReviewSchema,
+  taskReviewStatusViewSchema,
   taskReviewSubmitSchema,
   type ProjectReviewPolicy,
   type ReviewQueue,
   type Task,
   type TaskReview,
   type TaskReviewAcceptance,
+  type TaskReviewBinding,
   type TaskReviewChangeRequest,
   type TaskReviewDecision,
+  type TaskReviewEligibility,
   type TaskReviewHistory,
   type TaskReviewRequest,
+  type TaskReviewRequestDetail,
+  type TaskReviewStatusView,
   type TaskReviewSubmit,
 } from '@arkebraid/contracts';
 import {
@@ -64,6 +70,10 @@ import {
   unblocked,
 } from './execution-store.js';
 import { unfinished } from './hierarchy.js';
+import {
+  writeReviewDecisionNotification,
+  writeReviewRequestNotifications,
+} from './notification-writer.js';
 import { cursor as decodeCursor, encode, fingerprint } from './pagination.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
 
@@ -131,6 +141,7 @@ interface SubmissionRow {
   criterion_version: string;
   criterion_digest: string;
   result: string;
+  created_at: string;
 }
 
 interface ClaimRow {
@@ -265,6 +276,24 @@ async function latestDecision(
   return value === 'accepted' || value === 'changes_requested' ? value : null;
 }
 
+/** The immutable decision of the newest request, if that request is decided. */
+async function latestDecisionRow(
+  client: PoolClient,
+  actor: Actor,
+  taskId: string,
+): Promise<DecisionRow | undefined> {
+  const found = await client.query<DecisionRow>(
+    `SELECT d.id,d.workspace_id,d.project_id,d.task_id,d.request_id,d.decision,
+       d.reviewer_id,d.reason,d.created_at
+    FROM public.task_reviews AS r
+    JOIN public.task_review_decisions AS d ON d.request_id = r.id
+    WHERE r.workspace_id=$1 AND r.task_id=$2 AND r.restored = false
+    ORDER BY r.request_version DESC,r.id DESC LIMIT 1`,
+    [actor.workspaceId, taskId],
+  );
+  return found.rows[0];
+}
+
 async function pendingRequest(
   client: PoolClient,
   actor: Actor,
@@ -303,7 +332,7 @@ async function submissionRow(
   submissionId: string,
 ): Promise<SubmissionRow | undefined> {
   const found = await client.query<SubmissionRow>(
-    `SELECT id,submitter_id,task_version,criterion_ref,criterion_version,criterion_digest,result
+    `SELECT id,submitter_id,task_version,criterion_ref,criterion_version,criterion_digest,result,created_at
     FROM public.task_submissions
     WHERE workspace_id=$1 AND project_id=$2 AND id=$3`,
     [actor.workspaceId, projectId, submissionId],
@@ -705,6 +734,9 @@ export async function submitTaskForReview(
         expected_task_version: saved.expected_task_version,
         mode: input.mode,
       });
+      // Tell the human reviewers inside the same transaction, so a committed
+      // request and its queued notifications cannot diverge.
+      await writeReviewRequestNotifications(client, current, previous, saved);
       return taskReviewSchema.parse({
         request: request(saved),
         decision: null,
@@ -976,6 +1008,16 @@ async function decideTaskReview(
               },
             );
           }
+          // The human submitter learns the outcome inside the same
+          // transaction; the payload is the ordinary immutable snapshot and
+          // never carries the reason or the reviewed result.
+          await writeReviewDecisionNotification(
+            client,
+            current,
+            previous,
+            target,
+            submission.submitter_id,
+          );
           return taskReviewSchema.parse({
             request: request(target),
             decision: decision(saved),
@@ -1137,6 +1179,179 @@ export async function getTaskReviewHistory(
             ? encode({ f: bound, at: last.cursor_at, id: last.id })
             : null,
         has_more: hasMore,
+      });
+    },
+  );
+}
+
+/**
+ * The additive task-scoped review read used by the human UI.
+ *
+ * It returns the server's own binding decision for this task (never a value a
+ * client could infer from the project policy or from an unrelated submission
+ * list), the current pending request together with the immutable result it
+ * points at, the latest decision and the caller's own eligibility. Mutable
+ * preconditions stay with the kernel: `can_decide` is only the authority half,
+ * and every decision re-checks the live state under the project lock.
+ */
+export async function getTaskReviewStatus(
+  pool: Pool,
+  actor: Actor,
+  taskId: string,
+): Promise<TaskReviewStatusView> {
+  return asTask(
+    pool,
+    actor,
+    uuid(taskId),
+    'read',
+    'read',
+    async (client, current, project, previous, owner) => {
+      const policyRow = await currentPolicyRow(client, current, project.id);
+      const pending = await pendingRequest(client, current, previous.id);
+      const latest = await latestRequest(client, current, previous.id);
+      const savedDecision = await latestDecisionRow(
+        client,
+        current,
+        previous.id,
+      );
+      let detail: TaskReviewRequestDetail | null = null;
+      if (latest !== undefined) {
+        const submission = await submissionRow(
+          client,
+          current,
+          project.id,
+          latest.submission_id,
+        );
+        if (submission !== undefined)
+          detail = taskReviewRequestDetailSchema.parse({
+            ...request(latest),
+            result: submission.result,
+            submitter_id: submission.submitter_id,
+            submitted_at: new Date(submission.created_at).toISOString(),
+          });
+      }
+      const pin =
+        previous.active_claim === null
+          ? DIRECT_CLAIM_PIN
+          : await claimReviewPin(
+              client,
+              current,
+              previous,
+              previous.active_claim.generation,
+            );
+      // The binding is the server's answer, never a value a client could
+      // infer from the project policy or from another projection. A pending
+      // request wins outright; a live claim's stored pin is decisive (a
+      // pre-toggle direct claim stays direct after activation, and a claim
+      // created under `review` stays bound after deactivation); only the
+      // claim-free case consults the current policy or a retained rework
+      // obligation.
+      const binding: TaskReviewBinding =
+        pending !== undefined
+          ? 'review'
+          : previous.active_claim !== null
+            ? pin.reviewRequired
+              ? 'review'
+              : 'direct'
+            : (await reviewRequiredForTask(client, current, previous))
+              ? 'review'
+              : 'direct';
+      const access = owner
+        ? { level: 'write' as const, role: 'owner' as const }
+        : (
+            await client.query<{ level: string; role: string | null }>(
+              `SELECT level, role FROM public.project_access
+                WHERE workspace_id=$1 AND project_id=$2 AND principal_id=$3`,
+              [current.workspaceId, project.id, current.principalId],
+            )
+          ).rows[0];
+      const canWrite = owner || access?.level === 'write';
+      const projectRole: TaskReviewEligibility['project_role'] = owner
+        ? 'owner'
+        : access !== undefined &&
+            access.level === 'write' &&
+            access.role === 'maintainer'
+          ? 'maintainer'
+          : null;
+      const human = current.proof.kind === 'session';
+      const distinct =
+        detail !== null &&
+        detail.requested_by_id !== current.principalId &&
+        detail.submitter_id !== current.principalId;
+      const blocked =
+        previous.manual_blocker !== null ||
+        previous.blocking_prerequisite_count > 0 ||
+        previous.blocking_question_count > 0;
+      // Authority alone is not enough: a paused or archived project, a
+      // trashed task or a currently blocked task cannot be decided. The
+      // history stays readable either way, so this only suppresses the
+      // affordance.
+      const available =
+        project.status === 'active' && previous.trashed_at === null && !blocked;
+      const canDecide =
+        human &&
+        projectRole !== null &&
+        pending !== undefined &&
+        distinct &&
+        available;
+      const decisionBlockedReason: TaskReviewEligibility['decision_blocked_reason'] =
+        canDecide
+          ? null
+          : pending === undefined
+            ? 'not_pending'
+            : !human
+              ? 'not_human'
+              : !available
+                ? 'unavailable'
+                : projectRole === null
+                  ? 'not_reviewer'
+                  : 'submitter';
+      // Mirror the kernel's three submission forms so the surface never
+      // offers a form the kernel would refuse: claimed needs the actor's own
+      // live claim on an in-progress task, quick needs a claim-free
+      // executable leaf with no foreign assignee (and is human-only, like the
+      // existing quick completion), grouping needs a claim-free unfinished
+      // parent whose children are all finished.
+      const open =
+        previous.lifecycle === 'open' || previous.lifecycle === 'in_progress';
+      const ownClaim =
+        previous.active_claim !== null &&
+        previous.active_claim.principal_id === current.principalId;
+      const foreignAssignee =
+        previous.assignee_id !== null &&
+        previous.assignee_id !== current.principalId;
+      const formEligible = ownClaim
+        ? previous.lifecycle === 'in_progress' &&
+          previous.assignee_id === current.principalId
+        : previous.active_claim !== null
+          ? false
+          : previous.child_count > 0
+            ? open && previous.open_child_count === 0
+            : open && !foreignAssignee && human;
+      const canSubmit =
+        binding === 'review' &&
+        pending === undefined &&
+        project.status === 'active' &&
+        previous.trashed_at === null &&
+        !blocked &&
+        canWrite &&
+        formEligible;
+      return taskReviewStatusViewSchema.parse({
+        task_id: previous.id,
+        task_version: previous.version,
+        request: detail,
+        decision: savedDecision === undefined ? null : decision(savedDecision),
+        status:
+          pending !== undefined ? 'pending' : (savedDecision?.decision ?? null),
+        eligibility: {
+          binding,
+          pinned: pin.reviewRequired,
+          review_policy_revision_id: policyRow?.id ?? null,
+          can_submit: canSubmit,
+          can_decide: canDecide,
+          project_role: projectRole,
+          decision_blocked_reason: decisionBlockedReason,
+        },
       });
     },
   );

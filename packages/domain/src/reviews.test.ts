@@ -6,6 +6,7 @@ import {
   acceptTaskReview,
   claimTask,
   completeTask,
+  getTaskReviewStatus,
   recoverTask,
   reopenTask,
   requestReviewChanges,
@@ -229,6 +230,7 @@ function makeSubmissionRow(
     criterion_version: '1',
     criterion_digest: sha(criteria),
     result: 'done',
+    created_at: instant,
     ...overrides,
   };
 }
@@ -277,6 +279,12 @@ function route(
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
   if (sql.includes('WITH expired AS')) return empty;
+
+  // The review writers notify inside the same transaction. This double has no
+  // human reviewers, so the audience query and the per-recipient eligibility
+  // check both resolve to no rows and no notification is written.
+  if (sql.startsWith('SELECT p.id FROM public.principals')) return empty;
+  if (sql.includes("COALESCE(f.locale,'en')")) return empty;
 
   if (
     sql ===
@@ -350,6 +358,16 @@ function route(
     return state.policy === null
       ? empty
       : { rows: [state.policy], rowCount: 1 };
+
+  // The status read joins the decisions to the newest request of the task.
+  if (
+    sql.includes(
+      'JOIN public.task_review_decisions AS d ON d.request_id = r.id',
+    )
+  )
+    return state.decisions.length === 0
+      ? empty
+      : { rows: state.decisions, rowCount: state.decisions.length };
 
   if (sql.includes('FROM public.task_reviews AS r')) return empty;
 
@@ -1163,5 +1181,169 @@ describe('project review policy', () => {
       { mode: 'review' },
     );
     expect(replayed.replayed).toBe(true);
+  });
+});
+
+describe('task review status', () => {
+  async function statusOf(
+    state: ReviewState,
+    actor: Actor = reviewer,
+  ): Promise<
+    ReturnType<typeof getTaskReviewStatus> extends Promise<infer T> ? T : never
+  > {
+    return getTaskReviewStatus(reviewPool(state), actor, taskId);
+  }
+
+  it('reports a pending request as review-bound even when the live claim pin is direct', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.claimPin = {
+      review_required: false,
+      review_policy_revision_id: null,
+    };
+
+    const view = await statusOf(state);
+    expect(view.status).toBe('pending');
+    expect(view.eligibility.binding).toBe('review');
+    expect(view.eligibility.pinned).toBe(false);
+    expect(view.eligibility.can_submit).toBe(false);
+    expect(view.eligibility.can_decide).toBe(true);
+    expect(view.eligibility.decision_blocked_reason).toBeNull();
+    expect(view.request?.result).toBe('done');
+    expect(view.request?.submitter_id).toBe(ownerId);
+  });
+
+  it('keeps an active direct claim direct after the policy is switched on', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    state.task = makeTaskRow({
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+      claim_generation: generation,
+      claim_principal_id: ownerId,
+      claim_acquired_at: instant,
+      claim_principal_name: 'Owner',
+      claim_principal_kind: 'human',
+    });
+    state.claimPin = {
+      review_required: false,
+      review_policy_revision_id: null,
+    };
+    seedReviewMode(state);
+
+    const view = await statusOf(state, owner);
+    expect(view.eligibility.binding).toBe('direct');
+    expect(view.eligibility.pinned).toBe(false);
+    expect(view.eligibility.can_submit).toBe(false);
+  });
+
+  it('keeps an active review claim review-bound after the policy is switched off', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    state.task = makeTaskRow({
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+      claim_generation: generation,
+      claim_principal_id: ownerId,
+      claim_acquired_at: instant,
+      claim_principal_name: 'Owner',
+      claim_principal_kind: 'human',
+    });
+    state.claimPin = {
+      review_required: true,
+      review_policy_revision_id: policyId,
+    };
+
+    const view = await statusOf(state, owner);
+    expect(view.eligibility.binding).toBe('review');
+    expect(view.eligibility.pinned).toBe(true);
+    expect(view.eligibility.review_policy_revision_id).toBeNull();
+    expect(view.eligibility.can_submit).toBe(true);
+  });
+
+  it('keeps claim-free rework bound after the policy is switched off', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    state.request = makeRequestRow({ mode: 'claimed' });
+    state.submission = makeSubmissionRow();
+    state.decisions = [
+      {
+        id: '00000000-0000-4000-8000-000000000011',
+        workspace_id: workspaceId,
+        project_id: projectId,
+        task_id: taskId,
+        request_id: requestId,
+        decision: 'changes_requested',
+        reviewer_id: reviewerId,
+        reason: 'Not yet',
+        created_at: instant,
+      },
+    ];
+
+    const view = await statusOf(state, owner);
+    expect(view.status).toBe('changes_requested');
+    expect(view.eligibility.binding).toBe('review');
+    expect(view.eligibility.pinned).toBe(false);
+    expect(view.eligibility.can_submit).toBe(true);
+    expect(view.decision?.reason).toBe('Not yet');
+  });
+
+  it('refuses submission for a viewer and for a foreign assignment', async () => {
+    const state = seedState();
+    state.projectAccess = {
+      level: 'read',
+      role: 'viewer',
+      pull_enabled: false,
+      preset: null,
+    };
+    seedReviewMode(state);
+    const viewer = await statusOf(state);
+    expect(viewer.eligibility.binding).toBe('review');
+    expect(viewer.eligibility.can_submit).toBe(false);
+    expect(viewer.eligibility.project_role).toBeNull();
+
+    const foreign = seedState();
+    seedReviewMode(foreign);
+    foreign.task = makeTaskRow({
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+    });
+    const assigned = await statusOf(foreign);
+    expect(assigned.eligibility.can_submit).toBe(false);
+  });
+
+  it('suppresses the decision affordance on a paused project, a trashed task or a blocked task', async () => {
+    const paused = seedState();
+    seedPending(paused);
+    paused.project = makeProjectRow({ status: 'paused' });
+    const pausedView = await statusOf(paused);
+    expect(pausedView.eligibility.can_decide).toBe(false);
+    expect(pausedView.eligibility.decision_blocked_reason).toBe('unavailable');
+    expect(pausedView.request).not.toBeNull();
+
+    const trashed = seedState();
+    seedPending(trashed);
+    trashed.task = { ...trashed.task, trashed_at: instant };
+    const trashedView = await statusOf(trashed);
+    expect(trashedView.eligibility.can_decide).toBe(false);
+    expect(trashedView.eligibility.decision_blocked_reason).toBe('unavailable');
+
+    const blocked = seedState();
+    seedPending(blocked);
+    blocked.task = {
+      ...blocked.task,
+      manual_blocker_id: blockerId,
+      manual_blocker_reason: 'Waiting',
+      manual_blocker_author_id: ownerId,
+      manual_blocker_set_at: instant,
+    };
+    const blockedView = await statusOf(blocked);
+    expect(blockedView.eligibility.can_decide).toBe(false);
+    expect(blockedView.eligibility.decision_blocked_reason).toBe('unavailable');
   });
 });

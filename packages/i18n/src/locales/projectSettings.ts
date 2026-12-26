@@ -43,6 +43,16 @@ export const projectSettings = {
       'Strict (require description/criteria before claiming)',
     requireDescription: 'Require task description',
     requireAcceptanceCriteria: 'Require acceptance criteria',
+    reviewPolicyTitle: 'Review policy',
+    reviewPolicyDescription:
+      'When review is active, work is submitted as a request that another owner or maintainer must accept or send back.',
+    reviewPolicyDirect: 'Direct completion',
+    reviewPolicyReview: 'Review required',
+    reviewPolicyOwnerOnly:
+      'Only the workspace owner can change the review policy.',
+    reviewPolicySaved: 'Review policy saved.',
+    reviewPolicyConflict:
+      'The review policy changed elsewhere. The current mode was reloaded.',
     membersHeading: 'Project members',
     membersHelp:
       'Grant workspace humans viewer, contributor, or maintainer access to this project.',
@@ -108,6 +118,16 @@ export const projectSettings = {
     readinessModeStrict: 'Strikt (Pflichtfelder vor Claim erzwingen)',
     requireDescription: 'Aufgabenbeschreibung verlangen',
     requireAcceptanceCriteria: 'Akzeptanzkriterien verlangen',
+    reviewPolicyTitle: 'Prüfrichtlinie',
+    reviewPolicyDescription:
+      'Wenn Prüfung aktiv ist, wird Arbeit als Anfrage eingereicht, die eine andere Eigentümerin oder ein anderer Betreuer annehmen oder zurückweisen muss.',
+    reviewPolicyDirect: 'Direkter Abschluss',
+    reviewPolicyReview: 'Prüfung erforderlich',
+    reviewPolicyOwnerOnly:
+      'Nur die Workspace-Eigentümerin oder der Workspace-Eigentümer kann die Prüfrichtlinie ändern.',
+    reviewPolicySaved: 'Prüfrichtlinie gespeichert.',
+    reviewPolicyConflict:
+      'Die Prüfrichtlinie wurde andernorts geändert. Der aktuelle Modus wurde neu geladen.',
     membersHeading: 'Projektmitglieder',
     membersHelp:
       'Weisen Sie Workspace-Mitgliedern Betrachter-, Mitwirkenden- oder Betreuer-Rechte für dieses Projekt zu.',
@@ -173,6 +193,16 @@ export const projectSettings = {
     readinessModeStrict: 'Estricto (exigir campos antes de reclamar)',
     requireDescription: 'Exigir descripción de la tarea',
     requireAcceptanceCriteria: 'Exigir criterios de aceptación',
+    reviewPolicyTitle: 'Política de revisión',
+    reviewPolicyDescription:
+      'Cuando la revisión está activa, el trabajo se envía como una solicitud que otra persona propietaria o mantenedora debe aceptar o devolver.',
+    reviewPolicyDirect: 'Finalización directa',
+    reviewPolicyReview: 'Revisión requerida',
+    reviewPolicyOwnerOnly:
+      'Solo la persona propietaria del espacio de trabajo puede cambiar la política de revisión.',
+    reviewPolicySaved: 'Política de revisión guardada.',
+    reviewPolicyConflict:
+      'La política de revisión cambió en otro lugar. Se ha recargado el modo actual.',
     membersHeading: 'Miembros del proyecto',
     membersHelp:
       'Asigne acceso de lector, colaborador o mantenedor a miembros humanos del espacio de trabajo.',
@@ -237,6 +267,16 @@ export const projectSettings = {
     readinessModeStrict: 'Strict (exiger les champs avant réclamation)',
     requireDescription: 'Exiger la description de la tâche',
     requireAcceptanceCriteria: 'Exiger les critères d’acceptation',
+    reviewPolicyTitle: 'Politique de relecture',
+    reviewPolicyDescription:
+      'Lorsque la relecture est active, le travail est soumis sous forme de demande qu’une autre personne propriétaire ou mainteneuse doit accepter ou renvoyer.',
+    reviewPolicyDirect: 'Finalisation directe',
+    reviewPolicyReview: 'Relecture requise',
+    reviewPolicyOwnerOnly:
+      'Seule la personne propriétaire de l’espace de travail peut modifier la politique de relecture.',
+    reviewPolicySaved: 'Politique de relecture enregistrée.',
+    reviewPolicyConflict:
+      'La politique de relecture a changé ailleurs. Le mode actuel a été rechargé.',
     membersHeading: 'Membres du projet',
     membersHelp:
       'Accordez un accès lecteur, contributeur ou mainteneur aux membres humains de l’espace de travail.',

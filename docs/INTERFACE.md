@@ -106,6 +106,14 @@ Archiving requires explicit confirmation. The API retains authority over active
 claims and the permitted lifecycle actions. See the [core API](CORE_API.md) and
 [readiness policy](READINESS_API.md#derived-readiness).
 
+When the viewer is the workspace owner, Manage also shows the **Review policy**
+card: `direct` (the default, ordinary completion) or `review` (completion must
+be decided by another human). Saving reuses the displayed revision and the
+ordinary version/CSRF/idempotency contract and reports a conflict when the
+policy changed elsewhere. The control is disabled with an explicit owner-only
+explanation for everyone else, and the server accepts the write from the
+workspace owner alone. See the [review API](REVIEW_API.md).
+
 Project settings also export the project as a JSON bundle and import a bundle
 into a new project or an existing one; the browser limits import to workspace
 owners. **Project members** lists the humans with access to the project and
@@ -244,6 +252,42 @@ When completion or takeover closes the original form, newer result/recovery note
 remain visible as session-only drafts with explicit copy/discard access.
 Session boundaries abort old work and clear private stores.
 
+## Task review
+
+A project whose policy is `review` replaces ordinary completion for its tasks.
+The task detail shows a **Review** card that reads the server's task-scoped
+binding and never infers one from the project policy or from an unrelated
+recent list: an ordinary task renders no review surface at all, so direct
+completion keeps its existing Result and Done controls.
+
+While a task is bound to a review, the Done controls are not offered. The
+current claimant submits a result through the card, which reuses the kernel's
+completion mode: the actor's own active claim, the grouping path for a parent
+whose children are finished, or the claim-free human path. A submitted request
+shows the exact acceptance criterion and the submitted result, the waiting
+state, and the current role and task version. The submitter and any other
+unrelated viewer see no decision control; a signed-in human owner or maintainer
+who is not the submitter sees **Accept** and **Request changes**. A change
+request requires a nonblank reason, and the card names the concrete reason a
+caller cannot decide (own submission, no pending request, not a reviewer, or a
+paused, archived, trashed or blocked task) instead of hiding the information.
+The task stays out of actionable ready/resume/claim selection while a request is
+waiting, so it is not offered as ordinary work.
+
+**Review history** pages the immutable requests and decisions of the task and
+renders them read-only. A finished, archived or reopened task keeps that
+history visible even when the current binding is direct again, and no mutation
+control appears for it. Decisions, rework and the resulting completion are
+recorded server-side; the browser only displays them.
+
+**Home** shows a **Review** section for the current human reviewer listing
+pending requests in their projects, newest first, with the project name and the
+submission mode. Each entry opens the exact task route, so the decision is made
+from the task detail. The section disappears when nothing is pending for the
+viewer. It is a bounded project-scoped projection of the same queue the review
+API exposes, not a partial workspace-wide list, so it never implies a count or
+a scope it does not have.
+
 ## Questions and inbox preview
 
 Open **Questions** in a project, or use the question section in a task. Select
@@ -345,6 +389,10 @@ read state. It refreshes while visible and when the tab regains focus. The
 **Unread** filter and **Load more** use the server's bounded list. Links to
 tasks and questions require the usual signed-in project access. Opening a link
 leaves the item unread. **Mark as read** explicitly updates the inbox record.
+Review events are an explicit opt-in projection: the inbox asks for them with
+the `review=true` selector, and a review notification links to the task route.
+They are absent from the default projection and from the default read marker, so
+the legacy inbox response and count keep their previous shape and meaning.
 
 Under **Settings**, the human owner can allow each channel independently.
 Each channel displays whether a destination has been verified. A concurrent

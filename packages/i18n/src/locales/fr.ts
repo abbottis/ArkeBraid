@@ -269,6 +269,13 @@ export const fr = {
     conflict_open_children:
       'Terminez, annulez ou déplacez d’abord les sous-tâches ouvertes.',
     conflict_hierarchy: 'La hiérarchie des tâches empêche cette modification.',
+    review_required:
+      'Cette tâche doit être relue avant de pouvoir être terminée.',
+    review_not_pending:
+      'Aucune demande de relecture n’est en attente pour cette tâche.',
+    review_not_required: 'Cette tâche ne nécessite pas de relecture.',
+    review_stale_criterion:
+      'Les critères d’acceptation ont changé. Rechargez la tâche avant de soumettre à nouveau.',
   },
   tasks: {
     title: 'Tâches',
@@ -428,6 +435,40 @@ export const fr = {
       'Tâche fermée, à la corbeille ou projet inactif',
     decisionLinkLabel: 'Décisions liées',
     linkDecision: 'Lier une décision',
+    reviewTitle: 'Relecture',
+    reviewRole: 'Votre rôle : {{role}} · version de la tâche {{version}}',
+    reviewRoleNone: 'Aucun rôle de relecture',
+    reviewWaiting: 'En attente de la décision d’une personne relectrice.',
+    reviewSubmit: 'Soumettre à relecture',
+    reviewSubmitting: 'Envoi…',
+    reviewSubmitted: 'Soumis à relecture.',
+    reviewDecisionTitle: 'Statuer sur cette soumission',
+    reviewCriterion: 'Critère d’acceptation',
+    reviewResult: 'Résultat soumis',
+    reviewReason: 'Motif',
+    reviewReasonRequired:
+      'Un motif est requis pour demander des modifications.',
+    reviewAccept: 'Accepter',
+    reviewAccepting: 'Acceptation…',
+    reviewChanges: 'Demander des modifications',
+    reviewRequestingChanges: 'Demande de modifications…',
+    reviewDecided: 'Décision enregistrée.',
+    reviewHistoryTitle: 'Historique des relectures',
+    reviewHistoryEmpty: 'Aucune décision enregistrée pour le moment.',
+    reviewStatusPending: 'En attente d’une décision',
+    reviewStatusAccepted: 'Accepté',
+    reviewStatusChangesRequested: 'Modifications demandées',
+    reviewBlocked_submitter:
+      'Vous ne pouvez pas statuer sur votre propre soumission.',
+    reviewBlocked_not_human:
+      'Seule une personne connectée peut statuer sur une soumission.',
+    reviewBlocked_not_pending:
+      'Il n’y a aucune demande de relecture en attente.',
+    reviewBlocked_not_reviewer:
+      'Seule une autre personne propriétaire ou mainteneuse peut statuer.',
+    reviewBlocked_unavailable:
+      'La tâche ou le projet ne peut pas être tranché pour le moment.',
+    reviewLoadError: 'L’état de relecture n’a pas pu être chargé.',
   },
   questions: {
     title: 'Questions',

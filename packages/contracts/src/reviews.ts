@@ -180,6 +180,63 @@ export const taskReviewHistorySchema = z.strictObject({
 });
 
 /**
+ * The immutable detail of one request: the exact frozen submission result and
+ * criterion text a reviewer must decide on. It is read from the append-only
+ * submission row, so a later task edit can never change what was reviewed.
+ */
+export const taskReviewRequestDetailSchema = taskReviewRequestSchema.extend({
+  result: text(20_000),
+  submitter_id: z.uuid(),
+  submitted_at: z.iso.datetime(),
+});
+
+export const taskReviewBindingSchema = z.enum(['direct', 'review']);
+
+/**
+ * Task-scoped review eligibility for the calling principal.
+ *
+ * `binding` is the server's decision for this task: a client never infers a
+ * pinned claim from the project policy or from an unrelated submission list.
+ * `can_decide` is the authority half only; the kernel still re-checks every
+ * mutable precondition under the canonical project lock before it accepts a
+ * decision.
+ */
+export const taskReviewEligibilitySchema = z.strictObject({
+  binding: taskReviewBindingSchema,
+  pinned: z.boolean(),
+  review_policy_revision_id: z.uuid().nullable(),
+  can_submit: z.boolean(),
+  can_decide: z.boolean(),
+  project_role: z.enum(['owner', 'maintainer']).nullable(),
+  decision_blocked_reason: z
+    .enum([
+      'submitter',
+      'not_human',
+      'not_pending',
+      'not_reviewer',
+      // The task state itself (paused/archived/trashed/blocked) currently
+      // refuses a decision, independently of the caller's authority.
+      'unavailable',
+    ])
+    .nullable(),
+});
+
+/**
+ * The additive task-scoped review read used by the human UI. It combines the
+ * current binding, the pending request (with its immutable result), the latest
+ * decision and the caller's own eligibility in one response so no client has
+ * to reconstruct a pinned state from another projection.
+ */
+export const taskReviewStatusViewSchema = z.strictObject({
+  task_id: z.uuid(),
+  task_version: positiveInteger,
+  request: taskReviewRequestDetailSchema.nullable(),
+  decision: taskReviewDecisionSchema.nullable(),
+  status: taskReviewStatusSchema.nullable(),
+  eligibility: taskReviewEligibilitySchema,
+});
+
+/**
  * One reviewable request in the caller's principal-scoped queue. It carries
  * the project identity and the caller's effective review role so a reviewer
  * can disclose where the request came from without a second lookup.
@@ -234,6 +291,12 @@ export type TaskReviewChangeRequest = z.input<
 >;
 export type ReviewHistoryQuery = z.input<typeof reviewHistoryQuerySchema>;
 export type TaskReviewHistory = z.infer<typeof taskReviewHistorySchema>;
+export type TaskReviewRequestDetail = z.infer<
+  typeof taskReviewRequestDetailSchema
+>;
+export type TaskReviewBinding = z.infer<typeof taskReviewBindingSchema>;
+export type TaskReviewEligibility = z.infer<typeof taskReviewEligibilitySchema>;
+export type TaskReviewStatusView = z.infer<typeof taskReviewStatusViewSchema>;
 export type ReviewQueueItem = z.infer<typeof reviewQueueItemSchema>;
 export type ReviewQueueQuery = z.input<typeof reviewQueueQuerySchema>;
 export type ReviewQueue = z.infer<typeof reviewQueueSchema>;

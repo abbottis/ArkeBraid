@@ -171,7 +171,17 @@ const bindingError = `CASE
   WHEN NOT c.enabled OR c.verified_at IS NULL OR c.destination IS NULL
     THEN 'binding_disabled'
   WHEN rp.kind <> 'human' OR rp.status <> 'active' OR m.workspace_id IS NULL
-    OR (m.role <> 'owner' AND pa.principal_id IS NULL)
+    OR (
+      m.role <> 'owner'
+      AND (
+        (
+          n.event = 'task_review_requested'
+          AND (COALESCE(pa.level,'') <> 'write' OR COALESCE(pa.role,'') <> 'maintainer')
+        )
+        OR
+        (n.event <> 'task_review_requested' AND pa.principal_id IS NULL)
+      )
+    )
     THEN 'recipient_inactive'
   ELSE NULL
 END`;

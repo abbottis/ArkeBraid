@@ -18,6 +18,8 @@ export const notifications = {
     question_reassigned: 'A question was reassigned to you',
     question_answered: 'Your question received an answer',
     task_assigned: 'A task was assigned to you',
+    task_review_requested: 'A task is waiting for your review',
+    task_review_decided: 'Your submitted task was reviewed',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} addressed a question to you in {{projectName}}.',
@@ -29,6 +31,10 @@ export const notifications = {
       '{{actorName}} answered your question in {{projectName}}.',
     email_summary_task_assigned:
       '{{actorName}} assigned a task to you in {{projectName}}.',
+    email_summary_task_review_requested:
+      '{{actorName}} submitted a task for review in {{projectName}}.',
+    email_summary_task_review_decided:
+      '{{actorName}} decided on your submitted task in {{projectName}}.',
     email_project: 'Project',
     email_requester: 'From',
     email_task: 'Task',
@@ -45,6 +51,10 @@ export const notifications = {
       '{{actorName}} answered your question in {{projectName}}.',
     telegram_summary_task_assigned:
       '{{actorName}} assigned a task to you in {{projectName}}.',
+    telegram_summary_task_review_requested:
+      '{{actorName}} submitted a task for review in {{projectName}}.',
+    telegram_summary_task_review_decided:
+      '{{actorName}} decided on your submitted task in {{projectName}}.',
     telegram_task: 'Task',
     telegram_link: 'Open this notification in ArkeBraid',
     telegram_security:
@@ -144,6 +154,8 @@ export const notifications = {
     question_reassigned: 'Eine Frage wurde dir neu zugewiesen',
     question_answered: 'Deine Frage wurde beantwortet',
     task_assigned: 'Dir wurde eine Aufgabe zugewiesen',
+    task_review_requested: 'Eine Aufgabe wartet auf deine Prüfung',
+    task_review_decided: 'Deine eingereichte Aufgabe wurde geprüft',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} hat eine Frage an dich in {{projectName}} gerichtet.',
@@ -155,6 +167,10 @@ export const notifications = {
       '{{actorName}} hat deine Frage in {{projectName}} beantwortet.',
     email_summary_task_assigned:
       '{{actorName}} hat dir eine Aufgabe in {{projectName}} zugewiesen.',
+    email_summary_task_review_requested:
+      '{{actorName}} hat eine Aufgabe in {{projectName}} zur Prüfung eingereicht.',
+    email_summary_task_review_decided:
+      '{{actorName}} hat über deine eingereichte Aufgabe in {{projectName}} entschieden.',
     email_project: 'Projekt',
     email_requester: 'Absender',
     email_task: 'Aufgabe',
@@ -171,6 +187,10 @@ export const notifications = {
       '{{actorName}} hat deine Frage in {{projectName}} beantwortet.',
     telegram_summary_task_assigned:
       '{{actorName}} hat dir eine Aufgabe in {{projectName}} zugewiesen.',
+    telegram_summary_task_review_requested:
+      '{{actorName}} hat eine Aufgabe in {{projectName}} zur Prüfung eingereicht.',
+    telegram_summary_task_review_decided:
+      '{{actorName}} hat über deine eingereichte Aufgabe in {{projectName}} entschieden.',
     telegram_task: 'Aufgabe',
     telegram_link: 'Diese Benachrichtigung in ArkeBraid öffnen',
     telegram_security:
@@ -270,6 +290,8 @@ export const notifications = {
     question_reassigned: 'Te han reasignado una pregunta',
     question_answered: 'Han respondido a tu pregunta',
     task_assigned: 'Te han asignado una tarea',
+    task_review_requested: 'Una tarea espera tu revisión',
+    task_review_decided: 'Tu tarea enviada fue revisada',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} te ha dirigido una pregunta en {{projectName}}.',
@@ -281,6 +303,10 @@ export const notifications = {
       '{{actorName}} ha respondido a tu pregunta en {{projectName}}.',
     email_summary_task_assigned:
       '{{actorName}} te ha asignado una tarea en {{projectName}}.',
+    email_summary_task_review_requested:
+      '{{actorName}} ha enviado una tarea a revisión en {{projectName}}.',
+    email_summary_task_review_decided:
+      '{{actorName}} ha decidido sobre tu tarea enviada en {{projectName}}.',
     email_project: 'Proyecto',
     email_requester: 'Remitente',
     email_task: 'Tarea',
@@ -297,6 +323,10 @@ export const notifications = {
       '{{actorName}} ha respondido a tu pregunta en {{projectName}}.',
     telegram_summary_task_assigned:
       '{{actorName}} te ha asignado una tarea en {{projectName}}.',
+    telegram_summary_task_review_requested:
+      '{{actorName}} ha enviado una tarea a revisión en {{projectName}}.',
+    telegram_summary_task_review_decided:
+      '{{actorName}} ha decidido sobre tu tarea enviada en {{projectName}}.',
     telegram_task: 'Tarea',
     telegram_link: 'Abrir esta notificación en ArkeBraid',
     telegram_security:
@@ -397,6 +427,8 @@ export const notifications = {
     question_reassigned: 'Une question vous a été réattribuée',
     question_answered: 'Votre question a reçu une réponse',
     task_assigned: 'Une tâche vous a été attribuée',
+    task_review_requested: 'Une tâche attend votre révision',
+    task_review_decided: 'Votre tâche soumise a été révisée',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} vous a adressé une question dans {{projectName}}.',
@@ -408,6 +440,10 @@ export const notifications = {
       '{{actorName}} a répondu à votre question dans {{projectName}}.',
     email_summary_task_assigned:
       '{{actorName}} vous a attribué une tâche dans {{projectName}}.',
+    email_summary_task_review_requested:
+      '{{actorName}} a soumis une tâche à révision dans {{projectName}}.',
+    email_summary_task_review_decided:
+      '{{actorName}} a statué sur votre tâche soumise dans {{projectName}}.',
     email_project: 'Projet',
     email_requester: 'Expéditeur',
     email_task: 'Tâche',
@@ -424,6 +460,10 @@ export const notifications = {
       '{{actorName}} a répondu à votre question dans {{projectName}}.',
     telegram_summary_task_assigned:
       '{{actorName}} vous a attribué une tâche dans {{projectName}}.',
+    telegram_summary_task_review_requested:
+      '{{actorName}} a soumis une tâche à révision dans {{projectName}}.',
+    telegram_summary_task_review_decided:
+      '{{actorName}} a statué sur votre tâche soumise dans {{projectName}}.',
     telegram_task: 'Tâche',
     telegram_link: 'Ouvrir cette notification dans ArkeBraid',
     telegram_security:
