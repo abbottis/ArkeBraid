@@ -191,6 +191,8 @@ export const projectRoutes: FastifyPluginAsync<{
           references_cursor: query.data.references_cursor,
           evidence: query.data.evidence ?? false,
           evidence_cursor: query.data.evidence_cursor,
+          review: query.data.review ?? false,
+          review_cursor: query.data.review_cursor,
         },
       );
       reply.header('ETag', JSON.stringify(context.freshness.as_of));

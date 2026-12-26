@@ -210,6 +210,9 @@ function route(
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
   if (sql.startsWith('WITH expired AS')) return empty;
+  // WP09 slice 2: no fixture here has a pending review, so the scoped fence
+  // always resolves to "no pending request".
+  if (sql.includes('FROM public.task_review_pending')) return empty;
 
   if (sql.startsWith('SELECT project_id FROM public.tasks')) {
     const task = state.tasks.get(String(params[1]));

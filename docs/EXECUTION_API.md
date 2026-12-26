@@ -89,6 +89,15 @@ an attributed result with a null generation and preserves assignment. Claim,
 quick completion and owner execution return `task_grouping` for a group.
 Use [cancel or reopen](CORE_API.md#hierarchy-commands) for other lifecycle changes.
 
+When the project's [review policy](REVIEW_API.md) is `review`, completion instead
+submits an immutable review request. The task stays `in_progress` with no active
+claim until a human owner or maintainer accepts it or requests changes. While a
+request is pending, the sibling transitions listed in the review guide (PATCH,
+cancel/reopen, trash/restore, move, dependency/blocker writes and child
+topology changes) are refused with `review_required`, and the Ready selector
+skips the task. Pausing and resuming stay available and only bump the task ETag,
+so the decision is made with the fresh `If-Match`.
+
 Owner recovery is a distinct command with current owner authority, expected
 version, expected generation or explicit absence, and a reason. It invalidates
 the previous generation before acting. Start/complete assign to the actual owner
@@ -188,6 +197,9 @@ Stale conditional versions use
 `conflict_stale_version`; archived/trashed/terminal boundaries keep their
 existing codes. Agent quick mode and non-owner recovery return 403. Stale or
 foreign generations cannot act even when the submitted task version is current.
+[Review](REVIEW_API.md) adds `review_required` (a pending request refused a
+sibling transition or child change) and `review_stale_criterion` (the
+acceptance criterion changed since submission); both use 409.
 
 Scoped foreign keys bind claims and completion results to the same workspace,
 project, task and generation. Grouping results have a null generation and

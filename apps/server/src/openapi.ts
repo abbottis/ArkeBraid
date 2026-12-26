@@ -184,6 +184,19 @@ import {
   taskReleaseSchema,
   taskResultSchema,
   taskSchema,
+  projectReviewPolicyCommandSchema,
+  projectReviewPolicySchema,
+  reviewHistoryQuerySchema,
+  reviewQueueItemSchema,
+  reviewQueueQuerySchema,
+  reviewQueueSchema,
+  taskReviewAcceptanceSchema,
+  taskReviewChangeRequestSchema,
+  taskReviewDecisionSchema,
+  taskReviewHistorySchema,
+  taskReviewRequestSchema,
+  taskReviewSchema,
+  taskReviewSubmitSchema,
   webhookDeliveryListQuerySchema,
   webhookDeliveryListResponseSchema,
   webhookDeliveryRetryResponseSchema,
@@ -493,6 +506,20 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     TaskRelease: jsonSchema(taskReleaseSchema, 'input'),
     TaskComplete: jsonSchema(taskCompleteSchema, 'input'),
     TaskRecover: jsonSchema(taskRecoverSchema, 'input'),
+    ProjectReviewPolicy: jsonSchema(projectReviewPolicySchema),
+    ProjectReviewPolicyCommand: jsonSchema(
+      projectReviewPolicyCommandSchema,
+      'input',
+    ),
+    TaskReviewRequest: jsonSchema(taskReviewRequestSchema),
+    TaskReviewDecision: jsonSchema(taskReviewDecisionSchema),
+    TaskReview: jsonSchema(taskReviewSchema),
+    TaskReviewHistory: jsonSchema(taskReviewHistorySchema),
+    TaskReviewAcceptance: jsonSchema(taskReviewAcceptanceSchema, 'input'),
+    TaskReviewChangeRequest: jsonSchema(taskReviewChangeRequestSchema, 'input'),
+    TaskReviewSubmit: jsonSchema(taskReviewSubmitSchema, 'input'),
+    ReviewQueueItem: jsonSchema(reviewQueueItemSchema),
+    ReviewQueue: jsonSchema(reviewQueueSchema),
     TaskListResponse: jsonSchema(taskListResponseSchema),
     TaskLabelsWrite: jsonSchema(taskLabelsWriteSchema, 'input'),
     TaskDependencyWrite: jsonSchema(taskDependencyWriteSchema, 'input'),
@@ -3222,6 +3249,197 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             requestBody: jsonBody('TaskRecover'),
             ...mutation,
             description: `${idempotency} Owner session only; even full-write agents receive 403 forbidden. Requires a nonblank reason and explicit expected generation (or null for no active claim) plus the current task version. Invalidates the old generation and records the actual owner/reason. Release requires an active claim, preserves assignee/in_progress and permits paused projects. Start/complete require a leaf in an active project with satisfied prerequisites and no manual or open question blockers. They assign the owner and create a fresh generation. Complete stores a result and closes it immediately. All actions increment the task version once. Recovery does not stop an external process. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/review-policy': {
+        get: operation(
+          'getProjectReviewPolicy',
+          'Read the current optional task-review policy',
+          {
+            200: response(
+              'ProjectReviewPolicy',
+              'Current policy revision, or direct mode with null revision fields.',
+            ),
+          },
+          {
+            parameters: [projectId],
+            description:
+              'Project read ACL required. Absent state is direct mode with null revision_id/revision_version/actor_id/changed_at. Returns the latest append-only policy revision and never exposes historical revisions.',
+          },
+        ),
+        put: operation(
+          'setProjectReviewPolicy',
+          'Activate or deactivate the optional task-review policy',
+          {
+            200: response(
+              'ProjectReviewPolicy',
+              'Stored policy revision, or the identical stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              projectId,
+              {
+                name: 'If-Match',
+                in: 'header',
+                required: false,
+                schema: { type: 'string', pattern: '^"[1-9][0-9]{0,9}"$' },
+                description:
+                  'The current policy revision_version. Omit only to create the first revision from direct mode; a stale or absent version for an existing revision returns 409 conflict_stale_version.',
+              },
+              ...keyed,
+            ],
+            requestBody: jsonBody('ProjectReviewPolicyCommand'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session only; project maintainers and agents receive 403 forbidden. The current owner session and strong version fence the append-only revision. Toggling never rewrites history, does not change project-lifecycle ETag behavior, and keeps an existing review-bound claim or rework series review-bound until reviewed. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/review': {
+        get: operation(
+          'getTaskReview',
+          'Read the latest review request and its decision for one task',
+          {
+            200: response(
+              'TaskReview',
+              'Latest review request with its decision and status.',
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read ACL required. Returns 404 not_found when the task has never been submitted for review. The request is the immutable server-attributed submission binding (criterion reference/version/digest and generation); the decision is the at-most-one immutable human outcome. Pending means the request has no decision yet.',
+          },
+        ),
+      },
+      '/api/v1/tasks/{task_id}/review/history': {
+        get: operation(
+          'listTaskReviewHistory',
+          'List bounded append-only review history for one task',
+          {
+            200: response(
+              'TaskReviewHistory',
+              'Bounded review history page ordered oldest or newest.',
+            ),
+          },
+          {
+            parameters: [
+              taskId,
+              ...queryParameters(reviewHistoryQuerySchema, '20').map((entry) =>
+                entry.name === 'limit'
+                  ? {
+                      ...entry,
+                      schema: {
+                        type: 'string',
+                        pattern: '^(?:[1-9]|[1-4][0-9]|50)$',
+                        default: '20',
+                      },
+                    }
+                  : entry,
+              ),
+            ],
+            description:
+              'Task read ACL required. Oldest or newest first with a caller-, task- and order-scoped continuation. Each item carries its immutable request and at-most-one decision; history is never rewritten or deleted.',
+          },
+        ),
+      },
+      '/api/v1/review-queue': {
+        get: operation(
+          'listReviewQueue',
+          'List pending reviews the caller may decide',
+          {
+            200: response(
+              'ReviewQueue',
+              'Principal-scoped pending review queue page.',
+            ),
+          },
+          {
+            parameters: [
+              ...queryParameters(reviewQueueQuerySchema, '20').map((entry) =>
+                entry.name === 'limit'
+                  ? {
+                      ...entry,
+                      schema: {
+                        type: 'string',
+                        pattern: '^(?:[1-9]|[1-4][0-9]|50)$',
+                        default: '20',
+                      },
+                    }
+                  : entry,
+              ),
+            ],
+            description:
+              'Workspace member read. Lists only active-project pending requests the caller may actually decide: the caller’s own submissions are excluded and a non-owner must be a project maintainer. Each item discloses the project, the caller’s role there, the frozen criterion and the mode. Ordered oldest or newest first with a caller-scoped continuation. This read never acknowledges, decides or claims anything.',
+          },
+        ),
+      },
+      '/api/v1/tasks/{task_id}/review/submit': {
+        post: operation(
+          'submitTaskReview',
+          'Submit the current task state for human review',
+          {
+            200: response(
+              'TaskReview',
+              'Pending review request, or the identical stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskReviewSubmit'),
+            ...mutation,
+            description: `${idempotency} Write ACL required. Requires the current strong task version and current eligibility: claimed mode needs the caller’s live claim and generation, quick mode needs a human session with the existing quick eligibility and mints then closes a generation, grouping mode needs a finished grouping task and keeps assignment. Records the exact server-attributed WP08 submission (criterion reference/version/digest) and one pending request atomically, closes any claim without writing a completion, keeps the assignee and bumps the task version. The returned ETag is the new task version. A review-required task refuses ordinary completion. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/review/accept': {
+        post: operation(
+          'acceptTaskReview',
+          'Accept a pending review and complete the task',
+          {
+            200: response(
+              'TaskReview',
+              'Accepted decision, or the identical stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskReviewAcceptance'),
+            ...mutation,
+            description: `${idempotency} A different current active human Workspace Owner or human Maintainer of the submission’s project only; the submitter and agents receive 403 forbidden. Rechecks the still-current request, frozen submission/criterion identity and current eligibility inside the lock before recording the immutable decision, then completes the task and re-version/readies accessible dependents exactly once. Acceptance reason is optional. The returned ETag is the new task version. Body limit: 8192 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/review/changes': {
+        post: operation(
+          'requestTaskReviewChanges',
+          'Request changes on a pending review and return the task to rework',
+          {
+            200: response(
+              'TaskReview',
+              'Changes-requested decision, or the identical stored result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskReviewChangeRequest'),
+            ...mutation,
+            description: `${idempotency} A different current active human Workspace Owner or human Maintainer of the submission’s project only; the submitter and agents receive 403 forbidden. Requires a nonblank reason. Rechecks the still-current request, frozen submission/criterion identity and current eligibility inside the lock before recording the immutable decision, ends the pending pointer, preserves submission/decision history and returns the task to eligible rework with the existing assignee. The task stays review-bound. The returned ETag is the new task version. Body limit: 8192 bytes.`,
           },
           true,
           true,

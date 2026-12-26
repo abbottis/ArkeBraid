@@ -1,20 +1,28 @@
 import type { PoolClient } from 'pg';
+import { createHash } from 'node:crypto';
 import {
   idempotencyKeySchema,
   projectReviewPolicyCommandSchema,
   projectReviewPolicySchema,
+  reviewHistoryQuerySchema,
+  reviewQueueItemSchema,
+  reviewQueueQuerySchema,
+  reviewQueueSchema,
   taskReviewAcceptanceSchema,
   taskReviewChangeRequestSchema,
   taskReviewDecisionSchema,
+  taskReviewHistorySchema,
   taskReviewRequestSchema,
   taskReviewSchema,
   taskReviewSubmitSchema,
   type ProjectReviewPolicy,
+  type ReviewQueue,
   type Task,
   type TaskReview,
   type TaskReviewAcceptance,
   type TaskReviewChangeRequest,
   type TaskReviewDecision,
+  type TaskReviewHistory,
   type TaskReviewRequest,
   type TaskReviewSubmit,
 } from '@arkebraid/contracts';
@@ -56,6 +64,7 @@ import {
   unblocked,
 } from './execution-store.js';
 import { unfinished } from './hierarchy.js';
+import { cursor as decodeCursor, encode, fingerprint } from './pagination.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
 
 /**
@@ -135,6 +144,11 @@ const REQUEST_COLUMNS = `id,workspace_id,project_id,task_id,submission_id,mode,r
   criterion_text,criteria_missing,generation,requested_by_id,created_at,restored`;
 
 const DECISION_COLUMNS = `id,workspace_id,project_id,task_id,request_id,decision,reviewer_id,reason,created_at`;
+
+/** The same server-derived criterion digest used by the submission snapshot. */
+function criterionDigest(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
 
 function policy(
   row: PolicyRow | undefined,
@@ -394,18 +408,15 @@ export async function assertTaskNotReviewBound(
 /**
  * Refuse any execution command while a review request is still pending.
  *
- * A pending task is `in_progress` with no active claim and keeps its assignee,
- * so without this fence a re-claim, a quick completion or an owner recovery
- * could bypass the review after the policy is switched back to `direct`.
+ * The shared fence lives in `review-fence.ts` so `core.ts` and `execution.ts`
+ * can consult it without a module cycle; it is re-exported here so existing
+ * callers and the public domain surface keep working.
  */
-export async function assertNoPendingReview(
-  client: PoolClient,
-  actor: Actor,
-  task: Pick<Task, 'id'>,
-): Promise<void> {
-  if ((await pendingRequest(client, actor, task.id)) !== undefined)
-    throw new DomainError('review_required');
-}
+export {
+  assertNoPendingReview,
+  assertNoPendingReviewForParent,
+  pendingReviewExists,
+} from './review-fence.js';
 
 /** A review submission is only valid on review-bound work. */
 async function assertClaimReviewBound(
@@ -861,10 +872,29 @@ async function decideTaskReview(
           )
             throw new DomainError('invalid_transition');
           unblocked(previous);
+          // The caller's strong If-Match must match the *current* task
+          // version, not the frozen post-submit version: pause/resume, labels
+          // and links legitimately bump the ETag while the review is pending.
+          // Equating the two would permanently strand a legitimate request.
           versioned(previous, suppliedVersion);
-          if (previous.version !== target.expected_task_version)
-            throw new DomainError('conflict_stale_version');
           activeProject(project);
+          // The frozen submission is provenance. What must still hold under
+          // the lock is that the authoritative acceptance criterion is
+          // byte-for-byte the one that was submitted.
+          if (
+            criterionDigest(previous.acceptance_criteria) !==
+            target.criterion_digest
+          )
+            throw new DomainError('review_stale_criterion');
+          // A grouping request is still bound to a grouping shape: it remains
+          // decidable only while the task still has children and every child
+          // is finished. The sibling fences prevent those changes; this
+          // re-check under the canonical lock is the authoritative guard.
+          if (target.mode === 'grouping') {
+            if (previous.child_count === 0)
+              throw new DomainError('invalid_transition');
+            noUnfinishedChildren(previous);
+          }
           const saved = await insertDecision(
             client,
             current,
@@ -1031,4 +1061,275 @@ export async function getTaskReview(
       });
     },
   );
+}
+
+/**
+ * Bounded, append-only review history for one task. Ordering is explicit and
+ * the continuation is scoped to the caller, task and order so a filtered page
+ * never mixes with another scope.
+ */
+export async function getTaskReviewHistory(
+  pool: Pool,
+  actor: Actor,
+  taskId: string,
+  supplied: unknown,
+): Promise<TaskReviewHistory> {
+  const input = parsed(reviewHistoryQuerySchema, supplied);
+  return asTask(
+    pool,
+    actor,
+    uuid(taskId),
+    'read',
+    'read',
+    async (client, current, project, previous) => {
+      const newest = input.order === 'newest';
+      const bound = fingerprint(actor, project.id, 'task.review.history', [
+        previous.id,
+        input.order,
+      ]);
+      const selected = decodeCursor(input.cursor, bound, 'time');
+      if (selected !== null && !('at' in selected))
+        throw new DomainError('validation_failed');
+      const found = await client.query<RequestRow & { cursor_at: string }>(
+        `SELECT ${REQUEST_COLUMNS},
+          to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+        FROM public.task_reviews
+        WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3
+          AND ($4::timestamptz IS NULL OR (created_at,id)${newest ? '<' : '>'}($4,$5::uuid))
+        ORDER BY created_at ${newest ? 'DESC' : 'ASC'},id ${newest ? 'DESC' : 'ASC'}
+        LIMIT $6`,
+        [
+          current.workspaceId,
+          project.id,
+          previous.id,
+          selected?.at ?? null,
+          selected?.id ?? null,
+          input.limit + 1,
+        ],
+      );
+      const page = found.rows.slice(0, input.limit);
+      const ids = page.map((row) => row.id);
+      const decided =
+        ids.length === 0
+          ? new Map<string, DecisionRow>()
+          : new Map(
+              (
+                await client.query<DecisionRow>(
+                  `SELECT ${DECISION_COLUMNS} FROM public.task_review_decisions
+                  WHERE workspace_id=$1 AND request_id = ANY($2::uuid[])`,
+                  [current.workspaceId, ids],
+                )
+              ).rows.map((row) => [row.request_id, row]),
+            );
+      const last = page.at(-1);
+      const hasMore = found.rows.length > input.limit;
+      return taskReviewHistorySchema.parse({
+        items: page.map((row) => {
+          const saved = decided.get(row.id);
+          return taskReviewSchema.parse({
+            request: request(row),
+            decision: saved === undefined ? null : decision(saved),
+            status: saved?.decision ?? 'pending',
+          });
+        }),
+        next_cursor:
+          hasMore && last !== undefined
+            ? encode({ f: bound, at: last.cursor_at, id: last.id })
+            : null,
+        has_more: hasMore,
+      });
+    },
+  );
+}
+
+/**
+ * Principal-scoped reviewer queue: the live pending requests the caller may
+ * decide. Self-submissions are excluded because the kernel refuses them, and
+ * only active projects are listed so every entry is actually decidable. The
+ * caller's role is uniform per workspace (owner) or maintainer.
+ */
+export async function listReviewQueue(
+  pool: Pool,
+  actor: Actor,
+  supplied: unknown,
+): Promise<ReviewQueue> {
+  const input = parsed(reviewQueueQuerySchema, supplied);
+  return asActor(pool, actor, undefined, async (client, current, owner) => {
+    const newest = input.order === 'newest';
+    const bound = fingerprint(current, 'workspace', 'review.queue', [
+      input.order,
+    ]);
+    const selected = decodeCursor(input.cursor, bound, 'time');
+    if (selected !== null && !('at' in selected))
+      throw new DomainError('validation_failed');
+    const found = await client.query<{
+      request_id: string;
+      submission_id: string;
+      task_id: string;
+      project_id: string;
+      project_name: string;
+      mode: 'claimed' | 'quick' | 'grouping';
+      task_version: number;
+      expected_task_version: number;
+      criterion_ref: string;
+      criterion_version: string;
+      criterion_digest: string;
+      criteria_missing: boolean;
+      generation: string | null;
+      requested_by_id: string;
+      requested_at: string;
+      cursor_at: string;
+    }>(
+      `SELECT q.request_id,r.submission_id,r.task_id,r.project_id,p.name AS project_name,
+         r.mode,r.task_version,r.expected_task_version,r.criterion_ref,
+         r.criterion_version,r.criterion_digest,r.criteria_missing,r.generation,
+         r.requested_by_id,
+         to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS requested_at,
+         to_char(q.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+       FROM public.task_review_pending AS q
+       JOIN public.task_reviews AS r
+         ON r.workspace_id=q.workspace_id AND r.id=q.request_id
+       JOIN public.projects AS p
+         ON p.workspace_id=q.workspace_id AND p.id=q.project_id
+       WHERE q.workspace_id=$1 AND r.requested_by_id <> $2 AND p.status='active'
+         AND ($3::boolean OR EXISTS (
+           SELECT 1 FROM public.project_access AS pa
+           WHERE pa.workspace_id=q.workspace_id AND pa.project_id=q.project_id
+             AND pa.principal_id=$2 AND pa.level='write' AND pa.role='maintainer'
+         ))
+         AND ($4::timestamptz IS NULL OR (q.created_at,q.request_id)${newest ? '<' : '>'}($4,$5::uuid))
+       ORDER BY q.created_at ${newest ? 'DESC' : 'ASC'},q.request_id ${newest ? 'DESC' : 'ASC'}
+       LIMIT $6`,
+      [
+        current.workspaceId,
+        current.principalId,
+        owner,
+        selected?.at ?? null,
+        selected?.id ?? null,
+        input.limit + 1,
+      ],
+    );
+    const page = found.rows.slice(0, input.limit);
+    const last = page.at(-1);
+    const hasMore = found.rows.length > input.limit;
+    return reviewQueueSchema.parse({
+      items: page.map((row) =>
+        reviewQueueItemSchema.parse({
+          request_id: row.request_id,
+          submission_id: row.submission_id,
+          task_id: row.task_id,
+          project_id: row.project_id,
+          project_name: row.project_name,
+          project_role: owner ? 'owner' : 'maintainer',
+          mode: row.mode,
+          task_version: row.task_version,
+          expected_task_version: row.expected_task_version,
+          criterion_ref: row.criterion_ref,
+          criterion_version: row.criterion_version,
+          criterion_digest: row.criterion_digest,
+          criteria_missing: row.criteria_missing,
+          generation: row.generation,
+          requested_by_id: row.requested_by_id,
+          requested_at: row.requested_at,
+        }),
+      ),
+      next_cursor:
+        hasMore && last !== undefined
+          ? encode({ f: bound, at: last.cursor_at, id: last.request_id })
+          : null,
+      has_more: hasMore,
+    });
+  });
+}
+
+/**
+ * Bounded pending-review page for the opt-in project-context `review` section.
+ * The caller has already authorized project read; the caller's decision
+ * authority is checked by the context projection before this runs. Ordering is
+ * newest first with a caller-, project- and time-scoped continuation so a
+ * concurrent submission cannot shift the page.
+ */
+export async function listProjectReviewsForContext(
+  client: PoolClient,
+  actor: Actor,
+  projectId: string,
+  input: { limit: number; cursor?: string | undefined },
+): Promise<{
+  reviews: ContextReviewRow[];
+  returned: number;
+  total: number;
+  next_cursor: string | null;
+}> {
+  const bound = fingerprint(actor, projectId, 'context_reviews', null);
+  const selected = decodeCursor(input.cursor, bound, 'time') as {
+    f: string;
+    at: string;
+    id: string;
+  } | null;
+  const found = await client.query<ContextReviewRow & { cursor_at: string }>(
+    `SELECT q.request_id,r.submission_id,r.task_id,t.number AS task_number,
+       t.title AS task_title,r.mode,r.task_version,r.expected_task_version,
+       r.criterion_ref,r.criterion_version,r.criterion_digest,r.criteria_missing,
+       r.generation,r.requested_by_id,
+       to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS requested_at,
+       to_char(q.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
+     FROM public.task_review_pending AS q
+     JOIN public.task_reviews AS r
+       ON r.workspace_id=q.workspace_id AND r.id=q.request_id
+     JOIN public.tasks AS t
+       ON t.workspace_id=q.workspace_id AND t.project_id=q.project_id
+      AND t.id=q.task_id
+     WHERE q.workspace_id=$1 AND q.project_id=$2
+       AND ($3::timestamptz IS NULL OR (q.created_at,q.request_id)<($3,$4::uuid))
+     ORDER BY q.created_at DESC,q.request_id DESC
+     LIMIT $5`,
+    [
+      actor.workspaceId,
+      projectId,
+      selected?.at ?? null,
+      selected?.id ?? null,
+      input.limit + 1,
+    ],
+  );
+  const page = found.rows.slice(0, input.limit);
+  const last = page.at(-1);
+  const hasMore = found.rows.length > input.limit;
+  const total = await client
+    .query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM public.task_review_pending
+       WHERE workspace_id=$1 AND project_id=$2`,
+      [actor.workspaceId, projectId],
+    )
+    .then((result) => result.rows[0]?.total ?? 0);
+  return {
+    reviews: page.map(({ cursor_at, ...row }) => {
+      // `cursor_at` is the opaque keyset key, not part of the review payload.
+      void cursor_at;
+      return row;
+    }),
+    returned: page.length,
+    total,
+    next_cursor:
+      hasMore && last !== undefined
+        ? encode({ f: bound, at: last.cursor_at, id: last.request_id })
+        : null,
+  };
+}
+
+export interface ContextReviewRow {
+  request_id: string;
+  submission_id: string;
+  task_id: string;
+  task_number: number;
+  task_title: string;
+  mode: 'claimed' | 'quick' | 'grouping';
+  task_version: number;
+  expected_task_version: number;
+  criterion_ref: string;
+  criterion_version: string;
+  criterion_digest: string;
+  criteria_missing: boolean;
+  generation: string | null;
+  requested_by_id: string;
+  requested_at: string;
 }

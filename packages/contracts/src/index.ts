@@ -93,6 +93,7 @@ export const errorEnvelopeSchema = z.strictObject({
       'review_required',
       'review_not_pending',
       'review_not_required',
+      'review_stale_criterion',
     ]),
     message: z.string(),
     request_id: z.string(),

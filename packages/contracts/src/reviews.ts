@@ -163,6 +163,58 @@ export const taskReviewChangeRequestSchema = z.strictObject({
     .refine((value) => /\S/u.test(value)),
 });
 
+/**
+ * Bounded, append-only review history for one task. Oldest/newest ordering is
+ * explicit so a caller can page deterministically in either direction.
+ */
+export const reviewHistoryQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  cursor: z.string().min(1).max(512).optional(),
+  order: z.enum(['oldest', 'newest']).default('newest'),
+});
+
+export const taskReviewHistorySchema = z.strictObject({
+  items: z.array(taskReviewSchema),
+  next_cursor: z.string().nullable(),
+  has_more: z.boolean(),
+});
+
+/**
+ * One reviewable request in the caller's principal-scoped queue. It carries
+ * the project identity and the caller's effective review role so a reviewer
+ * can disclose where the request came from without a second lookup.
+ */
+export const reviewQueueItemSchema = z.strictObject({
+  request_id: z.uuid(),
+  submission_id: z.uuid(),
+  task_id: z.uuid(),
+  project_id: z.uuid(),
+  project_name: z.string().min(1),
+  project_role: z.enum(['owner', 'maintainer']),
+  mode: z.enum(['claimed', 'quick', 'grouping']),
+  task_version: z.number().int().positive(),
+  expected_task_version: z.number().int().positive(),
+  criterion_ref: z.string().min(1),
+  criterion_version: z.string().min(1),
+  criterion_digest: criterionDigestSchema,
+  criteria_missing: z.boolean(),
+  generation: z.uuid().nullable(),
+  requested_by_id: z.uuid(),
+  requested_at: z.iso.datetime(),
+});
+
+export const reviewQueueQuerySchema = z.strictObject({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  cursor: z.string().min(1).max(512).optional(),
+  order: z.enum(['oldest', 'newest']).default('newest'),
+});
+
+export const reviewQueueSchema = z.strictObject({
+  items: z.array(reviewQueueItemSchema),
+  next_cursor: z.string().nullable(),
+  has_more: z.boolean(),
+});
+
 export type ProjectReviewMode = z.infer<typeof projectReviewModeSchema>;
 export type ProjectReviewPolicy = z.infer<typeof projectReviewPolicySchema>;
 export type ProjectReviewPolicyCommand = z.input<
@@ -180,3 +232,8 @@ export type TaskReviewSubmit = z.input<typeof taskReviewSubmitSchema>;
 export type TaskReviewChangeRequest = z.input<
   typeof taskReviewChangeRequestSchema
 >;
+export type ReviewHistoryQuery = z.input<typeof reviewHistoryQuerySchema>;
+export type TaskReviewHistory = z.infer<typeof taskReviewHistorySchema>;
+export type ReviewQueueItem = z.infer<typeof reviewQueueItemSchema>;
+export type ReviewQueueQuery = z.input<typeof reviewQueueQuerySchema>;
+export type ReviewQueue = z.infer<typeof reviewQueueSchema>;

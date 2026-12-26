@@ -51,6 +51,7 @@ import { linkRoutes } from '../links/routes.js';
 import { artifactRoutes } from '../artifacts/routes.js';
 import { evidenceRoutes } from '../evidence/routes.js';
 import { decisionRoutes } from '../decisions/routes.js';
+import { reviewRoutes } from '../reviews/routes.js';
 import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
 
@@ -100,6 +101,7 @@ export const DOMAIN_ERROR_HTTP_STATUS: Readonly<
   review_required: 409,
   review_not_pending: 409,
   review_not_required: 409,
+  review_stale_criterion: 409,
 };
 
 export const authRoutes: FastifyPluginAsync<{
@@ -557,6 +559,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(notificationRoutes, { pool });
   await app.register(collaborationRoutes, { pool });
   await app.register(decisionRoutes, { pool });
+  await app.register(reviewRoutes, { pool });
   await app.register(webhookRoutes, {
     pool,
     webhookSecretKey: config.webhookSecretKey ?? null,

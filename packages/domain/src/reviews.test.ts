@@ -7,10 +7,15 @@ import {
   claimTask,
   completeTask,
   recoverTask,
+  reopenTask,
   requestReviewChanges,
   setProjectReviewPolicy,
+  setTaskManualBlocker,
   submitTaskForReview,
+  transitionProject,
+  updateTask,
 } from './index.js';
+import { insertTask } from './core.js';
 
 const workspaceId = '00000000-0000-4000-8000-000000000001';
 const ownerId = '00000000-0000-4000-8000-000000000002';
@@ -26,6 +31,8 @@ const instant = '2026-12-16T00:00:00.000Z';
 const sessionHash = 'a'.repeat(64);
 const tokenHash = 'b'.repeat(64);
 const criteria = 'It works';
+const parentId = '00000000-0000-4000-8000-000000000015';
+const blockerId = '00000000-0000-4000-8000-000000000016';
 
 function sha(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
@@ -84,6 +91,7 @@ interface ReviewState {
   request: Record<string, unknown> | null;
   submission: Record<string, unknown> | null;
   pending: { request_id: string; expected_task_version: number } | null;
+  pendingTaskId?: string;
   claimPin: {
     review_required: boolean;
     review_policy_revision_id: string | null;
@@ -320,7 +328,9 @@ function route(
   }
 
   if (sql.includes('FROM public.task_review_pending'))
-    return state.pending === null
+    return state.pending === null ||
+      (state.pendingTaskId !== undefined &&
+        String(params[1]) !== state.pendingTaskId)
       ? empty
       : { rows: [state.pending], rowCount: 1 };
 
@@ -435,6 +445,24 @@ function route(
       version: Number(state.task.version) + 1,
     };
     return { rows: [{ id: taskId }], rowCount: 1 };
+  }
+
+  // WP09 slice 2: pause/resume bump every task ETag under the project lock.
+  if (sql.startsWith('WITH locked AS MATERIALIZED')) {
+    state.task = { ...state.task, version: Number(state.task.version) + 1 };
+    return {
+      rows: [{ versions_available: true, changed: '1' }],
+      rowCount: 1,
+    };
+  }
+
+  if (sql.includes('UPDATE public.projects AS p SET status=')) {
+    state.project = {
+      ...state.project,
+      status: params[2],
+      version: Number(state.project.version) + 1,
+    };
+    return { rows: [state.project], rowCount: 1 };
   }
 
   if (sql.includes('UPDATE public.claims SET state='))
@@ -883,6 +911,197 @@ describe('review decisions', () => {
     expect(state.task.lifecycle).toBe('open');
     expect(state.pending).toBeNull();
     expect(state.decisions).toHaveLength(1);
+  });
+});
+
+describe('sibling transition fences', () => {
+  it('refuses a PATCH, a manual blocker and a reopen of a child while the parent review is pending', async () => {
+    const pending = seedState();
+    seedPending(pending);
+    await expect(
+      updateTask(reviewPool(pending), owner, taskId, 2, { title: 'edited' }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    await expect(
+      setTaskManualBlocker(reviewPool(pending), owner, taskId, 2, 'blocker-1', {
+        reason: 'waiting on a dependency',
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+
+    // A finished child may not be reopened while its parent's grouping review
+    // is being decided: the decision re-checks unfinished children.
+    const child = seedState();
+    seedPending(child);
+    child.pendingTaskId = parentId;
+    child.task = makeTaskRow({
+      parent_id: parentId,
+      lifecycle: 'done',
+      version: 1,
+    });
+    await expect(
+      reopenTask(reviewPool(child), owner, taskId, 1, 'reopen-child-1'),
+    ).rejects.toMatchObject({ code: 'review_required' });
+  });
+
+  it('refuses creating or attaching a child under a pending grouping parent', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.pendingTaskId = parentId;
+    state.task = makeTaskRow({
+      id: parentId,
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      child_count: 1,
+      open_child_count: 1,
+      version: 2,
+    });
+    await expect(
+      insertTask(
+        new FakeReviewClient(state) as unknown as PoolClient,
+        owner,
+        state.project as never,
+        { parent_id: parentId } as never,
+      ),
+    ).rejects.toMatchObject({ code: 'review_required' });
+  });
+});
+
+describe('decision immutability and ETag churn', () => {
+  it('accepts after a no-op revision bump but refuses a changed criterion', async () => {
+    const churned = seedState();
+    seedPending(churned);
+    // A no-op revision bump (for example an unrelated edit) raises the task
+    // ETag; the frozen submission stays legitimate and the decision is made
+    // with the fresh ETag instead of being stranded on the old one.
+    churned.task = { ...churned.task, version: 3 };
+    const accepted = await acceptTaskReview(
+      reviewPool(churned),
+      reviewer,
+      taskId,
+      3,
+      'accept-churn-1',
+      { request_id: requestId },
+    );
+    expect(accepted.value.status).toBe('accepted');
+
+    const changed = seedState();
+    seedPending(changed);
+    changed.task = { ...changed.task, acceptance_criteria: 'Different text' };
+    await expect(
+      acceptTaskReview(
+        reviewPool(changed),
+        reviewer,
+        taskId,
+        2,
+        'accept-changed-1',
+        {
+          request_id: requestId,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'review_stale_criterion' });
+  });
+
+  it('refuses a decision on a paused project or a newly blocked task', async () => {
+    const paused = seedState();
+    seedPending(paused);
+    paused.project = { ...paused.project, status: 'paused' };
+    await expect(
+      acceptTaskReview(
+        reviewPool(paused),
+        reviewer,
+        taskId,
+        2,
+        'accept-paused-1',
+        {
+          request_id: requestId,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'project_paused' });
+
+    const blocked = seedState();
+    seedPending(blocked);
+    blocked.task = {
+      ...blocked.task,
+      manual_blocker_id: blockerId,
+      manual_blocker_reason: 'waiting',
+      manual_blocker_author_id: ownerId,
+      manual_blocker_set_at: instant,
+    };
+    await expect(
+      acceptTaskReview(
+        reviewPool(blocked),
+        reviewer,
+        taskId,
+        2,
+        'accept-blocked-1',
+        {
+          request_id: requestId,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'blocked_manual' });
+  });
+
+  it('re-checks grouping eligibility under the lock', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.request = { ...state.request, mode: 'grouping', generation: null };
+    state.task = { ...state.task, child_count: 1, open_child_count: 1 };
+    await expect(
+      acceptTaskReview(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'accept-group-1',
+        {
+          request_id: requestId,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict_open_children' });
+  });
+
+  it('keeps pause and resume usable with a fresh If-Match for the decision', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.memberRole = 'owner';
+    const paused = await transitionProject(
+      reviewPool(state),
+      owner,
+      projectId,
+      1,
+      { action: 'pause' },
+    );
+    expect(paused.status).toBe('paused');
+    // Pause bumped the task ETag without invalidating the submission.
+    expect(state.task.version).toBe(3);
+    const resumed = await transitionProject(
+      reviewPool(state),
+      owner,
+      projectId,
+      2,
+      { action: 'resume' },
+    );
+    expect(resumed.status).toBe('active');
+    expect(state.task.version).toBe(4);
+    await expect(
+      acceptTaskReview(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'accept-after-pause-old',
+        { request_id: requestId },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict_stale_version' });
+
+    const accepted = await acceptTaskReview(
+      reviewPool(state),
+      reviewer,
+      taskId,
+      4,
+      'accept-after-pause',
+      { request_id: requestId },
+    );
+    expect(accepted.value.status).toBe('accepted');
   });
 });
 

@@ -41,6 +41,8 @@ export const contextQuerySchema = z.strictObject({
   references_cursor: contextCursor.optional(),
   evidence: z.boolean().default(false),
   evidence_cursor: contextCursor.optional(),
+  review: z.boolean().default(false),
+  review_cursor: contextCursor.optional(),
 });
 
 export type ContextQuery = z.output<typeof contextQuerySchema>;
@@ -64,6 +66,8 @@ export const contextHttpQuerySchema = z.strictObject({
   references_cursor: contextCursor.optional(),
   evidence: contextDecisionFlagSchema.optional(),
   evidence_cursor: contextCursor.optional(),
+  review: contextDecisionFlagSchema.optional(),
+  review_cursor: contextCursor.optional(),
 });
 
 const contextPrincipalSchema = z.strictObject({
@@ -320,6 +324,32 @@ export const contextEvidenceSectionSchema = z.strictObject({
   items: z.array(contextEvidenceSchema).max(10),
 });
 
+export const contextReviewSchema = z.strictObject({
+  request_id: z.uuid(),
+  submission_id: z.uuid(),
+  task_id: z.uuid(),
+  task_number: positiveInteger,
+  task_title: authoredNameSchema,
+  mode: z.enum(['claimed', 'quick', 'grouping']),
+  task_version: positiveInteger,
+  expected_task_version: positiveInteger,
+  criterion_ref: z.string().min(1).max(120),
+  criterion_version: z.string().min(1).max(64),
+  criterion_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  criteria_missing: z.boolean(),
+  generation: z.uuid().nullable(),
+  requested_by_id: z.uuid(),
+  requested_at: z.iso.datetime(),
+  detail: z.string().min(1),
+});
+
+export const contextReviewSectionSchema = z.strictObject({
+  status: z.enum(['available', 'forbidden']),
+  scope: z.literal('project_pending_reviews').optional(),
+  ...contextSectionMetaSchema.shape,
+  items: z.array(contextReviewSchema).max(10),
+});
+
 export const contextTruncationSchema = z.strictObject({
   sections: z
     .array(
@@ -334,6 +364,7 @@ export const contextTruncationSchema = z.strictObject({
           'decisions',
           'references',
           'evidence',
+          'review',
         ]),
         limit: z.number().int().min(1).max(10),
         returned: z.number().int().min(0).max(10),
@@ -342,7 +373,7 @@ export const contextTruncationSchema = z.strictObject({
         next_cursor: contextCursor.nullable(),
       }),
     )
-    .max(9),
+    .max(10),
 });
 
 export const contextFreshnessSchema = z.strictObject({
@@ -366,6 +397,7 @@ export const projectContextResponseSchema = z.strictObject({
   decisions: contextDecisionsSectionSchema.optional(),
   references: contextReferencesSectionSchema.optional(),
   evidence: contextEvidenceSectionSchema.optional(),
+  review: contextReviewSectionSchema.optional(),
   truncation: contextTruncationSchema,
   freshness: contextFreshnessSchema,
 });
@@ -388,3 +420,5 @@ export type ContextEvidence = z.output<typeof contextEvidenceSchema>;
 export type ContextEvidenceSection = z.output<
   typeof contextEvidenceSectionSchema
 >;
+export type ContextReview = z.output<typeof contextReviewSchema>;
+export type ContextReviewSection = z.output<typeof contextReviewSectionSchema>;

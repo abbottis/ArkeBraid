@@ -51,6 +51,11 @@ import {
   selectionReason,
 } from './readiness.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
+import {
+  assertNoPendingReview,
+  assertNoPendingReviewForParent,
+  pendingReviewExists,
+} from './review-fence.js';
 
 export interface WriteResult<T> {
   value: T;
@@ -688,7 +693,11 @@ export async function insertTask(
 ): Promise<Task> {
   writable(selected);
   const parentId = input.parent_id ?? null;
-  if (parentId !== null)
+  if (parentId !== null) {
+    // Attaching a child changes the grouping shape a pending review decision
+    // re-checks, so it is refused while the parent is pending.
+    if (await pendingReviewExists(client, current, parentId))
+      throw new DomainError('review_required');
     await checkAttachment(
       client,
       current,
@@ -697,6 +706,7 @@ export async function insertTask(
       'open',
       input.parent_version,
     );
+  }
   await validAssignee(client, current, input.project_id, input.assignee_id);
   const validLabelIds =
     input.label_ids.length > 0
@@ -863,6 +873,12 @@ export async function updateTask(
     async (client, current, selected, previous) => {
       writable(selected);
       if (previous.trashed_at !== null) throw new DomainError('task_trashed');
+      // A pending review freezes the decision surface: editing title,
+      // description, acceptance criteria, assignee or pull state while a
+      // submission is under review would silently re-author what is being
+      // decided. Revision bumps from pause/resume, labels or links are not
+      // edits and do not strand the pending request.
+      await assertNoPendingReview(client, current, previous);
       versioned(previous, expectedVersion);
       const reassigned =
         patch.assignee_id !== undefined &&
@@ -961,6 +977,12 @@ async function trashState(
         async () => {
           writable(selected);
           versioned(previous, expectedVersion);
+          // Trashing a task with a live review would strand the immutable
+          // submission. Restoring a trashed task is unaffected by its own
+          // review, but both trash and restore change its parent's child
+          // topology, so a pending parent refuses either direction.
+          if (!restore) await assertNoPendingReview(client, current, previous);
+          await assertNoPendingReviewForParent(client, current, previous);
           if (previous.active_claim !== null)
             throw new DomainError('conflict_existing_claim');
           if (
@@ -1182,6 +1204,9 @@ export async function taskListIn(
     AND mb.id IS NULL AND deps.blocking_prerequisite_count=0 AND NOT EXISTS (
       SELECT 1 FROM public.questions AS b WHERE b.workspace_id=t.workspace_id
         AND b.project_id=t.project_id AND b.task_id=t.id AND b.blocking AND b.state='open'
+    ) AND NOT EXISTS (
+      SELECT 1 FROM public.task_review_pending AS rp
+      WHERE rp.workspace_id=t.workspace_id AND rp.project_id=t.project_id AND rp.task_id=t.id
     ) AND (
       (t.assignee_id=$12::uuid AND t.lifecycle IN ('open','in_progress'))
       OR (t.assignee_id IS NULL AND t.lifecycle='open' AND ($14::boolean OR ($13::boolean AND t.pull_enabled)))

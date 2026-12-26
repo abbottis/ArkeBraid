@@ -238,6 +238,14 @@ blocking: true}}`. This atomically records the progress, creates the blocking
   idempotency key. Claim-scoped commands — `save_result`, `handoff`,
   `release_task` and claimed `complete_task` — additionally require the current
   generation.
+- **Review mode** — when the project's [review policy](REVIEW_API.md) is
+  `review`, finishing work means `submit_task_review` (claimed, quick or
+  grouping), not `complete_task`. The task stays `in_progress` with no active
+  claim while a human owner or maintainer decides. Until then the task is
+  excluded from Ready and refuses PATCH, cancel/reopen, trash/restore, move,
+  dependency/blocker writes and child changes with `review_required`. It still
+  appears in `assigned_work`, so do not treat it as abandoned. Agents cannot
+  decide or activate a review; only a human owner or maintainer can.
 
 ## 6. Recovery after losing a process or claim
 
@@ -271,6 +279,14 @@ writing.
 The owner can also take over the task directly. See the [execution
 commands](EXECUTION_API.md) for the corresponding API operations and version
 checks.
+
+If a review request is pending, the task is deliberately `in_progress` with no
+claim and must not be re-claimed or force-completed: `claim_task`, quick
+completion, owner recovery and every sibling transition return
+`review_required`. Read the request with `get_task_review` or
+`list_task_review_history`; a human owner or maintainer decides it, and the task
+returns to `open` on a change request. Pause and resume remain usable and only
+bump the task ETag, so a decision made after them uses the fresh version.
 
 ## 7. Wrong generation, version or role
 
@@ -324,3 +340,14 @@ from the same context endpoint. Each item carries its provenance class, verdict,
 optional artifact snapshot, historical criterion and `restored` flag. The default
 response and its cursor are byte-identical to the released shape. See
 [Evidence API](EVIDENCE_API.md).
+
+## Opt-in review context
+
+Adding `review=true` to the context query adds one `review` section for a caller
+who is the workspace owner or a project maintainer. It lists at most `limit`
+pending requests (default 5) with their task number, title, mode, criterion
+digest, generation and request time, plus a `next_cursor` that continues from the
+same endpoint. A caller without that authority receives
+`{status: "forbidden", items: []}` and the section is still listed in
+`truncation.sections`. Without the flag the response is byte-identical to the
+released shape. See [Review API](REVIEW_API.md).

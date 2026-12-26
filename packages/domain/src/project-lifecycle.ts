@@ -84,6 +84,16 @@ export async function transitionProject(
         scope,
       );
       if (claim.rowCount) throw new DomainError('conflict_existing_claim');
+      // Archiving would strand a live immutable submission. Pausing and
+      // resuming stay allowed: they bump every task ETag, but the review
+      // decision re-reads the current criterion and blockers under the lock,
+      // so a legitimate pending request survives that revision churn.
+      const pending = await client.query(
+        `SELECT 1 FROM public.task_review_pending
+         WHERE workspace_id=$1 AND project_id=$2 LIMIT 1`,
+        scope,
+      );
+      if (pending.rowCount) throw new DomainError('review_required');
     }
 
     const updated = await client.query<ProjectRow>(

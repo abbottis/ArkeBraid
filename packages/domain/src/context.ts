@@ -80,7 +80,8 @@ export type DomainErrorCode =
   | 'webhook_not_configured'
   | 'review_required'
   | 'review_not_pending'
-  | 'review_not_required';
+  | 'review_not_required'
+  | 'review_stale_criterion';
 
 const MESSAGES: Record<DomainErrorCode, string> = {
   blocked_question: 'The task is waiting for an answer.',
@@ -124,6 +125,8 @@ const MESSAGES: Record<DomainErrorCode, string> = {
     'This task requires a human review before it can be completed.',
   review_not_pending: 'There is no pending review for this task.',
   review_not_required: 'This task is not in review mode.',
+  review_stale_criterion:
+    'The acceptance criteria changed since this review was submitted.',
 };
 
 export class DomainError extends Error {

@@ -55,8 +55,10 @@ import {
 import {
   assertClaimNotReviewBound,
   assertNoPendingReview,
+  assertNoPendingReviewForParent,
   assertTaskNotReviewBound,
   claimReviewPin,
+  pendingReviewExists,
   pinForNewClaim,
 } from './reviews.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
@@ -670,6 +672,19 @@ export async function moveTask(
         shifted.length === 0
       )
         return previous;
+      // A real hierarchy change would re-author what is under review; a
+      // no-op move above returns before this fence and never strands it.
+      await assertNoPendingReview(client, current, previous);
+      // Reparenting a child changes its parent's grouping topology. A pure
+      // reorder inside the same parent is not topology and stays allowed.
+      if (input.parent_id !== previous.parent_id) {
+        if (
+          input.parent_id !== null &&
+          (await pendingReviewExists(client, current, input.parent_id))
+        )
+          throw new DomainError('review_required');
+        await assertNoPendingReviewForParent(client, current, previous);
+      }
       if (previous.active_claim !== null)
         throw new DomainError('conflict_existing_claim');
       await currentProof(client, current);
@@ -744,6 +759,11 @@ function changeClosedState(
     async (client, current, project, previous) => {
       liveTask(project, previous);
       versioned(previous, expectedVersion);
+      // A pending review freezes the decision surface: cancelling or
+      // reopening the task would discard the immutable submission. A child's
+      // lifecycle change also re-authors its pending parent's grouping shape.
+      await assertNoPendingReview(client, current, previous);
+      await assertNoPendingReviewForParent(client, current, previous);
       if (previous.active_claim !== null)
         throw new DomainError('conflict_existing_claim');
       if (unfinished(previous.lifecycle) === reopen)
