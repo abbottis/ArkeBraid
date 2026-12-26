@@ -6,6 +6,7 @@ added when a decision is not obvious from the code or when a rejected
 alternative should be remembered. They are not a running log of every choice.
 
 - [0001 — Work record boundary](0001-work-record-boundary.md)
+- [0002 — Optional human review boundary](0002-task-review-boundary.md)
 
 ## Decision template
 

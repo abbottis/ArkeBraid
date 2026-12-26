@@ -375,6 +375,7 @@ function changeManualBlocker(
     input ? 'blocker.set' : 'blocker.clear',
     input ?? {},
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
       if (!unfinished(previous.lifecycle))

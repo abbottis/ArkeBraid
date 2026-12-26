@@ -1,7 +1,6 @@
 import type { PoolClient } from 'pg';
 import {
   idempotencyKeySchema,
-  taskSchema,
   type AgentAction,
   type Task,
 } from '@arkebraid/contracts';
@@ -26,6 +25,7 @@ type Command =
   | 'claim'
   | 'release'
   | 'complete'
+  | 'submit_review'
   | 'recover'
   | 'move'
   | 'cancel'
@@ -46,6 +46,8 @@ const COMMAND_ACTION: Record<Command, AgentAction> = {
   claim: 'claim',
   release: 'release',
   complete: 'complete',
+  // A review submission reuses the existing execute capability.
+  submit_review: 'evidence.submit',
   recover: 'recover',
   move: 'task.move',
   cancel: 'task.cancel',
@@ -60,7 +62,7 @@ const COMMAND_ACTION: Record<Command, AgentAction> = {
 };
 
 /** The shared fence precedes replay; only a new intent rechecks mutable execution state. */
-export async function taskCommand(
+export async function taskCommand<T>(
   pool: Pool,
   actor: Actor,
   id: string,
@@ -69,18 +71,20 @@ export async function taskCommand(
   operation: Command,
   input: unknown,
   permission: Permission,
+  schema: { parse(value: unknown): T },
   execute: (
     client: PoolClient,
     current: Actor,
     project: ProjectRow,
     previous: Task,
     owner: boolean,
-  ) => Promise<Task>,
+  ) => Promise<T>,
   // Overrides the authorizing action for one call (quick completion uses the
   // human-only `task.quick-complete` action while keeping the `complete`
   // idempotency namespace and replay behavior).
   action: AgentAction = COMMAND_ACTION[operation],
-): Promise<WriteResult<Task>> {
+  resource?: (value: T) => string,
+): Promise<WriteResult<T>> {
   if (!positiveVersion(expectedVersion))
     throw new DomainError('validation_failed');
   const key = parsed(idempotencyKeySchema, suppliedKey);
@@ -110,8 +114,9 @@ export async function taskCommand(
           input,
         },
         200,
-        taskSchema,
+        schema,
         () => execute(client, current, project, previous, owner),
+        resource,
       );
     },
   );

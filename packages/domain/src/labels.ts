@@ -6,6 +6,7 @@ import {
   projectLabelPatchSchema,
   projectLabelSchema,
   taskLabelsWriteSchema,
+  taskSchema,
   type ProjectLabel,
   type ProjectLabelCreate,
   type ProjectLabelListResponse,
@@ -373,6 +374,7 @@ export async function setTaskLabels(
     'labels.set',
     input,
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
       versioned(previous, expectedVersion);

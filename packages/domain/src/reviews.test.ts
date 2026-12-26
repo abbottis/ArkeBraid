@@ -1,0 +1,852 @@
+import { createHash } from 'node:crypto';
+import type { Pool, PoolClient } from 'pg';
+import { describe, expect, it } from 'vitest';
+import type { Actor } from './context.js';
+import {
+  acceptTaskReview,
+  claimTask,
+  completeTask,
+  recoverTask,
+  requestReviewChanges,
+  setProjectReviewPolicy,
+  submitTaskForReview,
+} from './index.js';
+
+const workspaceId = '00000000-0000-4000-8000-000000000001';
+const ownerId = '00000000-0000-4000-8000-000000000002';
+const reviewerId = '00000000-0000-4000-8000-000000000003';
+const projectId = '00000000-0000-4000-8000-000000000004';
+const taskId = '00000000-0000-4000-8000-000000000005';
+const policyId = '00000000-0000-4000-8000-000000000006';
+const requestId = '00000000-0000-4000-8000-000000000007';
+const submissionId = '00000000-0000-4000-8000-000000000008';
+const generation = '00000000-0000-4000-8000-000000000009';
+const tokenId = '00000000-0000-4000-8000-000000000010';
+const instant = '2026-12-16T00:00:00.000Z';
+const sessionHash = 'a'.repeat(64);
+const tokenHash = 'b'.repeat(64);
+const criteria = 'It works';
+
+function sha(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+const owner: Actor = {
+  workspaceId,
+  principalId: ownerId,
+  proof: {
+    kind: 'session',
+    credentialVersion: 1,
+    sessionHash,
+    generation: '1',
+  },
+};
+
+const reviewer: Actor = {
+  workspaceId,
+  principalId: reviewerId,
+  proof: {
+    kind: 'session',
+    credentialVersion: 1,
+    sessionHash,
+    generation: '1',
+  },
+};
+
+const agent: Actor = {
+  workspaceId,
+  principalId: reviewerId,
+  proof: { kind: 'api_token', tokenId, tokenHash },
+};
+
+interface QueryResult {
+  rows: Record<string, unknown>[];
+  rowCount: number;
+}
+
+interface RecordedQuery {
+  sql: string;
+  params: readonly unknown[];
+}
+
+interface ReviewState {
+  memberRole: 'owner' | 'member';
+  principalKind: 'human' | 'agent';
+  project: Record<string, unknown>;
+  projectAccess: {
+    level: string;
+    role: string | null;
+    pull_enabled: boolean;
+    preset: string | null;
+  } | null;
+  task: Record<string, unknown>;
+  policy: Record<string, unknown> | null;
+  request: Record<string, unknown> | null;
+  submission: Record<string, unknown> | null;
+  pending: { request_id: string; expected_task_version: number } | null;
+  claimPin: {
+    review_required: boolean;
+    review_policy_revision_id: string | null;
+  } | null;
+  decisions: Record<string, unknown>[];
+  idempotency: Map<string, Record<string, unknown>>;
+  queries: RecordedQuery[];
+}
+
+function makeProjectRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: projectId,
+    workspace_id: workspaceId,
+    name: 'ArkeBraid',
+    description: '',
+    objective: '',
+    working_rules: '',
+    repo_url: null,
+    repo_default_branch: 'main',
+    repo_monorepo_dir: null,
+    status: 'active',
+    readiness_policy: {
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    },
+    version: 1,
+    created_at: instant,
+    updated_at: instant,
+    ...overrides,
+  };
+}
+
+function makeTaskRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: taskId,
+    workspace_id: workspaceId,
+    project_id: projectId,
+    number: 7,
+    title: 'Fixture task',
+    description: 'Do the thing',
+    acceptance_criteria: criteria,
+    lifecycle: 'open',
+    assignee_id: null,
+    assignee_name: null,
+    assignee_kind: null,
+    pull_enabled: false,
+    priority: 'normal',
+    position: 7,
+    parent_id: null,
+    origin_idea_id: null,
+    due_date: null,
+    version: 1,
+    created_by_id: ownerId,
+    trashed_at: null,
+    trashed_by_id: null,
+    created_at: instant,
+    updated_at: instant,
+    cursor_created_at: instant,
+    claim_generation: null,
+    claim_principal_id: null,
+    claim_acquired_at: null,
+    claim_principal_name: null,
+    claim_principal_kind: null,
+    claim_last_progress_at: null,
+    claim_acknowledged_handoff_id: null,
+    project_status: 'active',
+    project_readiness_policy: {
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    },
+    completion_id: null,
+    completion_generation: null,
+    completion_author_id: null,
+    completion_result: null,
+    completion_created_at: null,
+    blocking_question_count: 0,
+    blocking_prerequisite_count: 0,
+    external_link_count: 0,
+    manual_blocker_id: null,
+    manual_blocker_reason: null,
+    manual_blocker_author_id: null,
+    manual_blocker_set_at: null,
+    child_count: 0,
+    open_child_count: 0,
+    labels: [],
+    ...overrides,
+  };
+}
+
+function makeRequestRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: requestId,
+    workspace_id: workspaceId,
+    project_id: projectId,
+    task_id: taskId,
+    submission_id: submissionId,
+    mode: 'claimed',
+    request_version: 1,
+    task_version: 1,
+    expected_task_version: 2,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '1',
+    criterion_digest: sha(criteria),
+    criterion_text: criteria,
+    criteria_missing: false,
+    generation,
+    requested_by_id: ownerId,
+    created_at: instant,
+    restored: false,
+    ...overrides,
+  };
+}
+
+function makeSubmissionRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: submissionId,
+    submitter_id: ownerId,
+    task_version: 1,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '1',
+    criterion_digest: sha(criteria),
+    result: 'done',
+    ...overrides,
+  };
+}
+
+function seedState(): ReviewState {
+  return {
+    memberRole: 'member',
+    principalKind: 'human',
+    project: makeProjectRow(),
+    projectAccess: {
+      level: 'write',
+      role: 'maintainer',
+      pull_enabled: false,
+      preset: null,
+    },
+    task: makeTaskRow(),
+    policy: null,
+    request: null,
+    submission: null,
+    pending: null,
+    claimPin: null,
+    decisions: [],
+    idempotency: new Map(),
+    queries: [],
+  };
+}
+
+function normalize(sql: string): string {
+  return sql.replace(/\s+/g, ' ').trim();
+}
+
+function route(
+  state: ReviewState,
+  sql: string,
+  params: readonly unknown[],
+): QueryResult {
+  state.queries.push({ sql, params });
+  const empty: QueryResult = { rows: [], rowCount: 0 };
+  if (
+    sql === 'BEGIN' ||
+    sql === 'COMMIT' ||
+    sql === 'ROLLBACK' ||
+    sql.startsWith('SET LOCAL')
+  )
+    return empty;
+  if (sql.includes('pg_advisory_xact_lock')) return empty;
+  if (sql.includes('WITH expired AS')) return empty;
+
+  if (
+    sql ===
+    'SELECT project_id FROM public.tasks WHERE workspace_id=$1 AND id=$2'
+  )
+    return { rows: [{ project_id: projectId }], rowCount: 1 };
+
+  if (
+    sql.includes(
+      "kind = 'password' AND version = $3 AND revoked_at IS NULL FOR SHARE",
+    )
+  )
+    return { rows: [{ id: ownerId }], rowCount: 1 };
+
+  if (sql.includes("kind = 'api_token' AND secret_hash = $4"))
+    return { rows: [{ id: tokenId }], rowCount: 1 };
+
+  if (sql.includes('SELECT kind, status FROM public.principals'))
+    return {
+      rows: [{ kind: state.principalKind, status: 'active' }],
+      rowCount: 1,
+    };
+
+  if (sql.includes('SELECT role FROM public.memberships'))
+    return { rows: [{ role: state.memberRole }], rowCount: 1 };
+
+  if (sql.includes('SELECT session_hash FROM public.sessions'))
+    return { rows: [{ session_hash: sessionHash }], rowCount: 1 };
+
+  if (sql.includes('SELECT a.id FROM public.auth_accounts AS a'))
+    return { rows: [{ id: ownerId }], rowCount: 1 };
+
+  // The task projection also contains `FROM public.projects AS p`, so it must
+  // be routed before the project selector.
+  if (sql.includes('FROM public.tasks AS t JOIN public.projects AS p'))
+    return { rows: [state.task], rowCount: 1 };
+
+  if (sql.includes('FROM public.projects AS p'))
+    return { rows: [state.project], rowCount: 1 };
+
+  if (sql.includes('FROM public.project_access'))
+    return state.projectAccess === null
+      ? empty
+      : { rows: [state.projectAccess], rowCount: 1 };
+
+  if (sql.includes('DELETE FROM public.task_review_pending')) {
+    state.pending = null;
+    return empty;
+  }
+
+  if (sql.includes('FROM public.task_review_pending'))
+    return state.pending === null
+      ? empty
+      : { rows: [state.pending], rowCount: 1 };
+
+  if (sql.includes('INSERT INTO public.project_review_policies')) {
+    const row = {
+      id: policyId,
+      mode: params[2],
+      revision_version: params[3],
+      actor_id: params[4],
+      created_at: instant,
+    };
+    state.policy = row;
+    return { rows: [row], rowCount: 1 };
+  }
+
+  if (sql.includes('FROM public.project_review_policies'))
+    return state.policy === null
+      ? empty
+      : { rows: [state.policy], rowCount: 1 };
+
+  if (sql.includes('FROM public.task_reviews AS r')) return empty;
+
+  if (sql.includes('SELECT review_required,review_policy_revision_id'))
+    return state.claimPin === null
+      ? empty
+      : { rows: [state.claimPin], rowCount: 1 };
+
+  if (sql.includes('SELECT COALESCE(max(request_version),0)+1 AS next'))
+    return { rows: [{ next: 1 }], rowCount: 1 };
+
+  if (sql.includes('FROM public.task_reviews'))
+    return state.request === null
+      ? empty
+      : { rows: [state.request], rowCount: 1 };
+
+  if (sql.includes('FROM public.task_submissions'))
+    return state.submission === null
+      ? empty
+      : { rows: [state.submission], rowCount: 1 };
+
+  if (sql.includes('INSERT INTO public.claims')) {
+    state.claimPin = {
+      review_required: params[8] === true,
+      review_policy_revision_id: params[9] === null ? null : String(params[9]),
+    };
+    state.task = {
+      ...state.task,
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+      claim_generation: String(params[0]),
+      claim_principal_id: ownerId,
+      claim_acquired_at: instant,
+      claim_principal_name: 'Owner',
+      claim_principal_kind: 'human',
+    };
+    return { rows: [], rowCount: 1 };
+  }
+
+  if (sql.includes('INSERT INTO public.task_reviews')) {
+    state.request = makeRequestRow({
+      generation: params[13],
+      requested_by_id: params[14],
+      task_version: params[6],
+      expected_task_version: params[7],
+      mode: params[4],
+    });
+    return { rows: [state.request], rowCount: 1 };
+  }
+
+  if (sql.includes('INSERT INTO public.task_review_pending')) {
+    state.pending = {
+      request_id: String(params[3]),
+      expected_task_version: Number(params[4]),
+    };
+    return { rows: [], rowCount: 1 };
+  }
+
+  if (sql.includes('INSERT INTO public.task_review_decisions')) {
+    const row = {
+      id: '00000000-0000-4000-8000-000000000011',
+      workspace_id: params[0],
+      project_id: params[1],
+      task_id: params[2],
+      request_id: params[3],
+      decision: params[4],
+      reviewer_id: params[5],
+      reason: params[6],
+      created_at: instant,
+    };
+    state.decisions = [...state.decisions, row];
+    return { rows: [row], rowCount: 1 };
+  }
+
+  if (sql.includes('INSERT INTO public.task_completions'))
+    return {
+      rows: [{ id: '00000000-0000-4000-8000-000000000012' }],
+      rowCount: 1,
+    };
+
+  if (sql.includes('UPDATE public.tasks SET lifecycle=')) {
+    state.task = {
+      ...state.task,
+      lifecycle: params[3],
+      assignee_id: params[4],
+      version: Number(state.task.version) + 1,
+    };
+    return { rows: [{ id: taskId }], rowCount: 1 };
+  }
+
+  if (sql.includes('UPDATE public.claims SET state='))
+    return { rows: [{ generation: params[3] }], rowCount: 1 };
+
+  if (sql.includes('FROM public.task_dependencies')) return empty;
+
+  if (sql.includes('UPDATE public.tasks SET version=version+1')) {
+    state.task = { ...state.task, version: Number(state.task.version) + 1 };
+    return { rows: [{ id: taskId }], rowCount: 1 };
+  }
+
+  if (sql.includes('FROM public.webhook_endpoints')) return empty;
+
+  if (sql.includes('INSERT INTO public.webhook_deliveries'))
+    return {
+      rows: [{ id: '00000000-0000-4000-8000-000000000013' }],
+      rowCount: 1,
+    };
+
+  if (sql.includes('INSERT INTO public.activity_log')) return empty;
+
+  if (sql.includes('DELETE FROM public.idempotency_records')) return empty;
+
+  if (sql.includes('FROM public.idempotency_records')) {
+    const key = String(params[3]);
+    const stored = state.idempotency.get(key);
+    return stored === undefined ? empty : { rows: [stored], rowCount: 1 };
+  }
+
+  if (sql.includes('INSERT INTO public.idempotency_records')) {
+    state.idempotency.set(String(params[3]), {
+      request_hash: params[4],
+      // The real jsonb column returns a parsed object, not a JSON string.
+      response: JSON.parse(String(params[8])),
+      project_id: params[5],
+      resource_id: params[6],
+      response_status: params[7],
+    });
+    return empty;
+  }
+
+  throw new Error(`Unrouted review SQL: ${sql}`);
+}
+
+class FakeReviewClient {
+  constructor(private readonly state: ReviewState) {}
+
+  async query(sql: string, params?: readonly unknown[]): Promise<QueryResult> {
+    return route(this.state, normalize(sql), params ?? []);
+  }
+
+  release(): void {}
+  on(): void {}
+  off(): void {}
+}
+
+function reviewPool(state: ReviewState): Pool {
+  return {
+    connect: async () => new FakeReviewClient(state) as unknown as PoolClient,
+    query: async (sql: string, params?: readonly unknown[]) =>
+      route(state, normalize(sql), params ?? []),
+  } as unknown as Pool;
+}
+
+function seedReviewMode(state: ReviewState): void {
+  state.policy = {
+    id: policyId,
+    mode: 'review',
+    revision_version: 1,
+    actor_id: ownerId,
+    created_at: instant,
+  };
+}
+
+function seedPending(state: ReviewState): void {
+  state.request = makeRequestRow();
+  state.submission = makeSubmissionRow();
+  state.pending = { request_id: requestId, expected_task_version: 2 };
+  state.task = makeTaskRow({
+    lifecycle: 'in_progress',
+    assignee_id: ownerId,
+    assignee_name: 'Owner',
+    assignee_kind: 'human',
+    version: 2,
+  });
+}
+
+describe('claim review pin', () => {
+  it('pins a claim acquired in review mode and refuses completion after the policy is disabled', async () => {
+    const state = seedState();
+    seedReviewMode(state);
+
+    const claimed = await claimTask(
+      reviewPool(state),
+      owner,
+      taskId,
+      1,
+      'claim-review-1',
+      {},
+    );
+    const claimGeneration = claimed.value.active_claim?.generation;
+    if (claimGeneration === undefined) throw new Error('missing generation');
+    const claimsInsert = state.queries.find((query) =>
+      query.sql.startsWith('INSERT INTO public.claims'),
+    );
+    expect(claimsInsert?.params[8]).toBe(true);
+    expect(claimsInsert?.params[9]).toBe(policyId);
+
+    // The owner disables review while the claim is live: the pin still binds.
+    state.policy = {
+      id: '00000000-0000-4000-8000-000000000014',
+      mode: 'direct',
+      revision_version: 2,
+      actor_id: ownerId,
+      created_at: instant,
+    };
+    await expect(
+      completeTask(reviewPool(state), owner, taskId, 2, 'complete-review-1', {
+        mode: 'claimed',
+        generation: claimGeneration,
+        result: 'done',
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+  });
+
+  it('keeps a direct claim direct after the policy flips to review', async () => {
+    const state = seedState();
+    state.task = makeTaskRow({
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+      claim_generation: generation,
+      claim_principal_id: ownerId,
+      claim_acquired_at: instant,
+      claim_principal_name: 'Owner',
+      claim_principal_kind: 'human',
+    });
+    state.claimPin = {
+      review_required: false,
+      review_policy_revision_id: null,
+    };
+    seedReviewMode(state);
+
+    const result = await completeTask(
+      reviewPool(state),
+      owner,
+      taskId,
+      1,
+      'complete-direct-1',
+      { mode: 'claimed', generation, result: 'done' },
+    );
+    expect(result.value.lifecycle).toBe('done');
+  });
+});
+
+describe('pending review fences', () => {
+  it('refuses a new claim, a quick completion and an owner takeover while a review is pending, even after the policy is disabled', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    seedPending(state);
+    state.policy = {
+      id: '00000000-0000-4000-8000-000000000014',
+      mode: 'direct',
+      revision_version: 2,
+      actor_id: ownerId,
+      created_at: instant,
+    };
+
+    await expect(
+      claimTask(reviewPool(state), owner, taskId, 2, 'claim-pending-1', {}),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    await expect(
+      completeTask(reviewPool(state), owner, taskId, 2, 'quick-pending-1', {
+        mode: 'quick',
+        result: 'done',
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    await expect(
+      recoverTask(reviewPool(state), owner, taskId, 2, 'recover-pending-1', {
+        action: 'start',
+        generation: null,
+        reason: 'take over',
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+  });
+
+  it('refuses recover-complete on review-bound work but keeps owner release', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    seedReviewMode(state);
+    state.task = makeTaskRow({
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+      claim_generation: generation,
+      claim_principal_id: ownerId,
+      claim_acquired_at: instant,
+      claim_principal_name: 'Owner',
+      claim_principal_kind: 'human',
+    });
+    state.claimPin = {
+      review_required: true,
+      review_policy_revision_id: policyId,
+    };
+
+    await expect(
+      recoverTask(reviewPool(state), owner, taskId, 1, 'recover-complete-1', {
+        action: 'complete',
+        generation,
+        reason: 'stuck',
+        result: 'done',
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+
+    const released = await recoverTask(
+      reviewPool(state),
+      owner,
+      taskId,
+      1,
+      'recover-release-1',
+      { action: 'release', generation, reason: 'stuck' },
+    );
+    expect(released.value.lifecycle).toBe('in_progress');
+  });
+});
+
+describe('review decisions', () => {
+  it('refuses a submission on direct work', async () => {
+    const state = seedState();
+    state.task = makeTaskRow({
+      lifecycle: 'in_progress',
+      assignee_id: ownerId,
+      assignee_name: 'Owner',
+      assignee_kind: 'human',
+      claim_generation: generation,
+      claim_principal_id: ownerId,
+      claim_acquired_at: instant,
+      claim_principal_name: 'Owner',
+      claim_principal_kind: 'human',
+    });
+    state.claimPin = {
+      review_required: false,
+      review_policy_revision_id: null,
+    };
+
+    await expect(
+      submitTaskForReview(
+        reviewPool(state),
+        owner,
+        taskId,
+        1,
+        'submit-direct-1',
+        { mode: 'claimed', generation, result: 'done' },
+      ),
+    ).rejects.toMatchObject({ code: 'review_not_required' });
+  });
+
+  it('refuses self-review, an agent decision and a stale version, then accepts and replays', async () => {
+    const state = seedState();
+    seedPending(state);
+
+    await expect(
+      acceptTaskReview(reviewPool(state), owner, taskId, 2, 'accept-self-1', {
+        request_id: requestId,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    state.principalKind = 'agent';
+    await expect(
+      acceptTaskReview(reviewPool(state), agent, taskId, 2, 'accept-agent-1', {
+        request_id: requestId,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    state.principalKind = 'human';
+
+    await expect(
+      acceptTaskReview(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        1,
+        'accept-stale-1',
+        { request_id: requestId },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict_stale_version' });
+
+    const accepted = await acceptTaskReview(
+      reviewPool(state),
+      reviewer,
+      taskId,
+      2,
+      'accept-1',
+      { request_id: requestId, reason: 'looks good' },
+    );
+    expect(accepted.replayed).toBe(false);
+    expect(accepted.value.status).toBe('accepted');
+    expect(accepted.value.decision?.reviewer_id).toBe(reviewerId);
+    expect(state.task.lifecycle).toBe('done');
+
+    const replayed = await acceptTaskReview(
+      reviewPool(state),
+      reviewer,
+      taskId,
+      2,
+      'accept-1',
+      { request_id: requestId, reason: 'looks good' },
+    );
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.value.decision?.id).toBe(accepted.value.decision?.id);
+  });
+
+  it('rejects a second decision once the request is decided', async () => {
+    const state = seedState();
+    seedPending(state);
+    await acceptTaskReview(reviewPool(state), reviewer, taskId, 2, 'accept-1', {
+      request_id: requestId,
+    });
+
+    await expect(
+      requestReviewChanges(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'change-after-accept-1',
+        { request_id: requestId, reason: 'actually no' },
+      ),
+    ).rejects.toMatchObject({ code: 'review_not_pending' });
+  });
+
+  it('requires a nonblank reason for a change request', async () => {
+    const state = seedState();
+    seedPending(state);
+    await expect(
+      requestReviewChanges(
+        reviewPool(state),
+        reviewer,
+        taskId,
+        2,
+        'change-blank-1',
+        { request_id: requestId, reason: '   ' },
+      ),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('returns the task to a claimable open state on a change request', async () => {
+    const state = seedState();
+    seedPending(state);
+    const changed = await requestReviewChanges(
+      reviewPool(state),
+      reviewer,
+      taskId,
+      2,
+      'change-1',
+      { request_id: requestId, reason: 'add a test' },
+    );
+    expect(changed.value.status).toBe('changes_requested');
+    expect(state.task.lifecycle).toBe('open');
+    expect(state.pending).toBeNull();
+    expect(state.decisions).toHaveLength(1);
+  });
+});
+
+describe('project review policy', () => {
+  it('refuses a non-owner activation and a stale revision', async () => {
+    const state = seedState();
+    await expect(
+      setProjectReviewPolicy(
+        reviewPool(state),
+        reviewer,
+        projectId,
+        null,
+        'policy-forbidden-1',
+        { mode: 'review' },
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    state.memberRole = 'owner';
+    state.policy = {
+      id: policyId,
+      mode: 'review',
+      revision_version: 1,
+      actor_id: ownerId,
+      created_at: instant,
+    };
+    await expect(
+      setProjectReviewPolicy(
+        reviewPool(state),
+        owner,
+        projectId,
+        null,
+        'policy-stale-1',
+        { mode: 'direct' },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict_stale_version' });
+  });
+
+  it('appends a revision and replays the same activation', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    const first = await setProjectReviewPolicy(
+      reviewPool(state),
+      owner,
+      projectId,
+      null,
+      'policy-1',
+      { mode: 'review' },
+    );
+    expect(first.replayed).toBe(false);
+    expect(first.value.mode).toBe('review');
+    expect(first.value.revision_version).toBe(1);
+
+    const replayed = await setProjectReviewPolicy(
+      reviewPool(state),
+      owner,
+      projectId,
+      null,
+      'policy-1',
+      { mode: 'review' },
+    );
+    expect(replayed.replayed).toBe(true);
+  });
+});

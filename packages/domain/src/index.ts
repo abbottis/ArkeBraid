@@ -186,6 +186,20 @@ export type {
 } from './startup-context.js';
 export * from './execution.js';
 export {
+  currentReviewPolicy,
+  reviewRequiredForTask,
+  pinForNewClaim,
+  claimReviewPin,
+  assertClaimNotReviewBound,
+  assertNoPendingReview,
+  assertTaskNotReviewBound,
+  setProjectReviewPolicy,
+  submitTaskForReview,
+  acceptTaskReview,
+  requestReviewChanges,
+  getTaskReview,
+} from './reviews.js';
+export {
   listIdeas,
   restoreIdea,
   getIdea,
