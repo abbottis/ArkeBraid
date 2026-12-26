@@ -298,13 +298,24 @@ const businessTables = [
   'decision_events',
   'task_submissions',
   'task_evidence',
+  // 0029 adds the review kernel; the human queue stays HTTP/UI only.
+  'project_review_policies',
+  'task_reviews',
+  'task_review_decisions',
+  'task_review_pending',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
 // not look changed.
 const additivePreviousColumns = {
   projects: ['readiness_policy'],
-  claims: ['last_progress_at', 'acknowledged_handoff_id'],
+  claims: [
+    'last_progress_at',
+    'acknowledged_handoff_id',
+    // 0029 pins review policy and review binding onto the claim row.
+    'review_required',
+    'review_policy_revision_id',
+  ],
   task_progress: ['handoff_receipt'],
   // 0027 adds a nullable preset; existing grants stay NULL, asserted at the upgrade.
   project_access: ['role', 'preset'],
@@ -1657,6 +1668,12 @@ try {
         'webhook_endpoints',
         'webhook_deliveries',
         'task_external_links',
+        // 0029 adds the review kernel with no rows: an upgrade never invents
+        // review history, authority or a live pending pointer.
+        'project_review_policies',
+        'task_reviews',
+        'task_review_decisions',
+        'task_review_pending',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),
@@ -1711,6 +1728,21 @@ try {
         'The previous-release subtask retains its parent',
       );
       assert.equal(Number(sql('SELECT count(*) FROM public.claims;')), 3);
+      assert.equal(
+        Number(
+          sql('SELECT count(*) FROM public.claims WHERE review_required;'),
+        ),
+        0,
+        'The upgrade leaves every preserved claim direct and unpinned',
+      );
+      assert.equal(
+        Number(
+          sql(
+            'SELECT count(*) FROM public.claims WHERE review_policy_revision_id IS NOT NULL;',
+          ),
+        ),
+        0,
+      );
       assert.equal(
         Number(sql('SELECT count(*) FROM public.task_completions;')),
         2,
