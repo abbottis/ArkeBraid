@@ -3,6 +3,7 @@ import {
   projectExportV2Schema,
   projectExportV3Schema,
   projectExportV4Schema,
+  projectExportV5Schema,
   type HandoffReceipt,
   type ProjectExportBundle,
 } from '@arkebraid/contracts';
@@ -41,6 +42,50 @@ const instantTextOrNull = (value: Date | string | null): string | null =>
     : typeof value === 'string'
       ? value
       : new Date(value).toISOString();
+
+interface ExportReviewPolicyRow {
+  id: string;
+  mode: 'direct' | 'review';
+  revision_version: number;
+  actor_id: string;
+  created_at_iso: string;
+  restored: boolean;
+  source_actor_id: string | null;
+  source_created_at_iso: string | null;
+}
+
+interface ExportTaskReviewRequestRow {
+  id: string;
+  task_id: string;
+  submission_id: string;
+  mode: 'claimed' | 'quick' | 'grouping';
+  request_version: number;
+  task_version: number;
+  expected_task_version: number;
+  criterion_ref: 'acceptance_criteria';
+  criterion_version: string;
+  criterion_digest: string;
+  criterion_text: string;
+  criteria_missing: boolean;
+  generation: string | null;
+  requested_by_id: string;
+  created_at_iso: string;
+  restored: boolean;
+  source_requested_by_id: string | null;
+  source_created_at_iso: string | null;
+}
+
+interface ExportTaskReviewDecisionRow {
+  id: string;
+  request_id: string;
+  decision: 'accepted' | 'changes_requested';
+  reviewer_id: string;
+  reason: string;
+  created_at_iso: string;
+  restored: boolean;
+  source_reviewer_id: string | null;
+  source_created_at_iso: string | null;
+}
 
 interface ExportTaskSubmissionRow {
   id: string;
@@ -485,6 +530,55 @@ function exportArtifactReference(row: ExportArtifactReferenceRow) {
   };
 }
 
+/**
+ * Review rows are exported with their two-hop source attribution: a restored
+ * row names the principal and instant of its original source, never the local
+ * importer, so a re-export of imported history stays faithful.
+ */
+export function exportReviewPolicy(row: ExportReviewPolicyRow) {
+  return {
+    id: row.id,
+    mode: row.mode,
+    revision_version: row.revision_version,
+    actor_id: row.source_actor_id ?? row.actor_id,
+    created_at: row.source_created_at_iso ?? row.created_at_iso,
+    restored: row.restored,
+  };
+}
+
+export function exportTaskReviewRequest(row: ExportTaskReviewRequestRow) {
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    submission_id: row.submission_id,
+    mode: row.mode,
+    request_version: row.request_version,
+    task_version: row.task_version,
+    expected_task_version: row.expected_task_version,
+    criterion_ref: row.criterion_ref,
+    criterion_version: row.criterion_version,
+    criterion_digest: row.criterion_digest,
+    criterion_text: row.criterion_text,
+    criteria_missing: row.criteria_missing,
+    generation: row.generation,
+    requested_by_id: row.source_requested_by_id ?? row.requested_by_id,
+    requested_at: row.source_created_at_iso ?? row.created_at_iso,
+    restored: row.restored,
+  };
+}
+
+export function exportTaskReviewDecision(row: ExportTaskReviewDecisionRow) {
+  return {
+    id: row.id,
+    request_id: row.request_id,
+    decision: row.decision,
+    reviewer_id: row.source_reviewer_id ?? row.reviewer_id,
+    reason: row.reason,
+    decided_at: row.source_created_at_iso ?? row.created_at_iso,
+    restored: row.restored,
+  };
+}
+
 export function exportTaskSubmission(row: ExportTaskSubmissionRow) {
   return {
     id: row.id,
@@ -561,7 +655,7 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-  format: 'v1' | 'v2' | 'v3' | 'v4' = 'v1',
+  format: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' = 'v1',
 ): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
@@ -692,9 +786,10 @@ export async function exportProject(
     );
 
     // V1 and V2 export the frozen GitHub-only link projection; HTTPS
-    // references exist only in V3 and V4.
-    const isV3 = format === 'v3' || format === 'v4';
-    const isV4 = format === 'v4';
+    // references exist only in V3 and later.
+    const isV3 = format === 'v3' || format === 'v4' || format === 'v5';
+    const isV4 = format === 'v4' || format === 'v5';
+    const isV5 = format === 'v5';
     const externalLinks = await client.query<ExportExternalLinkRow>(
       `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
           external_ref, url, title, cached_state, cached_synced_at, created_by_id,
@@ -755,6 +850,61 @@ export async function exportProject(
         ).rows
       : [];
 
+    /**
+     * V5 review history. Every row is exported, including rows this project
+     * restored from another project, because the history is immutable and the
+     * `restored` flag plus source attribution keeps the provenance explicit.
+     */
+    const reviewPolicies = isV5
+      ? (
+          await client.query<ExportReviewPolicyRow>(
+            `SELECT id, mode, revision_version, actor_id,
+                    created_at, restored, source_actor_id,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+             FROM public.project_review_policies
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY revision_version ASC, id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
+    const reviewRequests = isV5
+      ? (
+          await client.query<ExportTaskReviewRequestRow>(
+            `SELECT id, task_id, submission_id, mode, request_version,
+                    task_version, expected_task_version, criterion_ref,
+                    criterion_version, criterion_digest, criterion_text,
+                    criteria_missing, generation, requested_by_id,
+                    created_at, restored, source_requested_by_id,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+             FROM public.task_reviews
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY task_id ASC, request_version ASC, id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
+    const reviewDecisions = isV5
+      ? (
+          await client.query<ExportTaskReviewDecisionRow>(
+            `SELECT d.id, d.request_id, d.decision, d.reviewer_id, d.reason,
+                    d.created_at, d.restored, d.source_reviewer_id,
+                    to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(d.source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+             FROM public.task_review_decisions AS d
+             JOIN public.task_reviews AS r
+               ON r.workspace_id = d.workspace_id AND r.id = d.request_id
+             WHERE d.workspace_id=$1 AND d.project_id=$2
+             ORDER BY d.created_at ASC, d.id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
       if (value !== null) principalIds.add(value);
@@ -796,6 +946,17 @@ export async function exportProject(
       for (const row of taskEvidence) {
         reference(row.source_author_id ?? row.author_id);
         reference(row.source_subject_id ?? row.subject_id);
+      }
+    }
+    if (isV5) {
+      for (const row of reviewPolicies) {
+        reference(row.source_actor_id ?? row.actor_id);
+      }
+      for (const row of reviewRequests) {
+        reference(row.source_requested_by_id ?? row.requested_by_id);
+      }
+      for (const row of reviewDecisions) {
+        reference(row.source_reviewer_id ?? row.reviewer_id);
       }
     }
     if (decisionBundle !== null) {
@@ -897,6 +1058,20 @@ export async function exportProject(
         ...decisionArrays,
         task_submissions: taskSubmissions.map(exportTaskSubmission),
         task_evidence: taskEvidence.map(exportTaskEvidence),
+      });
+    }
+
+    if (isV5) {
+      return projectExportV5Schema.parse({
+        ...base,
+        schema_version: 5 as const,
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+        task_submissions: taskSubmissions.map(exportTaskSubmission),
+        task_evidence: taskEvidence.map(exportTaskEvidence),
+        review_policies: reviewPolicies.map(exportReviewPolicy),
+        review_requests: reviewRequests.map(exportTaskReviewRequest),
+        review_decisions: reviewDecisions.map(exportTaskReviewDecision),
       });
     }
 

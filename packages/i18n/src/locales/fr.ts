@@ -455,6 +455,7 @@ export const fr = {
     reviewDecided: 'Décision enregistrée.',
     reviewHistoryTitle: 'Historique des relectures',
     reviewHistoryEmpty: 'Aucune décision enregistrée pour le moment.',
+    reviewStatusRestored: 'Historique de révision restauré',
     reviewStatusPending: 'En attente d’une décision',
     reviewStatusAccepted: 'Accepté',
     reviewStatusChangesRequested: 'Modifications demandées',

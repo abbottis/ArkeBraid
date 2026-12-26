@@ -5,6 +5,7 @@ import {
   projectExportSchema,
   projectExportV3Schema,
   projectExportV4Schema,
+  projectExportV5Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
@@ -12,6 +13,7 @@ import {
   type ProjectExportV2,
   type ProjectExportV3,
   type ProjectExportV4,
+  type ProjectExportV5,
 } from './index.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -819,6 +821,321 @@ function makeV4Bundle(): ProjectExportV4 {
   } as unknown as ProjectExportV4;
 }
 
+const reviewPolicyId = '00000000-0000-4000-8000-0000000000c0';
+const reviewRequestId = '00000000-0000-4000-8000-0000000000c1';
+const reviewDecisionId = '00000000-0000-4000-8000-0000000000c2';
+const reviewerId = '00000000-0000-4000-8000-0000000000c3';
+const secondReviewId = '00000000-0000-4000-8000-0000000000c4';
+
+type ReviewPolicyEntry = ProjectExportV5['review_policies'][number];
+type ReviewRequestEntry = ProjectExportV5['review_requests'][number];
+type ReviewDecisionEntry = ProjectExportV5['review_decisions'][number];
+
+function makeReviewPolicy(
+  overrides: Record<string, unknown> = {},
+): ReviewPolicyEntry {
+  return {
+    id: reviewPolicyId,
+    mode: 'review',
+    revision_version: 1,
+    actor_id: participantId,
+    created_at: instant,
+    restored: false,
+    ...overrides,
+  } as ReviewPolicyEntry;
+}
+
+function makeReviewRequest(
+  overrides: Record<string, unknown> = {},
+): ReviewRequestEntry {
+  return {
+    id: reviewRequestId,
+    task_id: parentTaskId,
+    submission_id: submissionId,
+    mode: 'claimed',
+    request_version: 1,
+    task_version: 3,
+    expected_task_version: 3,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    generation,
+    requested_by_id: participantId,
+    requested_at: instant,
+    restored: false,
+    ...overrides,
+  } as ReviewRequestEntry;
+}
+
+function makeReviewDecision(
+  overrides: Record<string, unknown> = {},
+): ReviewDecisionEntry {
+  return {
+    id: reviewDecisionId,
+    request_id: reviewRequestId,
+    decision: 'accepted',
+    reviewer_id: reviewerId,
+    reason: '',
+    decided_at: instant,
+    restored: false,
+    ...overrides,
+  } as ReviewDecisionEntry;
+}
+
+function makeV5Bundle(
+  policies: ReviewPolicyEntry[] = [makeReviewPolicy()],
+  requests: ReviewRequestEntry[] = [makeReviewRequest()],
+  decisions: ReviewDecisionEntry[] = [makeReviewDecision()],
+): ProjectExportV5 {
+  const base = makeV4Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 5,
+    review_policies: policies,
+    review_requests: requests,
+    review_decisions: decisions,
+  } as unknown as ProjectExportV5;
+}
+
+describe('V5 review history validation', () => {
+  it('accepts a well-formed V5 bundle with immutable review history', () => {
+    expect(projectExportV5Schema.parse(makeV5Bundle()).schema_version).toBe(5);
+    expect(validateProjectExportBundle(makeV5Bundle())).toEqual({ ok: true });
+  });
+
+  it('requires both restore consents and rejects the review scope on older bundles', () => {
+    expect(
+      projectImportCreateRequestSchema.parse({
+        strategy: 'create_new',
+        bundle: makeV5Bundle(),
+      }).restore_reviews,
+    ).toBeUndefined();
+    expect(
+      projectImportCreateRequestSchema.parse({
+        strategy: 'create_new',
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(),
+      }).restore_reviews,
+    ).toBe(true);
+    expect(
+      projectImportMergeRequestSchema.parse({
+        strategy: 'merge_append_only',
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(),
+      }).restore_reviews,
+    ).toBe(true);
+    // The flag is opt-in, never a default, and an unknown scope is rejected by
+    // the domain layer rather than silently widening the request.
+    expect(
+      projectImportCreateRequestSchema.safeParse({
+        strategy: 'create_new',
+        restore_decisions: true,
+        restore_reviews: 'yes',
+        bundle: makeV5Bundle(),
+      }).success,
+    ).toBe(false);
+  });
+
+  it('rejects an unknown review task or submission link', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest({ task_id: unknownId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown task'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest({ submission_id: unknownId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown submission'),
+    });
+    // A submission that belongs to another task cannot raise this request.
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest({ task_id: childTaskId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('links a submission from another task'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest({ id: secondReviewId })],
+          [makeReviewDecision()],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown request'),
+    });
+  });
+
+  it('rejects a request that does not match its immutable submission', () => {
+    const cases: Record<string, unknown>[] = [
+      { criterion_version: '4' },
+      { criterion_digest: 'b'.repeat(64) },
+      { criterion_text: 'Something else' },
+      { task_version: 4 },
+      { criteria_missing: true },
+      { requested_by_id: reviewerId },
+      { requested_at: '2026-11-16T16:59:59.000Z' },
+      { generation: null },
+    ];
+    for (const overrides of cases) {
+      expect(
+        validateProjectExportBundle(
+          makeV5Bundle([makeReviewPolicy()], [makeReviewRequest(overrides)]),
+        ).ok,
+      ).toBe(false);
+    }
+  });
+
+  it('rejects a decision that is incoherent with its request', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest()],
+          [makeReviewDecision({ decided_at: '2026-11-16T16:59:59.000Z' })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('is decided before its request'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest()],
+          [makeReviewDecision({ reviewer_id: participantId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('is decided by its own submitter'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest()],
+          [makeReviewDecision(), makeReviewDecision({ id: secondReviewId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('is a second decision for one request'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest()],
+          [makeReviewDecision({ request_id: unknownId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown request'),
+    });
+  });
+
+  it('rejects duplicate policy revisions and duplicate request ordinals', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle([
+          makeReviewPolicy(),
+          makeReviewPolicy({ id: secondReviewId }),
+        ]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate review policy revision'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest(), makeReviewRequest({ id: secondReviewId })],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate review request version'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV5Bundle(
+          [makeReviewPolicy()],
+          [
+            makeReviewRequest(),
+            makeReviewRequest({
+              id: secondReviewId,
+              request_version: 2,
+            }),
+          ],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('reuses submission'),
+    });
+  });
+
+  it('keeps sub-millisecond instants comparable without truncation', () => {
+    const bundle = makeV5Bundle(
+      [makeReviewPolicy()],
+      [makeReviewRequest({ requested_at: '2026-11-16T17:00:00.123457Z' })],
+      [makeReviewDecision({ decided_at: '2026-11-16T17:00:00.123456Z' })],
+    );
+    expect(validateProjectExportBundle(bundle)).toEqual({
+      ok: false,
+      reason: expect.stringContaining('is decided before its request'),
+    });
+    const ordered = makeV5Bundle(
+      [makeReviewPolicy()],
+      [makeReviewRequest({ requested_at: '2026-11-16T17:00:00.123456Z' })],
+      [makeReviewDecision({ decided_at: '2026-11-16T17:00:00.123457Z' })],
+    );
+    expect(validateProjectExportBundle(ordered)).toEqual({ ok: true });
+  });
+
+  it('accepts restored provenance and preserves it on the rows', () => {
+    const bundle = makeV5Bundle(
+      [makeReviewPolicy({ restored: true })],
+      [makeReviewRequest({ restored: true })],
+      [makeReviewDecision({ restored: true })],
+    );
+    expect(validateProjectExportBundle(bundle)).toEqual({ ok: true });
+    // The projection keeps the flag verbatim: a restored row is never
+    // promoted to live authority by the transfer.
+    const parsed = projectExportV5Schema.parse(bundle);
+    expect(parsed.review_policies[0]?.restored).toBe(true);
+    expect(parsed.review_requests[0]?.restored).toBe(true);
+    expect(parsed.review_decisions[0]?.restored).toBe(true);
+  });
+});
+
 describe('V4 evidence validation', () => {
   it('accepts a real V4 specimen with a criterion-free observation and a local verification', () => {
     const bundle = makeV4Bundle();
@@ -1125,8 +1442,11 @@ describe('V4 evidence export schema', () => {
       'v4',
     );
     expect(portabilityExportRequestSchema.parse({}).format).toBe('v1');
+    expect(portabilityExportRequestSchema.parse({ format: 'v5' }).format).toBe(
+      'v5',
+    );
     expect(() =>
-      portabilityExportRequestSchema.parse({ format: 'v5' }),
+      portabilityExportRequestSchema.parse({ format: 'v6' }),
     ).toThrow();
   });
 

@@ -494,11 +494,13 @@ function TaskReviewBody({
                 >
                   <span>
                     {t(
-                      item.status === 'accepted'
-                        ? 'reviewStatusAccepted'
-                        : item.status === 'changes_requested'
-                          ? 'reviewStatusChangesRequested'
-                          : 'reviewStatusPending',
+                      item.request.restored && item.decision === null
+                        ? 'reviewStatusRestored'
+                        : item.status === 'accepted'
+                          ? 'reviewStatusAccepted'
+                          : item.status === 'changes_requested'
+                            ? 'reviewStatusChangesRequested'
+                            : 'reviewStatusPending',
                     )}
                   </span>
                   {item.decision !== null && item.decision.reason !== '' && (

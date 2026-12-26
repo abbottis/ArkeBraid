@@ -84,11 +84,15 @@ GET  /api/v1/review-queue
   `unavailable` covers a paused project, a trashed task or an unresolved
   blocker while the recorded history stays readable. `can_decide` is only the
   authority half: the decision kernel re-checks every mutable precondition
-  under the project lock.
+  under the project lock. A restored request is never decidable, so a restored
+  record never grants review or rework authority.
 - `/review/history` is `task:read` and returns
   `{items, next_cursor, has_more}` newest-first by default. `limit` is 1–50
   (default 20); `order=oldest` pages forward; `cursor` is an opaque
-  continuation that is bound to the caller, project, task and order.
+  continuation that is bound to the caller, project, task and order. History
+  includes requests restored by a portability import and keeps their
+  `restored: true` flag; an unresolved restored request reports `status: null`
+  rather than `pending`, because history is not pending authority.
 - `/review-queue` is workspace-scoped and principal-scoped. It lists pending
   requests for active projects where the caller is the workspace owner or a
   project maintainer, excluding requests the caller submitted themselves. Items

@@ -6,6 +6,7 @@ import {
   acceptTaskReview,
   claimTask,
   completeTask,
+  getTaskReviewHistory,
   getTaskReviewStatus,
   recoverTask,
   reopenTask,
@@ -34,6 +35,8 @@ const tokenHash = 'b'.repeat(64);
 const criteria = 'It works';
 const parentId = '00000000-0000-4000-8000-000000000015';
 const blockerId = '00000000-0000-4000-8000-000000000016';
+const restoredPolicyId = '00000000-0000-4000-8000-000000000017';
+const restoredRequestId = '00000000-0000-4000-8000-000000000018';
 
 function sha(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
@@ -89,7 +92,12 @@ interface ReviewState {
   } | null;
   task: Record<string, unknown>;
   policy: Record<string, unknown> | null;
+  /** Every revision row, including restored history. */
+  policies?: Record<string, unknown>[];
   request: Record<string, unknown> | null;
+  /** A restored (historical) request, never a live pointer. */
+  restoredRequest?: Record<string, unknown> | null;
+  history?: Record<string, unknown>[];
   submission: Record<string, unknown> | null;
   pending: { request_id: string; expected_task_version: number } | null;
   pendingTaskId?: string;
@@ -351,13 +359,19 @@ function route(
       created_at: instant,
     };
     state.policy = row;
+    state.policies = [...(state.policies ?? []), row];
     return { rows: [row], rowCount: 1 };
   }
 
-  if (sql.includes('FROM public.project_review_policies'))
-    return state.policy === null
-      ? empty
-      : { rows: [state.policy], rowCount: 1 };
+  if (sql.includes('FROM public.project_review_policies')) {
+    if (sql.includes('restored = false'))
+      return state.policy === null
+        ? empty
+        : { rows: [state.policy], rowCount: 1 };
+    const rows =
+      state.policies ?? (state.policy === null ? [] : [state.policy]);
+    return { rows, rowCount: rows.length };
+  }
 
   // The status read joins the decisions to the newest request of the task.
   if (
@@ -371,6 +385,12 @@ function route(
 
   if (sql.includes('FROM public.task_reviews AS r')) return empty;
 
+  if (sql.includes('FROM public.task_review_decisions')) {
+    const wanted = String(params[1]);
+    const rows = state.decisions.filter((row) => row.request_id === wanted);
+    return { rows, rowCount: rows.length };
+  }
+
   if (
     sql.includes('SELECT principal_id,review_required,state FROM public.claims')
   )
@@ -383,6 +403,37 @@ function route(
 
   if (sql.includes('SELECT COALESCE(max(request_version),0)+1 AS next'))
     return { rows: [{ next: 1 }], rowCount: 1 };
+
+  if (sql.includes('AS cursor_at')) {
+    const rows =
+      state.history ?? (state.request === null ? [] : [state.request]);
+    return { rows, rowCount: rows.length };
+  }
+
+  if (sql.includes('FROM public.task_reviews') && sql.includes('AND id=$4')) {
+    const wanted = String(params[3]);
+    const rows = [state.request, state.restoredRequest ?? null].filter(
+      (row): row is Record<string, unknown> =>
+        row !== null && row.id === wanted,
+    );
+    return { rows, rowCount: rows.length };
+  }
+
+  if (
+    sql.includes('FROM public.task_reviews') &&
+    sql.includes('restored = false')
+  )
+    return state.request === null
+      ? empty
+      : { rows: [state.request], rowCount: 1 };
+
+  if (
+    sql.includes('FROM public.task_reviews') &&
+    sql.includes('restored = true')
+  ) {
+    const row = state.restoredRequest ?? null;
+    return row === null ? empty : { rows: [row], rowCount: 1 };
+  }
 
   if (sql.includes('FROM public.task_reviews'))
     return state.request === null
@@ -1181,6 +1232,113 @@ describe('project review policy', () => {
       { mode: 'review' },
     );
     expect(replayed.replayed).toBe(true);
+  });
+
+  it('allocates the first free ordinal after restored review history', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    // An imported revision keeps its source ordinal; the live head is still
+    // the direct default because a restored row is never the current policy.
+    state.policies = [
+      {
+        id: restoredPolicyId,
+        mode: 'review',
+        revision_version: 1,
+        actor_id: ownerId,
+        created_at: instant,
+      },
+    ];
+
+    const activated = await setProjectReviewPolicy(
+      reviewPool(state),
+      owner,
+      projectId,
+      null,
+      'policy-restored-1',
+      { mode: 'review' },
+    );
+    expect(activated.replayed).toBe(false);
+    // Ordinal 1 is held by the restored row, so activation takes 2.
+    expect(activated.value.revision_version).toBe(2);
+    expect(activated.value.mode).toBe('review');
+    const inserted = state.queries.find((query) =>
+      query.sql.includes('INSERT INTO public.project_review_policies'),
+    );
+    expect(inserted?.params[3]).toBe(2);
+    // The default direct mode is preserved until a real owner activates.
+    expect(state.policies?.some((row) => row.revision_version === 1)).toBe(
+      true,
+    );
+  });
+});
+
+describe('restored review history reads', () => {
+  it('prefers the scoped pending pointer over a newer restored request', async () => {
+    const state = seedState();
+    seedPending(state);
+    state.restoredRequest = makeRequestRow({
+      id: restoredRequestId,
+      request_version: 5,
+      restored: true,
+    });
+
+    const view = await getTaskReviewStatus(reviewPool(state), reviewer, taskId);
+    expect(view.request?.id).toBe(requestId);
+    expect(view.request?.restored).toBe(false);
+    expect(view.status).toBe('pending');
+    // History never becomes authority: a restored record grants nothing.
+    expect(view.eligibility.can_submit).toBe(false);
+  });
+
+  it('reports a restored unresolved request as history without pending authority', async () => {
+    const state = seedState();
+    state.request = null;
+    state.submission = makeSubmissionRow();
+    state.restoredRequest = makeRequestRow({
+      id: restoredRequestId,
+      request_version: 5,
+      restored: true,
+    });
+
+    const view = await getTaskReviewStatus(reviewPool(state), reviewer, taskId);
+    expect(view.request?.id).toBe(restoredRequestId);
+    expect(view.request?.restored).toBe(true);
+    expect(view.status).toBeNull();
+    expect(view.decision).toBeNull();
+    expect(view.eligibility.binding).toBe('direct');
+    expect(view.eligibility.can_submit).toBe(false);
+    expect(view.eligibility.can_decide).toBe(false);
+    expect(view.eligibility.decision_blocked_reason).toBe('not_pending');
+  });
+
+  it('labels an unresolved restored request as history in the frozen list', async () => {
+    const state = seedState();
+    state.request = null;
+    state.restoredRequest = makeRequestRow({
+      id: restoredRequestId,
+      request_version: 5,
+      restored: true,
+    });
+    state.history = [
+      makeRequestRow({
+        id: restoredRequestId,
+        request_version: 5,
+        restored: true,
+        cursor_at: instant,
+      }),
+    ];
+
+    const history = await getTaskReviewHistory(
+      reviewPool(state),
+      reviewer,
+      taskId,
+      { limit: 20 },
+    );
+    expect(history.items).toHaveLength(1);
+    expect(history.items[0]?.request.restored).toBe(true);
+    expect(history.items[0]?.decision).toBeNull();
+    // No live decision means no pending authority in the frozen projection.
+    expect(history.items[0]?.status).toBeNull();
   });
 });
 

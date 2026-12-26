@@ -216,13 +216,16 @@ export const portabilityExportRequestSchema = z.strictObject({
    * projection. `v2` additionally carries the project decision graph and the
    * participants derived from it. `v3` replaces the legacy link collection with
    * one full-fidelity artifact reference collection. `v4` additionally carries
-   * the immutable submission and evidence graph with source attribution.
+   * the immutable submission and evidence graph with source attribution. `v5`
+   * additionally carries the immutable review policy, request and decision
+   * history with its source attribution.
    */
   format: z
     .literal('v1')
     .or(z.literal('v2'))
     .or(z.literal('v3'))
     .or(z.literal('v4'))
+    .or(z.literal('v5'))
     .default('v1'),
 });
 
@@ -400,6 +403,87 @@ export type ProjectExportV4 = z.infer<typeof projectExportV4Schema>;
 export type ExportTaskSubmission = z.infer<typeof exportTaskSubmissionSchema>;
 export type ExportTaskEvidence = z.infer<typeof exportTaskEvidenceSchema>;
 
+/**
+ * One immutable review policy revision carried by a V5 export. `actor_id` and
+ * `created_at` are the source attribution of the revision, so a second-hop
+ * export still names the principal and instant the policy change came from.
+ */
+export const exportReviewPolicySchema = z.strictObject({
+  id: uuid,
+  mode: z.enum(['direct', 'review']),
+  revision_version: positiveInt,
+  actor_id: uuid,
+  created_at: sourceInstant,
+  restored: z.boolean(),
+});
+
+/**
+ * One immutable review request carried by a V5 export. `requested_by_id` and
+ * `requested_at` are the source attribution; `criterion_*` is the frozen
+ * snapshot the request was raised against and `generation` is historical
+ * provenance only, never a live claim.
+ */
+export const exportTaskReviewRequestSchema = z.strictObject({
+  id: uuid,
+  task_id: uuid,
+  submission_id: uuid,
+  mode: z.enum(['claimed', 'quick', 'grouping']),
+  request_version: positiveInt,
+  task_version: positiveInt,
+  expected_task_version: positiveInt,
+  criterion_ref: z.literal('acceptance_criteria'),
+  criterion_version: z.string().min(1).max(64),
+  criterion_digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  criterion_text: authoredTextSchema(20_000),
+  criteria_missing: z.boolean(),
+  generation: uuid.nullable(),
+  requested_by_id: uuid,
+  requested_at: sourceInstant,
+  restored: z.boolean(),
+});
+
+/**
+ * One immutable review decision carried by a V5 export. A decision belongs to
+ * exactly one request and is linked to its task through that request.
+ */
+export const exportTaskReviewDecisionSchema = z
+  .strictObject({
+    id: uuid,
+    request_id: uuid,
+    decision: z.enum(['accepted', 'changes_requested']),
+    reviewer_id: uuid,
+    reason: authoredTextSchema(1_000),
+    decided_at: sourceInstant,
+    restored: z.boolean(),
+  })
+  .refine(
+    (entry) =>
+      entry.decision !== 'changes_requested' || /\S/u.test(entry.reason),
+    { message: 'A change request needs a reason.' },
+  );
+
+/**
+ * Full-fidelity transfer (`schema_version: 5`). V5 keeps every V4 collection
+ * and additionally carries the immutable review policy, request and decision
+ * history. Restored rows are historical evidence: they never recreate a live
+ * review pointer, claim, policy or verification authority in the target.
+ */
+export const projectExportV5Schema = projectExportV4Schema.extend({
+  schema_version: z.literal(5),
+  review_policies: z.array(exportReviewPolicySchema).max(2_000),
+  review_requests: z.array(exportTaskReviewRequestSchema).max(5_000),
+  review_decisions: z.array(exportTaskReviewDecisionSchema).max(5_000),
+});
+
+export type ProjectExportV5 = z.infer<typeof projectExportV5Schema>;
+export type ExportReviewPolicy = z.infer<typeof exportReviewPolicySchema>;
+export type ExportTaskReviewRequest = z.infer<
+  typeof exportTaskReviewRequestSchema
+>;
+export type ExportTaskReviewDecision = z.infer<
+  typeof exportTaskReviewDecisionSchema
+>;
+
 export const projectExportBundleSchema = z.discriminatedUnion(
   'schema_version',
   [
@@ -407,6 +491,7 @@ export const projectExportBundleSchema = z.discriminatedUnion(
     projectExportV2Schema,
     projectExportV3Schema,
     projectExportV4Schema,
+    projectExportV5Schema,
   ],
 );
 
@@ -421,6 +506,12 @@ export const projectImportCreateRequestSchema = z.strictObject({
    * request literal without the field keeps its inferred shape.
    */
   restore_decisions: z.boolean().optional(),
+  /**
+   * Explicit consent to restore the V5 review history in addition to the
+   * decision graph. A V5 bundle requires both, so importing review history is
+   * always a deliberate act and an unknown scope is rejected outright.
+   */
+  restore_reviews: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -428,6 +519,7 @@ export const projectImportMergeRequestSchema = z.strictObject({
   strategy: z.literal('merge_append_only').default('merge_append_only'),
   dry_run: z.boolean().default(false),
   restore_decisions: z.boolean().optional(),
+  restore_reviews: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -477,6 +569,12 @@ export const projectImportV4CountsSchema = projectImportV3CountsSchema.extend({
   task_evidence: nonNegInt.default(0),
 });
 
+export const projectImportV5CountsSchema = projectImportV4CountsSchema.extend({
+  review_policies: nonNegInt.default(0),
+  review_requests: nonNegInt.default(0),
+  review_decisions: nonNegInt.default(0),
+});
+
 /**
  * V2 import report. The V1 report shape is preserved exactly for V1 bundles.
  */
@@ -508,6 +606,13 @@ export const projectImportV4ResponseSchema =
     schema_version: z.literal(4),
     created: projectImportV4CountsSchema,
     skipped: projectImportV4CountsSchema,
+  });
+
+export const projectImportV5ResponseSchema =
+  projectImportV4ResponseSchema.extend({
+    schema_version: z.literal(5),
+    created: projectImportV5CountsSchema,
+    skipped: projectImportV5CountsSchema,
   });
 
 type VisitState = 0 | 1 | 2;
@@ -553,6 +658,17 @@ const findCycle = (
  * task numbers, case-insensitive unique label names, referential integrity and
  * acyclicity of both the task parent tree and the dependency graph.
  */
+/**
+ * Orders two exported instants without losing sub-millisecond precision: the
+ * fraction is zero-padded to the six digits the database reports.
+ */
+function instantKey(value: string): string {
+  const match =
+    /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?Z$/u.exec(value);
+  if (match === null) return value;
+  return `${match[1]}.${(match[2] ?? '').padEnd(6, '0')}Z`;
+}
+
 export function validateProjectExportBundle(
   bundle: ProjectExportBundle,
 ): { ok: true } | { ok: false; reason: string } {
@@ -579,7 +695,7 @@ export function validateProjectExportBundle(
       bundle.artifact_references.map((item) => item.id),
     ]);
   }
-  if (bundle.schema_version === 4) {
+  if (bundle.schema_version === 4 || bundle.schema_version === 5) {
     uniqueIdChecks.push([
       'task_submission',
       bundle.task_submissions.map((item) => item.id),
@@ -587,6 +703,20 @@ export function validateProjectExportBundle(
     uniqueIdChecks.push([
       'task_evidence',
       bundle.task_evidence.map((item) => item.id),
+    ]);
+  }
+  if (bundle.schema_version === 5) {
+    uniqueIdChecks.push([
+      'review_policy',
+      bundle.review_policies.map((item) => item.id),
+    ]);
+    uniqueIdChecks.push([
+      'review_request',
+      bundle.review_requests.map((item) => item.id),
+    ]);
+    uniqueIdChecks.push([
+      'review_decision',
+      bundle.review_decisions.map((item) => item.id),
     ]);
   }
   for (const [collection, ids] of uniqueIdChecks) {
@@ -812,7 +942,7 @@ export function validateProjectExportBundle(
     }
   }
 
-  if (bundle.schema_version === 4) {
+  if (bundle.schema_version === 4 || bundle.schema_version === 5) {
     const submissionTaskOf = new Map(
       bundle.task_submissions.map(
         (submission) => [submission.id, submission.task_id] as const,
@@ -1309,6 +1439,141 @@ export function validateProjectExportBundle(
     };
   }
 
+  if (bundle.schema_version === 5) {
+    const reviewVersions = new Set<number>();
+    for (const policy of bundle.review_policies) {
+      if (reviewVersions.has(policy.revision_version)) {
+        return {
+          ok: false,
+          reason: `duplicate review policy revision: ${policy.revision_version}`,
+        };
+      }
+      reviewVersions.add(policy.revision_version);
+    }
+
+    const submissionById = new Map(
+      bundle.task_submissions.map(
+        (submission) => [submission.id, submission] as const,
+      ),
+    );
+    const requestById = new Map(
+      bundle.review_requests.map((request) => [request.id, request] as const),
+    );
+    const requestKeys = new Set<string>();
+    const requestSubmissions = new Set<string>();
+    for (const request of bundle.review_requests) {
+      if (!taskIds.has(request.task_id)) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} references unknown task ${request.task_id}`,
+        };
+      }
+      const submission = submissionById.get(request.submission_id);
+      if (submission === undefined) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} references unknown submission ${request.submission_id}`,
+        };
+      }
+      if (submission.task_id !== request.task_id) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} links a submission from another task`,
+        };
+      }
+      const key = `${request.task_id}\u0000${request.request_version}`;
+      if (requestKeys.has(key)) {
+        return {
+          ok: false,
+          reason: `duplicate review request version: ${key}`,
+        };
+      }
+      requestKeys.add(key);
+      if (requestSubmissions.has(request.submission_id)) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} reuses submission ${request.submission_id}`,
+        };
+      }
+      requestSubmissions.add(request.submission_id);
+      /**
+       * A review is raised by the person who submitted the result, so the
+       * request's actor must be the submission's submitter.
+       */
+      if (request.requested_by_id !== submission.submitter_id) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} is not raised by the submission's submitter`,
+        };
+      }
+      if (
+        instantKey(request.requested_at) < instantKey(submission.created_at)
+      ) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} is requested before its submission`,
+        };
+      }
+      if ((request.mode === 'grouping') !== (request.generation === null)) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} has an incoherent generation`,
+        };
+      }
+      /**
+       * The request is raised against the submission's frozen criterion, so a
+       * drift here is a malformed link rather than a second snapshot.
+       */
+      if (
+        request.task_version !== submission.task_version ||
+        request.criterion_ref !== submission.criterion_ref ||
+        request.criterion_version !== submission.criterion_version ||
+        request.criterion_digest !== submission.criterion_digest ||
+        request.criterion_text !== submission.criterion_text ||
+        request.criteria_missing !== submission.criteria_missing
+      ) {
+        return {
+          ok: false,
+          reason: `review_request ${request.id} does not match its immutable submission`,
+        };
+      }
+    }
+
+    const decidedRequests = new Set<string>();
+    for (const entry of bundle.review_decisions) {
+      const request = requestById.get(entry.request_id);
+      if (request === undefined) {
+        return {
+          ok: false,
+          reason: `review_decision ${entry.id} references unknown request ${entry.request_id}`,
+        };
+      }
+      if (decidedRequests.has(entry.request_id)) {
+        return {
+          ok: false,
+          reason: `review_decision ${entry.id} is a second decision for one request`,
+        };
+      }
+      decidedRequests.add(entry.request_id);
+      if (instantKey(entry.decided_at) < instantKey(request.requested_at)) {
+        return {
+          ok: false,
+          reason: `review_decision ${entry.id} is decided before its request`,
+        };
+      }
+      /**
+       * The submitter never decides their own submission, so a restored
+       * decision claiming otherwise is a malformed link, not history.
+       */
+      if (entry.reviewer_id === request.requested_by_id) {
+        return {
+          ok: false,
+          reason: `review_decision ${entry.id} is decided by its own submitter`,
+        };
+      }
+    }
+  }
+
   return { ok: true };
 }
 
@@ -1349,12 +1614,17 @@ export type ProjectImportCounts = z.infer<typeof projectImportCountsSchema>;
 export type ProjectImportV2Counts = z.infer<typeof projectImportV2CountsSchema>;
 export type ProjectImportV3Counts = z.infer<typeof projectImportV3CountsSchema>;
 export type ProjectImportV4Counts = z.infer<typeof projectImportV4CountsSchema>;
+export type ProjectImportV5Counts = z.infer<typeof projectImportV5CountsSchema>;
 export type ProjectImportV4Response = z.infer<
   typeof projectImportV4ResponseSchema
+>;
+export type ProjectImportV5Response = z.infer<
+  typeof projectImportV5ResponseSchema
 >;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;
 export type ProjectImportResponseVersioned =
   | ProjectImportResponse
   | z.infer<typeof projectImportV2ResponseSchema>
   | z.infer<typeof projectImportV3ResponseSchema>
-  | z.infer<typeof projectImportV4ResponseSchema>;
+  | z.infer<typeof projectImportV4ResponseSchema>
+  | z.infer<typeof projectImportV5ResponseSchema>;

@@ -2221,7 +2221,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectExportVersioned',
-              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, or V4 with format=v4.',
+              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, or V5 with format=v5.',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',
@@ -2236,7 +2236,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               ...queryParameters(portabilityExportRequestSchema, '1'),
             ],
             description:
-              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays. Export never writes or acknowledges anything.',
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row. Export never writes or acknowledges anything.',
           },
         ),
       },
@@ -2247,7 +2247,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Import result or dry-run preview. The report version matches the bundle schema_version (V1, V2 or V3).',
+              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V5).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2259,7 +2259,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             requestBody: jsonBody('ProjectImportCreateRequest'),
             ...mutation,
-            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. V2/V3 bundles require the restore_decisions consent flag and reject malformed reference identity/progress links with validation_failed; an exact or canonical duplicate whose immutable meaning changed is rejected with conflict_link_exists. Body limit: 10485760 bytes.`,
+            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. V2 through V5 bundles require the restore_decisions consent flag, and a V5 bundle additionally requires restore_reviews: true; a restore_reviews flag on an older bundle is rejected as an unknown scope. Malformed reference identity/progress links and a malformed review graph (ambiguous links, a task matched by number only, a submission that was not resolved exactly, an ordinal already held by another row) are rejected with validation_failed before any effect; an exact or canonical duplicate whose immutable meaning changed is rejected with conflict_link_exists. Body limit: 10485760 bytes.`,
           },
           true,
           true,
@@ -2272,7 +2272,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1, V2 or V3).',
+              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V5).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2285,7 +2285,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             requestBody: jsonBody('ProjectImportMergeRequest'),
             ...mutation,
-            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Existing references are matched by exact id, deterministic id, then canonical key; a matched row with changed immutable meaning (including linked progress) is rejected with validation_failed rather than rewritten. Body limit: 10485760 bytes.`,
+            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Restored review rows are appended as history only: they never create a live pending pointer, claim, active policy revision or review authority, and they never promote a local pending task. Existing references are matched by exact id, deterministic id, then canonical key; a matched row with changed immutable meaning (including linked progress) is rejected with validation_failed rather than rewritten. A merge that would attach a new child, prerequisite or active blocker to a local task with a live review request is refused with review_required, exactly like the guarded task and dependency commands, and a dry run refuses it too. Body limit: 10485760 bytes.`,
           },
           true,
           true,

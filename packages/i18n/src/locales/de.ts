@@ -458,6 +458,7 @@ export const de = {
     reviewDecided: 'Entscheidung gespeichert.',
     reviewHistoryTitle: 'Prüfverlauf',
     reviewHistoryEmpty: 'Noch keine Entscheidungen erfasst.',
+    reviewStatusRestored: 'Wiederhergestellter Prüfungsverlauf',
     reviewStatusPending: 'Wartet auf eine Entscheidung',
     reviewStatusAccepted: 'Angenommen',
     reviewStatusChangesRequested: 'Änderungen angefordert',

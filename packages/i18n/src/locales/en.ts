@@ -437,6 +437,7 @@ export const en = {
     reviewDecided: 'Decision saved.',
     reviewHistoryTitle: 'Review history',
     reviewHistoryEmpty: 'No decisions recorded yet.',
+    reviewStatusRestored: 'Restored review history',
     reviewStatusPending: 'Waiting for a decision',
     reviewStatusAccepted: 'Accepted',
     reviewStatusChangesRequested: 'Changes requested',

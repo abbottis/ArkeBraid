@@ -246,6 +246,10 @@ export async function currentReviewPolicy(
   return policy(await currentPolicyRow(client, actor, projectId), projectId);
 }
 
+/**
+ * The newest *live* request. Restored requests are historical records only, so
+ * they are never the current review state of a task.
+ */
 async function latestRequest(
   client: PoolClient,
   actor: Actor,
@@ -253,7 +257,25 @@ async function latestRequest(
 ): Promise<RequestRow | undefined> {
   const found = await client.query<RequestRow>(
     `SELECT ${REQUEST_COLUMNS} FROM public.task_reviews
-    WHERE workspace_id=$1 AND task_id=$2
+    WHERE workspace_id=$1 AND task_id=$2 AND restored = false
+    ORDER BY request_version DESC,id DESC LIMIT 1`,
+    [actor.workspaceId, taskId],
+  );
+  return found.rows[0];
+}
+
+/**
+ * The newest request regardless of provenance, used only to expose restored
+ * history as a frozen record when a task has no live review at all.
+ */
+async function latestRestoredRequest(
+  client: PoolClient,
+  actor: Actor,
+  taskId: string,
+): Promise<RequestRow | undefined> {
+  const found = await client.query<RequestRow>(
+    `SELECT ${REQUEST_COLUMNS} FROM public.task_reviews
+    WHERE workspace_id=$1 AND task_id=$2 AND restored = true
     ORDER BY request_version DESC,id DESC LIMIT 1`,
     [actor.workspaceId, taskId],
   );
@@ -523,6 +545,20 @@ export async function setProjectReviewPolicy(
         const expected = suppliedVersion ?? 0;
         if ((before?.revision_version ?? 0) !== expected)
           throw new DomainError('conflict_stale_version');
+        /**
+         * A restored revision keeps its original source ordinal, which may sit
+         * above the live head. The next revision therefore takes the first
+         * ordinal no row of this project occupies, so activating a policy can
+         * never collide with imported history.
+         */
+        const occupied = await client.query<{ revision_version: number }>(
+          `SELECT revision_version FROM public.project_review_policies
+          WHERE workspace_id=$1 AND project_id=$2`,
+          [current.workspaceId, project.id],
+        );
+        const used = new Set(occupied.rows.map((row) => row.revision_version));
+        let revisionVersion = expected + 1;
+        while (used.has(revisionVersion)) revisionVersion += 1;
         const inserted = await client.query<PolicyRow>(
           `INSERT INTO public.project_review_policies
           (workspace_id,project_id,mode,revision_version,actor_id)
@@ -532,7 +568,7 @@ export async function setProjectReviewPolicy(
             current.workspaceId,
             project.id,
             input.mode,
-            expected + 1,
+            revisionVersion,
             current.principalId,
           ],
         );
@@ -1087,8 +1123,22 @@ export async function getTaskReview(
     id,
     'read',
     'read',
-    async (client, current, _project, previous) => {
-      const target = await latestRequest(client, current, previous.id);
+    async (client, current, project, previous) => {
+      /**
+       * The scoped live pending pointer wins over any newer restored request:
+       * a restored record is history and can never be the current review.
+       */
+      const pending = await pendingRequest(client, current, previous.id);
+      const target =
+        pending === undefined
+          ? await latestRequest(client, current, previous.id)
+          : ((await requestById(
+              client,
+              current,
+              project.id,
+              previous.id,
+              pending.id,
+            )) ?? (await latestRequest(client, current, previous.id)));
       if (target === undefined) return null;
       const found = await client.query<DecisionRow>(
         `SELECT ${DECISION_COLUMNS} FROM public.task_review_decisions
@@ -1171,7 +1221,7 @@ export async function getTaskReviewHistory(
           return taskReviewSchema.parse({
             request: request(row),
             decision: saved === undefined ? null : decision(saved),
-            status: saved?.decision ?? 'pending',
+            status: saved?.decision ?? (row.restored ? null : 'pending'),
           });
         }),
         next_cursor:
@@ -1208,23 +1258,61 @@ export async function getTaskReviewStatus(
     async (client, current, project, previous, owner) => {
       const policyRow = await currentPolicyRow(client, current, project.id);
       const pending = await pendingRequest(client, current, previous.id);
-      const latest = await latestRequest(client, current, previous.id);
+      /**
+       * The scoped live pending pointer is the current review; a newer
+       * restored request is history and must never displace it. Only when the
+       * task has no live review at all does a restored request appear, as a
+       * frozen record with no status.
+       */
+      const live = await latestRequest(client, current, previous.id);
+      const latest =
+        pending === undefined
+          ? live
+          : ((await requestById(
+              client,
+              current,
+              project.id,
+              previous.id,
+              pending.id,
+            )) ?? live);
+      const historical =
+        latest === undefined
+          ? await latestRestoredRequest(client, current, previous.id)
+          : undefined;
       const savedDecision = await latestDecisionRow(
         client,
         current,
         previous.id,
       );
+      /**
+       * A frozen restored record keeps its own historical decision; the live
+       * projection above deliberately ignores restored requests, so the
+       * decision is read for that request directly.
+       */
+      const restoredDecision =
+        historical === undefined
+          ? undefined
+          : (
+              await client.query<DecisionRow>(
+                `SELECT ${DECISION_COLUMNS} FROM public.task_review_decisions
+                WHERE workspace_id=$1 AND request_id=$2`,
+                [current.workspaceId, historical.id],
+              )
+            ).rows[0];
+      const record = latest ?? historical;
+      const shownDecision =
+        latest !== undefined ? savedDecision : restoredDecision;
       let detail: TaskReviewRequestDetail | null = null;
-      if (latest !== undefined) {
+      if (record !== undefined) {
         const submission = await submissionRow(
           client,
           current,
           project.id,
-          latest.submission_id,
+          record.submission_id,
         );
         if (submission !== undefined)
           detail = taskReviewRequestDetailSchema.parse({
-            ...request(latest),
+            ...request(record),
             result: submission.result,
             submitter_id: submission.submitter_id,
             submitted_at: new Date(submission.created_at).toISOString(),
@@ -1340,9 +1428,9 @@ export async function getTaskReviewStatus(
         task_id: previous.id,
         task_version: previous.version,
         request: detail,
-        decision: savedDecision === undefined ? null : decision(savedDecision),
+        decision: shownDecision === undefined ? null : decision(shownDecision),
         status:
-          pending !== undefined ? 'pending' : (savedDecision?.decision ?? null),
+          pending !== undefined ? 'pending' : (shownDecision?.decision ?? null),
         eligibility: {
           binding,
           pinned: pin.reviewRequired,

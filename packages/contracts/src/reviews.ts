@@ -117,11 +117,17 @@ export const taskReviewStatusSchema = z.enum([
   'changes_requested',
 ]);
 
-/** The bounded review projection: one request plus its at-most-one decision. */
+/**
+ * The bounded review projection: one request plus its at-most-one decision.
+ *
+ * `status` is null for a restored request that has no decision: a restored
+ * request is history, never a live pending pointer, so the frozen projection
+ * must not claim pending authority for it.
+ */
 export const taskReviewSchema = z.strictObject({
   request: taskReviewRequestSchema,
   decision: taskReviewDecisionSchema.nullable(),
-  status: taskReviewStatusSchema,
+  status: taskReviewStatusSchema.nullable(),
 });
 
 /**

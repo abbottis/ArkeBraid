@@ -5,7 +5,9 @@ import type {
   ProjectExportV2,
   ProjectExportV3,
   ProjectExportV4,
+  ProjectExportV5,
   ProjectImportV4Counts,
+  ProjectImportV5Counts,
 } from '@arkebraid/contracts';
 import {
   deterministicUuid,
@@ -49,6 +51,11 @@ const topoRootId = '00000000-0000-4000-8000-000000000020';
 const topoChildId = '00000000-0000-4000-8000-000000000021';
 const topoSiblingId = '00000000-0000-4000-8000-000000000022';
 const topoGrandchildId = '00000000-0000-4000-8000-000000000023';
+const reviewPolicyId = '00000000-0000-4000-8000-000000000060';
+const reviewRequestId = '00000000-0000-4000-8000-000000000061';
+const reviewDecisionId = '00000000-0000-4000-8000-000000000062';
+const reviewGenerationId = '00000000-0000-4000-8000-000000000063';
+const otherReviewPolicyId = '00000000-0000-4000-8000-000000000064';
 
 const sessionHash = 'a'.repeat(64);
 const tokenHash = 'b'.repeat(64);
@@ -518,6 +525,158 @@ function makeV4MergeBundle(
   } as unknown as ProjectExportV4;
 }
 
+type ReviewPolicyEntry = ProjectExportV5['review_policies'][number];
+type ReviewRequestEntry = ProjectExportV5['review_requests'][number];
+type ReviewDecisionEntry = ProjectExportV5['review_decisions'][number];
+
+function makeReviewPolicy(
+  overrides: Record<string, unknown> = {},
+): ReviewPolicyEntry {
+  return {
+    id: reviewPolicyId,
+    mode: 'review',
+    revision_version: 1,
+    actor_id: participantId,
+    created_at: instant,
+    restored: false,
+    ...overrides,
+  } as ReviewPolicyEntry;
+}
+
+function makeReviewRequest(
+  taskId: string,
+  overrides: Record<string, unknown> = {},
+): ReviewRequestEntry {
+  return {
+    id: reviewRequestId,
+    task_id: taskId,
+    submission_id: submissionId,
+    mode: 'claimed',
+    request_version: 1,
+    task_version: 3,
+    expected_task_version: 3,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    generation: reviewGenerationId,
+    requested_by_id: participantId,
+    requested_at: instant,
+    restored: false,
+    ...overrides,
+  } as ReviewRequestEntry;
+}
+
+function makeReviewDecision(
+  overrides: Record<string, unknown> = {},
+): ReviewDecisionEntry {
+  return {
+    id: reviewDecisionId,
+    request_id: reviewRequestId,
+    decision: 'accepted',
+    reviewer_id: agentId,
+    reason: '',
+    decided_at: instant,
+    restored: false,
+    ...overrides,
+  } as ReviewDecisionEntry;
+}
+
+function makeV5Bundle(
+  policies: ReviewPolicyEntry[] = [makeReviewPolicy()],
+  requests: ReviewRequestEntry[] = [makeReviewRequest(rootTaskId)],
+  decisions: ReviewDecisionEntry[] = [makeReviewDecision()],
+): ProjectExportV5 {
+  const base = makeV4Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 5,
+    review_policies: policies,
+    review_requests: requests,
+    review_decisions: decisions,
+  } as unknown as ProjectExportV5;
+}
+
+function makeV5MergeBundle(
+  taskId: string,
+  policies: ReviewPolicyEntry[] = [makeReviewPolicy()],
+  requests: ReviewRequestEntry[] = [makeReviewRequest(taskId)],
+  decisions: ReviewDecisionEntry[] = [makeReviewDecision()],
+): ProjectExportV5 {
+  const base = makeV4MergeBundle(
+    [makeSubmission(taskId)],
+    [makeEvidenceRow(taskId)],
+  ) as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 5,
+    review_policies: policies,
+    review_requests: requests,
+    review_decisions: decisions,
+  } as unknown as ProjectExportV5;
+}
+
+function makeStoredReviewPolicy(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: reviewPolicyId,
+    mode: 'review',
+    revision_version: 1,
+    actor_id: ownerId,
+    restored: true,
+    source_actor_id: participantId,
+    created_at_iso: instantMicro,
+    source_created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
+function makeStoredReviewRequest(
+  taskId: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: reviewRequestId,
+    task_id: taskId,
+    submission_id: submissionId,
+    mode: 'claimed',
+    request_version: 1,
+    task_version: 3,
+    expected_task_version: 3,
+    criterion_ref: 'acceptance_criteria',
+    criterion_version: '3',
+    criterion_digest: criterionDigest,
+    criterion_text: 'It works',
+    criteria_missing: false,
+    generation: reviewGenerationId,
+    requested_by_id: ownerId,
+    restored: true,
+    source_requested_by_id: participantId,
+    created_at_iso: instantMicro,
+    source_created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
+function makeStoredReviewDecision(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: reviewDecisionId,
+    request_id: reviewRequestId,
+    decision: 'accepted',
+    reviewer_id: agentId,
+    reason: '',
+    restored: true,
+    source_reviewer_id: agentId,
+    created_at_iso: instantMicro,
+    source_created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
 function makeV2Bundle(): ProjectExportV2 {
   const base = makeBundle() as unknown as Record<string, unknown>;
   return {
@@ -561,6 +720,10 @@ interface FakeState {
   comments: { id: string }[];
   submissions: Record<string, unknown>[];
   evidence: Record<string, unknown>[];
+  reviewPolicies: Record<string, unknown>[];
+  reviewRequests: Record<string, unknown>[];
+  reviewDecisions: Record<string, unknown>[];
+  pendingReviews: Record<string, unknown>[];
   externalLinks: {
     id: string;
     task_id: string;
@@ -660,6 +823,10 @@ function seedState(): FakeState {
     comments: [],
     submissions: [],
     evidence: [],
+    reviewPolicies: [],
+    reviewRequests: [],
+    reviewDecisions: [],
+    pendingReviews: [],
     externalLinks: [],
     nextTaskNumber: 100,
     audits: [],
@@ -800,6 +967,14 @@ function route(
   if (sql.includes('FROM public.task_submissions'))
     return result(state.submissions);
   if (sql.includes('FROM public.task_evidence')) return result(state.evidence);
+  if (sql.includes('FROM public.task_review_pending'))
+    return result(state.pendingReviews);
+  if (sql.includes('FROM public.project_review_policies'))
+    return result(state.reviewPolicies);
+  if (sql.includes('FROM public.task_review_decisions AS d'))
+    return result(state.reviewDecisions);
+  if (sql.includes('FROM public.task_reviews'))
+    return result(state.reviewRequests);
   if (sql.includes('FROM public.task_external_links')) {
     const legacyOnly =
       sql.includes("provider='github'") &&
@@ -849,6 +1024,11 @@ function fakePool(state: FakeState): Pool {
 
 function writes(state: FakeState): string[] {
   return state.queries.filter((sql) => /\b(INSERT|UPDATE|DELETE)\b/i.test(sql));
+}
+
+/** Writes that change project content, ignoring idempotency bookkeeping. */
+function domainWrites(state: FakeState): string[] {
+  return writes(state).filter((sql) => !/idempotency_records/i.test(sql));
 }
 
 describe('deterministicUuid', () => {
@@ -2513,6 +2693,454 @@ describe('V4 native self-merge', () => {
         dry_run: true,
         restore_decisions: true,
         bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+});
+
+describe('import fence for a local pending review', () => {
+  function pendingState(): FakeState {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
+    state.pendingReviews = [{ task_id: mergeTaskId }];
+    return state;
+  }
+
+  it('refuses a new child under a task awaiting review, also in a dry run', async () => {
+    const state = pendingState();
+    const bundle = makeV3MergeBundle(mergeTaskId, []);
+    bundle.tasks = [...bundle.tasks, makeTask(childTaskId, mergeTaskId, 8)];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    expect(domainWrites(state)).toEqual([]);
+  });
+
+  it('refuses a new prerequisite on a dependent that awaits review', async () => {
+    const state = pendingState();
+    const bundle = makeV3MergeBundle(mergeTaskId, []);
+    bundle.tasks = [...bundle.tasks, makeTask(childTaskId, null, 8)];
+    bundle.dependencies = [
+      {
+        prerequisite_task_id: childTaskId,
+        dependent_task_id: mergeTaskId,
+        created_by_id: participantId,
+        created_at: instant,
+      },
+    ];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('refuses a new active blocker on a task awaiting review', async () => {
+    const state = pendingState();
+    const bundle = makeV3MergeBundle(mergeTaskId, []);
+    bundle.manual_blockers = [
+      {
+        id: '00000000-0000-4000-8000-000000000019',
+        task_id: mergeTaskId,
+        reason: 'Waiting on an external decision',
+        set_by_id: participantId,
+        set_at: instant,
+        cleared_by_id: null,
+        cleared_at: null,
+      },
+    ];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'review_required' });
+    expect(domainWrites(state)).toEqual([]);
+  });
+
+  it('leaves an unchanged native self-merge and an ungated project alone', async () => {
+    const state = pendingState();
+    const unchanged = makeV3MergeBundle(mergeTaskId, []);
+    unchanged.questions = [];
+    unchanged.comments = [];
+    unchanged.task_progress = [];
+
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: unchanged,
+      },
+    );
+    expect(preview.value.created.tasks).toBe(0);
+    expect(writes(state)).toEqual([]);
+
+    // The same child is accepted once the local task is no longer pending.
+    const free = seedState();
+    free.tasks = [{ id: mergeTaskId, number: 7 }];
+    const bundle = makeV3MergeBundle(mergeTaskId, []);
+    bundle.tasks = [...bundle.tasks, makeTask(childTaskId, mergeTaskId, 8)];
+    const applied = await importProjectMerge(
+      fakePool(free),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        bundle,
+      },
+    );
+    expect(applied.value.created.tasks).toBe(1);
+  });
+});
+
+describe('V5 review history transfer', () => {
+  it('requires both restore_decisions and restore_reviews, and rejects the scope elsewhere', async () => {
+    const state = seedState();
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        bundle: makeV5Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    // An older bundle has no review scope, so the new flag is unknown there.
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV4Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_reviews: true,
+        bundle: makeBundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('previews a V5 create without writes and counts the review graph', async () => {
+    const state = seedState();
+    const preview = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      restore_decisions: true,
+      restore_reviews: true,
+      bundle: makeV5Bundle(),
+    });
+    expect((preview.value as { schema_version?: number }).schema_version).toBe(
+      5,
+    );
+    const created = preview.value.created as ProjectImportV5Counts;
+    expect(created.review_policies).toBe(1);
+    expect(created.review_requests).toBe(1);
+    expect(created.review_decisions).toBe(1);
+    expect(created.task_submissions).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('restores review history as history with source actor, time and ordinal, and no live pointer', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      restore_decisions: true,
+      restore_reviews: true,
+      bundle: makeV5Bundle(),
+    });
+    const created = outcome.value.created as ProjectImportV5Counts;
+    expect(created.review_policies).toBe(1);
+    expect(created.review_requests).toBe(1);
+    expect(created.review_decisions).toBe(1);
+
+    const policy = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.project_review_policies'),
+    );
+    expect(policy).toBeDefined();
+    // The restored revision keeps its source ordinal and source actor, while
+    // the local attribution is the importing principal.
+    expect(policy!.sql).toContain('true');
+    expect(policy!.params[4]).toBe(1);
+    expect(policy!.params[5]).toBe(ownerId);
+    expect(policy!.params[7]).toBe(participantId);
+    expect(policy!.params[6]).toBe(instant);
+
+    const request = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_reviews'),
+    );
+    expect(request).toBeDefined();
+    expect(request!.sql).toContain('true');
+    expect(request!.params[6]).toBe(1);
+    expect(request!.params[15]).toBe(ownerId);
+    expect(request!.params[17]).toBe(participantId);
+
+    const decision = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_review_decisions'),
+    );
+    expect(decision).toBeDefined();
+    expect(decision!.sql).toContain('true');
+    expect(decision!.params[9]).toBe(agentId);
+
+    // History only: no live pending pointer and no review-bound claim.
+    expect(
+      writes(state).filter((sql) => sql.includes('task_review_pending')),
+    ).toEqual([]);
+    expect(
+      writes(state).filter(
+        (sql) =>
+          sql.includes('INSERT INTO public.claims') &&
+          sql.toLowerCase().includes('true'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('keeps a V5 native self-merge idempotent with no review writes or audit', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
+    state.reviewPolicies = [makeStoredReviewPolicy()];
+    state.reviewRequests = [makeStoredReviewRequest(mergeTaskId)];
+    state.reviewDecisions = [makeStoredReviewDecision()];
+    // A project that already holds restored history exports `restored: true`,
+    // so the second hop compares against those exact rows.
+    const noOp: ProjectExportV5 = {
+      ...makeV5MergeBundle(
+        mergeTaskId,
+        [makeReviewPolicy({ restored: true })],
+        [makeReviewRequest(mergeTaskId, { restored: true })],
+        [makeReviewDecision({ restored: true })],
+      ),
+      questions: [],
+      comments: [],
+      task_progress: [],
+    };
+
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: noOp,
+      },
+    );
+    const previewCreated = preview.value.created as ProjectImportV5Counts;
+    const previewSkipped = preview.value.skipped as ProjectImportV5Counts;
+    expect(previewCreated.review_policies).toBe(0);
+    expect(previewSkipped.review_policies).toBe(1);
+    expect(previewSkipped.review_requests).toBe(1);
+    expect(previewSkipped.review_decisions).toBe(1);
+    expect(writes(state)).toEqual([]);
+
+    const applied = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: noOp,
+      },
+    );
+    expect(applied.replayed).toBe(false);
+    expect(
+      writes(state).filter(
+        (sql) =>
+          sql.includes('public.review') || sql.includes('public.task_review'),
+      ),
+    ).toEqual([]);
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('INSERT INTO public.activity_log'),
+      ),
+    ).toBe(false);
+  });
+
+  it('rejects a review ordinal already held by another row before any write', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
+    state.reviewPolicies = [
+      makeStoredReviewPolicy({
+        id: otherReviewPolicyId,
+        restored: false,
+        source_actor_id: null,
+        source_created_at_iso: null,
+      }),
+    ];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5MergeBundle(mergeTaskId),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(
+      writes(state).filter((sql) =>
+        sql.includes('public.project_review_policies'),
+      ),
+    ).toEqual([]);
+  });
+
+  it('rejects a review request for a task matched by number only', async () => {
+    const state = seedState();
+    // The bundle task id is unknown, so the merge falls back to its number.
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
+    state.reviewPolicies = [makeStoredReviewPolicy()];
+    const bundle = makeV5MergeBundle(otherTaskId, [], [], []);
+    bundle.review_policies = [makeReviewPolicy({ revision_version: 2 })];
+
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('rejects malformed review graphs before any effect', async () => {
+    const cases: (bundle: ProjectExportV5, reason: string) => void = () => {};
+    expect(cases).toBeDefined();
+
+    // A request raised by someone other than the submission's submitter.
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest(rootTaskId, { requested_by_id: agentId })],
+          [makeReviewDecision()],
+        ),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+
+    // A decision recorded before the request it decides.
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest(rootTaskId)],
+          [makeReviewDecision({ decided_at: '2026-11-16T16:59:59.000Z' })],
+        ),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+
+    // A reviewer who is the submitter cannot decide their own submission.
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest(rootTaskId)],
+          [makeReviewDecision({ reviewer_id: participantId })],
+        ),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+
+    // A request whose immutable criterion does not match its submission.
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest(rootTaskId, { criterion_version: '4' })],
+          [makeReviewDecision()],
+        ),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+
+    // A second decision for one request.
+    await expect(
+      importProjectCreate(fakePool(seedState()), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: makeV5Bundle(
+          [makeReviewPolicy()],
+          [makeReviewRequest(rootTaskId)],
+          [
+            makeReviewDecision(),
+            makeReviewDecision({ id: otherReviewPolicyId }),
+          ],
+        ),
       }),
     ).rejects.toMatchObject({ code: 'validation_failed' });
   });

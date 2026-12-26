@@ -107,6 +107,39 @@ const history: TaskReview[] = [
 ];
 
 describe('task review view', () => {
+  it('labels an unresolved restored request as restored history, never pending', () => {
+    const restored: TaskReview = {
+      request: { ...request, restored: true },
+      decision: null,
+      status: null,
+    };
+    // The server reports the restored record with no status and no authority.
+    const markup = render(
+      view({
+        request: {
+          ...request,
+          restored: true,
+          result: 'The submitted result text',
+          submitter_id: submitterId,
+          submitted_at: '2026-01-01T00:05:00.000Z',
+        },
+        decision: null,
+        status: null,
+        eligibility: {
+          ...view().eligibility,
+          binding: 'direct',
+          can_submit: false,
+          can_decide: false,
+          decision_blocked_reason: 'not_pending',
+        },
+      }),
+      { history: [restored] },
+    );
+    expect(markup).toContain('task-review-history');
+    expect(markup).toContain('Restored review history');
+    expect(markup).not.toContain('Waiting for a decision');
+  });
+
   it('renders nothing for an ordinary direct task with no review history', () => {
     const markup = render(
       view({

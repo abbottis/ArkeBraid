@@ -12,6 +12,7 @@ import {
   projectImportV2ResponseSchema,
   projectImportV3ResponseSchema,
   projectImportV4ResponseSchema,
+  projectImportV5ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportBundle,
@@ -23,7 +24,11 @@ import {
   type ProjectImportV2Counts,
   type ProjectImportV3Counts,
   type ProjectImportV4Counts,
+  type ProjectImportV5Counts,
+  type ExportReviewPolicy,
   type ExportTaskEvidence,
+  type ExportTaskReviewDecision,
+  type ExportTaskReviewRequest,
   type ExportTaskSubmission,
 } from '@arkebraid/contracts';
 import {
@@ -51,7 +56,10 @@ import {
   type SubmissionRow,
 } from './evidence.js';
 import {
+  exportReviewPolicy,
   exportTaskEvidence,
+  exportTaskReviewDecision,
+  exportTaskReviewRequest,
   exportTaskSubmission,
 } from './portability-export.js';
 import {
@@ -159,6 +167,24 @@ function emptyImportV4Counts(): ProjectImportV4Counts {
   };
 }
 
+function emptyImportV5Counts(): ProjectImportV5Counts {
+  return {
+    ...emptyImportV4Counts(),
+    review_policies: 0,
+    review_requests: 0,
+    review_decisions: 0,
+  };
+}
+
+/** The V4 report shape is frozen: review counters are V5-only. */
+function v4Counts(counts: ProjectImportV5Counts): ProjectImportV4Counts {
+  return {
+    ...v3Counts(counts),
+    task_submissions: counts.task_submissions,
+    task_evidence: counts.task_evidence,
+  };
+}
+
 /** The V3 report shape is frozen: evidence counters are V4-only. */
 function v3Counts(counts: ProjectImportV4Counts): ProjectImportV3Counts {
   return {
@@ -252,9 +278,12 @@ const exactId = (map: Map<string, string>) => {
   };
 };
 
-function bundleCounts(bundle: ProjectExportBundle): ProjectImportV4Counts {
-  const counts: ProjectImportV4Counts = {
-    ...emptyImportV3Counts(),
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV5Counts {
+  const counts: ProjectImportV5Counts = {
+    ...emptyImportV4Counts(),
+    review_policies: 0,
+    review_requests: 0,
+    review_decisions: 0,
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
     tasks: bundle.tasks.length,
@@ -276,11 +305,39 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV4Counts {
   } else {
     counts.artifact_references = bundle.artifact_references.length;
   }
-  if (bundle.schema_version === 4) {
+  if (bundle.schema_version === 4 || bundle.schema_version === 5) {
     counts.task_submissions = bundle.task_submissions.length;
     counts.task_evidence = bundle.task_evidence.length;
   }
+  if (bundle.schema_version === 5) {
+    counts.review_policies = bundle.review_policies.length;
+    counts.review_requests = bundle.review_requests.length;
+    counts.review_decisions = bundle.review_decisions.length;
+  }
   return counts;
+}
+
+/**
+ * Restore consent is explicit and scoped. Every graph from V2 on needs
+ * `restore_decisions`; a V5 graph additionally needs `restore_reviews`. A
+ * `restore_reviews` flag on an older bundle names a scope that bundle cannot
+ * carry, so it is rejected instead of silently ignored.
+ */
+function assertRestoreConsent(
+  bundle: ProjectExportBundle,
+  restoreDecisions: boolean | undefined,
+  restoreReviews: boolean | undefined,
+): void {
+  if (bundle.schema_version === 1) {
+    if (restoreReviews === true) throw new DomainError('validation_failed');
+    return;
+  }
+  if (!restoreDecisions) throw new DomainError('validation_failed');
+  if (bundle.schema_version === 5) {
+    if (!restoreReviews) throw new DomainError('validation_failed');
+    return;
+  }
+  if (restoreReviews === true) throw new DomainError('validation_failed');
 }
 
 /**
@@ -634,7 +691,11 @@ function previewPrincipalWarnings(
   for (const comment of bundle.comments) {
     map.required(comment.author_id);
   }
-  if (bundle.schema_version === 3 || bundle.schema_version === 4) {
+  if (
+    bundle.schema_version === 3 ||
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5
+  ) {
     for (const reference of bundle.artifact_references) {
       map.required(reference.created_by_id);
     }
@@ -649,6 +710,13 @@ function previewPrincipalWarnings(
     for (const revision of bundle.decision_revisions)
       map.required(revision.author_id);
     for (const event of bundle.decision_events) map.required(event.actor_id);
+  }
+  if (bundle.schema_version === 5) {
+    for (const policy of bundle.review_policies) map.required(policy.actor_id);
+    for (const request of bundle.review_requests)
+      map.required(request.requested_by_id);
+    for (const decision of bundle.review_decisions)
+      map.required(decision.reviewer_id);
   }
   for (const dependency of bundle.external_dependencies) {
     warn(
@@ -875,7 +943,9 @@ interface EvidenceGraphArgs {
   client: PoolClient;
   workspaceId: string;
   projectId: string;
-  bundle: Extract<ProjectExportBundle, { schema_version: 4 }>;
+  bundle:
+    | Extract<ProjectExportBundle, { schema_version: 4 }>
+    | Extract<ProjectExportBundle, { schema_version: 5 }>;
   write: boolean;
   map: PrincipalMap;
   taskIdOf: Map<string, string>;
@@ -886,6 +956,12 @@ interface EvidenceGraphArgs {
   detId: (kind: string, oldId: string) => string;
   created: ProjectImportV4Counts;
   skipped: ProjectImportV4Counts;
+  /**
+   * Optional out-parameter: source submission id -> resolved target id. V5
+   * needs the resolved submission ids so a review request can never link a
+   * submission that the evidence graph did not resolve exactly.
+   */
+  submissionIdOf?: Map<string, string>;
 }
 
 /**
@@ -950,7 +1026,7 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
     fresh: boolean;
   }
   const plannedSubmissions: PlannedSubmission[] = [];
-  const submissionIdOf = new Map<string, string>();
+  const submissionIdOf = args.submissionIdOf ?? new Map<string, string>();
   const reservedSubmissionIds = new Set<string>();
 
   for (const entry of bundle.task_submissions) {
@@ -1201,6 +1277,467 @@ async function importEvidenceGraph(args: EvidenceGraphArgs): Promise<void> {
   }
 }
 
+interface StoredReviewPolicy {
+  id: string;
+  mode: 'direct' | 'review';
+  revision_version: number;
+  actor_id: string;
+  restored: boolean;
+  source_actor_id: string | null;
+  created_at_iso: string;
+  source_created_at_iso: string | null;
+}
+
+interface StoredReviewRequest {
+  id: string;
+  task_id: string;
+  submission_id: string;
+  mode: 'claimed' | 'quick' | 'grouping';
+  request_version: number;
+  task_version: number;
+  expected_task_version: number;
+  criterion_ref: 'acceptance_criteria';
+  criterion_version: string;
+  criterion_digest: string;
+  criterion_text: string;
+  criteria_missing: boolean;
+  generation: string | null;
+  requested_by_id: string;
+  restored: boolean;
+  source_requested_by_id: string | null;
+  created_at_iso: string;
+  source_created_at_iso: string | null;
+}
+
+interface StoredReviewDecision {
+  id: string;
+  request_id: string;
+  decision: 'accepted' | 'changes_requested';
+  reviewer_id: string;
+  reason: string;
+  restored: boolean;
+  source_reviewer_id: string | null;
+  created_at_iso: string;
+  source_created_at_iso: string | null;
+}
+
+function sameReviewPolicyExport(
+  left: ExportReviewPolicy,
+  right: ExportReviewPolicy,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.mode === right.mode &&
+    left.revision_version === right.revision_version &&
+    left.actor_id === right.actor_id &&
+    left.restored === right.restored &&
+    sameInstant(left.created_at, right.created_at)
+  );
+}
+
+function sameReviewRequestExport(
+  left: ExportTaskReviewRequest,
+  right: ExportTaskReviewRequest,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.task_id === right.task_id &&
+    left.submission_id === right.submission_id &&
+    left.mode === right.mode &&
+    left.request_version === right.request_version &&
+    left.task_version === right.task_version &&
+    left.expected_task_version === right.expected_task_version &&
+    left.criterion_ref === right.criterion_ref &&
+    left.criterion_version === right.criterion_version &&
+    left.criterion_digest === right.criterion_digest &&
+    left.criterion_text === right.criterion_text &&
+    left.criteria_missing === right.criteria_missing &&
+    left.generation === right.generation &&
+    left.requested_by_id === right.requested_by_id &&
+    left.restored === right.restored &&
+    sameInstant(left.requested_at, right.requested_at)
+  );
+}
+
+function sameReviewDecisionExport(
+  left: ExportTaskReviewDecision,
+  right: ExportTaskReviewDecision,
+): boolean {
+  return (
+    left.id === right.id &&
+    left.request_id === right.request_id &&
+    left.decision === right.decision &&
+    left.reviewer_id === right.reviewer_id &&
+    left.reason === right.reason &&
+    left.restored === right.restored &&
+    sameInstant(left.decided_at, right.decided_at)
+  );
+}
+
+interface ReviewGraphArgs {
+  client: PoolClient;
+  workspaceId: string;
+  projectId: string;
+  bundle: Extract<ProjectExportBundle, { schema_version: 5 }>;
+  write: boolean;
+  map: PrincipalMap;
+  taskIdOf: Map<string, string>;
+  numberMappedTaskIds: Set<string>;
+  /** Source submission id -> resolved target id, filled by the V4 graph. */
+  submissionIdOf: Map<string, string>;
+  detId: (kind: string, oldId: string) => string;
+  created: ProjectImportV5Counts;
+  skipped: ProjectImportV5Counts;
+}
+
+/**
+ * V5 review graph: immutable policy revisions, requests and decisions.
+ *
+ * Every row is planned and compared before the first write. Restored rows
+ * keep their original source actor, source time and source ordinal in the
+ * `source_*` columns and are stored with `restored = true`, so they can never
+ * become the active policy, a live pending pointer or review authority.
+ *
+ * Only rows whose source task and source submission were resolved exactly are
+ * restorable: a task matched by number alone is rejected, so a raw task
+ * number can never silently bind a review link, and a submission the
+ * evidence graph did not resolve cannot be linked at all. Ordinals that the
+ * target project already holds for a different row are rejected rather than
+ * remapped, because remapping would break the source sequence.
+ */
+async function importReviewGraph(args: ReviewGraphArgs): Promise<void> {
+  const {
+    client,
+    workspaceId,
+    projectId,
+    bundle,
+    write,
+    map,
+    taskIdOf,
+    numberMappedTaskIds,
+    submissionIdOf,
+    detId,
+    created,
+    skipped,
+  } = args;
+
+  const existingPolicies = await client.query<StoredReviewPolicy>(
+    `SELECT id, mode, revision_version, actor_id, restored, source_actor_id,
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+            to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+     FROM public.project_review_policies
+     WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingRequests = await client.query<StoredReviewRequest>(
+    `SELECT id, task_id, submission_id, mode, request_version, task_version,
+            expected_task_version, criterion_ref, criterion_version,
+            criterion_digest, criterion_text, criteria_missing, generation,
+            requested_by_id, restored, source_requested_by_id,
+            to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+            to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+     FROM public.task_reviews
+     WHERE workspace_id=$1 AND project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const existingDecisions = await client.query<StoredReviewDecision>(
+    `SELECT d.id, d.request_id, d.decision, d.reviewer_id, d.reason, d.restored,
+            d.source_reviewer_id,
+            to_char(d.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+            to_char(d.source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+     FROM public.task_review_decisions AS d
+     JOIN public.task_reviews AS r
+       ON r.workspace_id=d.workspace_id AND r.id=d.request_id
+     WHERE d.workspace_id=$1 AND r.project_id=$2`,
+    [workspaceId, projectId],
+  );
+  const policyById = new Map(
+    existingPolicies.rows.map((row) => [row.id, row] as const),
+  );
+  const requestById = new Map(
+    existingRequests.rows.map((row) => [row.id, row] as const),
+  );
+  const decisionById = new Map(
+    existingDecisions.rows.map((row) => [row.id, row] as const),
+  );
+
+  interface PlannedPolicy {
+    entry: ExportReviewPolicy;
+    targetId: string;
+    actorId: string;
+  }
+  interface PlannedRequest {
+    entry: ExportTaskReviewRequest;
+    targetId: string;
+    taskId: string;
+    submissionId: string;
+    requesterId: string;
+  }
+  interface PlannedDecision {
+    entry: ExportTaskReviewDecision;
+    targetId: string;
+    taskId: string;
+    requestId: string;
+    reviewerId: string;
+  }
+
+  const plannedPolicies: PlannedPolicy[] = [];
+  const plannedRequests: PlannedRequest[] = [];
+  const plannedDecisions: PlannedDecision[] = [];
+  const reservedPolicyIds = new Set<string>();
+  const reservedRequestIds = new Set<string>();
+  const reservedDecisionIds = new Set<string>();
+  /** Target ordinals already taken, native or restored, by any other row. */
+  const takenPolicyOrdinals = new Map(
+    existingPolicies.rows.map((row) => [row.revision_version, row.id] as const),
+  );
+  const takenRequestOrdinals = new Map<string, string>(
+    existingRequests.rows.map(
+      (row) => [`${row.task_id}\u0000${row.request_version}`, row.id] as const,
+    ),
+  );
+  const resolvedRequests = new Map<string, string>();
+
+  const ordinalConflict = <K>(
+    taken: Map<K, string>,
+    ordinal: K,
+    candidate: string,
+  ): boolean => {
+    const owner = taken.get(ordinal);
+    return owner !== undefined && owner !== candidate;
+  };
+
+  for (const entry of bundle.review_policies) {
+    const candidate = detId('reviewPolicy', entry.id);
+    if (reservedPolicyIds.has(candidate)) {
+      throw new DomainError('validation_failed');
+    }
+    const matched = policyById.has(entry.id)
+      ? entry.id
+      : policyById.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      if (reservedPolicyIds.has(matched)) {
+        throw new DomainError('validation_failed');
+      }
+      const stored = policyById.get(matched)!;
+      const expectedActor = stored.restored ? map.required(entry.actor_id) : '';
+      if (
+        !sameReviewPolicyExport(exportReviewPolicy(stored), entry) ||
+        stored.actor_id !== (stored.restored ? expectedActor : stored.actor_id)
+      ) {
+        throw new DomainError('validation_failed');
+      }
+      reservedPolicyIds.add(matched);
+      skipped.review_policies++;
+      continue;
+    }
+    if (
+      ordinalConflict(takenPolicyOrdinals, entry.revision_version, candidate)
+    ) {
+      throw new DomainError('validation_failed');
+    }
+    reservedPolicyIds.add(candidate);
+    takenPolicyOrdinals.set(entry.revision_version, candidate);
+    plannedPolicies.push({
+      entry,
+      targetId: candidate,
+      actorId: map.required(entry.actor_id),
+    });
+  }
+
+  for (const entry of bundle.review_requests) {
+    if (numberMappedTaskIds.has(entry.task_id)) {
+      throw new DomainError('validation_failed');
+    }
+    const taskId = taskIdOf.get(entry.task_id);
+    if (taskId === undefined) throw new DomainError('validation_failed');
+    const submissionId = submissionIdOf.get(entry.submission_id);
+    if (submissionId === undefined) throw new DomainError('validation_failed');
+    const candidate = detId('taskReview', entry.id);
+    if (reservedRequestIds.has(candidate)) {
+      throw new DomainError('validation_failed');
+    }
+    const matched = requestById.has(entry.id)
+      ? entry.id
+      : requestById.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      if (reservedRequestIds.has(matched)) {
+        throw new DomainError('validation_failed');
+      }
+      const stored = requestById.get(matched)!;
+      const expectedRequester = stored.restored
+        ? map.required(entry.requested_by_id)
+        : '';
+      if (
+        !sameReviewRequestExport(exportTaskReviewRequest(stored), entry) ||
+        stored.submission_id !== submissionId ||
+        stored.requested_by_id !==
+          (stored.restored ? expectedRequester : stored.requested_by_id)
+      ) {
+        throw new DomainError('validation_failed');
+      }
+      reservedRequestIds.add(matched);
+      skipped.review_requests++;
+      resolvedRequests.set(entry.id, matched);
+      continue;
+    }
+    const ordinal = `${taskId}\u0000${entry.request_version}`;
+    if (ordinalConflict(takenRequestOrdinals, ordinal, candidate)) {
+      throw new DomainError('validation_failed');
+    }
+    reservedRequestIds.add(candidate);
+    takenRequestOrdinals.set(ordinal, candidate);
+    plannedRequests.push({
+      entry,
+      targetId: candidate,
+      taskId,
+      submissionId,
+      requesterId: map.required(entry.requested_by_id),
+    });
+    resolvedRequests.set(entry.id, candidate);
+  }
+
+  for (const entry of bundle.review_decisions) {
+    const requestId = resolvedRequests.get(entry.request_id);
+    if (requestId === undefined) throw new DomainError('validation_failed');
+    const request = plannedRequests.find((row) => row.targetId === requestId);
+    const taskId =
+      request !== undefined
+        ? request.taskId
+        : requestById.get(requestId)!.task_id;
+    const submitter =
+      request !== undefined
+        ? request.entry.requested_by_id
+        : (requestById.get(requestId)!.source_requested_by_id ??
+          requestById.get(requestId)!.requested_by_id);
+    if (entry.reviewer_id === submitter) {
+      throw new DomainError('validation_failed');
+    }
+    const candidate = detId('taskReviewDecision', entry.id);
+    if (reservedDecisionIds.has(candidate)) {
+      throw new DomainError('validation_failed');
+    }
+    const matched = decisionById.has(entry.id)
+      ? entry.id
+      : decisionById.has(candidate)
+        ? candidate
+        : null;
+    if (matched !== null) {
+      if (reservedDecisionIds.has(matched)) {
+        throw new DomainError('validation_failed');
+      }
+      const stored = decisionById.get(matched)!;
+      const expectedReviewer = stored.restored
+        ? map.required(entry.reviewer_id)
+        : '';
+      if (
+        !sameReviewDecisionExport(exportTaskReviewDecision(stored), entry) ||
+        stored.request_id !== requestId ||
+        stored.reviewer_id !==
+          (stored.restored ? expectedReviewer : stored.reviewer_id)
+      ) {
+        throw new DomainError('validation_failed');
+      }
+      reservedDecisionIds.add(matched);
+      skipped.review_decisions++;
+      continue;
+    }
+    reservedDecisionIds.add(candidate);
+    plannedDecisions.push({
+      entry,
+      targetId: candidate,
+      taskId,
+      requestId,
+      reviewerId: map.required(entry.reviewer_id),
+    });
+  }
+
+  created.review_policies += plannedPolicies.length;
+  created.review_requests += plannedRequests.length;
+  created.review_decisions += plannedDecisions.length;
+  if (!write) return;
+
+  for (const planned of plannedPolicies) {
+    await client.query(
+      `INSERT INTO public.project_review_policies
+       (id, workspace_id, project_id, mode, revision_version, actor_id,
+        created_at, restored, source_actor_id, source_created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,true,$8,$7)`,
+      [
+        planned.targetId,
+        workspaceId,
+        projectId,
+        planned.entry.mode,
+        planned.entry.revision_version,
+        planned.actorId,
+        planned.entry.created_at,
+        planned.entry.actor_id,
+      ],
+    );
+  }
+
+  for (const planned of plannedRequests) {
+    const { entry } = planned;
+    await client.query(
+      `INSERT INTO public.task_reviews
+       (id, workspace_id, project_id, task_id, submission_id, mode,
+        request_version, task_version, expected_task_version, criterion_ref,
+        criterion_version, criterion_digest, criterion_text,
+        criteria_missing, generation, requested_by_id, created_at, restored,
+        source_requested_by_id, source_created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
+               true,$18,$17)`,
+      [
+        planned.targetId,
+        workspaceId,
+        projectId,
+        planned.taskId,
+        planned.submissionId,
+        entry.mode,
+        entry.request_version,
+        entry.task_version,
+        entry.expected_task_version,
+        entry.criterion_ref,
+        entry.criterion_version,
+        entry.criterion_digest,
+        entry.criterion_text,
+        entry.criteria_missing,
+        entry.generation,
+        planned.requesterId,
+        entry.requested_at,
+        entry.requested_by_id,
+      ],
+    );
+  }
+
+  for (const planned of plannedDecisions) {
+    const { entry } = planned;
+    await client.query(
+      `INSERT INTO public.task_review_decisions
+       (id, workspace_id, project_id, task_id, request_id, decision,
+        reviewer_id, reason, created_at, restored, source_reviewer_id,
+        source_created_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,true,$10,$9)`,
+      [
+        planned.targetId,
+        workspaceId,
+        projectId,
+        planned.taskId,
+        planned.requestId,
+        entry.decision,
+        planned.reviewerId,
+        entry.reason,
+        entry.decided_at,
+        entry.reviewer_id,
+      ],
+    );
+  }
+}
+
 /** Create-new import plan; writes only when `write` is true. */
 async function createImport(
   client: PoolClient,
@@ -1222,13 +1759,26 @@ async function createImport(
    */
   created.task_submissions = 0;
   created.task_evidence = 0;
-  const skipped = emptyImportV4Counts();
+  /**
+   * Review counts start at zero for the same reason: `importReviewGraph`
+   * increments them per created row.
+   */
+  created.review_policies = 0;
+  created.review_requests = 0;
+  created.review_decisions = 0;
+  const skipped = emptyImportV5Counts();
   /** Source artifact id -> resolved live target id, for V4 evidence linkage. */
   const referenceIdBySourceId = new Map<string, string>();
+  /**
+   * Source submission id -> resolved target id, filled by the V4 evidence
+   * graph and consumed by the V5 review graph.
+   */
+  const submissionIdOf = new Map<string, string>();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
-  const isV4 = bundle.schema_version === 4;
+  const isV4 = bundle.schema_version === 4 || bundle.schema_version === 5;
+  const isV5 = bundle.schema_version === 5;
 
   if (write) {
     const nextTaskNumber =
@@ -1590,7 +2140,11 @@ async function createImport(
     );
   }
 
-  if (bundle.schema_version === 3 || bundle.schema_version === 4) {
+  if (
+    bundle.schema_version === 3 ||
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5
+  ) {
     const plannedMeanings = new Map<string, string>();
     /** Storage identity -> planned target id, so collapsed duplicates agree. */
     const plannedIdByKey = new Map<string, string>();
@@ -1723,6 +2277,24 @@ async function createImport(
       detId: idOf,
       created,
       skipped,
+      submissionIdOf,
+    });
+  }
+
+  if (isV5) {
+    await importReviewGraph({
+      client,
+      workspaceId: current.workspaceId,
+      projectId: newProjectId,
+      bundle,
+      write,
+      map,
+      taskIdOf,
+      numberMappedTaskIds: new Set(),
+      submissionIdOf,
+      detId: idOf,
+      created,
+      skipped,
     });
   }
 
@@ -1767,7 +2339,7 @@ async function createImport(
       current,
       'project_imported',
       newProjectId,
-      isV4
+      isV5 || isV4
         ? {
             strategy: 'create_new',
             created,
@@ -1809,12 +2381,25 @@ async function createImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV5) {
+    return projectImportV5ResponseSchema.parse({
+      ...report,
+      schema_version: 5 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   if (isV4) {
     return projectImportV4ResponseSchema.parse({
       ...report,
       schema_version: 4 as const,
-      created,
-      skipped,
+      created: v4Counts(created),
+      skipped: v4Counts(skipped),
       appended_history: {
         ...appended,
         decision_revisions: appended.decision_revisions,
@@ -1868,12 +2453,15 @@ async function mergeImport(
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportV4Counts();
-  const skipped = emptyImportV4Counts();
+  const created = emptyImportV5Counts();
+  const skipped = emptyImportV5Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
-  const isV4 = bundle.schema_version === 4;
+  const isV4 = bundle.schema_version === 4 || bundle.schema_version === 5;
+  const isV5 = bundle.schema_version === 5;
+  /** Source submission id -> resolved target id, for the V5 review graph. */
+  const submissionIdOf = new Map<string, string>();
   const existingDecisions =
     isV2 || isV3 || isV4
       ? await loadExistingDecisions(client, workspaceId, projectId)
@@ -1899,6 +2487,21 @@ async function mergeImport(
     `SELECT prerequisite_task_id AS prerequisite, dependent_task_id AS dependent
      FROM public.task_dependencies WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
+  );
+  /**
+   * A task with a live review request freezes the topology and readiness it is
+   * being decided against. An import that attached a new child or a new
+   * prerequisite to such a task would re-author that decision, so the same
+   * fence the ordinary task and dependency commands use applies here.
+   */
+  const pendingReviewTaskIds = new Set(
+    (
+      await client.query<{ task_id: string }>(
+        `SELECT task_id FROM public.task_review_pending
+         WHERE workspace_id=$1 AND project_id=$2`,
+        [workspaceId, projectId],
+      )
+    ).rows.map((row) => row.task_id),
   );
   const existingBlockers = await client.query<{
     id: string;
@@ -2195,6 +2798,11 @@ async function mergeImport(
       taskIdOf.set(task.id, matched);
       continue;
     }
+    if (task.parent_id !== null) {
+      const parent = taskIdOf.get(task.parent_id);
+      if (parent !== undefined && pendingReviewTaskIds.has(parent))
+        throw new DomainError('review_required');
+    }
     let number = task.number;
     if (usedNumbers.has(number)) {
       while (usedNumbers.has(nextNumber)) nextNumber++;
@@ -2260,6 +2868,9 @@ async function mergeImport(
       skipped.dependencies++;
       continue;
     }
+    // A new prerequisite changes the dependent's execution eligibility.
+    if (pendingReviewTaskIds.has(dependent))
+      throw new DomainError('review_required');
     dependencyPairs.add(key);
     created.dependencies++;
     if (write) {
@@ -2297,6 +2908,9 @@ async function mergeImport(
       skipped.manual_blockers++;
       continue;
     }
+    // An active blocker decides readiness for the task under review.
+    if (blocker.cleared_at === null && pendingReviewTaskIds.has(taskId))
+      throw new DomainError('review_required');
     if (blocker.cleared_at === null) activeBlockerTaskIds.add(taskId);
     created.manual_blockers++;
     if (write) {
@@ -2647,7 +3261,11 @@ async function mergeImport(
     return { outcome: 'create', id: args.candidate };
   };
 
-  if (bundle.schema_version === 3 || bundle.schema_version === 4) {
+  if (
+    bundle.schema_version === 3 ||
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5
+  ) {
     for (const reference of bundle.artifact_references) {
       if (numberMappedTaskIds.has(reference.task_id)) {
         throw new DomainError('validation_failed');
@@ -2810,6 +3428,24 @@ async function mergeImport(
       detId,
       created,
       skipped,
+      submissionIdOf,
+    });
+  }
+
+  if (isV5) {
+    await importReviewGraph({
+      client,
+      workspaceId,
+      projectId,
+      bundle,
+      write,
+      map,
+      taskIdOf,
+      numberMappedTaskIds,
+      submissionIdOf,
+      detId,
+      created,
+      skipped,
     });
   }
 
@@ -2837,7 +3473,7 @@ async function mergeImport(
       current,
       'project_imported',
       projectId,
-      isV4
+      isV5 || isV4
         ? {
             strategy: 'merge_append_only',
             created,
@@ -2880,12 +3516,25 @@ async function mergeImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV5) {
+    return projectImportV5ResponseSchema.parse({
+      ...report,
+      schema_version: 5 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   if (isV4) {
     return projectImportV4ResponseSchema.parse({
       ...report,
       schema_version: 4 as const,
-      created,
-      skipped,
+      created: v4Counts(created),
+      skipped: v4Counts(skipped),
       appended_history: {
         ...appended,
         decision_revisions: appended.decision_revisions,
@@ -2940,20 +3589,26 @@ export async function importProjectCreate(
   const isV2 = input.bundle.schema_version === 2;
   const isV3 = input.bundle.schema_version === 3;
   const isV4 = input.bundle.schema_version === 4;
-  if ((isV2 || isV3 || isV4) && !input.restore_decisions)
-    throw new DomainError('validation_failed');
-  const responseSchema = isV4
-    ? projectImportV4ResponseSchema
-    : isV3
-      ? projectImportV3ResponseSchema
-      : isV2
-        ? projectImportV2ResponseSchema
-        : projectImportResponseSchema;
+  const isV5 = input.bundle.schema_version === 5;
+  assertRestoreConsent(
+    input.bundle,
+    input.restore_decisions,
+    input.restore_reviews,
+  );
+  const responseSchema = isV5
+    ? projectImportV5ResponseSchema
+    : isV4
+      ? projectImportV4ResponseSchema
+      : isV3
+        ? projectImportV3ResponseSchema
+        : isV2
+          ? projectImportV2ResponseSchema
+          : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
-      if ((isV2 || isV3 || isV4) && current.proof.kind !== 'session')
+      if ((isV2 || isV3 || isV4 || isV5) && current.proof.kind !== 'session')
         throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
@@ -2963,7 +3618,7 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if ((isV2 || isV3 || isV4) && current.proof.kind !== 'session')
+    if ((isV2 || isV3 || isV4 || isV5) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     return idempotent(
       client,
@@ -2995,21 +3650,27 @@ export async function importProjectMerge(
   const isV2 = input.bundle.schema_version === 2;
   const isV3 = input.bundle.schema_version === 3;
   const isV4 = input.bundle.schema_version === 4;
-  if ((isV2 || isV3 || isV4) && !input.restore_decisions)
-    throw new DomainError('validation_failed');
-  const responseSchema = isV4
-    ? projectImportV4ResponseSchema
-    : isV3
-      ? projectImportV3ResponseSchema
-      : isV2
-        ? projectImportV2ResponseSchema
-        : projectImportResponseSchema;
+  const isV5 = input.bundle.schema_version === 5;
+  assertRestoreConsent(
+    input.bundle,
+    input.restore_decisions,
+    input.restore_reviews,
+  );
+  const responseSchema = isV5
+    ? projectImportV5ResponseSchema
+    : isV4
+      ? projectImportV4ResponseSchema
+      : isV3
+        ? projectImportV3ResponseSchema
+        : isV2
+          ? projectImportV2ResponseSchema
+          : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if ((isV2 || isV3 || isV4) && current.proof.kind !== 'session')
+    if ((isV2 || isV3 || isV4 || isV5) && current.proof.kind !== 'session')
       throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,

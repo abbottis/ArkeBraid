@@ -448,6 +448,7 @@ export const es = {
     reviewDecided: 'Decisión guardada.',
     reviewHistoryTitle: 'Historial de revisiones',
     reviewHistoryEmpty: 'Todavía no hay decisiones registradas.',
+    reviewStatusRestored: 'Historial de revisión restaurado',
     reviewStatusPending: 'Esperando una decisión',
     reviewStatusAccepted: 'Aceptado',
     reviewStatusChangesRequested: 'Cambios solicitados',
