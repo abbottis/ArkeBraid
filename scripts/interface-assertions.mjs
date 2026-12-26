@@ -5057,8 +5057,13 @@ try {
         );
         await expect(queueItem).toBeVisible();
         await queueItem.click();
+        // Home opens the selected task in its canonical detail view, so the
+        // real hash is the project route rather than a task-specific one.
         await expect(reviewerPage).toHaveURL(
-          new RegExp(`#projects/${reviewProject.id}/tasks/${reviewTask.id}$`),
+          new RegExp(`#projects/${reviewProject.id}$`),
+        );
+        await expect(reviewerPage.locator('h2.task-detail-title')).toHaveText(
+          reviewTask.title,
         );
         await expect(
           reviewerPage.getByTestId('task-review-decision'),
@@ -5112,8 +5117,20 @@ try {
         );
         assert.equal(resubmitted.status, 'pending');
         assert.equal(resubmitted.decision, null);
-        await reviewerPage.reload();
-        await expect(reviewerPage.getByTestId('protected-shell')).toBeVisible();
+        // A reload would drop the in-memory selected task, so the reviewer
+        // returns Home and re-enters the resubmitted request from the queue.
+        await reviewerPage.goto(`${fixture.origin}/#home`);
+        const resubmittedItem = reviewerPage.getByTestId(
+          `home-review-${resubmitted.request.id}`,
+        );
+        await expect(resubmittedItem).toBeVisible();
+        await resubmittedItem.click();
+        await expect(reviewerPage).toHaveURL(
+          new RegExp(`#projects/${reviewProject.id}$`),
+        );
+        await expect(reviewerPage.locator('h2.task-detail-title')).toHaveText(
+          reviewTask.title,
+        );
         await expect(
           reviewerPage
             .getByTestId('task-review-result-text')
