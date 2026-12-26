@@ -3010,6 +3010,92 @@ describe('V5 review history transfer', () => {
     ).toBe(false);
   });
 
+  it('merges the original bundle back into a restored target without cloning', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.submissions = [makeStoredSubmission(mergeTaskId)];
+    state.evidence = [makeStoredEvidenceRow(mergeTaskId)];
+    // A first restore already stored the original rows under this project's
+    // own deterministic ids, with the resolved task and submission pointers
+    // and the target's local attribution. The original bundle must then merge
+    // back as an exact duplicate, not as a changed or novel row.
+    const restoredPolicyId = deterministicUuid(
+      `${projectId}:reviewPolicy:${reviewPolicyId}`,
+    );
+    const restoredRequestId = deterministicUuid(
+      `${projectId}:taskReview:${reviewRequestId}`,
+    );
+    const restoredDecisionId = deterministicUuid(
+      `${projectId}:taskReviewDecision:${reviewDecisionId}`,
+    );
+    state.reviewPolicies = [makeStoredReviewPolicy({ id: restoredPolicyId })];
+    state.reviewRequests = [
+      makeStoredReviewRequest(mergeTaskId, { id: restoredRequestId }),
+    ];
+    state.reviewDecisions = [
+      makeStoredReviewDecision({
+        id: restoredDecisionId,
+        request_id: restoredRequestId,
+      }),
+    ];
+    const original: ProjectExportV5 = {
+      ...makeV5MergeBundle(mergeTaskId),
+      questions: [],
+      comments: [],
+      task_progress: [],
+    };
+
+    const preview = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: original,
+      },
+    );
+    const previewCreated = preview.value.created as ProjectImportV5Counts;
+    const previewSkipped = preview.value.skipped as ProjectImportV5Counts;
+    expect(previewCreated.review_policies).toBe(0);
+    expect(previewCreated.review_requests).toBe(0);
+    expect(previewCreated.review_decisions).toBe(0);
+    expect(previewSkipped.review_policies).toBe(1);
+    expect(previewSkipped.review_requests).toBe(1);
+    expect(previewSkipped.review_decisions).toBe(1);
+    expect(writes(state)).toEqual([]);
+
+    const applied = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        restore_reviews: true,
+        bundle: original,
+      },
+    );
+    expect(applied.replayed).toBe(false);
+    expect(
+      writes(state).filter((sql) =>
+        /public\.(project_review_policies|task_reviews|task_review_decisions)/.test(
+          sql,
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('INSERT INTO public.activity_log'),
+      ),
+    ).toBe(false);
+  });
+
   it('rejects a review ordinal already held by another row before any write', async () => {
     const state = seedState();
     state.tasks = [{ id: mergeTaskId, number: 7 }];

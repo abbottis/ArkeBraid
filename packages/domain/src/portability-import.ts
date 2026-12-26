@@ -1374,6 +1374,81 @@ function sameReviewDecisionExport(
   );
 }
 
+/**
+ * A stored review row that was itself restored keeps the transport identity of
+ * the project it now lives in (its own id, its own restored flag, its own
+ * resolved task and submission pointers), so it cannot be compared against the
+ * original export the way a native row can. What must still be exact is the
+ * immutable source content, the source actor, the source instant, the source
+ * ordinal and the local attribution the first restore wrote. Only the
+ * transport-specific id and the original-versus-target restored flag are
+ * ignored, exactly as the frozen V4 submission comparison does.
+ */
+function restoredReviewPolicyMatches(
+  stored: StoredReviewPolicy,
+  entry: ExportReviewPolicy,
+  actorId: string,
+): boolean {
+  return (
+    stored.mode === entry.mode &&
+    stored.revision_version === entry.revision_version &&
+    stored.actor_id === actorId &&
+    stored.source_actor_id === entry.actor_id &&
+    sameInstant(
+      stored.source_created_at_iso ?? stored.created_at_iso,
+      entry.created_at,
+    )
+  );
+}
+
+function restoredReviewRequestMatches(
+  stored: StoredReviewRequest,
+  entry: ExportTaskReviewRequest,
+  taskId: string,
+  submissionId: string,
+  requesterId: string,
+): boolean {
+  return (
+    stored.task_id === taskId &&
+    stored.submission_id === submissionId &&
+    stored.mode === entry.mode &&
+    stored.request_version === entry.request_version &&
+    stored.task_version === entry.task_version &&
+    stored.expected_task_version === entry.expected_task_version &&
+    stored.criterion_ref === entry.criterion_ref &&
+    stored.criterion_version === entry.criterion_version &&
+    stored.criterion_digest === entry.criterion_digest &&
+    stored.criterion_text === entry.criterion_text &&
+    stored.criteria_missing === entry.criteria_missing &&
+    stored.generation === entry.generation &&
+    stored.requested_by_id === requesterId &&
+    stored.source_requested_by_id === entry.requested_by_id &&
+    sameInstant(
+      stored.source_created_at_iso ?? stored.created_at_iso,
+      entry.requested_at,
+    )
+  );
+}
+
+function restoredReviewDecisionMatches(
+  stored: StoredReviewDecision,
+  entry: ExportTaskReviewDecision,
+  requestId: string,
+  reviewerId: string,
+): boolean {
+  return (
+    stored.request_id === requestId &&
+    stored.decision === entry.decision &&
+    stored.reason === entry.reason &&
+    stored.reviewer_id === reviewerId &&
+    stored.source_reviewer_id === entry.reviewer_id &&
+    sameInstant(
+      stored.source_created_at_iso ?? stored.created_at_iso,
+      entry.decided_at,
+    )
+  );
+}
+
 interface ReviewGraphArgs {
   client: PoolClient;
   workspaceId: string;
@@ -1522,13 +1597,14 @@ async function importReviewGraph(args: ReviewGraphArgs): Promise<void> {
         throw new DomainError('validation_failed');
       }
       const stored = policyById.get(matched)!;
-      const expectedActor = stored.restored ? map.required(entry.actor_id) : '';
-      if (
-        !sameReviewPolicyExport(exportReviewPolicy(stored), entry) ||
-        stored.actor_id !== (stored.restored ? expectedActor : stored.actor_id)
-      ) {
-        throw new DomainError('validation_failed');
-      }
+      const same = stored.restored
+        ? restoredReviewPolicyMatches(
+            stored,
+            entry,
+            map.required(entry.actor_id),
+          )
+        : sameReviewPolicyExport(exportReviewPolicy(stored), entry);
+      if (!same) throw new DomainError('validation_failed');
       reservedPolicyIds.add(matched);
       skipped.review_policies++;
       continue;
@@ -1569,17 +1645,17 @@ async function importReviewGraph(args: ReviewGraphArgs): Promise<void> {
         throw new DomainError('validation_failed');
       }
       const stored = requestById.get(matched)!;
-      const expectedRequester = stored.restored
-        ? map.required(entry.requested_by_id)
-        : '';
-      if (
-        !sameReviewRequestExport(exportTaskReviewRequest(stored), entry) ||
-        stored.submission_id !== submissionId ||
-        stored.requested_by_id !==
-          (stored.restored ? expectedRequester : stored.requested_by_id)
-      ) {
-        throw new DomainError('validation_failed');
-      }
+      const same = stored.restored
+        ? restoredReviewRequestMatches(
+            stored,
+            entry,
+            taskId,
+            submissionId,
+            map.required(entry.requested_by_id),
+          )
+        : stored.submission_id === submissionId &&
+          sameReviewRequestExport(exportTaskReviewRequest(stored), entry);
+      if (!same) throw new DomainError('validation_failed');
       reservedRequestIds.add(matched);
       skipped.review_requests++;
       resolvedRequests.set(entry.id, matched);
@@ -1604,16 +1680,22 @@ async function importReviewGraph(args: ReviewGraphArgs): Promise<void> {
   for (const entry of bundle.review_decisions) {
     const requestId = resolvedRequests.get(entry.request_id);
     if (requestId === undefined) throw new DomainError('validation_failed');
-    const request = plannedRequests.find((row) => row.targetId === requestId);
+    const plannedRequest = plannedRequests.find(
+      (row) => row.targetId === requestId,
+    );
+    const storedRequest =
+      plannedRequest === undefined ? requestById.get(requestId) : undefined;
+    if (plannedRequest === undefined && storedRequest === undefined)
+      throw new DomainError('validation_failed');
     const taskId =
-      request !== undefined
-        ? request.taskId
-        : requestById.get(requestId)!.task_id;
+      plannedRequest !== undefined
+        ? plannedRequest.taskId
+        : storedRequest!.task_id;
     const submitter =
-      request !== undefined
-        ? request.entry.requested_by_id
-        : (requestById.get(requestId)!.source_requested_by_id ??
-          requestById.get(requestId)!.requested_by_id);
+      plannedRequest !== undefined
+        ? plannedRequest.entry.requested_by_id
+        : (storedRequest!.source_requested_by_id ??
+          storedRequest!.requested_by_id);
     if (entry.reviewer_id === submitter) {
       throw new DomainError('validation_failed');
     }
@@ -1631,17 +1713,16 @@ async function importReviewGraph(args: ReviewGraphArgs): Promise<void> {
         throw new DomainError('validation_failed');
       }
       const stored = decisionById.get(matched)!;
-      const expectedReviewer = stored.restored
-        ? map.required(entry.reviewer_id)
-        : '';
-      if (
-        !sameReviewDecisionExport(exportTaskReviewDecision(stored), entry) ||
-        stored.request_id !== requestId ||
-        stored.reviewer_id !==
-          (stored.restored ? expectedReviewer : stored.reviewer_id)
-      ) {
-        throw new DomainError('validation_failed');
-      }
+      const same = stored.restored
+        ? restoredReviewDecisionMatches(
+            stored,
+            entry,
+            requestId,
+            map.required(entry.reviewer_id),
+          )
+        : stored.request_id === requestId &&
+          sameReviewDecisionExport(exportTaskReviewDecision(stored), entry);
+      if (!same) throw new DomainError('validation_failed');
       reservedDecisionIds.add(matched);
       skipped.review_decisions++;
       continue;
