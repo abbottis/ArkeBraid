@@ -5990,6 +5990,197 @@ try {
     { responsive: true },
   );
   await check(
+    'WP12 recurring series preview and pause preserve ordinary work',
+    async () => {
+      const previousLocale = await page.locator('html').getAttribute('lang');
+      const previousTheme = await page
+        .locator('html')
+        .getAttribute('data-theme-preference');
+      const previousViewport = page.viewportSize();
+      const previousHash = await page.evaluate(() => window.location.hash);
+      let previousTimezone = '';
+      let timezoneChanged = false;
+      try {
+        await settings();
+        previousTimezone = await page
+          .getByTestId('timezone-input')
+          .inputValue();
+        // Save is disabled for an unchanged preference, so only write when the
+        // series' zone really has to move.
+        if (previousTimezone !== 'Europe/Berlin') {
+          await page.getByTestId('timezone-input').fill('Europe/Berlin');
+          await save();
+          timezoneChanged = true;
+        }
+        await display('en', undefined);
+        // The proposed first date follows the selected IANA preference, not the
+        // physical browser zone: the same instant is another day in each.
+        const zoneToday = () =>
+          new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Berlin',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date());
+        // Calendar arithmetic on a date-only value: an instant plus 24h can land
+        // on the same or the next day when the zone crosses a DST change.
+        const addDays = (value, days) => {
+          const date = new Date(`${value}T00:00:00.000Z`);
+          date.setUTCDate(date.getUTCDate() + days);
+          return date.toISOString().slice(0, 10);
+        };
+        const longDate = (value) =>
+          new Intl.DateTimeFormat('en', {
+            dateStyle: 'long',
+            timeZone: 'UTC',
+          }).format(new Date(`${value}T00:00:00.000Z`));
+        const project = await coreApi('POST', '/projects', {
+          name: 'WP12 recurring series project',
+        });
+        const ordinary = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          title: 'Ordinary unrelated task',
+        });
+        const claimed = await coreApi(
+          'POST',
+          `/tasks/${ordinary.id}/claim`,
+          {},
+          ordinary.version,
+        );
+        const claimGeneration = claimed.active_claim?.generation;
+        assert.equal(
+          typeof claimGeneration,
+          'number',
+          'the ordinary fixture must hold a real claim generation',
+        );
+        await navigate(`#projects/${project.id}/recurrence`);
+        const tab = page.getByTestId('project-recurrence-open');
+        await expect(tab).toBeVisible();
+        await expect(tab).toHaveAttribute('aria-current', 'page');
+        await expect(page.getByTestId('recurrence-empty')).toBeVisible();
+        await page.getByTestId('recurrence-new').click();
+        const form = page.getByTestId('recurrence-form');
+        await expect(form).toBeVisible();
+        await expect(page.getByTestId('recurrence-form-timezone')).toHaveValue(
+          'Europe/Berlin',
+        );
+        // The proposal is today in the series' own zone, observed around the
+        // creation action so a midnight crossing is not a false failure.
+        const todayBefore = zoneToday();
+        const proposed = await page
+          .getByTestId('recurrence-form-start')
+          .inputValue();
+        const todayAfter = zoneToday();
+        assert.ok(
+          [todayBefore, todayAfter].includes(proposed),
+          `the proposed first date must be today in the selected zone, got ${proposed}`,
+        );
+        const start = addDays(proposed, 1);
+        await page
+          .getByTestId('recurrence-form-title')
+          .fill('WP12 future daily series');
+        await page.getByTestId('recurrence-form-start').fill(start);
+        const createdResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('recurrence-form-submit').click();
+        const created = await bounded(createdResponse);
+        assert.equal(created.status(), 201);
+        const series = await created.json();
+        assert.equal(series.state, 'active');
+        assert.equal(series.project_id, project.id);
+        assert.match(created.headers().etag, /^"[1-9][0-9]*"$/);
+        assert.equal(created.headers().etag, `"${series.version}"`);
+        await expect(form).toHaveCount(0);
+        await expect(page.getByTestId('recurrence-detail')).toBeVisible();
+        await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+          'WP12 future daily series',
+        );
+        await expect(page.getByTestId('recurrence-state')).toHaveText('Active');
+        await expect(page.getByTestId('recurrence-next-date')).toHaveText(
+          longDate(start),
+        );
+        // The list projection names the series by its authored title, so the
+        // reader never has to open a detail to tell two series apart.
+        await expect(
+          page.getByTestId(`recurrence-item-${series.id}`),
+        ).toHaveText('WP12 future daily series');
+        const preview = page.getByTestId('recurrence-preview');
+        await expect(preview).toBeVisible();
+        const previewDates = preview.locator('li');
+        await expect(previewDates.first()).toHaveText(longDate(start));
+        await expect(previewDates).toHaveCount(10);
+        await expect(previewDates.nth(1)).not.toHaveText(longDate(start));
+        const persisted = await coreApi(
+          'GET',
+          `/projects/${project.id}/recurrence-series/${series.id}`,
+        );
+        assert.equal(persisted.series.state, 'active');
+        assert.equal(persisted.series.next_local_date, start);
+        assert.equal(
+          persisted.revision.planned.title,
+          'WP12 future daily series',
+        );
+        assert.equal(persisted.revision.cadence, 'daily');
+        assert.equal(persisted.revision.timezone, 'Europe/Berlin');
+        assert.equal(persisted.revision.start_local_date, start);
+        // Pause from the keyboard, on a control sized for touch.
+        const pause = page.getByTestId('recurrence-pause');
+        await assertMinimumTarget(pause);
+        const pauseResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${series.id}/pause` &&
+            response.request().method() === 'POST',
+        );
+        await pause.focus();
+        await expect(pause).toBeFocused();
+        await page.keyboard.press('Enter');
+        const pausedResponse = await bounded(pauseResponse);
+        assert.equal(pausedResponse.status(), 200);
+        const paused = await pausedResponse.json();
+        assert.equal(paused.state, 'paused');
+        assert.equal(paused.version, series.version + 1);
+        assert.equal(pausedResponse.headers().etag, `"${paused.version}"`);
+        await expect(page.getByTestId('recurrence-state')).toHaveText('Paused');
+        await expect(page.getByTestId('recurrence-resume')).toBeVisible();
+        await expect(page.getByTestId('recurrence-pause')).toHaveCount(0);
+        const afterPause = await coreApi(
+          'GET',
+          `/projects/${project.id}/recurrence-series/${series.id}`,
+        );
+        assert.equal(afterPause.series.state, 'paused');
+        assert.equal(afterPause.series.version, series.version + 1);
+        // The ordinary task and its generation are untouched by the series work.
+        const after = await freshExecution(ordinary.id);
+        assert.equal(after.version, claimed.version);
+        assert.equal(after.lifecycle, claimed.lifecycle);
+        assert.equal(after.active_claim?.generation, claimGeneration);
+        const role = await coreApi('GET', `/projects/${project.id}`);
+        assert.equal(role.current_role, 'owner');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await noOverflow();
+        await scanCurrent('WP12 recurring series');
+        await screenshot('recurring-series-paused-phone-en-dark.png');
+      } finally {
+        await page.setViewportSize(
+          previousViewport ?? { width: 1440, height: 960 },
+        );
+        await settings();
+        if (timezoneChanged) {
+          await page.getByTestId('timezone-input').fill(previousTimezone);
+          await save();
+        }
+        if (previousHash !== '') await navigate(previousHash);
+        await display(previousLocale, previousTheme);
+      }
+    },
+    { responsive: true },
+  );
+  await check(
     'browser execution has no unhandled errors, broken assets or external asset requests',
     async () => {
       assert.equal(runtime.pageErrors, 0);

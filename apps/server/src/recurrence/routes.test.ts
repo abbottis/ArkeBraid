@@ -158,7 +158,7 @@ describe('recurring series HTTP integration', () => {
     vi.mocked(getRecurrenceSeries).mockResolvedValue(detail);
     vi.mocked(listRecurrenceSeries).mockResolvedValue(
       recurrenceSeriesListResponseSchema.parse({
-        series: [series],
+        series: [{ ...series, planned_title: 'Daily sweep' }],
         returned: 1,
         next_cursor: null,
       }),
@@ -200,6 +200,9 @@ describe('recurring series HTTP integration', () => {
     const result = await request({ method: 'GET', url: base });
     expect(result.statusCode).toBe(200);
     expect(result.json()).toMatchObject({ returned: 1, next_cursor: null });
+    // The listing carries the current revision's authored title so a reader can
+    // tell series apart without a detail request per row.
+    expect(result.json().series[0]?.planned_title).toBe('Daily sweep');
     expect(
       recurrenceSeriesListResponseSchema.safeParse(result.json()).success,
     ).toBe(true);

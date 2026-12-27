@@ -139,6 +139,18 @@ export const recurrenceSeriesSchema = z.strictObject({
 export type RecurrenceSeries = z.infer<typeof recurrenceSeriesSchema>;
 
 /**
+ * One series in a project listing, with the authored title of its current
+ * revision. The listing joins the current revision so a reader can tell one
+ * series from another without fetching a detail per row.
+ */
+export const recurrenceSeriesListItemSchema = recurrenceSeriesSchema.extend({
+  planned_title: authoredNameSchema,
+});
+export type RecurrenceSeriesListItem = z.infer<
+  typeof recurrenceSeriesListItemSchema
+>;
+
+/**
  * An append-only configuration revision: the exact schedule, planned snapshot
  * and authorising principal a materialisation is proven against. A later edit
  * appends a new revision and advances the series pointer; it never rewrites an
@@ -270,7 +282,7 @@ export type RecurrencePreviewQuery = z.infer<
 
 /** A bounded project series listing response with its exact continuation. */
 export const recurrenceSeriesListResponseSchema = z.strictObject({
-  series: z.array(recurrenceSeriesSchema).max(100),
+  series: z.array(recurrenceSeriesListItemSchema).max(100),
   returned: z.number().int().min(0).max(100),
   next_cursor: recurrenceCursorSchema.nullable(),
 });

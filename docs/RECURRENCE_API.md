@@ -44,6 +44,15 @@ GET /api/v1/projects/{project_id}/recurrence-series?limit=50&cursor=<opaque>
 { "series": [ ... ], "returned": 2, "next_cursor": "<opaque>" }
 ```
 
+Each item is a series row plus `planned_title`, the authored title of that
+series' current revision. The listing query joins the current revision inside the
+same project-scoped page, so a reader can tell one series from another without a
+detail request per row, and the title always follows the revision the series
+currently points at. `planned_title` is the only addition to an item; the
+remaining item fields, the project scope, the keyset order and the continuation
+are unchanged, and the detail response is still `{ "series": ..., "revision": ... }`
+with its own strong `ETag`.
+
 `next_cursor` is a stable keyset over `(created_at DESC, id DESC)`. It is
 fingerprinted to the project and the requesting principal, and it is applied
 **after** the project/access predicate, so the cursor never orders or limits
@@ -135,6 +144,13 @@ occurrence unless the series is paused, and refuses an `ended` series
 (`invalid_transition`), a stale `version` (`conflict_stale_version`) and a
 revision parked by an authority loss (`forbidden`). It returns `200` with the new
 `ETag` and `Idempotency-Replayed`.
+
+A `planned` object in an edit body is parsed with the planned schema, whose
+defaults are applied to absent keys. Omitting `planned.assignee_id` therefore
+applies `null` and omitting `planned.pull_enabled` applies `false` — it never
+means "leave the stored value alone". A client that edits only the schedule or
+the authored fields and must not clear an assignee or a pull preference sends the
+current revision's values for those two keys alongside the fields it changes.
 
 ## Pause, resume, end, reauthorize
 

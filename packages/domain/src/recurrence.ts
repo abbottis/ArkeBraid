@@ -10,6 +10,7 @@ import {
   recurrenceSeriesCommandSchema,
   recurrenceSeriesRefSchema,
   recurrenceSeriesSchema,
+  recurrenceSeriesListItemSchema,
   type RecurrenceCadence,
   type RecurrenceCreate,
   type RecurrenceEdit,
@@ -21,6 +22,7 @@ import {
   type RecurrenceSeries,
   type RecurrenceSeriesCommand,
   type RecurrenceSeriesDetail,
+  type RecurrenceSeriesListItem,
   type RecurrenceSeriesListResponse,
   type RecurrenceSeriesRef,
   type TaskCreate,
@@ -143,6 +145,7 @@ interface SeriesRow {
 
 interface SeriesPageRow extends SeriesRow {
   cursor_created_at: string;
+  planned_title: string;
 }
 
 interface RevisionRow {
@@ -182,7 +185,12 @@ interface RevisionDraft {
 const SERIES_COLUMNS =
   'id, workspace_id, project_id, state, version, current_revision, next_local_date::text AS next_local_date, skipped_through_local_date::text AS skipped_through_local_date';
 
-const SERIES_PAGE_COLUMNS = `${SERIES_COLUMNS}, to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at`;
+const SERIES_PAGE_COLUMNS =
+  "s.id, s.workspace_id, s.project_id, s.state, s.version, s.current_revision, s.next_local_date::text AS next_local_date, s.skipped_through_local_date::text AS skipped_through_local_date, to_char(s.created_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS cursor_created_at, r.planned->>'title' AS planned_title";
+
+/** The listing carries the current revision's title; the join is on the same scope. */
+const SERIES_PAGE_FROM =
+  'FROM public.task_series s\n      JOIN public.task_series_revisions r\n        ON r.workspace_id=s.workspace_id AND r.project_id=s.project_id\n       AND r.series_id=s.id AND r.template_revision=s.current_revision';
 
 const REVISION_COLUMNS =
   'workspace_id, project_id, series_id, template_revision, cadence, interval, weekday, month_day, start_local_date::text AS start_local_date, end_local_date::text AS end_local_date, timezone, due_date_offset_days, planned, created_by_id';
@@ -197,6 +205,13 @@ function seriesView(row: SeriesRow): RecurrenceSeries {
     current_revision: row.current_revision,
     next_local_date: row.next_local_date,
     skipped_through_local_date: row.skipped_through_local_date,
+  });
+}
+
+function seriesListView(row: SeriesPageRow): RecurrenceSeriesListItem {
+  return recurrenceSeriesListItemSchema.parse({
+    ...seriesView(row),
+    planned_title: row.planned_title,
   });
 }
 
@@ -537,10 +552,10 @@ export async function listRecurrenceSeries(
       if (selected !== null && !('at' in selected))
         throw new DomainError('validation_failed');
       const found = await client.query<SeriesPageRow>(
-        `SELECT ${SERIES_PAGE_COLUMNS} FROM public.task_series
-      WHERE workspace_id=$1 AND project_id=$2
-        AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4::uuid))
-      ORDER BY created_at DESC,id DESC LIMIT $5`,
+        `SELECT ${SERIES_PAGE_COLUMNS} ${SERIES_PAGE_FROM}
+      WHERE s.workspace_id=$1 AND s.project_id=$2
+        AND ($3::timestamptz IS NULL OR (s.created_at,s.id)<($3,$4::uuid))
+      ORDER BY s.created_at DESC,s.id DESC LIMIT $5`,
         [
           current.workspaceId,
           input.project_id,
@@ -552,7 +567,7 @@ export async function listRecurrenceSeries(
       const page = found.rows.slice(0, input.limit);
       const last = page.at(-1);
       return {
-        series: page.map(seriesView),
+        series: page.map(seriesListView),
         returned: page.length,
         next_cursor:
           found.rows.length > input.limit && last !== undefined

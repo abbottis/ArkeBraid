@@ -17,6 +17,7 @@ import {
   recurrenceSeriesCommandSchema,
   recurrenceSeriesDetailSchema,
   recurrenceSeriesListResponseSchema,
+  recurrenceSeriesListItemSchema,
   recurrenceSeriesRefSchema,
   recurrenceSeriesSchema,
   recurrenceStateSchema,
@@ -479,23 +480,31 @@ describe('WP12 recurrence HTTP wire contracts', () => {
       next_local_date: '2024-02-01',
       skipped_through_local_date: null,
     });
+    // A listing item is a series row plus the current revision's title.
+    const listed = recurrenceSeriesListItemSchema.parse({
+      ...series,
+      planned_title: 'Daily sweep',
+    });
+    expect(recurrenceSeriesListItemSchema.safeParse(series).success).toBe(
+      false,
+    );
     expect(
       recurrenceSeriesListResponseSchema.parse({
-        series: [series],
+        series: [listed],
         returned: 1,
         next_cursor: 'Zm9vLWJhcl8xMg',
       }),
     ).toMatchObject({ returned: 1, next_cursor: 'Zm9vLWJhcl8xMg' });
     expect(
       recurrenceSeriesListResponseSchema.safeParse({
-        series: [series],
+        series: [listed],
         returned: 1,
         next_cursor: null,
       }).success,
     ).toBe(true);
     expect(
       recurrenceSeriesListResponseSchema.safeParse({
-        series: [series],
+        series: [listed],
         returned: 1,
       }).success,
     ).toBe(false);
