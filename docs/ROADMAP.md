@@ -96,9 +96,9 @@ reclassified.
 | Strict readiness alignment (WP02)                 | Engineering follow-up | Released            | Implemented on main after 0.2.1                    |
 | Task-view extraction with component tests (WP03)  | Engineering follow-up | Released            | Implemented on main after 0.2.1                    |
 | Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released            | Implemented on main after 0.2.1                    |
-| Opt-in execution leases with heartbeats           | Later candidate       | Proposed            | Governance, below                                  |
+| Opt-in execution leases with heartbeats           | Later candidate       | Deferred            | Governance, below                                  |
 | Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                 |
-| Reminders                                         | Later candidate       | Proposed            | Management, below                                  |
+| Reminders                                         | Later candidate       | Implemented on main | Management, below                                  |
 | Calendar views                                    | Later candidate       | Proposed            | Management, below                                  |
 | Timeline views                                    | Later candidate       | Proposed            | Management, below                                  |
 | Milestones                                        | Later candidate       | Proposed            | Work Record, below                                 |
@@ -165,8 +165,10 @@ and optional; final release and publication remain owner-approved.
 
 ### Management
 
-- **Reminders and escalation (WP10).** Implemented on main. Publication pending.
-  Four independently opt-in, per-human reminders: a due task still assigned to
+- **Reminders and escalation (WP10).** Implemented on main via
+  [PR 50](https://github.com/abbottis/ArkeBraid/pull/50), merge
+  `dd0dbd6ea546cdce22547773bed17a3ab8bc1162`. Publication pending. Four
+  independently opt-in, per-human reminders: a due task still assigned to
   the recipient, an unanswered question still addressed to them, a pending
   review of another principal's submission that the recipient currently has
   authority to review, and stale progress on an active claim at least seven
@@ -187,17 +189,24 @@ and optional; final release and publication remain owner-approved.
 
 ### Governance
 
-- **Conditional opt-in execution leases with heartbeats (WP11).** Proposed.
-  Evaluate this only when unattended agents leave enough stale claims to make
-  manual recovery a recurring problem. Manual recovery and reassignment remain
-  available. If implemented, stage it: first make the last renewal time and claim
-  expiry visible to the owner, then evaluate automatic expiry. Allow renewal only
-  by the authenticated claimant for its current generation, use server time, and
-  tolerate short connectivity outages. Expiry would fence late writes while
-  preserving assignment and saved progress. Claim expiry would fence writes, not
-  control an external process, so test lost connectivity, late renewal and
-  concurrent takeover before enabling expiry-based recovery. This remains a
-  proposal; claims have no automatic expiry today.
+- **Conditional opt-in execution leases with heartbeats (WP11).** Deferred. Real
+  unattended runs do not yet establish recurring stale claims that need material
+  manual recovery after cooperative reporting. Reconsider only on evidence from
+  an actual unattended-work cohort: its size and observation window, missed or
+  unavailable reports, repeated residual stale claims after ordinary cooperative
+  reporting, and measured interventions and recovery times, distinguishing
+  missing reports, absent callbacks, host loss and network gaps. Manual recovery
+  and reassignment stay available, and the holder-bound generation still fences
+  claim-scoped writes. Saved progress, reminders and other records do not by
+  themselves establish process liveness, and a possible future renewal would be
+  a server-time decision, never a revival of a hard-expired claim. If the
+  evidence arrives, stage it: first expose the last renewal time and claim expiry
+  to the owner, then evaluate automatic expiry, allowing renewal only by the
+  authenticated claimant for its current generation, using server time and
+  tolerating short connectivity outages. Expiry would fence late writes while
+  preserving assignment and saved progress, not control an external process, so
+  test lost connectivity, late renewal and concurrent takeover before enabling
+  expiry-based recovery; claims have no automatic expiry today.
 - **Granular agent capabilities (WP07).**
   Implemented on main (not released) via
   [PR 43](https://github.com/abbottis/ArkeBraid/pull/43),
