@@ -33,7 +33,7 @@ const utcDay = (value: string): number => {
 };
 
 /** Whole calendar days between two authored days, both endpoints counted. */
-const calendarSpan = (from: string, to: string): number =>
+export const calendarSpan = (from: string, to: string): number =>
   Math.round((utcDay(to) - utcDay(from)) / 86_400_000);
 
 export const calendarLimitSchema = z

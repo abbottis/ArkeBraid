@@ -100,7 +100,7 @@ reclassified.
 | Recurring work                                    | Later candidate       | Implemented on main              | Work Record, below                                 |
 | Reminders                                         | Later candidate       | Implemented on main              | Management, below                                  |
 | Calendar views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
-| Timeline views                                    | Later candidate       | Proposed                         | Management, below                                  |
+| Timeline views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
 | Milestones                                        | Later candidate       | Implemented; publication pending | Work Record, below                                 |
 | Estimates                                         | Later candidate       | Proposed                         | Work Record, below                                 |
 | Delegated run records and completion gate (WP09A) | Later candidate       | Deferred                         | Work Record, below                                 |
@@ -230,10 +230,28 @@ and optional; final release and publication remain owner-approved.
   deliberately excluded from the MCP tool registry because the existing planning
   tools already expose scoped task dates and milestone targets. See
   [Calendar API](CALENDAR_API.md).
-- **Timeline views (WP15).** Proposed. Present scheduled work visually as a
-  timeline. This remains a separate undecided candidate: it is independent of the
-  verified project calendar and keeps its own separate bounded date-only read
-  design.
+- **Timeline views (WP15).** Implemented; publication pending. An optional,
+  read-only project view of the same authored days the calendar already reads: a
+  non-trashed task's due date and an active milestone's target date inside an
+  explicit inclusive range of at most 366 days, ordered by ascending date and
+  then milestone before task and id. It adds one scoped `project:read` endpoint
+  with a cursor bound to caller, project, range and an optional lifecycle filter,
+  plus a bounded same-project dependency hint: the visible task page's
+  prerequisite edges are selected with both endpoints restricted to that page
+  and capped, off-page same-project prerequisites raise an explicit incomplete
+  flag without serializing any off-page or foreign identifier, and an undated
+  task raises an explicit absent hint instead of a span. It adds a project
+  Timeline tab with localized month navigation, a compact day-grouped list, a
+  lifecycle filter reusing the existing vocabulary, and read-only reuse of a
+  saved view only when that view stores nothing the timeline cannot express;
+  any other active filter is reported explicitly and applied not at all. It
+  writes nothing, emits no audit, sync, scheduling or notification, changes no
+  readiness, execution, date, preference or lifecycle state, invents no span,
+  duration, estimate, priority, critical path or readiness rule, and includes no
+  other resource detail or other project's data. It is deliberately excluded
+  from the MCP tool registry because the existing planning tools already expose
+  scoped task dates, milestone targets and dependency links. See
+  [Timeline API](TIMELINE_API.md).
 
 ### Governance
 

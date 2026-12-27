@@ -81,6 +81,7 @@ export const es = {
     projectRecurrence: 'Trabajo recurrente',
     projectMilestones: 'Hitos',
     projectCalendar: 'Calendario',
+    projectTimeline: 'Línea de tiempo',
     assignedToMe: 'Asignado a mí',
     inboxPreview: 'Vista previa de la bandeja de entrada',
     assignedTasks: 'Tareas asignadas',

@@ -82,6 +82,7 @@ export const fr = {
     projectRecurrence: 'Travail récurrent',
     projectMilestones: 'Jalons',
     projectCalendar: 'Calendrier',
+    projectTimeline: 'Chronologie',
     assignedToMe: 'Mes attributions',
     inboxPreview: 'Aperçu de la boîte de réception',
     assignedTasks: 'Tâches attribuées',

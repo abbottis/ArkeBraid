@@ -7232,6 +7232,100 @@ try {
         console.log(
           'PASS WP14 context history is an explicit owner project opt-in',
         );
+        // -------------------------------------------------------------------
+        // Timeline: the same authored days on one axis, read-only, with the
+        // same scoped links, an explicit absent-dated hint and the existing
+        // lifecycle vocabulary. This runs at the phone width the milestone
+        // flow above already selected, so the axis and the touch targets are
+        // exercised in the responsive fixture for both engines.
+        // -------------------------------------------------------------------
+        const openTimelineMonth = async (monthStart) => {
+          await navigate(`#projects/${project.id}/timeline`);
+          const range = page.getByTestId('timeline-range');
+          await expect(range).toBeVisible();
+          await expect(
+            page.getByTestId('project-timeline-open'),
+          ).toHaveAttribute('aria-current', 'page');
+          for (let step = 0; step < 240; step += 1) {
+            const current = await range.getAttribute('data-from');
+            if (current === monthStart) return;
+            await (
+              current !== null && current < monthStart
+                ? page.getByTestId('timeline-next')
+                : page.getByTestId('timeline-previous')
+            ).click();
+          }
+          throw new Error(`timeline month ${monthStart} was never current`);
+        };
+
+        await openTimelineMonth('2027-03-01');
+        // An authored DATE keeps its day whatever the timezone is.
+        await expect(page.getByTestId('timeline-range')).toContainText(
+          longDate('2027-03-01'),
+        );
+        await expect(page.getByTestId('timeline-range')).toContainText(
+          longDate('2027-03-31'),
+        );
+        const timelineDay = page.getByTestId('timeline-day-2027-03-05');
+        await expect(timelineDay).toBeVisible();
+        await expect(
+          timelineDay.getByTestId(`timeline-milestone-${milestone.id}`),
+        ).toHaveAttribute(
+          'href',
+          `#projects/${project.id}/milestones/${milestone.id}`,
+        );
+        const timelineTask = timelineDay.getByTestId(
+          `timeline-task-${open.id}`,
+        );
+        await expect(timelineTask).toContainText('WP13 open member');
+        await expect(timelineTask).toContainText('task #');
+        // A due-dated task is on the page, and the undated member is reported
+        // by an explicit hint instead of being silently dropped.
+        await expect(page.getByTestId('timeline-undated')).toBeVisible();
+        await expect(
+          page.getByTestId('timeline-dependencies-incomplete'),
+        ).toHaveCount(0);
+        // The visual date axis is decorative: the day-grouped list is the
+        // accessible equivalent and the page still fits the phone width.
+        await noOverflow();
+        await scanCurrent('WP15 timeline');
+
+        // The lifecycle filter reuses the existing vocabulary and narrows the
+        // projection without changing any task state.
+        await page.getByTestId('timeline-lifecycle').selectOption('done');
+        await expect(page.getByTestId(`timeline-task-${open.id}`)).toHaveCount(
+          0,
+        );
+        await expect(
+          page.getByTestId(`timeline-milestone-${milestone.id}`),
+        ).toBeVisible();
+        await page.getByTestId('timeline-lifecycle').selectOption('open');
+        await expect(timelineTask).toBeVisible();
+        await page.getByTestId('timeline-lifecycle').selectOption('');
+
+        // Keyboard and touch: the compact row is a real target that opens the
+        // existing task workflow hash.
+        await assertMinimumTarget(timelineTask);
+        await timelineTask.focus();
+        await page.keyboard.press('Enter');
+        await expect(page.getByTestId('task-edit-form')).toBeVisible();
+        assert.equal(
+          await page.evaluate(() => globalThis.location.hash),
+          `#projects/${project.id}`,
+        );
+
+        // A month with no authored days is empty, not an error.
+        await openTimelineMonth('2027-02-01');
+        await expect(page.getByTestId('timeline-empty')).toBeVisible();
+        // The case ends where it started for the rest of the flow: the scoped
+        // timeline tab is current and the empty state is the only content.
+        await expect(page.getByTestId('project-timeline-open')).toHaveAttribute(
+          'aria-current',
+          'page',
+        );
+        console.log(
+          'PASS WP15 timeline projects authored days read-only with scoped links',
+        );
       } finally {
         await page.setViewportSize(previousViewport);
         if (previousHash !== '') await navigate(previousHash);

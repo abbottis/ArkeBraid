@@ -204,6 +204,7 @@ export {
   applyProjectTemplate,
 } from './templates.js';
 export { listCalendar } from './calendar.js';
+export { listTimeline } from './timeline.js';
 export {
   createMilestone,
   getMilestone,
