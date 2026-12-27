@@ -6050,8 +6050,13 @@ try {
         const claimGeneration = claimed.active_claim?.generation;
         assert.equal(
           typeof claimGeneration,
-          'number',
+          'string',
           'the ordinary fixture must hold a real claim generation',
+        );
+        assert.match(
+          claimGeneration,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+          'the ordinary claim generation must be a UUID',
         );
         await navigate(`#projects/${project.id}/recurrence`);
         const tab = page.getByTestId('project-recurrence-open');
