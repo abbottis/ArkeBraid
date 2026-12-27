@@ -3030,7 +3030,7 @@ try {
             total + Object.keys(path).filter((name) => verbs.has(name)).length,
           0,
         ),
-        184,
+        187,
       );
       const resolve = (value, section = 'schemas') =>
         value?.$ref
