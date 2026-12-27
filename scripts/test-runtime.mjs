@@ -64,6 +64,7 @@ const addedMigrationTags = [
   '0031_task_reminders',
   '0032_recurring_work',
   '0033_v6_recurrence_provenance',
+  '0034_task_templates',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -314,6 +315,8 @@ const businessTables = [
   'task_series_revisions',
   'task_series',
   'recurrence_occurrences',
+  // 0034 adds the project-scoped immutable portable template snapshot.
+  'task_templates',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -1701,6 +1704,9 @@ try {
         'task_series_revisions',
         'task_series',
         'recurrence_occurrences',
+        // 0034 adds the project-scoped immutable template snapshot with no
+        // rows: an upgrade never invents a template.
+        'task_templates',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),
@@ -1935,7 +1941,7 @@ try {
   );
 
   await check(
-    'idle SIGTERM and explicit stop stay stopped, then manual candidate start preserves all 27 tables',
+    'idle SIGTERM and explicit stop stay stopped, then manual candidate start preserves all 28 tables',
     async () => {
       const before = snapshot();
       stopPair();

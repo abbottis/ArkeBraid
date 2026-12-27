@@ -108,6 +108,11 @@ GRANT SELECT, INSERT ON TABLE public.task_series TO "arkebraid_runtime";
 GRANT UPDATE (current_revision, state, version, next_local_date, skipped_through_local_date) ON TABLE public.task_series TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_series_revisions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_submissions TO "arkebraid_runtime";
+-- A template snapshot is insert-only: the runtime may read and insert, and may
+-- update only the metadata, status, version, timestamp and archive columns.
+-- The payload, identity, kind and project scope are never updatable.
+GRANT SELECT, INSERT ON TABLE public.task_templates TO "arkebraid_runtime";
+GRANT UPDATE (name, description, state, version, updated_at, archived_at, archived_by_id) ON TABLE public.task_templates TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_invitations TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.webhook_deliveries TO "arkebraid_runtime";
