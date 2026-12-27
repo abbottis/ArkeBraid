@@ -4,6 +4,7 @@ import {
   templateDocumentByteLength,
   templateDocumentByteLimit,
   templateDocumentSchema,
+  templateListQuerySchema,
   validateTemplateDocument,
   type TemplateDocument,
 } from './templates.js';
@@ -293,6 +294,17 @@ describe('portable template schema', () => {
     expect(templateDocumentByteLength(document)).toBe(
       Buffer.byteLength(JSON.stringify(document), 'utf8'),
     );
+  });
+});
+
+describe('template list bounds', () => {
+  it('rejects cursors beyond the existing 1024-byte convention', () => {
+    expect(templateListQuerySchema.safeParse({ limit: '20' }).success).toBe(
+      true,
+    );
+    expect(
+      templateListQuerySchema.safeParse({ cursor: 'a'.repeat(1_025) }).success,
+    ).toBe(false);
   });
 });
 

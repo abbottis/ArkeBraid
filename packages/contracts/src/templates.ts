@@ -128,7 +128,6 @@ const templateCommonShape = {
   name: authoredNameSchema,
   description: authoredTextSchema(2_000).default(''),
   labels: z.array(templateLabelSchema).max(templateLabelLimit).default([]),
-  nodes: z.array(templateTaskNodeSchema).min(1).max(templateNodeLimit),
   dependencies: z
     .array(templateDependencySchema)
     .max(templateDependencyLimit)
@@ -142,12 +141,17 @@ const templateCommonShape = {
 export const taskTemplateDocumentSchema = z.strictObject({
   ...templateCommonShape,
   kind: z.literal('task'),
+  // A task template is one rooted subtree and therefore never empty.
+  nodes: z.array(templateTaskNodeSchema).min(1).max(templateNodeLimit),
 });
 
 export const projectTemplateDocumentSchema = z.strictObject({
   ...templateCommonShape,
   kind: z.literal('project'),
   project: templateProjectPlanSchema,
+  // A project plan is a forest; a project with no planned tasks is a valid
+  // empty forest.
+  nodes: z.array(templateTaskNodeSchema).max(templateNodeLimit).default([]),
 });
 
 const utf8 = new TextEncoder();
@@ -174,6 +178,111 @@ export const templateDocumentSchema = z
 export type TemplateDocument = z.infer<typeof templateDocumentSchema>;
 export type TemplateTaskNode = z.infer<typeof templateTaskNodeSchema>;
 export type TemplateLabel = z.infer<typeof templateLabelSchema>;
+export type TemplateDependency = z.infer<typeof templateDependencySchema>;
+export type TemplateExternalEdge = z.infer<typeof templateExternalEdgeSchema>;
+
+/**
+ * App-facing command and read shapes. These are transport-neutral: the domain
+ * validates the same objects before any SQL, and a later route slice can reuse
+ * them without changing the portable document.
+ */
+const templateFlagSchema = z.union([
+  z.boolean(),
+  z.enum(['true', 'false']).transform((value) => value === 'true'),
+]);
+
+const templateListLimitSchema = z
+  .string()
+  .regex(/^[1-9][0-9]{0,2}$/)
+  .refine((value) => !/\s/u.test(value))
+  .transform(Number)
+  .pipe(z.number().int().min(1).max(50))
+  .default(20);
+
+const templateCursorSchema = z
+  .string()
+  .max(1_024)
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .refine((value) => !value.includes('\n') && !value.includes('\r'));
+
+export const templateVersionSchema = z.number().int().min(1).max(2_147_483_647);
+
+export const templateListQuerySchema = z.strictObject({
+  limit: templateListLimitSchema,
+  cursor: templateCursorSchema.optional(),
+  /** Archived rows are strictly opt-in; the default list is active only. */
+  archived: templateFlagSchema.optional(),
+});
+
+export const templateSummarySchema = z.strictObject({
+  id: z.uuid(),
+  project_id: z.uuid(),
+  kind: z.enum(['task', 'project']),
+  state: z.enum(['active', 'archived']),
+  name: authoredNameSchema,
+  description: authoredTextSchema(2_000),
+  version: templateVersionSchema,
+  created_by_id: z.uuid(),
+  created_at: z.iso.datetime(),
+  updated_at: z.iso.datetime(),
+  archived_at: z.iso.datetime().nullable(),
+  archived_by_id: z.uuid().nullable(),
+});
+
+export const templateRecordSchema = templateSummarySchema.extend({
+  payload: templateDocumentSchema,
+});
+
+export const templateListResponseSchema = z.strictObject({
+  templates: z.array(templateSummarySchema).max(50),
+  returned: z.number().int().min(0).max(50),
+  next_cursor: templateCursorSchema.nullable(),
+});
+
+export const templateTaskCaptureInputSchema = z.strictObject({
+  task_id: z.uuid(),
+  name: authoredNameSchema.optional(),
+  description: authoredTextSchema(2_000).optional(),
+});
+
+export const templateProjectCaptureInputSchema = z.strictObject({
+  name: authoredNameSchema.optional(),
+  description: authoredTextSchema(2_000).optional(),
+});
+
+export const templateImportInputSchema = z.strictObject({
+  document: templateDocumentSchema,
+});
+
+export const templatePatchInputSchema = z
+  .strictObject({
+    expected_version: templateVersionSchema,
+    name: authoredNameSchema.optional(),
+    description: authoredTextSchema(2_000).optional(),
+  })
+  .refine(
+    (patch) => patch.name !== undefined || patch.description !== undefined,
+    'At least one of name or description is required.',
+  );
+
+export const templateArchiveInputSchema = z.strictObject({
+  expected_version: templateVersionSchema,
+  archived: z.boolean(),
+});
+
+export type TemplateListQuery = z.infer<typeof templateListQuerySchema>;
+export type TemplateSummary = z.infer<typeof templateSummarySchema>;
+export type TemplateRecord = z.infer<typeof templateRecordSchema>;
+export type TemplateListResponse = z.infer<typeof templateListResponseSchema>;
+export type TemplateTaskCaptureInput = z.infer<
+  typeof templateTaskCaptureInputSchema
+>;
+export type TemplateProjectCaptureInput = z.infer<
+  typeof templateProjectCaptureInputSchema
+>;
+export type TemplateImportInput = z.infer<typeof templateImportInputSchema>;
+export type TemplatePatchInput = z.infer<typeof templatePatchInputSchema>;
+export type TemplateArchiveInput = z.infer<typeof templateArchiveInputSchema>;
 
 /**
  * Pure, bounded graph validation for a parsed template document. Structural
