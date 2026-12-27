@@ -2997,7 +2997,7 @@ try {
   );
 
   await check(
-    'authenticated OpenAPI inventories exactly 156 implemented operations and all execution contracts',
+    'authenticated OpenAPI inventories exactly 158 implemented operations and all execution contracts',
     async () => {
       error(
         await request(null, 'GET', '/openapi.json'),
@@ -3030,12 +3030,41 @@ try {
             total + Object.keys(path).filter((name) => verbs.has(name)).length,
           0,
         ),
-        156,
+        158,
       );
       const resolve = (value, section = 'schemas') =>
         value?.$ref
           ? spec.components[section][value.$ref.split('/').at(-1)]
           : value;
+      const reminderPreferences = paths['/reminder-preferences'];
+      assert.ok(reminderPreferences?.get);
+      assert.ok(reminderPreferences?.patch);
+      for (const method of ['get', 'patch'])
+        assert.deepEqual(reminderPreferences[method].security, [
+          { cookieAuth: [] },
+        ]);
+      const reminderPatch = reminderPreferences.patch;
+      assert.equal(
+        reminderPatch.requestBody.content['application/json'].schema.$ref,
+        '#/components/schemas/ReminderPreferencesPatch',
+      );
+      assert.equal(
+        resolve(reminderPatch.requestBody.content['application/json'].schema)
+          .additionalProperties,
+        false,
+      );
+      const reminderParameters = [
+        ...(reminderPreferences.parameters ?? []),
+        ...(reminderPatch.parameters ?? []),
+      ].map((value) => resolve(value, 'parameters'));
+      assert.ok(
+        reminderParameters.some(
+          (value) =>
+            value.in === 'header' &&
+            value.name.toLowerCase() === 'if-match' &&
+            value.required === true,
+        ),
+      );
       const taskContract = resolve(spec.components.schemas.Task);
       assert.ok(taskContract.properties.active_claim);
       assert.ok(taskContract.properties.completion);

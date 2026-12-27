@@ -10,6 +10,7 @@ import type { Database } from '@arkebraid/db';
 import { installRoutePolicies } from './authorization/policies.js';
 import helmet from '@fastify/helmet';
 import { webRoutes } from './web.js';
+import { reminderRunner } from './notifications/reminder-runner.js';
 
 export interface BuildAppOptions {
   readonly config?: ServerConfig;
@@ -78,8 +79,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     },
   });
   if (options.web) app.register(webRoutes, options.web);
-  if (options.auth)
+  if (options.auth) {
     app.register(authRoutes, { ...options.auth, prefix: '/api/v1' });
+    // Bounded inbox-only scheduler under the existing DB runtime. No listener,
+    // provider, subscription or extra environment flag is introduced here.
+    app.register(reminderRunner, { pool: options.auth.pool });
+  }
 
   app.get('/health/live', { config: { accessPolicy: 'public' } }, async () => ({
     status: 'ok',

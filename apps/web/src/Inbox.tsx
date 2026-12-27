@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  notificationListResponseSchema,
-  notificationReadResponseSchema,
-  type NotificationItem,
+  notificationReminderEventSchema,
+  notificationReminderListResponseSchema,
+  notificationReminderReadResponseSchema,
+  type NotificationProjectionItem,
 } from '@arkebraid/contracts';
 import { formatInstant } from '@arkebraid/i18n';
 import { aborted, type ApiClient } from './api.js';
@@ -14,22 +15,26 @@ import './notifications.css';
 
 type InboxFilter = 'all' | 'unread';
 
-const readNotifications: ReadPage<NotificationItem> = async (
+const readNotifications: ReadPage<NotificationProjectionItem> = async (
   api,
   path,
   signal,
 ) => {
-  const response = await api.request(path, notificationListResponseSchema, {
-    signal,
-  });
+  const response = await api.request(
+    path,
+    notificationReminderListResponseSchema,
+    {
+      signal,
+    },
+  );
   return { items: response.notifications, nextCursor: response.next_cursor };
 };
 
-function notificationHref(item: NotificationItem): string {
+function notificationHref(item: NotificationProjectionItem): string {
   const project = `#projects/${item.project_id}`;
-  return item.event === 'task_assigned' ||
-    item.event === 'task_review_requested' ||
-    item.event === 'task_review_decided'
+  // The reminder projection uses the same typed task/question link, so a
+  // reminder opens exactly the underlying source it describes.
+  return item.task_id
     ? `${project}/tasks/${item.task_id}`
     : `${project}/questions/${item.question_id}`;
 }
@@ -61,8 +66,8 @@ export function Inbox({
     setAnnounced(false);
     try {
       await api.request(
-        `/notifications/${encodeURIComponent(id)}/read?review=true`,
-        notificationReadResponseSchema,
+        `/notifications/${encodeURIComponent(id)}/read?review=true&reminders=true`,
+        notificationReminderReadResponseSchema,
         { method: 'PUT', csrf: true, signal: controller.signal },
       );
       if (controller.signal.aborted) return;
@@ -147,7 +152,7 @@ function InboxItems({
   const { t } = useTranslation('notifications');
   const page = useCollection(
     api,
-    `/notifications?state=${filter}&review=true`,
+    `/notifications?state=${filter}&review=true&reminders=true`,
     readNotifications,
     { refreshWhenVisible: 'authoritative' },
   );
@@ -179,6 +184,15 @@ function InboxItems({
                   <span className="task-row-main">
                     <span className="task-row-title">{t(item.event)}</span>
                     <span className="task-row-meta">
+                      {notificationReminderEventSchema.safeParse(item.event)
+                        .success && (
+                        <span className="inbox-reminder-provenance">
+                          {t('reminderSystem')} ·{' '}
+                          {item.task_id
+                            ? t('reminderSourceTask')
+                            : t('reminderSourceQuestion')}
+                        </span>
+                      )}
                       <span className="inbox-project-name">
                         {item.project_name}
                       </span>

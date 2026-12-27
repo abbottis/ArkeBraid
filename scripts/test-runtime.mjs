@@ -61,6 +61,7 @@ const addedMigrationTags = [
   '0028_task_evidence',
   '0029_task_review_kernel',
   '0030_review_notifications',
+  '0031_task_reminders',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -303,6 +304,9 @@ const businessTables = [
   'task_reviews',
   'task_review_decisions',
   'task_review_pending',
+  // 0031 adds the silent reminder opt-in and its bounded occurrence identity.
+  'reminder_preferences',
+  'reminder_occurrences',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -339,20 +343,27 @@ function snapshotQuery({
       for (const column of additivePreviousColumns[table] ?? [])
         projection += `-'${column}'`;
     return (
-      "'" +
+      "('" +
       table +
       "',(SELECT COALESCE(jsonb_agg(payload ORDER BY payload::text),'[]'::jsonb) FROM (SELECT " +
       projection +
       ' AS payload FROM public.' +
       table +
-      ' t) stable)'
+      ' t) stable))'
     );
   });
   if (ledger)
     entries.push(
-      "'migrations',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY idx),'[]'::jsonb) FROM public.arkebraid_migrations t)",
+      "('migrations',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY idx),'[]'::jsonb) FROM public.arkebraid_migrations t))",
     );
-  return 'SELECT jsonb_build_object(' + entries.join(',') + ');';
+  // jsonb_object_agg over one VALUES row per table avoids jsonb_build_object's
+  // fixed argument arity, which PostgreSQL rejects with SQLSTATE 54023 once the
+  // business tables plus the migration ledger exceed 100 arguments.
+  return (
+    "SELECT COALESCE(jsonb_object_agg(name,payload),'{}'::jsonb) FROM (VALUES " +
+    entries.join(',') +
+    ') AS snapshot(name,payload);'
+  );
 }
 const previousSnapshot = (database = sourceDatabase, { raw = false } = {}) =>
   sql(
@@ -1674,6 +1685,10 @@ try {
         'task_reviews',
         'task_review_decisions',
         'task_review_pending',
+        // 0031 adds reminder identity with no rows: an upgrade never invents
+        // an opt-in or an occurrence.
+        'reminder_preferences',
+        'reminder_occurrences',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

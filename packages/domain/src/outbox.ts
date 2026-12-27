@@ -3,6 +3,7 @@ import type {
   NotificationDeliveryPayload,
 } from '@arkebraid/contracts';
 import type { Pool } from './context.js';
+import { isReminderEvent, reminderSuppressionCode } from './reminders.js';
 
 /**
  * P5.2 outbox execution.
@@ -33,7 +34,13 @@ export type OutboxBindingErrorCode =
   | 'binding_missing'
   | 'binding_changed'
   | 'binding_disabled'
-  | 'recipient_inactive';
+  | 'recipient_inactive'
+  // WP10 reminder scope rechecks. These suppress a queued system reminder
+  // without a send when the opt-in, project state or exact source changed.
+  | 'reminder_optout'
+  | 'reminder_recipient_inactive'
+  | 'reminder_project_inactive'
+  | 'reminder_source_ineligible';
 
 export class OutboxTransportError extends Error {
   constructor(
@@ -256,6 +263,22 @@ async function claimOutboxDeliveries(
     );
 
     const rows = selected.rows;
+    // Reminder deliveries carry a second scope condition beyond the binding:
+    // the recipient's current opt-in, the project's current state and the
+    // exact captured source must still hold. This runs inside the claim
+    // transaction so an ineligible reminder is never handed to a provider.
+    for (const row of rows) {
+      // A binding denial is more specific and must be preserved as the
+      // terminal reason; only an otherwise eligible reminder gets the scope
+      // recheck.
+      if (row.binding_code !== null || !isReminderEvent(row.event)) continue;
+      const suppressed = await reminderSuppressionCode(
+        client,
+        row.workspace_id,
+        row.notification_id,
+      );
+      if (suppressed !== null) row.binding_code = suppressed;
+    }
     const eligible = rows.filter(
       (row) => row.binding_code === null && row.attempts < options.maxAttempts,
     );
@@ -357,7 +380,18 @@ async function resolveCurrentBinding(
     [delivery.id, delivery.leaseToken],
   );
   const row = result.rows[0];
-  return row ? (row.binding_code ?? 'permitted') : 'stale';
+  if (row === undefined) return 'stale';
+  if (row.binding_code !== null) return row.binding_code;
+  if (!isReminderEvent(delivery.event)) return 'permitted';
+  // The pre-call fence repeats the reminder scope recheck, so a source that
+  // changed after the claim still cannot produce a send.
+  return (
+    (await reminderSuppressionCode(
+      database.pool,
+      delivery.workspaceId,
+      delivery.notificationId,
+    )) ?? 'permitted'
+  );
 }
 
 async function deadLetter(

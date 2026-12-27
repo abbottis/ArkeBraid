@@ -64,6 +64,8 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
   'PUT /api/v1/notifications/:notification_id/read': 'identity',
   'GET /api/v1/notification-preferences': 'identity',
   'PATCH /api/v1/notification-preferences/:channel': 'identity',
+  'GET /api/v1/reminder-preferences': 'identity',
+  'PATCH /api/v1/reminder-preferences': 'identity',
   'GET /api/v1/notification-deliveries': 'identity',
   'POST /api/v1/notification-deliveries/:delivery_id/retry': 'identity',
   'DELETE /api/v1/notification-preferences/:channel/binding': 'identity',

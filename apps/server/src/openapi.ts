@@ -72,6 +72,8 @@ import {
   notificationVerificationConfirmSchema,
   notificationVerificationStartResponseSchema,
   notificationVerificationStartSchema,
+  reminderPreferencesPatchSchema,
+  reminderPreferencesResponseSchema,
   oidcCallbackRequestSchema,
   oidcConfigResponseSchema,
   oidcStartResponseSchema,
@@ -626,6 +628,11 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ),
     NotificationPreferencePatch: jsonSchema(
       notificationPreferencePatchSchema,
+      'input',
+    ),
+    ReminderPreferencesResponse: jsonSchema(reminderPreferencesResponseSchema),
+    ReminderPreferencesPatch: jsonSchema(
+      reminderPreferencesPatchSchema,
       'input',
     ),
     AnswerListResponse: jsonSchema(answerListResponseSchema),
@@ -1879,6 +1886,54 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               'Requires a live human owner session. A valid code marks the channel verified atomically with its preference version. Body limit: 1024 bytes.',
           },
           false,
+          true,
+        ),
+      },
+      '/api/v1/reminder-preferences': {
+        get: operation(
+          'getReminderPreferences',
+          'Read the current human’s reminder opt-in',
+          {
+            200: response(
+              'ReminderPreferencesResponse',
+              'Per-category reminder choices and version.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'Human session only. An absent row returns all false and version zero. The inbox reminder projection is not enabled by this read.',
+          },
+        ),
+        patch: operation(
+          'updateReminderPreferences',
+          'Set the current human’s reminder opt-in',
+          {
+            200: response(
+              'ReminderPreferencesResponse',
+              'Saved categories with incremented version.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              {
+                ...projectViewVersionHeader,
+                name: 'If-Match',
+                in: 'header',
+                required: true,
+                description:
+                  'One strong quoted decimal version, at most 2147483647. Version "0" creates the caller’s first saved reminder preferences. Missing, weak, wildcard, malformed, multi-valued or stale preconditions return 409 conflict_stale_version.',
+              },
+              parameter('CsrfToken'),
+            ],
+            requestBody: jsonBody('ReminderPreferencesPatch'),
+            ...mutation,
+            description:
+              'Human session only. Only the four boolean categories are writable; an omitted category keeps its previous value. The first save uses If-Match "0" and creates version one. No audit payload is created; only an opted-in verified channel queues a system-attributed delivery.',
+          },
+          true,
           true,
         ),
       },

@@ -13,6 +13,7 @@ import {
   type Pool,
 } from './context.js';
 import { audit } from './core.js';
+import { isReminderEvent, reminderSuppressionCode } from './reminders.js';
 
 /**
  * Human-session delivery visibility and explicit manual retry (P5.2/P5.5).
@@ -122,8 +123,11 @@ export async function retryNotificationDelivery(
     if (delivery === undefined) throw new DomainError('not_found');
 
     // Re-check the exact binding rather than silently switching targets.
-    const binding = await client.query<{ binding_id: string }>(
-      `SELECT c.binding_id
+    const binding = await client.query<{
+      binding_id: string;
+      event: string;
+    }>(
+      `SELECT c.binding_id,n.event
        FROM public.notification_channels c
        JOIN public.notifications n
          ON n.workspace_id=c.workspace_id
@@ -153,6 +157,17 @@ export async function retryNotificationDelivery(
     );
     if (binding.rows[0]?.binding_id === undefined)
       throw new DomainError('notification_binding_unavailable');
+    // A manual retry of a reminder repeats the same live scope recheck the
+    // outbox applies, so an opted-out or stale reminder cannot be revived.
+    if (isReminderEvent(binding.rows[0].event)) {
+      const suppressed = await reminderSuppressionCode(
+        client,
+        current.workspaceId,
+        String(delivery.notification_id),
+      );
+      if (suppressed !== null)
+        throw new DomainError('notification_binding_unavailable');
+    }
 
     const updated = await client.query(
       `UPDATE public.notification_deliveries AS d

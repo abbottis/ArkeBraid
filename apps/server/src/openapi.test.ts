@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(156);
+    expect(operations()).toHaveLength(158);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -1187,8 +1187,10 @@ describe('released OpenAPI transport contract', () => {
       'cursor',
       'state',
       'review',
+      'reminders',
     ]);
     expect(read.parameters?.map((value) => value.name)).toContain('review');
+    expect(read.parameters?.map((value) => value.name)).toContain('reminders');
     for (const op of [read, change]) {
       expect(op.parameters).toContainEqual(
         expect.objectContaining({

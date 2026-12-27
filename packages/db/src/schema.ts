@@ -124,6 +124,38 @@ export const preferences = pgTable(
   ],
 );
 
+/**
+ * WP10 silent per-human reminder opt-in. An absent row means every kind is
+ * off; the four flags are independent of the frozen preferences and of the
+ * default inbox projection, and are never enabled implicitly.
+ */
+export const reminderPreferences = pgTable(
+  'reminder_preferences',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    principalId: uuid('principal_id').notNull(),
+    dueTasks: boolean('due_tasks').default(false).notNull(),
+    unansweredQuestions: boolean('unanswered_questions')
+      .default(false)
+      .notNull(),
+    reviewPending: boolean('review_pending').default(false).notNull(),
+    staleProgress: boolean('stale_progress').default(false).notNull(),
+    version: integer('version').default(1).notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.principalId] }),
+    foreignKey({
+      columns: [table.workspaceId, table.principalId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'reminder_preferences_workspace_membership_fk',
+    }),
+    check('reminder_preferences_version_positive', sql`${table.version} > 0`),
+  ],
+);
+
 export const projects = pgTable(
   'projects',
   {
@@ -1622,7 +1654,10 @@ export const notifications = pgTable(
     questionId: uuid('question_id'),
     taskId: uuid('task_id'),
     recipientId: uuid('recipient_id').notNull(),
-    actorId: uuid('actor_id').notNull(),
+    // The actor is mandatory for every existing event and absent only on the
+    // four reminder branches (notifications_actor_shape). A reminder is bounded
+    // record provenance, not a principal: no system identity is created.
+    actorId: uuid('actor_id'),
     event: text('event', {
       enum: [
         'question_created',
@@ -1632,6 +1667,12 @@ export const notifications = pgTable(
         'task_assigned',
         'task_review_requested',
         'task_review_decided',
+        // WP10 reminder events carry explicit system provenance instead of an
+        // actor. They are never written by the current code path yet.
+        'task_due_reminder',
+        'question_unanswered_reminder',
+        'task_review_pending_reminder',
+        'task_progress_stale_reminder',
       ],
     }).notNull(),
     questionVersion: integer('question_version'),
@@ -1687,17 +1728,31 @@ export const notifications = pgTable(
       table.projectId,
       table.id,
     ),
-    unique('notifications_source_recipient_unique').on(
-      table.questionId,
-      table.questionVersion,
-      table.event,
+    // The legacy source uniqueness stays exact for every existing event; the
+    // reminder events are excluded so one occurrence per local date can repeat
+    // across days without rewriting the existing source identity.
+    uniqueIndex('notifications_source_recipient_unique')
+      .on(
+        table.questionId,
+        table.questionVersion,
+        table.event,
+        table.recipientId,
+      )
+      .where(
+        sql`${table.event} not in ('task_due_reminder', 'question_unanswered_reminder', 'task_review_pending_reminder', 'task_progress_stale_reminder')`,
+      ),
+    uniqueIndex('notifications_task_source_recipient_unique')
+      .on(table.taskId, table.taskVersion, table.event, table.recipientId)
+      .where(
+        sql`${table.event} not in ('task_due_reminder', 'question_unanswered_reminder', 'task_review_pending_reminder', 'task_progress_stale_reminder')`,
+      ),
+    // A reminder occurrence may point at a notification only for its own
+    // recipient, so the composite link also pins the recipient.
+    uniqueIndex('notifications_workspace_project_recipient_id_unique').on(
+      table.workspaceId,
+      table.projectId,
       table.recipientId,
-    ),
-    unique('notifications_task_source_recipient_unique').on(
-      table.taskId,
-      table.taskVersion,
-      table.event,
-      table.recipientId,
+      table.id,
     ),
     index('notifications_recipient_order_idx').on(
       table.workspaceId,
@@ -1719,6 +1774,18 @@ export const notifications = pgTable(
           and ${table.taskId} is not null and ${table.taskVersion} is not null and ${table.taskVersion} > 0
           and ${table.questionId} is null and ${table.questionVersion} is null
         )
+        or
+        (
+          ${table.event} in ('task_due_reminder', 'task_review_pending_reminder', 'task_progress_stale_reminder')
+          and ${table.taskId} is not null and ${table.taskVersion} is not null and ${table.taskVersion} > 0
+          and ${table.questionId} is null and ${table.questionVersion} is null
+        )
+        or
+        (
+          ${table.event} = 'question_unanswered_reminder'
+          and ${table.questionId} is not null and ${table.questionVersion} is not null and ${table.questionVersion} > 0
+          and ${table.taskVersion} is null
+        )
       )`,
     ),
     check(
@@ -1727,7 +1794,23 @@ export const notifications = pgTable(
     ),
     check(
       'notifications_not_self',
-      sql`${table.recipientId} <> ${table.actorId}`,
+      sql`${table.actorId} is null or ${table.recipientId} <> ${table.actorId}`,
+    ),
+    // The actor is absent exactly for the four reminder events; every other
+    // event keeps the existing mandatory, membership-backed actor.
+    check(
+      'notifications_actor_shape',
+      sql`(
+        (
+          ${table.event} in ('task_due_reminder', 'question_unanswered_reminder', 'task_review_pending_reminder', 'task_progress_stale_reminder')
+          and ${table.actorId} is null
+        )
+        or
+        (
+          ${table.event} not in ('task_due_reminder', 'question_unanswered_reminder', 'task_review_pending_reminder', 'task_progress_stale_reminder')
+          and ${table.actorId} is not null
+        )
+      )`,
     ),
   ],
 );
@@ -3374,6 +3457,193 @@ export const taskReviewPending = pgTable(
     check(
       'task_review_pending_expected_task_version_positive',
       sql`${table.expectedTaskVersion} > 0`,
+    ),
+  ],
+);
+
+/**
+ * WP10 bounded reminder occurrence identity. One row is the durable proof that
+ * a given recipient was already reminded for one exact subject on one local
+ * date, so a restart, a second worker or a repeated pass can never repeat it.
+ * The typed links pin the exact source for later scope rechecks and keep the
+ * provenance explicit without copying any authored body.
+ */
+const reminderKinds = [
+  'due_tasks',
+  'unanswered_questions',
+  'review_pending',
+  'stale_progress',
+] as const;
+
+export const reminderOccurrences = pgTable(
+  'reminder_occurrences',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    recipientId: uuid('recipient_id').notNull(),
+    kind: text('kind', { enum: reminderKinds }).notNull(),
+    // Exactly the kind's subject: task id, question id, review request id or
+    // claim generation. Uniform and non-null so it can anchor the identity.
+    subjectId: uuid('subject_id').notNull(),
+    taskId: uuid('task_id'),
+    questionId: uuid('question_id'),
+    reviewRequestId: uuid('review_request_id'),
+    claimGeneration: uuid('claim_generation'),
+    // Observed source version when the occurrence was emitted; a claim's
+    // generation is its identity instead, so it is null for stale progress.
+    sourceVersion: integer('source_version'),
+    localDate: date('local_date', { mode: 'string' }).notNull(),
+    notificationId: uuid('notification_id'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.recipientId,
+        table.kind,
+        table.subjectId,
+        table.localDate,
+      ],
+      name: 'reminder_occurrences_identity_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'reminder_occurrences_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.recipientId],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'reminder_occurrences_workspace_recipient_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'reminder_occurrences_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.questionId],
+      foreignColumns: [
+        questions.workspaceId,
+        questions.projectId,
+        questions.id,
+      ],
+      name: 'reminder_occurrences_workspace_project_question_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.reviewRequestId,
+      ],
+      foreignColumns: [
+        taskReviews.workspaceId,
+        taskReviews.projectId,
+        taskReviews.taskId,
+        taskReviews.id,
+      ],
+      name: 'reminder_occurrences_workspace_project_task_review_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.claimGeneration,
+      ],
+      foreignColumns: [
+        claims.workspaceId,
+        claims.projectId,
+        claims.taskId,
+        claims.generation,
+      ],
+      name: 'reminder_occurrences_workspace_project_task_claim_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.recipientId,
+        table.notificationId,
+      ],
+      foreignColumns: [
+        notifications.workspaceId,
+        notifications.projectId,
+        notifications.recipientId,
+        notifications.id,
+      ],
+      name: 'reminder_occurrences_workspace_project_recipient_notification_fk',
+    }),
+    // One delivered notification can prove at most one occurrence, so a
+    // non-null link can never be shared by two occurrences.
+    uniqueIndex('reminder_occurrences_notification_unique')
+      .on(table.notificationId)
+      .where(sql`${table.notificationId} is not null`),
+    index('reminder_occurrences_recipient_date_idx').on(
+      table.workspaceId,
+      table.recipientId,
+      table.localDate,
+      table.kind,
+    ),
+    check(
+      'reminder_occurrences_kind_valid',
+      sql`${table.kind} in ('due_tasks', 'unanswered_questions', 'review_pending', 'stale_progress')`,
+    ),
+    // The uniform subject is exactly the kind's typed subject.
+    check(
+      'reminder_occurrences_subject_shape',
+      sql`(
+        (${table.kind} = 'due_tasks' and ${table.subjectId} = ${table.taskId})
+        or (${table.kind} = 'unanswered_questions' and ${table.subjectId} = ${table.questionId})
+        or (${table.kind} = 'review_pending' and ${table.subjectId} = ${table.reviewRequestId})
+        or (${table.kind} = 'stale_progress' and ${table.subjectId} = ${table.claimGeneration})
+      )`,
+    ),
+    // Exactly the links the kind needs; a question occurrence never carries a
+    // task (the task is derived from the referenced question at the scoped
+    // recheck), and the other kinds never carry a question.
+    check(
+      'reminder_occurrences_link_shape',
+      sql`(
+        (
+          ${table.kind} = 'due_tasks'
+          and ${table.taskId} is not null and ${table.questionId} is null
+          and ${table.reviewRequestId} is null and ${table.claimGeneration} is null
+        )
+        or
+        (
+          ${table.kind} = 'unanswered_questions'
+          and ${table.questionId} is not null and ${table.taskId} is null
+          and ${table.reviewRequestId} is null and ${table.claimGeneration} is null
+        )
+        or
+        (
+          ${table.kind} = 'review_pending'
+          and ${table.taskId} is not null and ${table.reviewRequestId} is not null
+          and ${table.questionId} is null and ${table.claimGeneration} is null
+        )
+        or
+        (
+          ${table.kind} = 'stale_progress'
+          and ${table.taskId} is not null and ${table.claimGeneration} is not null
+          and ${table.questionId} is null and ${table.reviewRequestId} is null
+        )
+      )`,
+    ),
+    // A stale claim is identified by its generation; every other kind pins the
+    // observed positive source version.
+    check(
+      'reminder_occurrences_version_shape',
+      sql`(
+        (${table.kind} = 'stale_progress' and ${table.sourceVersion} is null)
+        or
+        (${table.kind} <> 'stale_progress' and ${table.sourceVersion} is not null and ${table.sourceVersion} > 0)
+      )`,
     ),
   ],
 );

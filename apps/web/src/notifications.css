@@ -25,6 +25,9 @@
 .inbox-read-state {
   font-weight: 600;
 }
+.inbox-reminder-provenance {
+  font-weight: 600;
+}
 .notification-preferences {
   max-width: 840px;
   margin-top: 23px;

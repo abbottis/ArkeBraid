@@ -12,9 +12,11 @@ import type { AuthIdentity, Database } from '@arkebraid/db';
 import type { NotificationChannel } from '@arkebraid/contracts';
 import {
   confirmNotificationVerification,
+  getReminderPreferences,
   listNotificationDeliveries,
   startNotificationVerification,
   unbindNotificationChannel,
+  updateReminderPreferences,
   type Actor,
 } from '@arkebraid/domain';
 import { buildApp } from '../app.js';
@@ -25,9 +27,11 @@ import { notificationRoutes } from './routes.js';
 vi.mock('@arkebraid/domain', async (original) => ({
   ...(await original<typeof import('@arkebraid/domain')>()),
   confirmNotificationVerification: vi.fn(),
+  getReminderPreferences: vi.fn(),
   listNotificationDeliveries: vi.fn(),
   startNotificationVerification: vi.fn(),
   unbindNotificationChannel: vi.fn(),
+  updateReminderPreferences: vi.fn(),
 }));
 vi.mock('../auth/identity.js', () => ({ authenticateRequest: vi.fn() }));
 
@@ -313,5 +317,105 @@ describe('notification preference self-service HTTP boundary', () => {
       'telegram',
       { code: '424242' },
     );
+  });
+});
+
+describe('human reminder settings HTTP integration', () => {
+  let app: FastifyInstance;
+  const humanIdentity = { ...identity, kind: 'human' as const };
+  const humanActor: Actor = {
+    workspaceId,
+    principalId,
+    proof: {
+      kind: 'session',
+      credentialVersion: 1,
+      sessionHash: 'a'.repeat(64),
+      generation: '1',
+    },
+  };
+
+  beforeAll(async () => {
+    app = buildApp({
+      logger: false,
+      auth: {
+        pool,
+        config: {
+          origin,
+          sessionSecret: 'fixture-only-session-secret-private-0123456789',
+          cookieSecure: true,
+          trustedProxies: [],
+        },
+      },
+    });
+    await app.ready();
+  });
+
+  afterAll(async () => app.close());
+
+  beforeEach(() => {
+    vi.mocked(authenticateRequest).mockImplementation(async (request) => {
+      request.authIdentity = humanIdentity;
+      request.authMethod = 'bearer';
+      request.authActor = humanActor;
+      return humanIdentity;
+    });
+    vi.mocked(getReminderPreferences).mockResolvedValue({
+      reminders: {
+        due_tasks: false,
+        unanswered_questions: false,
+        review_pending: false,
+        stale_progress: false,
+      },
+      version: 0,
+    });
+    vi.mocked(updateReminderPreferences).mockResolvedValue({
+      reminders: {
+        due_tasks: true,
+        unanswered_questions: false,
+        review_pending: false,
+        stale_progress: false,
+      },
+      version: 1,
+    });
+  });
+
+  it('reads version-zero defaults and saves the first version with ETag', async () => {
+    const read = await app.inject({
+      method: 'GET',
+      url: '/api/v1/reminder-preferences',
+      headers: { origin },
+    });
+    expect(read.statusCode).toBe(200);
+    expect(read.headers['cache-control']).toContain('no-store');
+    expect(read.json().version).toBe(0);
+    expect(getReminderPreferences).toHaveBeenCalledExactlyOnceWith(
+      pool,
+      humanActor,
+    );
+
+    const saved = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/reminder-preferences',
+      headers: { origin, 'if-match': '"0"' },
+      payload: { due_tasks: true },
+    });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.headers.etag).toBe('"1"');
+    expect(updateReminderPreferences).toHaveBeenCalledExactlyOnceWith(
+      pool,
+      humanActor,
+      0,
+      { due_tasks: true },
+    );
+  });
+
+  it('rejects a missing first-version precondition', async () => {
+    const missing = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/reminder-preferences',
+      headers: { origin },
+      payload: { due_tasks: true },
+    });
+    expect(missing.statusCode).toBe(409);
   });
 });

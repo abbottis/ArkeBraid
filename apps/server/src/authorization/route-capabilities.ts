@@ -64,6 +64,10 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
     // submissions and only lists pending requests in projects where the
     // caller is a maintainer (or the workspace owner).
     'GET /api/v1/review-queue': 'caller-scoped',
+    // Reminder opt-in settings are a human-only personal preference; the
+    // domain additionally requires a live human session.
+    'GET /api/v1/reminder-preferences': 'human-only',
+    'PATCH /api/v1/reminder-preferences': 'human-only',
     // Policy activation is owner-only; the domain kernel re-checks the owner
     // session, so this class is a marker, not an agent grant.
     'PUT /api/v1/projects/:project_id/review-policy': 'owner-only',

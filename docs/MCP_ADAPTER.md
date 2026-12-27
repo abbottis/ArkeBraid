@@ -236,6 +236,8 @@ are absent from discovery rather than denied at call time.
 | `PUT /api/v1/notifications/:notification_id/read`                    | Excluded: owner-only notification read                                                                 |
 | `GET /api/v1/notification-preferences`                               | Excluded: owner-only notification read                                                                 |
 | `PATCH /api/v1/notification-preferences/:channel`                    | Excluded: owner-only notification recipient binding                                                    |
+| `GET /api/v1/reminder-preferences`                                   | Excluded: human-only per-human reminder opt-in read                                                    |
+| `PATCH /api/v1/reminder-preferences`                                 | Excluded: human-only per-human reminder opt-in write                                                   |
 | `DELETE /api/v1/notification-preferences/:channel/binding`           | Excluded: human self-service notification binding                                                      |
 | `POST /api/v1/notification-preferences/:channel/verify`              | Excluded: human self-service notification binding                                                      |
 | `POST /api/v1/notification-preferences/:channel/verify/confirm`      | Excluded: human self-service notification binding                                                      |
