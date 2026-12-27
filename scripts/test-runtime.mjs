@@ -61,6 +61,7 @@ const addedMigrationTags = [
   '0028_task_evidence',
   '0029_task_review_kernel',
   '0030_review_notifications',
+  '0031_task_reminders',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -303,6 +304,9 @@ const businessTables = [
   'task_reviews',
   'task_review_decisions',
   'task_review_pending',
+  // 0031 adds the silent reminder opt-in and its bounded occurrence identity.
+  'reminder_preferences',
+  'reminder_occurrences',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -1674,6 +1678,10 @@ try {
         'task_reviews',
         'task_review_decisions',
         'task_review_pending',
+        // 0031 adds reminder identity with no rows: an upgrade never invents
+        // an opt-in or an occurrence.
+        'reminder_preferences',
+        'reminder_occurrences',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

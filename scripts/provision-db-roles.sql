@@ -83,6 +83,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_saved_views TO "ark
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_view_preferences TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.projects TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.questions TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE ON TABLE public.reminder_preferences TO "arkebraid_runtime";
+-- Occurrences are append-only apart from the one future atomic link: the
+-- runtime may set notification_id but never rewrite the occurrence identity.
+GRANT SELECT, INSERT ON TABLE public.reminder_occurrences TO "arkebraid_runtime";
+GRANT UPDATE (notification_id) ON TABLE public.reminder_occurrences TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sessions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_completions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_dependencies TO "arkebraid_runtime";

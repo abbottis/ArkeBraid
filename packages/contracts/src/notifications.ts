@@ -94,6 +94,19 @@ export const notificationReviewEventSchema = z.enum([
 ]);
 
 /**
+ * WP10 reminder events carry explicit system provenance instead of an actor.
+ * They are deliberately kept out of `notificationItemSchema`, so the legacy
+ * item parser, the default inbox response and the read marker stay exactly as
+ * before; the reminder projection opts in explicitly (see reminders.ts).
+ */
+export const notificationReminderEventSchema = z.enum([
+  'task_due_reminder',
+  'question_unanswered_reminder',
+  'task_review_pending_reminder',
+  'task_progress_stale_reminder',
+]);
+
+/**
  * The read marker uses the same explicit selector: a review row is only
  * reachable, and only returned, when the caller opts in. A legacy parser can
  * therefore never receive a review event from the unchanged default command.
@@ -213,6 +226,9 @@ export type NotificationInboxHttpQuery = z.input<
 >;
 export type NotificationReviewEvent = z.infer<
   typeof notificationReviewEventSchema
+>;
+export type NotificationReminderEvent = z.infer<
+  typeof notificationReminderEventSchema
 >;
 export type NotificationReadHttpQuery = z.input<
   typeof notificationReadHttpQuerySchema

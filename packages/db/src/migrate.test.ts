@@ -231,6 +231,7 @@ describe('loadMigrationManifest', () => {
       '0028_task_evidence',
       '0029_task_review_kernel',
       '0030_review_notifications',
+      '0031_task_reminders',
     ]);
   });
 

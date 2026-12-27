@@ -8,6 +8,7 @@ import {
   notificationInboxHttpQuerySchema,
   notificationInboxQuerySchema,
   notificationItemSchema,
+  notificationReminderEventSchema,
   notificationVerificationConfirmSchema,
   notificationVerificationStartResponseSchema,
   notificationVerificationStartSchema,
@@ -322,5 +323,64 @@ describe('human task-review notification projection', () => {
           .success,
       ).toBe(false);
     }
+  });
+});
+
+describe('WP10 reminder event contract', () => {
+  const taskId = '22222222-2222-4222-8222-222222222222';
+  const legacyItem = {
+    id: notificationId,
+    project_id: '11111111-1111-4111-8111-111111111111',
+    project_name: 'Release',
+    created_at: '2026-12-26T10:00:00.000Z',
+    read_at: null,
+    event: 'task_review_requested',
+    task_id: taskId,
+    question_id: null,
+  };
+
+  it('accepts exactly the four reminder events', () => {
+    for (const event of [
+      'task_due_reminder',
+      'question_unanswered_reminder',
+      'task_review_pending_reminder',
+      'task_progress_stale_reminder',
+    ]) {
+      expect(notificationReminderEventSchema.parse(event)).toBe(event);
+    }
+    expect(
+      notificationReminderEventSchema.safeParse('task_review_decided').success,
+    ).toBe(false);
+  });
+
+  it('keeps the legacy item parser closed to reminder events', () => {
+    // The default inbox projection and the strict legacy packet stay exactly
+    // as before: a reminder row is never projected by notificationItemSchema.
+    expect(notificationItemSchema.parse(legacyItem)).toEqual(legacyItem);
+    expect(
+      notificationItemSchema.safeParse({
+        ...legacyItem,
+        event: 'task_due_reminder',
+      }).success,
+    ).toBe(false);
+    expect(
+      notificationItemSchema.safeParse({
+        ...legacyItem,
+        event: 'question_unanswered_reminder',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('keeps the delivery payload keys byte-identical for legacy surfaces', () => {
+    expect(Object.keys(notificationDeliveryPayloadSchema.shape).sort()).toEqual(
+      [
+        'actorName',
+        'projectName',
+        'questionId',
+        'taskId',
+        'taskNumber',
+        'taskTitle',
+      ],
+    );
   });
 });
