@@ -225,6 +225,13 @@
       "when": 1798337733365,
       "tag": "0031_task_reminders",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798350195095,
+      "tag": "0032_recurring_work",
+      "breakpoints": true
     }
   ]
 }

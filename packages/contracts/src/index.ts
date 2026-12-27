@@ -199,6 +199,7 @@ export * from './questions.js';
 export * from './decisions.js';
 export * from './notifications.js';
 export * from './reminders.js';
+export * from './recurrence.js';
 export * from './labels.js';
 export * from './portability.js';
 export * from './evidence.js';
