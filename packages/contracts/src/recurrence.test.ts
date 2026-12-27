@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   recurrenceCadenceSchema,
   recurrenceCreateSchema,
+  recurrenceEditSchema,
+  recurrenceListSchema,
   recurrenceLocalDateSchema,
   recurrenceOccurrenceSchema,
   recurrencePlannedSchema,
+  recurrencePreviewSchema,
   recurrenceRevisionSchema,
+  recurrenceSeriesCommandSchema,
   recurrenceSeriesSchema,
   recurrenceStateSchema,
 } from './index.js';
@@ -307,6 +311,75 @@ describe('WP12 stored series, revision and occurrence contracts', () => {
         series_id: uuid,
         local_date: '2024-01-01',
         series_revision: 1,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('WP12 recurrence command contracts', () => {
+  it('pins the series scope and exact version for state commands', () => {
+    expect(
+      recurrenceSeriesCommandSchema.parse({
+        project_id: uuid,
+        series_id: uuid,
+        version: 1,
+      }),
+    ).toMatchObject({ project_id: uuid, series_id: uuid, version: 1 });
+    for (const version of [0, -1, 1.5, undefined]) {
+      expect(
+        recurrenceSeriesCommandSchema.safeParse({
+          project_id: uuid,
+          series_id: uuid,
+          version,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('accepts a partial edit and rejects unknown keys and a non-positive version', () => {
+    expect(
+      recurrenceEditSchema.parse({
+        project_id: uuid,
+        series_id: uuid,
+        version: 2,
+        planned: { title: 'Revised' },
+        weekday: null,
+      }),
+    ).toMatchObject({ version: 2, weekday: null });
+    expect(
+      recurrenceEditSchema.safeParse({
+        project_id: uuid,
+        series_id: uuid,
+        version: 2,
+        unexpected: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      recurrenceEditSchema.safeParse({
+        project_id: uuid,
+        series_id: uuid,
+        version: 0,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('bounds list and preview limits with defaults', () => {
+    expect(recurrenceListSchema.parse({ project_id: uuid }).limit).toBe(50);
+    expect(
+      recurrenceListSchema.safeParse({ project_id: uuid, limit: 0 }).success,
+    ).toBe(false);
+    expect(
+      recurrenceListSchema.safeParse({ project_id: uuid, limit: 101 }).success,
+    ).toBe(false);
+    expect(
+      recurrencePreviewSchema.parse({ project_id: uuid, series_id: uuid })
+        .limit,
+    ).toBe(10);
+    expect(
+      recurrencePreviewSchema.safeParse({
+        project_id: uuid,
+        series_id: uuid,
+        limit: 33,
       }).success,
     ).toBe(false);
   });

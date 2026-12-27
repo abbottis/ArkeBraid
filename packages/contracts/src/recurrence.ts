@@ -148,3 +148,52 @@ export const recurrenceOccurrenceSchema = z.strictObject({
   task_id: z.uuid(),
 });
 export type RecurrenceOccurrence = z.infer<typeof recurrenceOccurrenceSchema>;
+
+/**
+ * A state or reauthorisation command. The caller pins the project, the exact
+ * series and the series version it read, so a stale or foreign selector is
+ * refused before any mutation. Every command still runs under the ordinary
+ * authenticated human project-write check.
+ */
+export const recurrenceSeriesCommandSchema = z.strictObject({
+  project_id: z.uuid(),
+  series_id: z.uuid(),
+  version: recurrenceVersionSchema,
+});
+export type RecurrenceSeriesCommand = z.infer<
+  typeof recurrenceSeriesCommandSchema
+>;
+
+/**
+ * A prospective edit. Every field is optional: the domain merges the supplied
+ * patch over the current immutable revision, revalidates the resulting schedule
+ * as a whole, and appends the next revision. It never rewrites a past revision
+ * or an already materialised occurrence.
+ */
+export const recurrenceEditSchema = recurrenceSeriesCommandSchema.extend({
+  cadence: recurrenceCadenceSchema.optional(),
+  interval: recurrenceIntervalSchema.optional(),
+  weekday: recurrenceWeekdaySchema.nullable().optional(),
+  month_day: recurrenceMonthDaySchema.nullable().optional(),
+  start_local_date: recurrenceLocalDateSchema.optional(),
+  end_local_date: recurrenceLocalDateSchema.nullable().optional(),
+  timezone: timezoneSchema.optional(),
+  due_date_offset_days: recurrenceDueOffsetSchema.optional(),
+  planned: recurrencePlannedSchema.partial().optional(),
+});
+export type RecurrenceEdit = z.infer<typeof recurrenceEditSchema>;
+
+/** A bounded project series listing. */
+export const recurrenceListSchema = z.strictObject({
+  project_id: z.uuid(),
+  limit: z.number().int().min(1).max(100).default(50),
+});
+export type RecurrenceList = z.infer<typeof recurrenceListSchema>;
+
+/** A bounded preview of the next occurrence local dates of one series. */
+export const recurrencePreviewSchema = z.strictObject({
+  project_id: z.uuid(),
+  series_id: z.uuid(),
+  limit: z.number().int().min(1).max(32).default(10),
+});
+export type RecurrencePreview = z.infer<typeof recurrencePreviewSchema>;

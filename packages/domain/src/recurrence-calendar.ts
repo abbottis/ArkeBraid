@@ -291,6 +291,36 @@ export function nextRecurrenceOccurrence(
 }
 
 /**
+ * The last occurrence strictly before `localDate`, or null when there is none.
+ *
+ * A bounded materialisation advances a compact skip watermark to the last
+ * skipped slot so a long outage never stores a row per missed day. Computing
+ * that slot from the exported calendar surface is not otherwise possible: the
+ * latest-on-or-before helper returns the materialised date itself, so without
+ * this predecessor the pass would have to walk backwards date by date. Like
+ * the other helpers this is constant-time and never iterates a missed day.
+ *
+ * The query date need not itself be a slot: an in-between date returns the
+ * latest slot before it, and a date past a finite end returns the last slot
+ * within the inclusive end. A query date that is exactly a slot returns the
+ * slot before it, so the result is always strictly before `localDate`.
+ */
+export function previousRecurrenceOccurrence(
+  schedule: RecurrenceSchedule,
+  localDate: RecurrenceLocalDate,
+): RecurrenceLocalDate | null {
+  let index = rawIndexOnOrBefore(schedule, localDate);
+  if (index < 0) return null;
+  // An exact-slot query must step back; an in-between date already resolves to
+  // the last slot before it.
+  if (slotDate(schedule, index) === localDate) index -= 1;
+  const last = lastIndexWithinEnd(schedule);
+  if (index > last) index = last;
+  if (index < firstEligibleIndex(schedule)) return null;
+  return slotDate(schedule, index);
+}
+
+/**
  * The date-only due date for an occurrence: the occurrence local date plus the
  * authored offset, or null when the result would leave the supported window.
  */

@@ -490,6 +490,26 @@ export async function audit(
   );
 }
 
+/**
+ * Server-attributed activity for a scheduled materialisation. The row carries
+ * no human actor because the authoriser did not issue a live request; the
+ * genuine authorising principal and the immutable schedule source are disclosed
+ * in metadata instead. The default `task_created` event shape is preserved.
+ */
+async function auditScheduled(
+  client: PoolClient,
+  workspaceId: string,
+  event: string,
+  subject: string,
+  metadata: Record<string, unknown>,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO public.activity_log(workspace_id,actor_id,event,subject_id,metadata)
+    VALUES ($1,NULL,$2,$3,$4::jsonb)`,
+    [workspaceId, event, subject, JSON.stringify(metadata)],
+  );
+}
+
 export function writable(projectRow: ProjectRow): void {
   if (projectRow.status === 'archived')
     throw new DomainError('project_archived');
@@ -503,7 +523,7 @@ export function versioned(previous: Task, expectedVersion: number): void {
 
 export async function taskRow(
   client: PoolClient,
-  actor: Actor,
+  actor: TaskCreator,
   id: string,
   projectId: string,
   write = false,
@@ -586,7 +606,7 @@ export async function asTask<T>(
 
 async function validAssignee(
   client: PoolClient,
-  actor: Actor,
+  actor: TaskCreator,
   projectId: string,
   assigneeId: string | null,
 ): Promise<void> {
@@ -683,36 +703,78 @@ export async function createProject(
   });
 }
 
-/** Insert a task inside the caller's locked project transaction. */
-export async function insertTask(
+/**
+ * The narrow identity a task insert attributes. The authenticated human path
+ * supplies the live Actor; the bounded recurrence pass supplies the genuine
+ * authorising human principal only, with no credential and no session.
+ */
+export interface TaskCreator {
+  workspaceId: string;
+  principalId: string;
+}
+
+/** The immutable schedule provenance a scheduled task records. */
+export interface ScheduledTaskOrigin {
+  seriesId: string;
+  revision: number;
+}
+
+/**
+ * A live authenticated command Actor is required for any path that reaches a
+ * parent, a label or an assignment notification. The ordinary authenticated
+ * task API still serves both human and agent credentials; the bounded
+ * recurrence pass supplies no command Actor at all.
+ */
+function requireCommandActor(commandActor: Actor | null): Actor {
+  if (commandActor === null) throw new DomainError('service_unavailable');
+  return commandActor;
+}
+
+/**
+ * The shared task-insert body. `commandActor` is the live authenticated Actor
+ * for the command and null for the bounded recurrence pass: a scheduled task
+ * never carries a parent or a label, and the authoriser did not issue a live
+ * request, so no assignment notification is written. `recurrence` is non-null
+ * only for a scheduled materialisation and is disclosed in server-attributed
+ * activity, not in the frozen task row.
+ */
+async function insertTaskIn(
   client: PoolClient,
-  current: Actor,
+  creator: TaskCreator,
+  commandActor: Actor | null,
   selected: ProjectRow,
   input: TaskCreate,
-  originIdeaId: string | null = null,
+  originIdeaId: string | null,
+  recurrence: ScheduledTaskOrigin | null,
 ): Promise<Task> {
   writable(selected);
   const parentId = input.parent_id ?? null;
   if (parentId !== null) {
     // Attaching a child changes the grouping shape a pending review decision
     // re-checks, so it is refused while the parent is pending.
-    if (await pendingReviewExists(client, current, parentId))
+    if (
+      await pendingReviewExists(
+        client,
+        requireCommandActor(commandActor),
+        parentId,
+      )
+    )
       throw new DomainError('review_required');
     await checkAttachment(
       client,
-      current,
+      requireCommandActor(commandActor),
       selected.id,
       parentId,
       'open',
       input.parent_version,
     );
   }
-  await validAssignee(client, current, input.project_id, input.assignee_id);
+  await validAssignee(client, creator, input.project_id, input.assignee_id);
   const validLabelIds =
     input.label_ids.length > 0
       ? await validateProjectLabelIds(
           client,
-          current,
+          requireCommandActor(commandActor),
           input.project_id,
           input.label_ids,
         )
@@ -720,7 +782,7 @@ export async function insertTask(
   const counter = await client.query<{ number: number }>(
     `UPDATE public.projects SET next_task_number=next_task_number+1
 WHERE workspace_id=$1 AND id=$2 AND next_task_number<$3 RETURNING next_task_number-1 AS number`,
-    [current.workspaceId, input.project_id, MAX_VERSION],
+    [creator.workspaceId, input.project_id, MAX_VERSION],
   );
   const number = counter.rows[0]?.number;
   if (number === undefined) throw new DomainError('service_unavailable');
@@ -729,7 +791,7 @@ WHERE workspace_id=$1 AND id=$2 AND next_task_number<$3 RETURNING next_task_numb
 (workspace_id,project_id,number,title,description,acceptance_criteria,assignee_id,pull_enabled,priority,position,due_date,created_by_id,parent_id,origin_idea_id)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
     [
-      current.workspaceId,
+      creator.workspaceId,
       input.project_id,
       number,
       input.title,
@@ -740,7 +802,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
       input.priority,
       input.position ?? number,
       input.due_date,
-      current.principalId,
+      creator.principalId,
       parentId,
       originIdeaId,
     ],
@@ -750,23 +812,45 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
   if (validLabelIds.length > 0)
     await replaceTaskLabelsIn(
       client,
-      current,
+      requireCommandActor(commandActor),
       input.project_id,
       id,
       validLabelIds,
     );
-  await bumpRelatedTasks(client, current, selected.id, [parentId]);
-  await audit(client, current, 'task_created', id, {
-    project_id: input.project_id,
-    number,
-    ...(parentId === null ? {} : { parent_id: parentId }),
-    ...(originIdeaId === null ? {} : { origin_idea_id: originIdeaId }),
-    version: 1,
-  });
-  const created = await taskRow(client, current, id, input.project_id);
-  await writeTaskAssignmentNotification(client, current, created);
+  if (parentId !== null)
+    await bumpRelatedTasks(
+      client,
+      requireCommandActor(commandActor),
+      selected.id,
+      [parentId],
+    );
+  if (recurrence === null) {
+    await audit(client, requireCommandActor(commandActor), 'task_created', id, {
+      project_id: input.project_id,
+      number,
+      ...(parentId === null ? {} : { parent_id: parentId }),
+      ...(originIdeaId === null ? {} : { origin_idea_id: originIdeaId }),
+      version: 1,
+    });
+  } else {
+    await auditScheduled(client, creator.workspaceId, 'task_created', id, {
+      project_id: input.project_id,
+      number,
+      version: 1,
+      recurrence_series_id: recurrence.seriesId,
+      recurrence_revision: recurrence.revision,
+      authorizer_id: creator.principalId,
+    });
+  }
+  const created = await taskRow(client, creator, id, input.project_id);
+  if (recurrence === null)
+    await writeTaskAssignmentNotification(
+      client,
+      requireCommandActor(commandActor),
+      created,
+    );
   await enqueueWebhookEvent(client, {
-    workspaceId: current.workspaceId,
+    workspaceId: creator.workspaceId,
     projectId: input.project_id,
     eventType: 'task.created',
     data: {
@@ -785,12 +869,57 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
     created.manual_blocker === null
   )
     await enqueueWebhookEvent(client, {
-      workspaceId: current.workspaceId,
+      workspaceId: creator.workspaceId,
       projectId: input.project_id,
       eventType: 'task.ready',
       data: { task_id: created.id, number: created.number },
     });
   return created;
+}
+
+/** Insert a task inside the caller's locked project transaction. */
+export async function insertTask(
+  client: PoolClient,
+  current: Actor,
+  selected: ProjectRow,
+  input: TaskCreate,
+  originIdeaId: string | null = null,
+): Promise<Task> {
+  return insertTaskIn(
+    client,
+    { workspaceId: current.workspaceId, principalId: current.principalId },
+    current,
+    selected,
+    input,
+    originIdeaId,
+    null,
+  );
+}
+
+/**
+ * Insert a task materialised by the bounded recurrence pass. The caller has
+ * already revalidated the series scope, active project, exact immutable
+ * revision, active human authoriser and current write action under the project
+ * lock. This boundary is deliberately not reachable from any authenticated
+ * command or replay API, and it never presents the authoriser as a live actor.
+ */
+export async function insertScheduledTask(
+  client: PoolClient,
+  creator: TaskCreator,
+  selected: ProjectRow,
+  input: TaskCreate,
+  origin: ScheduledTaskOrigin,
+): Promise<Task> {
+  // The pass loads the project and the series under the same project lock, so
+  // the selected project, the task project and the authorising workspace must
+  // agree before any shared side effect (task number, task row, activity,
+  // webhook) can leak a cross-project write.
+  if (
+    selected.workspace_id !== creator.workspaceId ||
+    selected.id !== input.project_id
+  )
+    throw new DomainError('service_unavailable');
+  return insertTaskIn(client, creator, null, selected, input, null, origin);
 }
 
 export async function createTask(

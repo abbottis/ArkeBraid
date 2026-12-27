@@ -3,6 +3,7 @@ import type { RecurrenceSchedule } from './recurrence-calendar.js';
 import {
   latestRecurrenceOccurrenceOnOrBefore,
   nextRecurrenceOccurrence,
+  previousRecurrenceOccurrence,
   recurrenceDueDate,
   recurrenceOccurrenceAt,
 } from './recurrence-calendar.js';
@@ -113,6 +114,36 @@ describe('WP12 inclusive end and bounded catch-up', () => {
     expect(
       latestRecurrenceOccurrenceOnOrBefore(monthlyOutage, '2020-06-15'),
     ).toBe('2020-05-31');
+  });
+});
+
+describe('WP12 strict-before predecessor', () => {
+  it('returns the latest slot before an in-between query date', () => {
+    // month_day 15 with a Jan 31 start: the slots are Feb 15 and Mar 15.
+    // A Mar 1 query is not a slot, so the predecessor is Feb 15, not Jan 15.
+    expect(previousRecurrenceOccurrence(monthly, '2024-03-01')).toBe(
+      '2024-02-15',
+    );
+  });
+
+  it('returns the last slot within a finite end for a query past the end', () => {
+    const ended: RecurrenceSchedule = {
+      ...daily,
+      end_local_date: '2024-02-10',
+    };
+    expect(previousRecurrenceOccurrence(ended, '2024-03-01')).toBe(
+      '2024-02-10',
+    );
+  });
+
+  it('steps back when the query date is exactly a slot', () => {
+    expect(previousRecurrenceOccurrence(daily, '2024-02-10')).toBe(
+      '2024-02-09',
+    );
+  });
+
+  it('returns null before the first eligible slot', () => {
+    expect(previousRecurrenceOccurrence(monthly, '2024-01-31')).toBe(null);
   });
 });
 
