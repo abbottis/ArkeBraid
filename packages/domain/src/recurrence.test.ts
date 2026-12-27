@@ -455,8 +455,31 @@ class FakeDb {
       return { rows: [{ id: task.id }], rowCount: 1 };
     }
     if (sql.includes('INSERT INTO public.activity_log')) {
-      s.activity.push({ event: params[1], subject_id: params[2] });
+      // The system-attributed form is `($1,NULL,$2,$3,$4::jsonb)`; the human
+      // form is `($1,$2,$3,$4,$5::jsonb)`. Record the projected event, subject
+      // and metadata so a durable park marker can be observed.
+      const offset = sql.includes('$1,NULL') ? 1 : 2;
+      s.activity.push({
+        event: params[offset],
+        subject_id: params[offset + 1],
+        metadata: params[offset + 2] ?? null,
+      });
       return { rows: [], rowCount: 1 };
+    }
+    if (sql.includes("event='recurrence_authority_lost'")) {
+      const hit = s.activity.find((row) => {
+        if (row.event !== 'recurrence_authority_lost') return false;
+        if (row.subject_id !== params[2]) return false;
+        if (typeof row.metadata !== 'string') return false;
+        const meta = JSON.parse(row.metadata) as Record<string, unknown>;
+        return (
+          meta.project_id === params[1] &&
+          Number(meta.series_revision) === Number(params[3])
+        );
+      });
+      return hit === undefined
+        ? empty
+        : { rows: [{ parked: '1' }], rowCount: 1 };
     }
     if (sql.includes('FROM public.tasks AS t JOIN public.projects AS p')) {
       const task = s.tasks[s.tasks.length - 1];
@@ -679,6 +702,22 @@ describe('WP12 bounded recurrence pass', () => {
     expect(regranted.visited).toBe(0);
     expect(state.tasks).toHaveLength(0);
     expect(state.series[0]!.state).toBe('paused');
+
+    // Nor may an explicit resume reuse the old revoked revision.
+    await expect(
+      resumeRecurrenceSeries(
+        db.pool(),
+        sessionActor(authorizerA),
+        'resume-key',
+        {
+          project_id: projectId,
+          series_id: seriesOne,
+          version: state.series[0]!.version as number,
+        },
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(state.series[0]!.state).toBe('paused');
+    expect(state.tasks).toHaveLength(0);
   });
 });
 
@@ -737,5 +776,77 @@ describe('WP12 recurrence authority', () => {
     expect(state.series[0]!.next_local_date).toBe('2024-01-08');
     expect(state.revisions).toHaveLength(2);
     expect(state.revisions[1]!.created_by_id).toBe(writerB);
+  });
+
+  it('refuses an edit of a revision parked by an authority loss', async () => {
+    const state = baseState();
+    state.series.push(series(seriesOne));
+    state.revisions.push(revision(seriesOne));
+    const access = state.access.find(
+      (row) => row.principal_id === authorizerA,
+    )!;
+    state.access = state.access.filter(
+      (row) => row.principal_id !== authorizerA,
+    );
+    const db = new FakeDb(state);
+    await runRecurrencePass(db.pool(), { now: fixedNow });
+
+    // The authoriser is regranted, yet the parked revision stays frozen.
+    state.access.push(access);
+    await expect(
+      editRecurrenceSeries(db.pool(), sessionActor(authorizerA), 'edit-key', {
+        project_id: projectId,
+        series_id: seriesOne,
+        version: state.series[0]!.version as number,
+        planned: { title: 'Rewritten' },
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(state.revisions).toHaveLength(1);
+  });
+
+  it('keeps a parked series paused through reauthorisation and resumes on the new revision', async () => {
+    const state = baseState();
+    state.series.push(series(seriesOne));
+    state.revisions.push(revision(seriesOne));
+    const access = state.access.find(
+      (row) => row.principal_id === authorizerA,
+    )!;
+    state.access = state.access.filter(
+      (row) => row.principal_id !== authorizerA,
+    );
+    const db = new FakeDb(state);
+    const lost = await runRecurrencePass(db.pool(), { now: fixedNow });
+    expect(lost.blocked_reasons).toEqual({ authority_lost: 1 });
+    state.access.push(access);
+
+    // An explicit scoped reauthorisation is the only way past the park.
+    await reauthorizeRecurrenceSeries(
+      db.pool(),
+      sessionActor(writerB),
+      'reauthorize-key',
+      {
+        project_id: projectId,
+        series_id: seriesOne,
+        version: state.series[0]!.version as number,
+      },
+    );
+    expect(state.series[0]!.state).toBe('paused');
+    expect(state.revisions).toHaveLength(2);
+    expect(state.revisions[1]!.created_by_id).toBe(writerB);
+
+    // A separate prospective resume now runs on the newly authorised revision.
+    await resumeRecurrenceSeries(
+      db.pool(),
+      sessionActor(writerB),
+      'resume-key',
+      {
+        project_id: projectId,
+        series_id: seriesOne,
+        version: state.series[0]!.version as number,
+      },
+    );
+    expect(state.series[0]!.state).toBe('active');
+    expect(state.series[0]!.next_local_date).toBe('2024-01-11');
+    expect(state.series[0]!.skipped_through_local_date).toBe('2024-01-10');
   });
 });

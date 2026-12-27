@@ -70,6 +70,14 @@ import { reminderLocalDate } from './reminders.js';
 
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
+/**
+ * Private, system-attributed marker written when a bounded pass parks a series
+ * because its authoriser lost the current in-project write action. It is not in
+ * the frozen default activity event set, so it never appears in the default
+ * activity surfaces; it only anchors the durable park to one exact revision.
+ */
+const AUTHORITY_LOST_EVENT = 'recurrence_authority_lost';
+
 /** The stable positional keyset of one series in the bounded pass. */
 export interface RecurrencePassCursor {
   workspace_id: string;
@@ -163,10 +171,10 @@ interface RevisionDraft {
 }
 
 const SERIES_COLUMNS =
-  'id, workspace_id, project_id, state, version, current_revision, next_local_date, skipped_through_local_date';
+  'id, workspace_id, project_id, state, version, current_revision, next_local_date::text AS next_local_date, skipped_through_local_date::text AS skipped_through_local_date';
 
 const REVISION_COLUMNS =
-  'workspace_id, project_id, series_id, template_revision, cadence, interval, weekday, month_day, start_local_date, end_local_date, timezone, due_date_offset_days, planned, created_by_id';
+  'workspace_id, project_id, series_id, template_revision, cadence, interval, weekday, month_day, start_local_date::text AS start_local_date, end_local_date::text AS end_local_date, timezone, due_date_offset_days, planned, created_by_id';
 
 function seriesView(row: SeriesRow): RecurrenceSeries {
   return recurrenceSeriesSchema.parse({
@@ -662,6 +670,19 @@ export async function editRecurrenceSeries(
             series.current_revision,
           );
           if (currentRevision === null) throw new DomainError('not_found');
+          // A revision parked by an authority loss is frozen: neither a normal
+          // edit nor a bare regrant may undo the parked marker. Only a new
+          // explicit scoped reauthorisation can clear it.
+          if (
+            await authorityParked(
+              client,
+              current.workspaceId,
+              input.project_id,
+              input.series_id,
+              currentRevision.template_revision,
+            )
+          )
+            throw new DomainError('forbidden');
           // The revision's authoriser stays the accountable principal for its
           // content: only that authenticated human may edit it. A different
           // current writer must explicitly reauthorise first and then edit as the
@@ -892,6 +913,19 @@ export async function resumeRecurrenceSeries(
             series.current_revision,
           );
           if (revision === null) throw new DomainError('not_found');
+          // A revision parked by an authority loss stays parked even after a
+          // bare regrant of the old role: only a new explicit scoped
+          // reauthorisation (a new revision) may be resumed.
+          if (
+            await authorityParked(
+              client,
+              current.workspaceId,
+              input.project_id,
+              input.series_id,
+              revision.template_revision,
+            )
+          )
+            throw new DomainError('forbidden');
           // Never resume on a stale authorization: the current revision's
           // authoriser must still hold the in-project write action, otherwise the
           // parked series stays parked until an explicit reauthorisation.
@@ -1128,23 +1162,66 @@ function prospectiveCursor(
 }
 
 /**
+ * True when the exact current revision was durably parked by an authority
+ * loss. The marker is bound to the workspace, project, series and revision, so
+ * a bare regrant of the same role cannot clear it and a reauthorisation (which
+ * appends a new revision) is the only way past it.
+ */
+async function authorityParked(
+  client: PoolClient,
+  workspaceId: string,
+  projectId: string,
+  seriesId: string,
+  revision: number,
+): Promise<boolean> {
+  const found = await client.query<{ parked: string }>(
+    `SELECT 1::text AS parked FROM public.activity_log
+    WHERE workspace_id=$1 AND event='${AUTHORITY_LOST_EVENT}'
+      AND metadata->>'project_id'=$2::text
+      AND subject_id=$3 AND metadata->>'series_revision'=$4::text
+    LIMIT 1`,
+    [workspaceId, projectId, seriesId, String(revision)],
+  );
+  return found.rows.length > 0;
+}
+
+/**
  * Park a series whose authoriser lost the current project write action. The
- * series becomes paused with no scheduled next date, so a later regrant of the
- * same role cannot implicitly resume materialisation: only an explicit resume
- * or reauthorisation reactivates it.
+ * series becomes paused with no scheduled next date, and a private
+ * system-attributed marker is bound to the exact parked revision, so a later
+ * regrant of the same role cannot implicitly resume materialisation: only an
+ * explicit reauthorisation (a new revision) followed by a resume reactivates
+ * it. Returns true only when this call performed the park.
  */
 async function parkSeries(
   client: PoolClient,
   cursor: RecurrencePassCursor,
   revision: number,
-): Promise<void> {
-  await client.query(
+  authorizerId: string,
+): Promise<boolean> {
+  const parked = await client.query(
     `UPDATE public.task_series
     SET state='paused', next_local_date=NULL, version=version+1
     WHERE workspace_id=$1 AND project_id=$2 AND id=$3
       AND current_revision=$4 AND state='active'`,
     [cursor.workspace_id, cursor.project_id, cursor.series_id, revision],
   );
+  if ((parked.rowCount ?? 0) !== 1) return false;
+  await client.query(
+    `INSERT INTO public.activity_log(workspace_id,actor_id,event,subject_id,metadata)
+    VALUES ($1,NULL,$2,$3,$4::jsonb)`,
+    [
+      cursor.workspace_id,
+      AUTHORITY_LOST_EVENT,
+      cursor.series_id,
+      JSON.stringify({
+        project_id: cursor.project_id,
+        series_revision: revision,
+        authorizer_id: authorizerId,
+      }),
+    ],
+  );
+  return true;
 }
 
 async function serverNow(pool: Pool): Promise<Date> {
@@ -1267,9 +1344,15 @@ async function runSeries(
       );
       if (authority !== null) {
         // Durable park: a later regrant of the same role must not implicitly
-        // resume materialisation. Only an explicit resume or reauthorisation
-        // reactivates the series.
-        await parkSeries(client, cursor, revision.template_revision);
+        // resume materialisation. The marker is bound to this exact revision,
+        // so only an explicit reauthorisation (a new revision) followed by a
+        // resume reactivates the series.
+        await parkSeries(
+          client,
+          cursor,
+          revision.template_revision,
+          revision.created_by_id,
+        );
         return authority;
       }
       const schedule = scheduleOf(revision);
