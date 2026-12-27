@@ -309,6 +309,16 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
     return empty;
 
   if (sql.startsWith('WITH eligible AS')) {
+    // The system actor label is constant and must stay a typed parameter so
+    // jsonb_build_object can resolve it at PREPARE time.
+    if (!sql.includes("'actorName',$8::text"))
+      throw new Error(
+        'reminder delivery payload must cast the system actor label',
+      );
+    if (params[7] !== 'ArkeBraid')
+      throw new Error(
+        'reminder delivery payload must keep the system actor label',
+      );
     const delivered = state.channels.map((channel) => ({
       notification_id: params[3],
       channel: channel.channel,

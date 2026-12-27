@@ -841,7 +841,7 @@ async function emitCandidate(
     SELECT $1,$3,$4,e.channel,'pending',$5,1,e.binding_id,
       jsonb_build_object(
         'projectName',p.name,
-        'actorName',$8,
+        'actorName',$8::text,
         'taskId',$6::uuid,
         'taskNumber',t.number,
         'taskTitle',t.title,
