@@ -1,5 +1,7 @@
 import type { PoolClient } from 'pg';
 import {
+  templateApplyInputSchema,
+  templateApplyResultSchema,
   templateArchiveInputSchema,
   templateDocumentSchema,
   templateImportInputSchema,
@@ -14,6 +16,9 @@ import {
   templateSchemaVersion,
   validateTemplateDocument,
   type TemplateArchiveInput,
+  type TemplateApplyInput,
+  type TemplateApplyResult,
+  type TemplateApplyWarning,
   type TemplateDocument,
   type TemplateListResponse,
   type TemplatePatchInput,
@@ -25,6 +30,7 @@ import {
   type TemplateDependency,
   type TemplateExternalEdge,
   type TemplateLabel,
+  type Task,
 } from '@arkebraid/contracts';
 import {
   asActor,
@@ -39,11 +45,18 @@ import {
 } from './context.js';
 import {
   audit,
+  createProjectIn,
+  enqueueTaskReadyIfEligible,
   idempotent,
+  insertTask,
   parsed,
+  purgeExpired,
   writable,
   type WriteResult,
 } from './core.js';
+import { createProjectLabelIn } from './labels.js';
+import { bumpRelatedTasks } from './hierarchy.js';
+import { checkDependencyCycle, checkWaitCycle } from './readiness.js';
 import { cursor, encode, fingerprint, pageInput } from './pagination.js';
 
 /**
@@ -903,3 +916,493 @@ export async function setTemplateArchived(
     return saved;
   });
 }
+
+/**
+ * Inert application of an accepted portable document (WP12 slice 2B).
+ *
+ * A task template materialises only into the project that owns the template.
+ * A project template creates a wholly new project through the same ordinary
+ * workspace-owner fence as `createProject`. Both paths write in the source
+ * project's transaction, never link outside objects, and never copy task
+ * identity, claims, execution or history. `task.ready` is emitted only after
+ * the whole parent/dependency graph exists, using the ordinary readiness
+ * predicate, so a parent or blocked node is never advertised early.
+ */
+
+type TaskDocument = Extract<TemplateDocument, { kind: 'task' }>;
+type ProjectDocument = Extract<TemplateDocument, { kind: 'project' }>;
+
+interface AppliedTask {
+  key: string;
+  task: Task;
+}
+
+interface MaterializedGraph {
+  materialized: AppliedTask[];
+  versions: Map<string, number>;
+  childCounts: Map<string, number>;
+}
+
+function orderedChildren(document: { nodes: readonly TemplateTaskNode[] }): {
+  roots: TemplateTaskNode[];
+  children: Map<string, TemplateTaskNode[]>;
+} {
+  const children = new Map<string, TemplateTaskNode[]>();
+  for (const node of document.nodes) {
+    const parent = node.parent ?? '';
+    const siblings = children.get(parent);
+    if (siblings === undefined) children.set(parent, [node]);
+    else siblings.push(node);
+  }
+  const byPosition = (left: TemplateTaskNode, right: TemplateTaskNode) =>
+    left.position - right.position || left.key.localeCompare(right.key);
+  for (const siblings of children.values()) siblings.sort(byPosition);
+  return {
+    roots: [...(children.get('') ?? [])].sort(byPosition),
+    children,
+  };
+}
+
+/**
+ * Same-project labels are matched by name exactly once. Ambiguous duplicate
+ * names are refused before any write, so a task can never receive two keys
+ * that silently resolve to one existing label.
+ */
+function assertUniqueLabelNames(labels: readonly TemplateLabel[]): void {
+  const seen = new Set<string>();
+  for (const label of labels) {
+    const name = label.name.toLowerCase();
+    if (seen.has(name)) throw new DomainError('validation_failed');
+    seen.add(name);
+  }
+}
+
+async function existingLabelIds(
+  client: PoolClient,
+  current: Actor,
+  projectId: string,
+  labels: readonly TemplateLabel[],
+): Promise<Map<string, string>> {
+  if (labels.length === 0) return new Map();
+  const result = await client.query<{ key: string; id: string | null }>(
+    `SELECT requested.key, l.id
+    FROM unnest($3::text[],$4::text[]) AS requested(key,name)
+    JOIN public.project_labels AS l
+      ON l.workspace_id=$1 AND l.project_id=$2
+      AND lower(l.name)=lower(requested.name)`,
+    [
+      current.workspaceId,
+      projectId,
+      labels.map((label) => label.key),
+      labels.map((label) => label.name),
+    ],
+  );
+  return new Map(
+    result.rows
+      .filter((row): row is { key: string; id: string } => row.id !== null)
+      .map((row) => [row.key, row.id]),
+  );
+}
+
+async function materializeGraph(
+  client: PoolClient,
+  current: Actor,
+  target: ProjectRow,
+  document: { nodes: readonly TemplateTaskNode[] },
+  labelIdsByNode: Map<string, string[]>,
+): Promise<MaterializedGraph> {
+  const { roots, children } = orderedChildren(document);
+  const materialized: AppliedTask[] = [];
+  const versions = new Map<string, number>();
+  const childCounts = new Map<string, number>();
+
+  const materialize = async (
+    node: TemplateTaskNode,
+    parentId: string | null,
+    parentKey: string | null,
+    parentVersion: number | undefined,
+  ): Promise<void> => {
+    const inserted = await insertTask(
+      client,
+      current,
+      target,
+      {
+        project_id: target.id,
+        title: node.title,
+        description: node.description,
+        acceptance_criteria: node.acceptance_criteria,
+        assignee_id: null,
+        pull_enabled: node.pull_enabled,
+        priority: node.priority,
+        position: node.position,
+        due_date: node.due_date,
+        ...(parentId === null
+          ? {}
+          : { parent_id: parentId, parent_version: parentVersion }),
+        label_ids: labelIdsByNode.get(node.key) ?? [],
+      },
+      null,
+      true,
+    );
+    versions.set(node.key, inserted.version);
+    childCounts.set(node.key, children.get(node.key)?.length ?? 0);
+    materialized.push({ key: node.key, task: inserted });
+    if (parentKey !== null) {
+      versions.set(parentKey, (versions.get(parentKey) ?? 1) + 1);
+    }
+    for (const child of children.get(node.key) ?? [])
+      await materialize(child, inserted.id, node.key, versions.get(node.key));
+  };
+
+  for (const root of roots) await materialize(root, null, null, undefined);
+  return { materialized, versions, childCounts };
+}
+
+async function materializeDependencies(
+  client: PoolClient,
+  current: Actor,
+  target: ProjectRow,
+  document: { dependencies: readonly TemplateDependency[] },
+  materialized: AppliedTask[],
+  versions: Map<string, number>,
+): Promise<Map<string, number>> {
+  const ids = new Map(materialized.map(({ key, task }) => [key, task.id]));
+  const blocking = new Map<string, number>();
+  for (const edge of document.dependencies) {
+    const dependentId = ids.get(edge.dependent);
+    const prerequisiteId = ids.get(edge.prerequisite);
+    if (dependentId === undefined || prerequisiteId === undefined)
+      throw new DomainError('service_unavailable');
+    await checkDependencyCycle(
+      client,
+      current,
+      target.id,
+      dependentId,
+      prerequisiteId,
+    );
+    await client.query(
+      `INSERT INTO public.task_dependencies
+      (workspace_id, project_id, prerequisite_project_id,
+       dependent_task_id, prerequisite_task_id, created_by_id)
+      VALUES ($1,$2,$3,$4,$5,$6)`,
+      [
+        current.workspaceId,
+        target.id,
+        target.id,
+        dependentId,
+        prerequisiteId,
+        current.principalId,
+      ],
+    );
+    await checkWaitCycle(client, current, target.id, dependentId);
+    const dependentVersion = versions.get(edge.dependent);
+    const prerequisiteVersion = versions.get(edge.prerequisite);
+    if (dependentVersion === undefined || prerequisiteVersion === undefined)
+      throw new DomainError('service_unavailable');
+    await bumpRelatedTasks(client, current, target.id, [
+      dependentId,
+      prerequisiteId,
+    ]);
+    versions.set(edge.dependent, dependentVersion + 1);
+    versions.set(edge.prerequisite, prerequisiteVersion + 1);
+    blocking.set(edge.dependent, (blocking.get(edge.dependent) ?? 0) + 1);
+    await audit(client, current, 'task_dependency_added', dependentId, {
+      project_id: target.id,
+      prerequisite_project_id: target.id,
+      prerequisite_task_id: prerequisiteId,
+      previous_version: dependentVersion,
+      version: dependentVersion + 1,
+    });
+  }
+  return blocking;
+}
+
+async function emitDeferredReady(
+  client: PoolClient,
+  current: Actor,
+  target: ProjectRow,
+  graph: MaterializedGraph,
+  blocking: ReadonlyMap<string, number>,
+): Promise<void> {
+  for (const { key, task } of graph.materialized) {
+    await enqueueTaskReadyIfEligible(
+      client,
+      current.workspaceId,
+      target.id,
+      target,
+      {
+        ...task,
+        child_count: graph.childCounts.get(key) ?? 0,
+        blocking_prerequisite_count: blocking.get(key) ?? 0,
+      },
+    );
+  }
+}
+
+async function applyTaskDocument(
+  client: PoolClient,
+  current: Actor,
+  target: ProjectRow,
+  document: TaskDocument,
+): Promise<TemplateApplyResult> {
+  assertUniqueLabelNames(document.labels);
+  const existing = await existingLabelIds(
+    client,
+    current,
+    target.id,
+    document.labels,
+  );
+  const labelIdsByNode = new Map<string, string[]>();
+  for (const node of document.nodes) {
+    const ids = new Set<string>();
+    for (const key of node.labels) {
+      const label = document.labels.find((entry) => entry.key === key);
+      if (label === undefined) throw new DomainError('validation_failed');
+      const id = existing.get(key);
+      if (id !== undefined) ids.add(id);
+    }
+    labelIdsByNode.set(node.key, [...ids]);
+  }
+  const graph = await materializeGraph(
+    client,
+    current,
+    target,
+    document,
+    labelIdsByNode,
+  );
+  const blocking = await materializeDependencies(
+    client,
+    current,
+    target,
+    document,
+    graph.materialized,
+    graph.versions,
+  );
+  await emitDeferredReady(client, current, target, graph, blocking);
+
+  const labels = document.labels.map((label) => {
+    const id = existing.get(label.key) ?? null;
+    return {
+      key: label.key,
+      label_id: id,
+      mapped: id !== null,
+    };
+  });
+  const warnings: TemplateApplyWarning[] = document.external_edges.map(
+    (edge) => ({
+      kind: 'external_edge',
+      node: edge.node,
+      direction: edge.direction,
+    }),
+  );
+  for (const label of labels)
+    if (!label.mapped)
+      warnings.push({ kind: 'unmapped_label', label: label.key });
+
+  return templateApplyResultSchema.parse({
+    project_id: target.id,
+    tasks: graph.materialized.map(({ key, task }) => ({
+      key,
+      task_id: task.id,
+      version: graph.versions.get(key) ?? task.version,
+    })),
+    labels,
+    warnings,
+  });
+}
+
+async function applyProjectDocument(
+  client: PoolClient,
+  current: Actor,
+  document: ProjectDocument,
+): Promise<TemplateApplyResult> {
+  assertUniqueLabelNames(document.labels);
+  const target = await createProjectIn(client, current, {
+    name: document.project.name,
+    description: document.project.description,
+    objective: document.project.objective,
+    working_rules: document.project.working_rules,
+  });
+  const labelIdsByNode = new Map<string, string[]>();
+  const labels = new Map<string, string>();
+  for (const label of document.labels) {
+    const saved = await createProjectLabelIn(client, current, target.id, {
+      name: label.name,
+      color: label.color,
+      description: label.description,
+    });
+    labels.set(label.key, saved.id);
+  }
+  for (const node of document.nodes) {
+    const ids = new Set<string>();
+    for (const key of node.labels) {
+      const id = labels.get(key);
+      if (id === undefined) throw new DomainError('validation_failed');
+      ids.add(id);
+    }
+    labelIdsByNode.set(node.key, [...ids]);
+  }
+  const graph = await materializeGraph(
+    client,
+    current,
+    target,
+    document,
+    labelIdsByNode,
+  );
+  const blocking = await materializeDependencies(
+    client,
+    current,
+    target,
+    document,
+    graph.materialized,
+    graph.versions,
+  );
+  await emitDeferredReady(client, current, target, graph, blocking);
+
+  const warnings: TemplateApplyWarning[] = document.external_edges.map(
+    (edge) => ({
+      kind: 'external_edge',
+      node: edge.node,
+      direction: edge.direction,
+    }),
+  );
+  return templateApplyResultSchema.parse({
+    project_id: target.id,
+    tasks: graph.materialized.map(({ key, task }) => ({
+      key,
+      task_id: task.id,
+      version: graph.versions.get(key) ?? task.version,
+    })),
+    labels: document.labels.map((label) => ({
+      key: label.key,
+      label_id: labels.get(label.key) ?? null,
+      mapped: true,
+    })),
+    warnings,
+  });
+}
+
+async function applyTemplateDocument(
+  pool: Pool,
+  actor: Actor,
+  suppliedSourceProjectId: string,
+  suppliedTemplateId: string,
+  suppliedKey: string,
+  supplied: TemplateApplyInput,
+  expectedKind: 'task' | 'project',
+): Promise<WriteResult<TemplateApplyResult>> {
+  const sourceProjectId = uuid(suppliedSourceProjectId);
+  const templateId = uuid(suppliedTemplateId);
+  const key = parsed(idempotencyKeySchema, suppliedKey);
+  const input = parsed(templateApplyInputSchema, supplied);
+  await purgeExpired(pool);
+  return asActor(
+    pool,
+    actor,
+    sourceProjectId,
+    async (client, current, owner) => {
+      assertHuman(current);
+      const sourceProject = await authorizedProject(
+        client,
+        current,
+        owner,
+        sourceProjectId,
+        'write',
+      );
+      writable(sourceProject);
+      if (expectedKind === 'project' && !owner)
+        throw new DomainError('forbidden');
+      await currentProof(client, current);
+      // The immutable template, its active archive state and the caller's exact
+      // version are checked before `idempotent` can return a replay.
+      const row = await templateRow(
+        client,
+        current,
+        sourceProjectId,
+        templateId,
+      );
+      if (row.kind !== expectedKind) throw new DomainError('validation_failed');
+      if (row.version !== input.expected_version)
+        throw new DomainError('conflict_stale_version');
+      if (row.state !== 'active') throw new DomainError('invalid_transition');
+      const document = parseDocument(row.payload);
+      if (document.kind !== expectedKind)
+        throw new DomainError('service_unavailable');
+
+      return idempotent(
+        client,
+        current,
+        sourceProjectId,
+        'template.apply',
+        key,
+        {
+          source_project_id: sourceProjectId,
+          template_id: templateId,
+          expected_version: input.expected_version,
+          kind: expectedKind,
+        },
+        201,
+        templateApplyResultSchema,
+        async () => {
+          const result =
+            document.kind === 'task'
+              ? await applyTaskDocument(
+                  client,
+                  current,
+                  sourceProject,
+                  document,
+                )
+              : await applyProjectDocument(client, current, document);
+          await audit(client, current, 'template_applied', result.project_id, {
+            source_project_id: sourceProjectId,
+            template_id: templateId,
+            template_version: row.version,
+            kind: expectedKind,
+            project_id: result.project_id,
+            task_count: result.tasks.length,
+            label_count: result.labels.length,
+            warning_count: result.warnings.length,
+          });
+          return result;
+        },
+        (result) => result.project_id,
+      );
+    },
+  );
+}
+
+export const applyTaskTemplate = (
+  pool: Pool,
+  actor: Actor,
+  suppliedProjectId: string,
+  suppliedTemplateId: string,
+  suppliedKey: string,
+  supplied: TemplateApplyInput,
+) =>
+  applyTemplateDocument(
+    pool,
+    actor,
+    suppliedProjectId,
+    suppliedTemplateId,
+    suppliedKey,
+    supplied,
+    'task',
+  );
+
+export const applyProjectTemplate = (
+  pool: Pool,
+  actor: Actor,
+  suppliedSourceProjectId: string,
+  suppliedTemplateId: string,
+  suppliedKey: string,
+  supplied: TemplateApplyInput,
+) =>
+  applyTemplateDocument(
+    pool,
+    actor,
+    suppliedSourceProjectId,
+    suppliedTemplateId,
+    suppliedKey,
+    supplied,
+    'project',
+  );

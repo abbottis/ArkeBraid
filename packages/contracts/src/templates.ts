@@ -270,6 +270,52 @@ export const templateArchiveInputSchema = z.strictObject({
   archived: z.boolean(),
 });
 
+export const templateApplyInputSchema = z.strictObject({
+  expected_version: templateVersionSchema,
+});
+
+/**
+ * Applying a document can create tasks but never creates links to objects
+ * outside the portable plan. External-edge markers are reported as reviewable
+ * warnings with no outside identifier.
+ */
+export const templateApplyWarningSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('external_edge'),
+    node: templateNodeKeySchema,
+    direction: z.enum(['prerequisite', 'dependent']),
+  }),
+  z.strictObject({
+    kind: z.literal('unmapped_label'),
+    label: templateLabelKeySchema,
+  }),
+]);
+
+export const templateAppliedTaskSchema = z.strictObject({
+  key: templateNodeKeySchema,
+  task_id: z.uuid(),
+  version: templateVersionSchema,
+});
+
+export const templateAppliedLabelSchema = z.strictObject({
+  key: templateLabelKeySchema,
+  label_id: z.uuid().nullable(),
+  mapped: z.boolean(),
+});
+
+export const templateApplyResultSchema = z.strictObject({
+  project_id: z.uuid(),
+  tasks: z.array(templateAppliedTaskSchema).max(templateNodeLimit),
+  labels: z.array(templateAppliedLabelSchema).max(templateLabelLimit),
+  warnings: z
+    .array(templateApplyWarningSchema)
+    .max(templateExternalEdgeLimit + templateLabelLimit),
+});
+
+export type TemplateApplyInput = z.infer<typeof templateApplyInputSchema>;
+export type TemplateApplyWarning = z.infer<typeof templateApplyWarningSchema>;
+export type TemplateApplyResult = z.infer<typeof templateApplyResultSchema>;
+
 export type TemplateListQuery = z.infer<typeof templateListQuerySchema>;
 export type TemplateSummary = z.infer<typeof templateSummarySchema>;
 export type TemplateRecord = z.infer<typeof templateRecordSchema>;

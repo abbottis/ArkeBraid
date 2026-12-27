@@ -7,6 +7,8 @@ import {
 } from '../../contracts/src/templates.js';
 import type { Actor } from './context.js';
 import {
+  applyProjectTemplate,
+  applyTaskTemplate,
   captureProjectTemplate,
   captureTaskTemplate,
   exportTemplate,
@@ -72,6 +74,16 @@ interface FakeState {
   sessionRevoked: boolean;
   archivedProject: boolean;
   projectMissing: boolean;
+  nextTaskId: number;
+  nextProjectId: number;
+  nextTaskNumber: number;
+  createdProjects: Record<string, unknown>[];
+  webhookEvents: Array<{
+    event_type: string;
+    payload: Record<string, unknown>;
+  }>;
+  taskInserts: number;
+  failAfterTaskInserts: number | null;
   queries: { sql: string; params: readonly unknown[] }[];
 }
 
@@ -132,12 +144,27 @@ function seed(): FakeState {
     sessionRevoked: false,
     archivedProject: false,
     projectMissing: false,
+    nextTaskId: 100,
+    nextProjectId: 100,
+    nextTaskNumber: 1,
+    createdProjects: [],
+    webhookEvents: [],
+    taskInserts: 0,
+    failAfterTaskInserts: null,
     queries: [],
   };
 }
 
 function normalize(sql: string): string {
   return sql.replace(/\s+/g, ' ').trim();
+}
+
+function generatedId(
+  state: FakeState,
+  key: 'nextTaskId' | 'nextProjectId',
+): string {
+  state[key] += 1;
+  return `00000000-0000-4000-8000-${String(state[key]).padStart(12, '0')}`;
 }
 
 let templateCounter = 0;
@@ -157,6 +184,192 @@ function route(
   )
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
+
+  if (sql.startsWith('INSERT INTO public.projects AS p')) {
+    const id = generatedId(state, 'nextProjectId');
+    const row: Record<string, unknown> = {
+      id,
+      workspace_id: params[0],
+      name: params[1],
+      description: params[2],
+      objective: params[3],
+      working_rules: params[4],
+      repo_url: params[5],
+      repo_default_branch: params[6],
+      repo_monorepo_dir: params[7],
+      status: 'active',
+      readiness_policy: JSON.parse(String(params[8])),
+      next_task_number: 0,
+      version: 1,
+      created_at: instant,
+      updated_at: instant,
+    };
+    state.createdProjects.push(row);
+    return { rows: [row], rowCount: 1 };
+  }
+
+  if (
+    sql.includes(
+      'UPDATE public.projects SET next_task_number=next_task_number+1',
+    )
+  ) {
+    state.nextTaskNumber += 1;
+    return {
+      rows: [{ number: state.nextTaskNumber - 1 }],
+      rowCount: 1,
+    };
+  }
+
+  if (sql.startsWith('INSERT INTO public.tasks')) {
+    state.taskInserts += 1;
+    if (
+      state.failAfterTaskInserts !== null &&
+      state.taskInserts > state.failAfterTaskInserts
+    )
+      throw new Error('injected task insert failure');
+    const id = generatedId(state, 'nextTaskId');
+    const row = fullTask(id, {
+      workspace_id: params[0],
+      project_id: params[1],
+      number: params[2],
+      title: params[3],
+      description: params[4],
+      acceptance_criteria: params[5],
+      assignee_id: params[6],
+      pull_enabled: params[7],
+      priority: params[8],
+      position: params[9],
+      due_date: params[10],
+      created_by_id: params[11],
+      parent_id: params[12],
+      origin_idea_id: params[13],
+    });
+    state.tasks.push(row);
+    return { rows: [{ id }], rowCount: 1 };
+  }
+
+  if (sql.includes('UPDATE public.tasks SET version=version+1')) {
+    const ids = new Set((params[2] as string[]).map(String));
+    let rowCount = 0;
+    for (const row of state.tasks)
+      if (ids.has(String(row.id))) {
+        row.version = Number(row.version) + 1;
+        rowCount += 1;
+      }
+    return { rows: [], rowCount };
+  }
+
+  if (sql.includes('FROM public.tasks AS t')) {
+    const row = state.tasks.find(
+      (entry) => entry.id === params[2] && entry.trashed_at === null,
+    );
+    return row === undefined ? empty : { rows: [row], rowCount: 1 };
+  }
+
+  if (sql.includes('WITH RECURSIVE ancestors'))
+    return {
+      rows: [
+        {
+          id: params[2],
+          lifecycle: 'open',
+          trashed: false,
+          cycle: false,
+        },
+      ],
+      rowCount: 1,
+    };
+  if (sql.startsWith('WITH RECURSIVE')) return empty;
+  if (sql.includes('DELETE FROM public.idempotency_records AS r USING expired'))
+    return empty;
+
+  if (sql.includes('FROM public.task_review_pending')) return empty;
+
+  if (
+    sql.includes('FROM unnest($3::text[],$4::text[]) AS requested(key,name)')
+  ) {
+    const keys = (params[2] as string[]).map(String);
+    const names = (params[3] as string[]).map(String);
+    const rows: Array<{ key: string; id: string }> = [];
+    for (let index = 0; index < keys.length; index += 1) {
+      const label = state.labels.find(
+        (entry) =>
+          entry.id !== undefined &&
+          String(entry.name).toLowerCase() === names[index]?.toLowerCase(),
+      );
+      if (label !== undefined)
+        rows.push({ key: keys[index]!, id: String(label.id) });
+    }
+    return { rows, rowCount: rows.length };
+  }
+
+  if (sql.includes('FROM public.project_labels') && sql.includes('FOR SHARE')) {
+    const ids = new Set((params[2] as string[]).map(String));
+    const rows = state.labels.filter((row) => ids.has(String(row.id)));
+    return { rows: rows.map((row) => ({ id: row.id })), rowCount: rows.length };
+  }
+
+  if (sql.startsWith('INSERT INTO public.project_labels')) {
+    const id = generatedId(state, 'nextProjectId');
+    const row: Record<string, unknown> = {
+      id,
+      workspace_id: params[0],
+      project_id: params[1],
+      name: params[2],
+      color: params[3],
+      description: params[4],
+      version: 1,
+      created_at: instant,
+      updated_at: instant,
+    };
+    state.labels.push(row);
+    return { rows: [row], rowCount: 1 };
+  }
+
+  if (sql.startsWith('INSERT INTO public.task_dependencies')) {
+    const row = {
+      workspace_id: params[0],
+      project_id: params[1],
+      prerequisite_project_id: params[2],
+      dependent_task_id: params[3],
+      prerequisite_task_id: params[4],
+      created_by_id: params[5],
+    };
+    state.dependencies.push(row);
+    return empty;
+  }
+
+  if (sql.startsWith('DELETE FROM public.task_labels')) return empty;
+
+  if (sql.startsWith('INSERT INTO public.task_labels')) {
+    const ids = (params[3] as string[]).map(String);
+    for (const id of ids)
+      state.labels.push({
+        workspace_id: params[0],
+        project_id: params[1],
+        task_id: params[2],
+        label_id: id,
+        name: `Label ${id}`,
+        color: 'blue',
+        description: '',
+      });
+    return empty;
+  }
+
+  if (sql.includes('FROM public.webhook_endpoints'))
+    return {
+      rows: [{ id: '00000000-0000-4000-8000-0000000000b1' }],
+      rowCount: 1,
+    };
+  if (sql.includes('INSERT INTO public.webhook_deliveries')) {
+    state.webhookEvents.push({
+      event_type: String(params[4]),
+      payload: JSON.parse(String(params[6])),
+    });
+    return {
+      rows: [{ id: '00000000-0000-4000-8000-0000000000b2' }],
+      rowCount: 1,
+    };
+  }
 
   if (
     sql.includes('DELETE FROM public.idempotency_records WHERE principal_id=$1')
@@ -436,10 +649,34 @@ function route(
 }
 
 class FakeTemplateClient {
+  private snapshot: FakeState | undefined;
+
   constructor(private readonly state: FakeState) {}
 
   async query(sql: string, params?: readonly unknown[]): Promise<QueryResult> {
-    return route(this.state, normalize(sql), params ?? []);
+    const normalized = normalize(sql);
+    if (normalized === 'BEGIN') {
+      try {
+        const result = await route(this.state, normalized, params ?? []);
+        this.snapshot = JSON.parse(JSON.stringify(this.state)) as FakeState;
+        this.snapshot.idempotency = new Map(
+          [...this.state.idempotency].map(([key, value]) => [
+            key,
+            { ...value },
+          ]),
+        );
+        return result;
+      } catch (error) {
+        console.error('BEGIN FAILED', error);
+        throw error;
+      }
+    }
+    if (normalized === 'ROLLBACK') {
+      const result = await route(this.state, normalized, params ?? []);
+      if (this.snapshot !== undefined) Object.assign(this.state, this.snapshot);
+      return result;
+    }
+    return route(this.state, normalized, params ?? []);
   }
 
   release(): void {}
@@ -460,6 +697,66 @@ function task(
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return makeTask(id, { project_id: projectId, ...overrides });
+}
+
+function fullTask(
+  id: string,
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id,
+    workspace_id: workspaceId,
+    project_id: projectId,
+    number: 1,
+    title: `Task ${id}`,
+    description: '',
+    acceptance_criteria: '',
+    lifecycle: 'open',
+    parent_id: null,
+    origin_idea_id: null,
+    child_count: 0,
+    open_child_count: 0,
+    assignee_id: null,
+    pull_enabled: false,
+    priority: 'normal',
+    position: 0,
+    due_date: null,
+    version: 1,
+    created_by_id: ownerId,
+    trashed_by_id: null,
+    created_at: instant,
+    updated_at: instant,
+    blocking_question_count: 0,
+    blocking_prerequisite_count: 0,
+    external_link_count: 0,
+    manual_blocker_id: null,
+    manual_blocker_reason: null,
+    manual_blocker_author_id: null,
+    manual_blocker_set_at: null,
+    trashed_at: null,
+    assignee_name: null,
+    assignee_kind: null,
+    claim_generation: null,
+    claim_principal_id: null,
+    claim_principal_name: null,
+    claim_principal_kind: null,
+    claim_acquired_at: null,
+    claim_last_progress_at: null,
+    claim_acknowledged_handoff_id: null,
+    completion_id: null,
+    completion_generation: null,
+    completion_author_id: null,
+    completion_result: null,
+    completion_created_at: null,
+    labels: [],
+    project_status: 'active',
+    project_readiness_policy: {
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    },
+    ...overrides,
+  };
 }
 
 function dependency(
@@ -483,6 +780,7 @@ function label(
   overrides: Record<string, unknown> = {},
 ): Record<string, unknown> {
   return {
+    id: labelId,
     task_id: taskId,
     label_id: labelId,
     name,
@@ -1193,3 +1491,407 @@ describe('template metadata, archive and list', () => {
     ).toBe(false);
   });
 });
+
+function taskPlan() {
+  return templateDocumentSchema.parse({
+    format: 'arkebraid.template',
+    schema_version: 1,
+    kind: 'task',
+    name: 'Release plan',
+    description: '',
+    labels: [
+      { key: 'l1', name: 'Alpha', color: 'blue', description: '' },
+      { key: 'l2', name: 'Missing', color: 'green', description: '' },
+    ],
+    dependencies: [{ prerequisite: 'n3', dependent: 'n2' }],
+    external_edges: [{ node: 'n2', direction: 'dependent' }],
+    nodes: [
+      {
+        key: 'n1',
+        title: 'Parent',
+        description: 'Parent plan',
+        acceptance_criteria: 'Ship',
+        priority: 'high',
+        pull_enabled: true,
+        due_date: '2026-12-20',
+        position: 0,
+        parent: null,
+        labels: ['l1', 'l2'],
+      },
+      {
+        key: 'n2',
+        title: 'Blocked',
+        description: '',
+        acceptance_criteria: '',
+        priority: 'normal',
+        pull_enabled: false,
+        due_date: null,
+        position: 1,
+        parent: 'n1',
+        labels: [],
+      },
+      {
+        key: 'n3',
+        title: 'Ready',
+        description: '',
+        acceptance_criteria: '',
+        priority: 'normal',
+        pull_enabled: false,
+        due_date: null,
+        position: 2,
+        parent: 'n1',
+        labels: ['l1'],
+      },
+    ],
+  });
+}
+
+function projectPlan() {
+  return templateDocumentSchema.parse({
+    format: 'arkebraid.template',
+    schema_version: 1,
+    kind: 'project',
+    name: 'Cloned plan',
+    description: 'Project plan',
+    labels: [
+      { key: 'l1', name: 'Überprüfung', color: 'purple', description: '' },
+    ],
+    dependencies: [],
+    external_edges: [],
+    project: {
+      name: 'Cloned project',
+      description: 'Fresh project',
+      objective: 'Ship cleanly',
+      working_rules: 'Be careful',
+    },
+    nodes: [
+      {
+        key: 'n1',
+        title: 'First',
+        description: 'First plan',
+        acceptance_criteria: 'Done',
+        priority: 'normal',
+        pull_enabled: false,
+        due_date: '2026-12-21',
+        position: 0,
+        parent: null,
+        labels: ['l1'],
+      },
+      {
+        key: 'n2',
+        title: 'Second',
+        description: '',
+        acceptance_criteria: '',
+        priority: 'normal',
+        pull_enabled: false,
+        due_date: null,
+        position: 1,
+        parent: 'n1',
+        labels: [],
+      },
+    ],
+  });
+}
+
+describe('template apply', () => {
+  it('applies a task plan with labels, dependencies and deferred readiness', async () => {
+    const state = subtreeState();
+    const pool = templatePool(state);
+    const imported = await importTemplate(
+      pool,
+      owner,
+      projectId,
+      'apply-task',
+      {
+        document: taskPlan(),
+      },
+    );
+    const applied = await applyTaskTemplate(
+      pool,
+      owner,
+      projectId,
+      imported.value.id,
+      'apply-task-once',
+      { expected_version: 1 },
+    );
+
+    expect(applied.value.project_id).toBe(projectId);
+    expect(applied.value.tasks).toHaveLength(3);
+    const byKey = new Map(
+      applied.value.tasks.map((entry) => [entry.key, entry]),
+    );
+    const first = byKey.get('n1');
+    const blocked = byKey.get('n2');
+    const ready = byKey.get('n3');
+    expect(first).toBeDefined();
+    expect(blocked).toBeDefined();
+    expect(ready).toBeDefined();
+
+    const firstTask = state.tasks.find((entry) => entry.id === first!.task_id)!;
+    expect(firstTask.parent_id).toBeNull();
+    expect(firstTask.position).toBe(0);
+    expect(firstTask.due_date).toBe('2026-12-20');
+    expect(firstTask.pull_enabled).toBe(true);
+    expect(firstTask.priority).toBe('high');
+    expect(firstTask.assignee_id).toBeNull();
+    expect(firstTask.lifecycle).toBe('open');
+    expect(byKey.get('n1')?.version).toBe(3);
+    expect(byKey.get('n2')?.version).toBe(2);
+    expect(byKey.get('n3')?.version).toBe(2);
+
+    const blockedTask = state.tasks.find(
+      (entry) => entry.id === blocked!.task_id,
+    )!;
+    expect(blockedTask.parent_id).toBe(first!.task_id);
+    expect(blockedTask.position).toBe(1);
+    const readyTask = state.tasks.find((entry) => entry.id === ready!.task_id)!;
+    expect(readyTask.parent_id).toBe(first!.task_id);
+
+    expect(state.dependencies).toContainEqual(
+      expect.objectContaining({
+        dependent_task_id: blocked!.task_id,
+        prerequisite_task_id: ready!.task_id,
+      }),
+    );
+    expect(applied.value.labels).toEqual([
+      {
+        key: 'l1',
+        label_id: '00000000-0000-4000-8000-000000000021',
+        mapped: true,
+      },
+      { key: 'l2', label_id: null, mapped: false },
+    ]);
+    expect(applied.value.warnings).toEqual([
+      { kind: 'external_edge', node: 'n2', direction: 'dependent' },
+      { kind: 'unmapped_label', label: 'l2' },
+    ]);
+
+    const readyEvents = state.webhookEvents.filter(
+      (event) => event.event_type === 'task.ready',
+    );
+    expect(readyEvents).toHaveLength(1);
+    expect(readyEvents[0]?.payload.data).toEqual({
+      task_id: ready!.task_id,
+      number: 3,
+    });
+    expect(
+      state.webhookEvents.filter(
+        (event) => event.event_type === 'task.created',
+      ),
+    ).toHaveLength(3);
+
+    const audit = state.activity.find(
+      (entry) => entry.event === 'template_applied',
+    );
+    expect(audit).toBeDefined();
+    expect(JSON.stringify(audit?.metadata)).not.toContain('Parent plan');
+    expect(JSON.parse(String(audit?.metadata))).toMatchObject({
+      project_id: projectId,
+      source_project_id: projectId,
+      template_id: imported.value.id,
+      template_version: 1,
+      kind: 'task',
+      task_count: 3,
+      label_count: 2,
+      warning_count: 2,
+    });
+
+    const replay = await applyTaskTemplate(
+      pool,
+      owner,
+      projectId,
+      imported.value.id,
+      'apply-task-once',
+      { expected_version: 1 },
+    );
+    expect(replay.value).toEqual(applied.value);
+    expect(replay.replayed).toBe(true);
+    expect(state.taskInserts).toBe(3);
+    expect(state.webhookEvents).toHaveLength(4);
+  });
+
+  it('creates a fresh project from a project plan and replays the same key', async () => {
+    const state = seed();
+    const pool = templatePool(state);
+    const imported = await importTemplate(
+      pool,
+      owner,
+      projectId,
+      'apply-project',
+      { document: projectPlan() },
+    );
+    const applied = await applyProjectTemplate(
+      pool,
+      owner,
+      projectId,
+      imported.value.id,
+      'apply-project-once',
+      { expected_version: 1 },
+    );
+
+    expect(applied.value.project_id).not.toBe(projectId);
+    expect(state.createdProjects).toHaveLength(1);
+    const created = state.createdProjects[0]!;
+    expect(created.name).toBe('Cloned project');
+    expect(created.description).toBe('Fresh project');
+    expect(created.objective).toBe('Ship cleanly');
+    expect(created.working_rules).toBe('Be careful');
+    expect(created.repo_url).toBeNull();
+    expect(created.readiness_policy).toEqual({
+      mode: 'advisory',
+      require_description: true,
+      require_acceptance_criteria: false,
+    });
+    expect(applied.value.tasks).toHaveLength(2);
+    const first = applied.value.tasks.find((entry) => entry.key === 'n1')!;
+    const second = applied.value.tasks.find((entry) => entry.key === 'n2')!;
+    expect(first.version).toBe(2);
+    expect(second.version).toBe(1);
+    const firstTask = state.tasks.find((entry) => entry.id === first.task_id)!;
+    expect(firstTask.project_id).toBe(created.id);
+    expect(secondTaskParent(state, second.task_id)).toBe(first.task_id);
+    expect(applied.value.labels).toEqual([
+      {
+        key: 'l1',
+        label_id: expect.any(String),
+        mapped: true,
+      },
+    ]);
+    expect(state.labels.some((row) => row.name === 'Überprüfung')).toBe(true);
+    expect(applied.value.warnings).toEqual([]);
+
+    const replay = await applyProjectTemplate(
+      pool,
+      owner,
+      projectId,
+      imported.value.id,
+      'apply-project-once',
+      { expected_version: 1 },
+    );
+    expect(replay.value).toEqual(applied.value);
+    expect(replay.replayed).toBe(true);
+    expect(state.createdProjects).toHaveLength(1);
+    expect(state.tasks).toHaveLength(2);
+  });
+
+  it('rejects wrong scope, roles, archive, stale versions and agent actors', async () => {
+    const state = seed();
+    const pool = templatePool(state);
+    const imported = await importTemplate(
+      pool,
+      owner,
+      projectId,
+      'apply-guard',
+      {
+        document: taskPlan(),
+      },
+    );
+    const templateId = imported.value.id;
+
+    await expect(
+      applyTaskTemplate(
+        pool,
+        owner,
+        otherProjectId,
+        templateId,
+        'apply-wrong-scope',
+        { expected_version: 1 },
+      ),
+    ).rejects.toMatchObject({ code: 'not_found' });
+
+    state.access = 'read';
+    state.membershipRole = 'member';
+    await expect(
+      applyTaskTemplate(pool, owner, projectId, templateId, 'apply-viewer', {
+        expected_version: 1,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    state.access = 'write';
+
+    state.principalKind = 'agent';
+    await expect(
+      applyTaskTemplate(pool, agent, projectId, templateId, 'apply-agent', {
+        expected_version: 1,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    state.principalKind = 'human';
+
+    await expect(
+      applyTaskTemplate(pool, owner, projectId, templateId, 'apply-stale', {
+        expected_version: 2,
+      }),
+    ).rejects.toMatchObject({ code: 'conflict_stale_version' });
+
+    state.archivedProject = true;
+    await expect(
+      applyTaskTemplate(pool, owner, projectId, templateId, 'apply-archived', {
+        expected_version: 1,
+      }),
+    ).rejects.toMatchObject({ code: 'project_archived' });
+    state.archivedProject = false;
+
+    await expect(
+      applyProjectTemplate(
+        pool,
+        { ...owner, principalId: '00000000-0000-4000-8000-0000000000cc' },
+        projectId,
+        templateId,
+        'apply-clone-role',
+        { expected_version: 1 },
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    await expect(
+      applyProjectTemplate(pool, owner, projectId, templateId, 'apply-member', {
+        expected_version: 1,
+      }),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    expect(state.taskInserts).toBe(0);
+    expect(state.createdProjects).toHaveLength(0);
+    expect(
+      state.activity.some((entry) => entry.event === 'template_applied'),
+    ).toBe(false);
+  });
+
+  it('rolls back the whole apply after a late task insert failure', async () => {
+    const state = seed();
+    const pool = templatePool(state);
+    const imported = await importTemplate(
+      pool,
+      owner,
+      projectId,
+      'apply-rollback',
+      { document: taskPlan() },
+    );
+    const baseline = {
+      tasks: state.tasks.length,
+      dependencies: state.dependencies.length,
+      activity: state.activity.length,
+      webhooks: state.webhookEvents.length,
+      idempotency: state.idempotency.size,
+    };
+    state.failAfterTaskInserts = 1;
+
+    await expect(
+      applyTaskTemplate(
+        pool,
+        owner,
+        projectId,
+        imported.value.id,
+        'apply-rollback-once',
+        { expected_version: 1 },
+      ),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
+
+    expect(state.tasks).toHaveLength(baseline.tasks);
+    expect(state.dependencies).toHaveLength(baseline.dependencies);
+    expect(state.activity).toHaveLength(baseline.activity);
+    expect(state.webhookEvents).toHaveLength(baseline.webhooks);
+    expect(state.idempotency.size).toBe(baseline.idempotency);
+  });
+});
+
+function secondTaskParent(state: FakeState, taskId: string): unknown {
+  return state.tasks.find((entry) => entry.id === taskId)?.parent_id;
+}

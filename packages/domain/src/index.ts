@@ -200,6 +200,8 @@ export {
   listTemplates,
   updateTemplate,
   setTemplateArchived,
+  applyTaskTemplate,
+  applyProjectTemplate,
 } from './templates.js';
 export type {
   Actor,
