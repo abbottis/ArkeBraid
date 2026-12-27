@@ -32,13 +32,16 @@ authenticated principal.
 one past claim generation. Without `claim_generation` the tool keeps its exact
 current-state behavior. Metadata is captured for every genuine fresh normal
 claim; only a project owner can opt that project into also retaining the exact
-working rules and acceptance criteria for new claims. A real generation with no
-snapshot (captured before this feature, or while the policy was off) returns
-`state: "legacy"`; a nonexistent or wrong-task generation returns `404
-not_found`. Retained text is returned only to the original claimant or to a
-current human owner or maintainer of that exact project; everyone else gets a
-restricted state with no content. The snapshot never grants authority, never
-reopens or completes work, and never replaces a fresh `get_task` read.
+working rules and acceptance criteria for new claims. A claim captured while
+the policy was off still returns its captured metadata with
+`text.state: "disabled"` for an entitled reader. Only a real scoped claim with
+no metadata snapshot at all (for example a legacy, quick or recovery
+generation) returns `state: "legacy"`; a nonexistent or wrong-task generation
+returns `404 not_found`. Retained text is returned only to the original
+claimant or to a current human owner or maintainer of that exact project;
+everyone else gets a restricted state with no content. The snapshot never
+grants authority, never reopens or completes work, and never replaces a fresh
+`get_task` read.
 
 ## Resume after a restart or conflict
 

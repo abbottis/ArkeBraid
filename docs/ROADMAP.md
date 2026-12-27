@@ -281,12 +281,12 @@ and optional; final release and publication remain owner-approved.
   missing lists) inside the existing claim transaction; only an owner-enabled
   project policy additionally retains the two authored texts, up to 256 claims,
   8 MiB of retained text per project and 160,000 bytes per claim, with no
-  pruning and an explicit capacity state. The policy is read and written by a
-  current active human workspace-owner session through the versioned project
-  route. Retained text is returned only to the original claimant with current
-  task access, or to a current active human workspace owner or a current human
-  maintainer of that exact project; every other reader receives a restricted
-  state with no content or sizes. The existing `get_task` tool gains one
+  pruning and an explicit capacity state. The policy is read through the
+  ordinary `project:read` route; only the versioned write requires a current
+  active human workspace-owner session. Retained text is returned only to the
+  original claimant with current task access, or to a current active human
+  workspace owner or a current human maintainer of that exact project; every
+  other reader receives a restricted state with no content or sizes. The existing `get_task` tool gains one
   optional `claim_generation` for the historical read; there is no policy
   mutation tool, no new MCP resource, and snapshots are excluded from the
   read-only startup context, MCP resources and V1–V7 project transfer. See
