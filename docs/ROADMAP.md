@@ -151,14 +151,14 @@ and optional; final release and publication remain owner-approved.
   [Review API](REVIEW_API.md).
 - **Recurring work (WP12).** Implemented on main. Publication pending. Repeat a
   task on a schedule from an immutable planned template. Every series is
-  project-scoped, and every write is the ordinary project write surface plus a
-  live human session, so named agents and owner API tokens can read and preview
-  but never enable, edit, pause, resume, end or reauthorise a schedule. The
-  bounded pass materialises at most the latest eligible slot per active series
-  inside the existing server lifecycle, with no new service and no hidden
-  execution. Existing default REST, project export and import report shapes are
-  unchanged; recurring work is portable only through an explicit `format=v6`
-  export. Product PR pending. See [Recurrence API](RECURRENCE_API.md).
+  project-scoped, and every write is the ordinary project write surface, so
+  scoped agents with read access can preview, while only human project writers
+  perform recurrence writes: enable, edit, pause, resume, end or reauthorise a
+  schedule. The bounded pass materialises at most the latest eligible slot per
+  active series inside the existing server lifecycle, with no new service and no
+  hidden execution. Existing default REST, project export and import report
+  shapes are unchanged; recurring work is portable only through an explicit
+  `format=v6` export. See [Recurrence API](RECURRENCE_API.md).
 - **Reusable task and project templates (WP12).** Proposed. Capture a reusable
   task shape as a template, separate from the recurring-work series above. This
   remains a later candidate and needs its own design.

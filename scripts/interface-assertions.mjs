@@ -6222,6 +6222,8 @@ try {
         );
         let releaseReauthorize;
         let observeReauthorize;
+        let countBDetailGet;
+        let lateBDetailGets = 0;
         const reauthorizeGate = new Promise((resolve) => {
           releaseReauthorize = resolve;
         });
@@ -6253,12 +6255,37 @@ try {
           await expect(page.getByTestId('recurrence-version')).toHaveText(
             String(switched.version),
           );
+          // Count any B detail reload the late A response might trigger. Start
+          // after B is first rendered so the open reload is not counted, and
+          // remove the listener in finally.
+          countBDetailGet = (request) => {
+            if (request.method() !== 'GET') return;
+            if (
+              new URL(request.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${switched.id}`
+            ) {
+              lateBDetailGets += 1;
+            }
+          };
+          page.on('request', countBDetailGet);
           releaseReauthorize();
           const late = await bounded(delayedResponse);
           assert.equal(late.status(), 200);
           const lateSeries = await late.json();
           assert.equal(lateSeries.version, seriesVersion + 1);
           assert.equal(lateSeries.state, 'paused');
+          // Let the page process the late response (two animation frames plus a
+          // task), then prove the view issued no B detail reload for it: a
+          // transient wrong reload would still render the right title.
+          await page.evaluate(
+            () =>
+              new Promise((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => setTimeout(resolve, 0)),
+                ),
+              ),
+          );
+          assert.equal(lateBDetailGets, 0);
           // The late response was applied but ignored by the view: the reader
           // still sees the series they switched to, not the stale one.
           await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
@@ -6278,6 +6305,7 @@ try {
           assert.equal(authoritative.series.version, seriesVersion + 1);
         } finally {
           releaseReauthorize();
+          if (countBDetailGet) page.off('request', countBDetailGet);
           await page.unroute(reauthorizePattern, delayedHandler);
         }
         // The ordinary task and its generation are untouched by the series work.
