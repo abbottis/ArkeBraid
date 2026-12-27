@@ -343,6 +343,40 @@ never deleted. In a project with more decisions than one page, a decision linked
 to a task is still returned by the task-filtered view even when it sits beyond
 the first unfiltered page.
 
+## Recurring work
+
+Open **Recurring work** in a project. It lists the project's recurring series,
+newest first, each with the authored title of its current revision, its state and
+its next local date, with bounded pagination that keeps the exact continuation
+returned by the server. Selecting a series shows its captured schedule — cadence,
+interval, weekday or month day, start and end local dates, time zone, due-date
+offset — together with its version and the upcoming local dates from the preview
+endpoint, which reads the calendar without materialising tasks.
+
+Only a human with current write access to a project that is not archived is
+offered **New series**, **Edit**, **Pause**, **Resume**, **End** and
+**Reauthorize**. Everyone else, including viewers and named agents, sees the list
+and the captured schedule without mutation controls; the server still re-checks
+the project write action and the authoriser's authority inside the
+transaction. A series is edited only by its current authoriser, so another
+permitted human reauthorises first.
+
+Calendar fields are date-only: a start or end local date is a calendar date in
+the series' own zone and is never shifted by the browser's zone or by local
+midnight. A new series proposes today in the supported IANA time zone selected in
+the current preferences and keeps that zone as its captured revision zone; an
+edit keeps the zone the revision already captured. Planned titles, descriptions,
+acceptance criteria and priority are editable; the planned assignee and pull
+preference are not shown and are carried through unchanged. A schedule write
+carries the strong `If-Match` version and an idempotency key that is reused for
+the same intent and rotated only for a genuinely new one, and a stale version
+reloads the series instead of overwriting it. Forms keep their draft in browser
+session memory and keep it intact when a reload or a failed write is recoverable.
+
+The view never claims that anything is running. Planned tasks are created
+prospectively by the existing recurrence pass; this screen only shows the
+captured schedule, the stored state and the next computed local date.
+
 ## Own-profile API
 
 This bounded metadata surface makes persisted language/theme choices usable in

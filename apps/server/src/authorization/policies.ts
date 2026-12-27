@@ -167,6 +167,23 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
     'project:maintain',
   'GET /api/v1/projects/:project_id/decision-activity': 'project:read',
   'GET /api/v1/projects/:project_id/decision-search': 'project:read',
+  // Recurring series: project-scoped reads and human-session writes.
+  'GET /api/v1/projects/:project_id/recurrence-series': 'project:read',
+  'POST /api/v1/projects/:project_id/recurrence-series': 'project:write',
+  'GET /api/v1/projects/:project_id/recurrence-series/:series_id':
+    'project:read',
+  'GET /api/v1/projects/:project_id/recurrence-series/:series_id/preview':
+    'project:read',
+  'PATCH /api/v1/projects/:project_id/recurrence-series/:series_id':
+    'project:write',
+  'POST /api/v1/projects/:project_id/recurrence-series/:series_id/pause':
+    'project:write',
+  'POST /api/v1/projects/:project_id/recurrence-series/:series_id/resume':
+    'project:write',
+  'POST /api/v1/projects/:project_id/recurrence-series/:series_id/end':
+    'project:write',
+  'POST /api/v1/projects/:project_id/recurrence-series/:series_id/reauthorize':
+    'project:write',
   'GET /api/v1/tasks/:task_id/questions': 'task:read',
   'POST /api/v1/tasks/:task_id/questions': 'task:write',
   'GET /api/v1/questions/:question_id': 'question:read',

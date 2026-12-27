@@ -101,6 +101,20 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
       'human-only',
     'POST /api/v1/projects/:project_id/decisions/:decision_id/supersede':
       'human-only',
+    // Recurring schedules are a human-session project write: a named agent or
+    // an owner API token can never enable, edit, pause, resume, end or
+    // reauthorise a schedule, and the domain kernel re-checks the session.
+    'POST /api/v1/projects/:project_id/recurrence-series': 'human-only',
+    'PATCH /api/v1/projects/:project_id/recurrence-series/:series_id':
+      'human-only',
+    'POST /api/v1/projects/:project_id/recurrence-series/:series_id/pause':
+      'human-only',
+    'POST /api/v1/projects/:project_id/recurrence-series/:series_id/resume':
+      'human-only',
+    'POST /api/v1/projects/:project_id/recurrence-series/:series_id/end':
+      'human-only',
+    'POST /api/v1/projects/:project_id/recurrence-series/:series_id/reauthorize':
+      'human-only',
 
     // project:write.
     'POST /api/v1/projects/:project_id/ideas': 'idea.create',

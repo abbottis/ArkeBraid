@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(158);
+    expect(operations()).toHaveLength(167);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -1647,18 +1647,23 @@ describe('released OpenAPI transport contract', () => {
     });
     expect(exportOperation.description).toMatch(/repeatable-read snapshot/);
     expect(exportOperation.description).toMatch(/format=v3/);
+    expect(exportOperation.description).toMatch(/format=v6/);
     expect(document.components!.schemas!.ProjectExportVersioned).toMatchObject({
       anyOf: [
         { $ref: '#/components/schemas/ProjectExport' },
         { $ref: '#/components/schemas/ProjectExportV2' },
         { $ref: '#/components/schemas/ProjectExportV3' },
         { $ref: '#/components/schemas/ProjectExportV4' },
+        { $ref: '#/components/schemas/ProjectExportV5' },
+        { $ref: '#/components/schemas/ProjectExportV6' },
       ],
     });
     for (const name of [
       'ProjectExportV2',
       'ProjectExportV3',
       'ProjectExportV4',
+      'ProjectExportV5',
+      'ProjectExportV6',
     ]) {
       expect(document.components!.schemas![name]).toMatchObject({
         type: 'object',
@@ -1676,6 +1681,15 @@ describe('released OpenAPI transport contract', () => {
     );
     expect(document.components!.schemas!.ProjectExportV4).toHaveProperty(
       'properties.task_evidence',
+    );
+    expect(document.components!.schemas!.ProjectExportV6).toHaveProperty(
+      'properties.recurrence_series',
+    );
+    expect(document.components!.schemas!.ProjectExportV6).toHaveProperty(
+      'properties.recurrence_series_revisions',
+    );
+    expect(document.components!.schemas!.ProjectExportV6).toHaveProperty(
+      'properties.recurrence_occurrences',
     );
 
     for (const [path, operationId, schema] of [
@@ -1728,6 +1742,8 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectImportResponseV2' },
         { $ref: '#/components/schemas/ProjectImportResponseV3' },
         { $ref: '#/components/schemas/ProjectImportResponseV4' },
+        { $ref: '#/components/schemas/ProjectImportResponseV5' },
+        { $ref: '#/components/schemas/ProjectImportResponseV6' },
       ],
     });
     expect(
@@ -1739,6 +1755,12 @@ describe('released OpenAPI transport contract', () => {
     expect(
       document.components!.schemas!.ProjectImportResponseV4,
     ).toHaveProperty('properties.created.properties.task_evidence');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV6,
+    ).toHaveProperty('properties.created.properties.recurrence_series');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV6,
+    ).toHaveProperty('properties.created.properties.recurrence_occurrences');
   });
 });
 
@@ -2010,6 +2032,7 @@ describe('automated OpenAPI contract matrix', () => {
       'createProjectQuestion',
       'createTaskQuestion',
       'createDecision',
+      'createRecurrenceSeries',
       'recordTaskSubmission',
       'recordTaskEvidence',
       'observeTaskEvidence',

@@ -1,0 +1,51 @@
+.recurrence-detail {
+  margin-top: 18px;
+}
+
+.recurrence-section .section-heading > h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.recurrence-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+
+.recurrence-facts > div {
+  min-width: 0;
+}
+
+.recurrence-facts dt {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 550;
+}
+
+.recurrence-facts dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.recurrence-preview-block {
+  margin-top: 18px;
+}
+
+.recurrence-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recurrence-preview > li {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: var(--subtle);
+  font-size: 0.8125rem;
+}

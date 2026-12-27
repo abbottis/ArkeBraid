@@ -24,6 +24,17 @@ import {
   labelIdSchema,
   labelNameSchema,
 } from './labels.js';
+import {
+  recurrenceCadenceSchema,
+  recurrenceDueOffsetSchema,
+  recurrenceIntervalSchema,
+  recurrenceLocalDateSchema,
+  recurrenceMonthDaySchema,
+  recurrencePlannedSchema,
+  recurrenceStateSchema,
+  recurrenceWeekdaySchema,
+} from './recurrence.js';
+import { canonicalTimezone } from './preferences.js';
 
 const integer = z.number().int().min(0).max(2_147_483_647);
 const nonNegInt = integer;
@@ -218,7 +229,8 @@ export const portabilityExportRequestSchema = z.strictObject({
    * one full-fidelity artifact reference collection. `v4` additionally carries
    * the immutable submission and evidence graph with source attribution. `v5`
    * additionally carries the immutable review policy, request and decision
-   * history with its source attribution.
+   * history with its source attribution. `v6` additionally carries the
+   * recurrence series, their immutable revisions and their occurrence links.
    */
   format: z
     .literal('v1')
@@ -226,6 +238,7 @@ export const portabilityExportRequestSchema = z.strictObject({
     .or(z.literal('v3'))
     .or(z.literal('v4'))
     .or(z.literal('v5'))
+    .or(z.literal('v6'))
     .default('v1'),
 });
 
@@ -484,6 +497,122 @@ export type ExportTaskReviewDecision = z.infer<
   typeof exportTaskReviewDecisionSchema
 >;
 
+/**
+ * One recurrence series carried by a V6 export. `state` is the series'
+ * lifecycle at the source, `next_local_date` its prospective cursor and
+ * `skipped_through_local_date` its compact watermark. `restored` marks a row
+ * that was itself restored earlier: `source_state`/`source_created_at` then
+ * carry the original lifecycle and creation instant, so a second-hop export
+ * still names the true origin rather than the latest bundle.
+ */
+/**
+ * The stored time zone is already canonical, so the export shape validates the
+ * canonical form directly. The authoring contract canonicalises through a
+ * transform, which cannot be represented in the exported JSON Schema.
+ */
+const exportTimezoneSchema = z
+  .string()
+  .max(128)
+  .refine(
+    (value) => value === value.trim() && canonicalTimezone(value) !== null,
+    'A supported IANA time zone is required.',
+  );
+
+export const exportRecurrenceSeriesSchema = z
+  .strictObject({
+    id: uuid,
+    state: recurrenceStateSchema,
+    current_revision: positiveInt,
+    next_local_date: recurrenceLocalDateSchema.nullable(),
+    skipped_through_local_date: recurrenceLocalDateSchema.nullable(),
+    created_at: sourceInstant,
+    restored: z.boolean(),
+    source_state: recurrenceStateSchema.nullable(),
+    source_created_at: sourceInstant.nullable(),
+  })
+  .refine(
+    (series) =>
+      !series.restored ||
+      (series.source_state !== null && series.source_created_at !== null),
+    { message: 'A restored series needs its source lifecycle and instant.' },
+  );
+
+/**
+ * One immutable recurrence revision carried by a V6 export. `created_by_id`
+ * and `created_at` are the source author and instant (the origin when the row
+ * was itself restored), so they survive a second hop unchanged.
+ */
+export const exportRecurrenceSeriesRevisionSchema = z
+  .strictObject({
+    series_id: uuid,
+    template_revision: positiveInt,
+    cadence: recurrenceCadenceSchema,
+    interval: recurrenceIntervalSchema,
+    weekday: recurrenceWeekdaySchema.nullable(),
+    month_day: recurrenceMonthDaySchema.nullable(),
+    start_local_date: recurrenceLocalDateSchema,
+    end_local_date: recurrenceLocalDateSchema.nullable(),
+    timezone: exportTimezoneSchema,
+    due_date_offset_days: recurrenceDueOffsetSchema,
+    planned: recurrencePlannedSchema,
+    created_by_id: uuid,
+    created_at: sourceInstant,
+    restored: z.boolean(),
+  })
+  .refine(
+    (revision) =>
+      (revision.cadence === 'weekly') === (revision.weekday !== null) &&
+      (revision.cadence === 'monthly') === (revision.month_day !== null),
+    { message: 'A cadence carries exactly its own parameters.' },
+  )
+  .refine(
+    (revision) =>
+      revision.end_local_date === null ||
+      revision.end_local_date >= revision.start_local_date,
+    { message: 'An end date cannot precede the start date.' },
+  );
+
+/**
+ * One materialised recurrence occurrence carried by a V6 export. It names the
+ * exact immutable revision it came from and the source task it was bound to;
+ * a restore remaps that task through the resolved import task map.
+ */
+export const exportRecurrenceOccurrenceSchema = z.strictObject({
+  series_id: uuid,
+  local_date: recurrenceLocalDateSchema,
+  series_revision: positiveInt,
+  task_id: uuid,
+  created_at: sourceInstant,
+});
+
+/**
+ * Full-fidelity transfer (`schema_version: 6`). V6 keeps every V5 collection
+ * and additionally carries the recurrence series, their immutable revisions
+ * and their materialised occurrence links. Restored series are never
+ * schedulable by the bundle alone: a non-ended series lands paused and
+ * revision-bound parked in the target, and only a separate local
+ * reauthorisation followed by a resume can reactivate it.
+ */
+export const projectExportV6Schema = projectExportV5Schema.extend({
+  schema_version: z.literal(6),
+  recurrence_series: z.array(exportRecurrenceSeriesSchema).max(500),
+  recurrence_series_revisions: z
+    .array(exportRecurrenceSeriesRevisionSchema)
+    .max(2_000),
+  recurrence_occurrences: z.array(exportRecurrenceOccurrenceSchema).max(20_000),
+});
+
+export type ProjectExportV6 = z.infer<typeof projectExportV6Schema>;
+export type ExportRecurrenceSeries = z.infer<
+  typeof exportRecurrenceSeriesSchema
+>;
+export type ExportRecurrenceSeriesRevision = z.infer<
+  typeof exportRecurrenceSeriesRevisionSchema
+>;
+export type ExportRecurrenceOccurrence = z.infer<
+  typeof exportRecurrenceOccurrenceSchema
+>;
+
 export const projectExportBundleSchema = z.discriminatedUnion(
   'schema_version',
   [
@@ -492,6 +621,7 @@ export const projectExportBundleSchema = z.discriminatedUnion(
     projectExportV3Schema,
     projectExportV4Schema,
     projectExportV5Schema,
+    projectExportV6Schema,
   ],
 );
 
@@ -512,6 +642,12 @@ export const projectImportCreateRequestSchema = z.strictObject({
    * always a deliberate act and an unknown scope is rejected outright.
    */
   restore_reviews: z.boolean().optional(),
+  /**
+   * Explicit consent to restore the V6 recurrence graph in addition to the
+   * decision and review history. A V6 bundle requires all three, so importing
+   * a series is always a deliberate act and an unknown scope is rejected.
+   */
+  restore_recurrence: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -520,6 +656,7 @@ export const projectImportMergeRequestSchema = z.strictObject({
   dry_run: z.boolean().default(false),
   restore_decisions: z.boolean().optional(),
   restore_reviews: z.boolean().optional(),
+  restore_recurrence: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -575,6 +712,12 @@ export const projectImportV5CountsSchema = projectImportV4CountsSchema.extend({
   review_decisions: nonNegInt.default(0),
 });
 
+export const projectImportV6CountsSchema = projectImportV5CountsSchema.extend({
+  recurrence_series: nonNegInt.default(0),
+  recurrence_series_revisions: nonNegInt.default(0),
+  recurrence_occurrences: nonNegInt.default(0),
+});
+
 /**
  * V2 import report. The V1 report shape is preserved exactly for V1 bundles.
  */
@@ -613,6 +756,13 @@ export const projectImportV5ResponseSchema =
     schema_version: z.literal(5),
     created: projectImportV5CountsSchema,
     skipped: projectImportV5CountsSchema,
+  });
+
+export const projectImportV6ResponseSchema =
+  projectImportV5ResponseSchema.extend({
+    schema_version: z.literal(6),
+    created: projectImportV6CountsSchema,
+    skipped: projectImportV6CountsSchema,
   });
 
 type VisitState = 0 | 1 | 2;
@@ -695,7 +845,11 @@ export function validateProjectExportBundle(
       bundle.artifact_references.map((item) => item.id),
     ]);
   }
-  if (bundle.schema_version === 4 || bundle.schema_version === 5) {
+  if (
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6
+  ) {
     uniqueIdChecks.push([
       'task_submission',
       bundle.task_submissions.map((item) => item.id),
@@ -705,7 +859,7 @@ export function validateProjectExportBundle(
       bundle.task_evidence.map((item) => item.id),
     ]);
   }
-  if (bundle.schema_version === 5) {
+  if (bundle.schema_version === 5 || bundle.schema_version === 6) {
     uniqueIdChecks.push([
       'review_policy',
       bundle.review_policies.map((item) => item.id),
@@ -942,7 +1096,11 @@ export function validateProjectExportBundle(
     }
   }
 
-  if (bundle.schema_version === 4 || bundle.schema_version === 5) {
+  if (
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6
+  ) {
     const submissionTaskOf = new Map(
       bundle.task_submissions.map(
         (submission) => [submission.id, submission.task_id] as const,
@@ -1439,7 +1597,7 @@ export function validateProjectExportBundle(
     };
   }
 
-  if (bundle.schema_version === 5) {
+  if (bundle.schema_version === 5 || bundle.schema_version === 6) {
     const reviewVersions = new Set<number>();
     for (const policy of bundle.review_policies) {
       if (reviewVersions.has(policy.revision_version)) {
@@ -1574,6 +1732,99 @@ export function validateProjectExportBundle(
     }
   }
 
+  if (bundle.schema_version === 6) {
+    const seriesIds = new Set<string>();
+    for (const series of bundle.recurrence_series) {
+      if (seriesIds.has(series.id)) {
+        return {
+          ok: false,
+          reason: `duplicate recurrence_series id: ${series.id}`,
+        };
+      }
+      seriesIds.add(series.id);
+    }
+
+    const revisionKeys = new Set<string>();
+    const revisionsBySeries = new Map<string, Set<number>>();
+    for (const revision of bundle.recurrence_series_revisions) {
+      if (!seriesIds.has(revision.series_id)) {
+        return {
+          ok: false,
+          reason: `recurrence_series_revision references unknown series ${revision.series_id}`,
+        };
+      }
+      const key = `${revision.series_id}:${revision.template_revision}`;
+      if (revisionKeys.has(key)) {
+        return { ok: false, reason: `duplicate recurrence revision: ${key}` };
+      }
+      revisionKeys.add(key);
+      const ordinals = revisionsBySeries.get(revision.series_id);
+      if (ordinals === undefined) {
+        revisionsBySeries.set(
+          revision.series_id,
+          new Set([revision.template_revision]),
+        );
+      } else {
+        ordinals.add(revision.template_revision);
+      }
+    }
+
+    for (const series of bundle.recurrence_series) {
+      const ordinals = revisionsBySeries.get(series.id);
+      if (ordinals === undefined || ordinals.size === 0) {
+        return {
+          ok: false,
+          reason: `recurrence_series ${series.id} has no immutable revision`,
+        };
+      }
+      if (!ordinals.has(series.current_revision)) {
+        return {
+          ok: false,
+          reason: `recurrence_series ${series.id} current revision ${series.current_revision} is missing`,
+        };
+      }
+    }
+
+    const occurrenceKeys = new Set<string>();
+    const occurrenceTasks = new Set<string>();
+    for (const occurrence of bundle.recurrence_occurrences) {
+      if (!seriesIds.has(occurrence.series_id)) {
+        return {
+          ok: false,
+          reason: `recurrence_occurrence references unknown series ${occurrence.series_id}`,
+        };
+      }
+      const revisionKey = `${occurrence.series_id}:${occurrence.series_revision}`;
+      if (!revisionKeys.has(revisionKey)) {
+        return {
+          ok: false,
+          reason: `recurrence_occurrence references unknown revision ${revisionKey}`,
+        };
+      }
+      if (!taskIds.has(occurrence.task_id)) {
+        return {
+          ok: false,
+          reason: `recurrence_occurrence references unknown task ${occurrence.task_id}`,
+        };
+      }
+      const key = `${occurrence.series_id}:${occurrence.local_date}`;
+      if (occurrenceKeys.has(key)) {
+        return {
+          ok: false,
+          reason: `duplicate recurrence occurrence: ${key}`,
+        };
+      }
+      occurrenceKeys.add(key);
+      if (occurrenceTasks.has(occurrence.task_id)) {
+        return {
+          ok: false,
+          reason: `task ${occurrence.task_id} is bound to more than one occurrence`,
+        };
+      }
+      occurrenceTasks.add(occurrence.task_id);
+    }
+  }
+
   return { ok: true };
 }
 
@@ -1615,11 +1866,15 @@ export type ProjectImportV2Counts = z.infer<typeof projectImportV2CountsSchema>;
 export type ProjectImportV3Counts = z.infer<typeof projectImportV3CountsSchema>;
 export type ProjectImportV4Counts = z.infer<typeof projectImportV4CountsSchema>;
 export type ProjectImportV5Counts = z.infer<typeof projectImportV5CountsSchema>;
+export type ProjectImportV6Counts = z.infer<typeof projectImportV6CountsSchema>;
 export type ProjectImportV4Response = z.infer<
   typeof projectImportV4ResponseSchema
 >;
 export type ProjectImportV5Response = z.infer<
   typeof projectImportV5ResponseSchema
+>;
+export type ProjectImportV6Response = z.infer<
+  typeof projectImportV6ResponseSchema
 >;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;
 export type ProjectImportResponseVersioned =
@@ -1627,4 +1882,5 @@ export type ProjectImportResponseVersioned =
   | z.infer<typeof projectImportV2ResponseSchema>
   | z.infer<typeof projectImportV3ResponseSchema>
   | z.infer<typeof projectImportV4ResponseSchema>
-  | z.infer<typeof projectImportV5ResponseSchema>;
+  | z.infer<typeof projectImportV5ResponseSchema>
+  | z.infer<typeof projectImportV6ResponseSchema>;

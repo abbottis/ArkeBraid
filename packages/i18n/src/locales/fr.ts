@@ -78,6 +78,7 @@ export const fr = {
     projectCreated: 'Projet créé.',
     projectQuestions: 'Questions',
     projectDecisions: 'Décisions',
+    projectRecurrence: 'Travail récurrent',
     assignedToMe: 'Mes attributions',
     inboxPreview: 'Aperçu de la boîte de réception',
     assignedTasks: 'Tâches attribuées',

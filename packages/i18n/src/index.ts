@@ -31,6 +31,7 @@ const namespaces = [
   'viewPreferences',
   'notifications',
   'decisions',
+  'recurrence',
 ] as const;
 
 /**

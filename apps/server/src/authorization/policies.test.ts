@@ -58,7 +58,7 @@ describe('explicit route access policies', () => {
     await app.close();
   });
   it('accepts the released API inventory and generated HEAD policies', async () => {
-    expect(Object.keys(JSON_API_ROUTE_POLICIES)).toHaveLength(158);
+    expect(Object.keys(JSON_API_ROUTE_POLICIES)).toHaveLength(167);
     expect(
       JSON_API_ROUTE_POLICIES[
         'GET /api/v1/projects/:project_id/grants/:agent_id'

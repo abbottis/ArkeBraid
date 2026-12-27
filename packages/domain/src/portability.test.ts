@@ -6,8 +6,13 @@ import type {
   ProjectExportV3,
   ProjectExportV4,
   ProjectExportV5,
+  ProjectExportV6,
   ProjectImportV4Counts,
   ProjectImportV5Counts,
+  ProjectImportV6Counts,
+  ExportRecurrenceSeries,
+  ExportRecurrenceSeriesRevision,
+  ExportRecurrenceOccurrence,
 } from '@arkebraid/contracts';
 import {
   deterministicUuid,
@@ -56,6 +61,8 @@ const reviewRequestId = '00000000-0000-4000-8000-000000000061';
 const reviewDecisionId = '00000000-0000-4000-8000-000000000062';
 const reviewGenerationId = '00000000-0000-4000-8000-000000000063';
 const otherReviewPolicyId = '00000000-0000-4000-8000-000000000064';
+const recurrenceSeriesId = '00000000-0000-4000-8000-000000000070';
+const recurrenceStart = '2026-11-16';
 
 const sessionHash = 'a'.repeat(64);
 const tokenHash = 'b'.repeat(64);
@@ -724,6 +731,9 @@ interface FakeState {
   reviewRequests: Record<string, unknown>[];
   reviewDecisions: Record<string, unknown>[];
   pendingReviews: Record<string, unknown>[];
+  series: Record<string, unknown>[];
+  seriesRevisions: Record<string, unknown>[];
+  occurrences: Record<string, unknown>[];
   externalLinks: {
     id: string;
     task_id: string;
@@ -746,7 +756,11 @@ interface FakeState {
     created_at?: string;
   }[];
   nextTaskNumber: number;
-  audits: { event: string; metadata: Record<string, unknown> }[];
+  audits: {
+    event: string;
+    subjectId?: unknown;
+    metadata: Record<string, unknown>;
+  }[];
   inserts: { sql: string; params: readonly unknown[] }[];
   queries: string[];
 }
@@ -827,6 +841,9 @@ function seedState(): FakeState {
     reviewRequests: [],
     reviewDecisions: [],
     pendingReviews: [],
+    series: [],
+    seriesRevisions: [],
+    occurrences: [],
     externalLinks: [],
     nextTaskNumber: 100,
     audits: [],
@@ -859,11 +876,31 @@ function route(
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
   if (sql.includes('INSERT INTO public.activity_log')) {
+    // Two shapes share this table: the audit helper passes the actor and five
+    // placeholders, while the recurrence park writes a system-attributed row
+    // with a literal NULL actor and four placeholders.
+    const systemAttributed = params.length === 4;
+    const offset = systemAttributed ? -1 : 0;
     state.audits.push({
-      event: String(params[2]),
-      metadata: JSON.parse(String(params[4])) as Record<string, unknown>,
+      event: String(params[2 + offset]),
+      subjectId: params[3 + offset],
+      metadata: JSON.parse(String(params[4 + offset])) as Record<
+        string,
+        unknown
+      >,
     });
     return empty;
+  }
+  if (sql.includes('FROM public.activity_log')) {
+    const [, projectId, seriesId, revision] = params;
+    const parked = state.audits.some(
+      (entry) =>
+        entry.event === 'recurrence_authority_lost' &&
+        entry.metadata.project_id === projectId &&
+        entry.subjectId === seriesId &&
+        String(entry.metadata.series_revision) === String(revision),
+    );
+    return parked ? result([{ parked: '1' }]) : empty;
   }
   if (sql.includes('public.idempotency_records')) return empty;
   if (sql.includes('SELECT now()') || sql.includes('clock_timestamp() AS now'))
@@ -969,6 +1006,11 @@ function route(
   if (sql.includes('FROM public.task_evidence')) return result(state.evidence);
   if (sql.includes('FROM public.task_review_pending'))
     return result(state.pendingReviews);
+  if (sql.includes('FROM public.task_series_revisions'))
+    return result(state.seriesRevisions);
+  if (sql.includes('FROM public.task_series')) return result(state.series);
+  if (sql.includes('FROM public.recurrence_occurrences'))
+    return result(state.occurrences);
   if (sql.includes('FROM public.project_review_policies'))
     return result(state.reviewPolicies);
   if (sql.includes('FROM public.task_review_decisions AS d'))
@@ -1762,6 +1804,107 @@ describe('exportProject artifact reference projection', () => {
     expect(v3.decision_revisions).toEqual([]);
     expect(v3.decision_revision_links).toEqual([]);
     expect(v3.decision_events).toEqual([]);
+  });
+});
+
+describe('exportProject version selection', () => {
+  it('returns the exact V5 envelope and a nonempty V6 recurrence graph', async () => {
+    const state = seedState();
+    // The default seed label/task/question are bare keys; export needs the
+    // full projected columns.
+    state.labels = [];
+    state.tasks = [];
+    state.questions = [];
+    state.series = [
+      {
+        id: recurrenceSeriesId,
+        state: 'active',
+        current_revision: 1,
+        next_local_date: null,
+        skipped_through_local_date: null,
+        created_at_iso: instantMicro,
+        restored: false,
+        source_state: null,
+        source_created_at_iso: null,
+      },
+    ];
+    state.seriesRevisions = [
+      {
+        series_id: recurrenceSeriesId,
+        template_revision: 1,
+        cadence: 'daily',
+        interval: 1,
+        weekday: null,
+        month_day: null,
+        start_local_date: recurrenceStart,
+        end_local_date: null,
+        timezone: 'UTC',
+        due_date_offset_days: 0,
+        planned: {
+          title: 'Daily standup',
+          description: '',
+          acceptance_criteria: '',
+          priority: 'normal',
+          assignee_id: participantId,
+          pull_enabled: false,
+        },
+        created_by_id: ownerId,
+        created_at_iso: '2026-12-27T09:00:00.000000Z',
+        restored: true,
+        source_created_by_id: participantId,
+        source_created_at_iso: instantMicro,
+      },
+    ];
+    state.occurrences = [
+      {
+        series_id: recurrenceSeriesId,
+        local_date: '2026-11-20',
+        series_revision: 1,
+        task_id: rootTaskId,
+        created_at_iso: instantMicro,
+      },
+    ];
+
+    const v5 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v5',
+    )) as ProjectExportV5;
+    expect(v5.schema_version).toBe(5);
+    expect('recurrence_series' in v5).toBe(false);
+    expect('recurrence_occurrences' in v5).toBe(false);
+
+    const v6 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v6',
+    )) as ProjectExportV6;
+    expect(v6.schema_version).toBe(6);
+    expect(v6.recurrence_series.map((series) => series.id)).toEqual([
+      recurrenceSeriesId,
+    ]);
+    expect(v6.recurrence_series[0]).toMatchObject({
+      state: 'active',
+      current_revision: 1,
+      restored: false,
+    });
+    expect(v6.recurrence_series_revisions[0]).toMatchObject({
+      series_id: recurrenceSeriesId,
+      template_revision: 1,
+      cadence: 'daily',
+      start_local_date: recurrenceStart,
+      restored: true,
+      created_by_id: participantId,
+      created_at: instantMicro,
+    });
+    expect(v6.recurrence_occurrences[0]).toMatchObject({
+      series_id: recurrenceSeriesId,
+      local_date: '2026-11-20',
+      series_revision: 1,
+      task_id: rootTaskId,
+    });
   });
 });
 
@@ -3229,5 +3372,486 @@ describe('V5 review history transfer', () => {
         ),
       }),
     ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+});
+
+function makeRecurrenceSeries(
+  overrides: Record<string, unknown> = {},
+): ExportRecurrenceSeries {
+  return {
+    id: recurrenceSeriesId,
+    state: 'active',
+    current_revision: 1,
+    next_local_date: null,
+    skipped_through_local_date: null,
+    created_at: instant,
+    restored: false,
+    source_state: null,
+    source_created_at: null,
+    ...overrides,
+  } as ExportRecurrenceSeries;
+}
+
+function makeRecurrenceRevision(
+  overrides: Record<string, unknown> = {},
+  seriesId: string = recurrenceSeriesId,
+): ExportRecurrenceSeriesRevision {
+  return {
+    series_id: seriesId,
+    template_revision: 1,
+    cadence: 'daily',
+    interval: 1,
+    weekday: null,
+    month_day: null,
+    start_local_date: recurrenceStart,
+    end_local_date: null,
+    timezone: 'UTC',
+    due_date_offset_days: 0,
+    planned: {
+      title: 'Daily standup',
+      description: '',
+      acceptance_criteria: '',
+      priority: 'normal',
+      assignee_id: participantId,
+      pull_enabled: false,
+    },
+    created_by_id: participantId,
+    created_at: instant,
+    restored: false,
+    ...overrides,
+  };
+}
+
+function makeRecurrenceOccurrence(
+  localDate: string,
+  overrides: Record<string, unknown> = {},
+): ExportRecurrenceOccurrence {
+  return {
+    series_id: recurrenceSeriesId,
+    local_date: localDate,
+    series_revision: 1,
+    task_id: rootTaskId,
+    created_at: instant,
+    ...overrides,
+  } as ExportRecurrenceOccurrence;
+}
+
+function makeV6Bundle(
+  series: ExportRecurrenceSeries[] = [makeRecurrenceSeries()],
+  revisions: ExportRecurrenceSeriesRevision[] = [makeRecurrenceRevision()],
+  occurrences: ExportRecurrenceOccurrence[] = [
+    makeRecurrenceOccurrence('2026-11-20'),
+  ],
+): ProjectExportV6 {
+  const base = makeV5Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 6,
+    recurrence_series: series,
+    recurrence_series_revisions: revisions,
+    recurrence_occurrences: occurrences,
+  } as unknown as ProjectExportV6;
+}
+
+function makeV6MergeBundle(
+  series: ExportRecurrenceSeries[] = [makeRecurrenceSeries()],
+  revisions: ExportRecurrenceSeriesRevision[] = [makeRecurrenceRevision()],
+  occurrences: ExportRecurrenceOccurrence[] = [
+    makeRecurrenceOccurrence('2026-12-27', { task_id: mergeTaskId }),
+  ],
+): ProjectExportV6 {
+  const base = makeV5MergeBundle(mergeTaskId) as unknown as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...base,
+    schema_version: 6,
+    recurrence_series: series,
+    recurrence_series_revisions: revisions,
+    recurrence_occurrences: occurrences,
+  } as unknown as ProjectExportV6;
+}
+
+const storedRecurrenceSeriesId = deterministicUuid(
+  `${projectId}:recurrenceSeries:${recurrenceSeriesId}`,
+);
+
+function makeStoredRecurrenceSeries(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: storedRecurrenceSeriesId,
+    state: 'paused',
+    current_revision: 1,
+    next_local_date: null,
+    skipped_through_local_date: null,
+    created_at_iso: instantMicro,
+    restored: true,
+    source_state: 'active',
+    source_created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
+function makeStoredRecurrenceRevision(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    series_id: storedRecurrenceSeriesId,
+    template_revision: 1,
+    cadence: 'daily',
+    interval: 1,
+    weekday: null,
+    month_day: null,
+    start_local_date: recurrenceStart,
+    end_local_date: null,
+    timezone: 'UTC',
+    due_date_offset_days: 0,
+    planned: {
+      title: 'Daily standup',
+      description: '',
+      acceptance_criteria: '',
+      priority: 'normal',
+      assignee_id: null,
+      pull_enabled: false,
+    },
+    created_by_id: ownerId,
+    created_at_iso: '2026-12-27T09:00:00.000000Z',
+    restored: true,
+    source_created_by_id: participantId,
+    source_created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
+function makeStoredRecurrenceOccurrence(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    series_id: storedRecurrenceSeriesId,
+    local_date: '2026-12-27',
+    series_revision: 1,
+    task_id: mergeTaskId,
+    created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
+describe('V6 recurrence graph transfer', () => {
+  it('requires restore_decisions, restore_reviews and restore_recurrence together', async () => {
+    const state = seedState();
+    const denied = [
+      { restore_decisions: true, restore_reviews: true },
+      { restore_decisions: true, restore_recurrence: true },
+      { restore_reviews: true, restore_recurrence: true },
+    ];
+    for (const consent of denied) {
+      await expect(
+        importProjectCreate(fakePool(state), owner, key, {
+          strategy: 'create_new',
+          dry_run: true,
+          ...consent,
+          bundle: makeV6Bundle(),
+        }),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+    }
+    // A bundle that cannot carry the recurrence scope rejects the flag.
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        bundle: makeV5Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        bundle: makeV4Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        restore_recurrence: true,
+        bundle: makeBundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('previews a V6 create without writes and counts the recurrence graph', async () => {
+    const state = seedState();
+    const preview = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      restore_decisions: true,
+      restore_reviews: true,
+      restore_recurrence: true,
+      bundle: makeV6Bundle(),
+    });
+    expect((preview.value as { schema_version?: number }).schema_version).toBe(
+      6,
+    );
+    const created = preview.value.created as ProjectImportV6Counts;
+    expect(created.recurrence_series).toBe(1);
+    expect(created.recurrence_series_revisions).toBe(1);
+    expect(created.recurrence_occurrences).toBe(1);
+    expect(created.review_policies).toBe(1);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('imports a non-ended series paused and revision-bound parked, with the occurrence on the imported task', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      restore_decisions: true,
+      restore_reviews: true,
+      restore_recurrence: true,
+      bundle: makeV6Bundle(),
+    });
+    const created = outcome.value.created as ProjectImportV6Counts;
+    expect(created.recurrence_series).toBe(1);
+
+    const series = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_series'),
+    );
+    expect(series).toBeDefined();
+    // Never schedulable from the bundle alone: paused, NULL cursor, restored,
+    // and the source lifecycle preserved as provenance.
+    expect(series!.params[3]).toBe('paused');
+    expect(series!.params[4]).toBeNull();
+    expect(series!.sql).toContain('NULL,NULL');
+    expect(series!.params[5]).toBe(instant);
+    expect(series!.params[6]).toBe('active');
+
+    const revision = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_series_revisions'),
+    );
+    expect(revision).toBeDefined();
+    expect(revision!.sql).toContain('true');
+    // Local attribution is the importing principal and its own instant; the
+    // source author and instant are carried verbatim as provenance.
+    expect(revision!.params[13]).toBe(ownerId);
+    expect(revision!.params[14]).not.toBe(instant);
+    expect(revision!.params[15]).toBe(participantId);
+    expect(revision!.params[16]).toBe(instant);
+    // The planned assignee is resolved through the safe target participants,
+    // and an unknown one is cleared rather than revived.
+    expect(JSON.parse(String(revision!.params[12])).assignee_id).toBeNull();
+    expect(
+      (outcome.value.warnings as string[]).some((warning) =>
+        warning.includes(String(participantId)),
+      ),
+    ).toBe(true);
+
+    const occurrence = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.recurrence_occurrences'),
+    );
+    expect(occurrence).toBeDefined();
+    expect(occurrence!.params[4]).toBe(1);
+    expect(occurrence!.params[5]).toBe(
+      deterministicUuid(
+        `${(outcome.value as { project_id: string }).project_id}:task:${rootTaskId}`,
+      ),
+    );
+
+    // A revision-bound park marker exists for the imported series.
+    expect(
+      state.audits.some((entry) => entry.event === 'recurrence_authority_lost'),
+    ).toBe(true);
+  });
+
+  it('keeps an ended series ended and never parks it', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      restore_decisions: true,
+      restore_reviews: true,
+      restore_recurrence: true,
+      bundle: makeV6Bundle([makeRecurrenceSeries({ state: 'ended' })]),
+    });
+    expect(
+      (outcome.value.created as ProjectImportV6Counts).recurrence_series,
+    ).toBe(1);
+    const series = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_series'),
+    );
+    expect(series!.params[3]).toBe('ended');
+    expect(
+      state.audits.some((entry) => entry.event === 'recurrence_authority_lost'),
+    ).toBe(false);
+  });
+
+  it('merges a recurrence graph and skips it unchanged on a repeat import', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.series = [makeStoredRecurrenceSeries()];
+    state.seriesRevisions = [makeStoredRecurrenceRevision()];
+    state.occurrences = [makeStoredRecurrenceOccurrence()];
+
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        bundle: makeV6MergeBundle(),
+      },
+    );
+    const skipped = outcome.value.skipped as ProjectImportV6Counts;
+    expect(skipped.recurrence_series).toBe(1);
+    expect(skipped.recurrence_series_revisions).toBe(1);
+    expect(skipped.recurrence_occurrences).toBe(1);
+
+    expect(
+      state.inserts.some((insert) =>
+        insert.sql.includes('INSERT INTO public.task_series'),
+      ),
+    ).toBe(false);
+    expect(
+      state.inserts.some((insert) =>
+        insert.sql.includes('INSERT INTO public.recurrence_occurrences'),
+      ),
+    ).toBe(false);
+    // The unchanged repeat never re-parks an already parked revision.
+    expect(
+      state.audits.filter(
+        (entry) => entry.event === 'recurrence_authority_lost',
+      ),
+    ).toHaveLength(0);
+  });
+
+  it('links a native target task occurrence without creating work', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        bundle: makeV6MergeBundle(),
+      },
+    );
+    expect(
+      (outcome.value.created as ProjectImportV6Counts).recurrence_occurrences,
+    ).toBe(1);
+    const occurrence = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.recurrence_occurrences'),
+    );
+    // The occurrence points at the already-resolved target task identity.
+    expect(occurrence!.params[5]).toBe(mergeTaskId);
+    expect(
+      state.inserts.some(
+        (insert) =>
+          insert.sql.includes('INSERT INTO public.task_series') &&
+          insert.params[3] === 'active',
+      ),
+    ).toBe(false);
+  });
+
+  it('refuses an incompatible recurrence graph without partial apply', async () => {
+    const state = seedState();
+    const denied: ProjectExportV6[] = [
+      // An occurrence bound to a task the bundle does not resolve.
+      makeV6Bundle(undefined, undefined, [
+        makeRecurrenceOccurrence('2026-11-20', { task_id: otherTaskId }),
+      ]),
+      // An occurrence that is not a slot of its addressed revision.
+      makeV6Bundle(
+        undefined,
+        [makeRecurrenceRevision({ cadence: 'weekly', weekday: 1 })],
+        [makeRecurrenceOccurrence('2026-11-21')],
+      ),
+      // An occurrence naming a revision the series does not carry.
+      makeV6Bundle(undefined, undefined, [
+        makeRecurrenceOccurrence('2026-11-20', { series_revision: 2 }),
+      ]),
+      // A current revision that is not the highest immutable revision.
+      makeV6Bundle(
+        [makeRecurrenceSeries({ current_revision: 1 })],
+        [
+          makeRecurrenceRevision(),
+          makeRecurrenceRevision({ template_revision: 2 }),
+        ],
+      ),
+      // A cursor pair that violates the storage invariant.
+      makeV6Bundle([
+        makeRecurrenceSeries({
+          next_local_date: '2026-11-20',
+          skipped_through_local_date: '2026-11-20',
+        }),
+      ]),
+      // A conflicting lifecycle against an already restored target series.
+      makeV6Bundle(
+        [makeRecurrenceSeries({ state: 'ended' })],
+        [makeRecurrenceRevision()],
+        [makeRecurrenceOccurrence('2026-11-20')],
+      ),
+    ];
+    for (const bundle of denied) {
+      const conflicting = seedState();
+      conflicting.tasks = [{ id: mergeTaskId, number: 7 }];
+      conflicting.series = [
+        makeStoredRecurrenceSeries({ source_state: 'active' }),
+      ];
+      conflicting.seriesRevisions = [makeStoredRecurrenceRevision()];
+      conflicting.occurrences = [makeStoredRecurrenceOccurrence()];
+      await expect(
+        importProjectMerge(fakePool(conflicting), owner, projectId, key, {
+          strategy: 'merge_append_only',
+          dry_run: true,
+          restore_decisions: true,
+          restore_reviews: true,
+          restore_recurrence: true,
+          bundle,
+        }),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+    }
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('refuses a new occurrence link under an existing local series', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7 }];
+    state.series = [makeStoredRecurrenceSeries()];
+    state.seriesRevisions = [makeStoredRecurrenceRevision()];
+    // The target holds the matched series and its revision but none of the
+    // incoming occurrence links, so an asserted future occurrence would occupy
+    // a live local schedule's unique date or task point without a trusted
+    // local materialisation. Only an exact existing link is compared.
+    state.occurrences = [];
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        bundle: makeV6MergeBundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
   });
 });

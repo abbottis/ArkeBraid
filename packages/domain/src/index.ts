@@ -81,6 +81,26 @@ export type {
   ReminderPassResult,
 } from './reminders.js';
 export {
+  createRecurrenceSeries,
+  listRecurrenceSeries,
+  getRecurrenceSeries,
+  previewRecurrence,
+  editRecurrenceSeries,
+  pauseRecurrenceSeries,
+  resumeRecurrenceSeries,
+  endRecurrenceSeries,
+  reauthorizeRecurrenceSeries,
+  runRecurrencePass,
+  RECURRENCE_PASS_LIMITS,
+} from './recurrence.js';
+export type {
+  RecurrencePassCursor,
+  RecurrencePassOptions,
+  RecurrencePassResult,
+  RecurrenceBlockReason,
+  RecurrencePreviewResult,
+} from './recurrence.js';
+export {
   listNotificationDeliveries,
   retryNotificationDelivery,
 } from './deliveries.js';

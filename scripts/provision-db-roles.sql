@@ -83,6 +83,9 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_saved_views TO "ark
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.project_view_preferences TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.projects TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.questions TO "arkebraid_runtime";
+-- Recurrence occurrences are append-only: a real materialisation inserts the
+-- verified task link once and nothing later rewrites it.
+GRANT SELECT, INSERT ON TABLE public.recurrence_occurrences TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE ON TABLE public.reminder_preferences TO "arkebraid_runtime";
 -- Occurrences are append-only apart from the one future atomic link: the
 -- runtime may set notification_id but never rewrite the occurrence identity.
@@ -97,6 +100,13 @@ GRANT SELECT, INSERT ON TABLE public.task_reviews TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_external_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_labels TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_review_pending TO "arkebraid_runtime";
+-- A series is mutable (state, pointer and bounded cursor) but never deleted:
+-- ending is a state, and its revisions are append-only configuration, so the
+-- runtime may only read them and insert the next revision when an edit
+-- advances the current pointer.
+GRANT SELECT, INSERT ON TABLE public.task_series TO "arkebraid_runtime";
+GRANT UPDATE (current_revision, state, version, next_local_date, skipped_through_local_date) ON TABLE public.task_series TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_series_revisions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_submissions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_invitations TO "arkebraid_runtime";

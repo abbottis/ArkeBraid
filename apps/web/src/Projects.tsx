@@ -29,6 +29,7 @@ import { DecisionsSection } from './Decisions.js';
 import { AssignedView, InboxPreview } from './ProjectCollaboration.js';
 import { IdeasView } from './Ideas.js';
 import { ActivityView } from './Activity.js';
+import { RecurrenceSection } from './Recurrence.js';
 import { ProjectSettings } from './ProjectSettings.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
@@ -42,6 +43,7 @@ export type ProjectView =
         | 'inbox'
         | 'ideas'
         | 'activity'
+        | 'recurrence'
         | 'manage';
     }
   | { kind: 'question'; questionId: string }
@@ -322,6 +324,12 @@ export function ProjectDetail({
       label: t('activity', { ns: 'projectSettings' }),
       testId: 'project-activity-open',
     },
+    {
+      kind: 'recurrence',
+      href: `${projectPath}/recurrence`,
+      label: t('projectRecurrence'),
+      testId: 'project-recurrence-open',
+    },
     ...(canMaintain
       ? [
           {
@@ -534,6 +542,17 @@ export function ProjectDetail({
           projectId={item.id}
           draft={draft}
           onTaskOpen={openTask}
+        />
+      )}
+      {item && view.kind === 'recurrence' && (
+        <RecurrenceSection
+          api={api}
+          projectId={item.id}
+          actorId={actorId}
+          actorKind={actorKind}
+          projectStatus={item.status}
+          canWrite={canWrite}
+          draft={draft}
         />
       )}
       {item && view.kind === 'manage' && (

@@ -62,6 +62,8 @@ const addedMigrationTags = [
   '0029_task_review_kernel',
   '0030_review_notifications',
   '0031_task_reminders',
+  '0032_recurring_work',
+  '0033_v6_recurrence_provenance',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -307,6 +309,11 @@ const businessTables = [
   // 0031 adds the silent reminder opt-in and its bounded occurrence identity.
   'reminder_preferences',
   'reminder_occurrences',
+  // 0032 adds an immutable series revision, the mutable series cursor and the
+  // bounded occurrence identity that references the exact revision.
+  'task_series_revisions',
+  'task_series',
+  'recurrence_occurrences',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -1689,6 +1696,11 @@ try {
         // an opt-in or an occurrence.
         'reminder_preferences',
         'reminder_occurrences',
+        // 0032 adds recurring work with no rows: an upgrade never invents a
+        // series, a revision or an occurrence.
+        'task_series_revisions',
+        'task_series',
+        'recurrence_occurrences',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

@@ -5990,6 +5990,366 @@ try {
     { responsive: true },
   );
   await check(
+    'WP12 recurring series preview and pause preserve ordinary work',
+    async () => {
+      const previousLocale = await page.locator('html').getAttribute('lang');
+      const previousTheme = await page
+        .locator('html')
+        .getAttribute('data-theme-preference');
+      const previousViewport = page.viewportSize();
+      const previousHash = await page.evaluate(() => window.location.hash);
+      // The settings UI saves a complete draft, so a later write can persist a
+      // transient locale/theme. Capture the durable profile before any change.
+      const durablePreferences = await apiPreferences();
+      let settingsWriteMayHaveRun = false;
+      try {
+        await settings();
+        const previousTimezone = await page
+          .getByTestId('timezone-input')
+          .inputValue();
+        // Save is disabled for an unchanged preference, so only write when the
+        // series' zone really has to move.
+        if (previousTimezone !== 'Europe/Berlin') {
+          await page.getByTestId('timezone-input').fill('Europe/Berlin');
+          settingsWriteMayHaveRun = true;
+          await save();
+        }
+        await display('en', undefined);
+        // The proposed first date follows the selected IANA preference, not the
+        // physical browser zone: the same instant is another day in each.
+        const zoneToday = () =>
+          new Intl.DateTimeFormat('en-CA', {
+            timeZone: 'Europe/Berlin',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+          }).format(new Date());
+        // Calendar arithmetic on a date-only value: an instant plus 24h can land
+        // on the same or the next day when the zone crosses a DST change.
+        const addDays = (value, days) => {
+          const date = new Date(`${value}T00:00:00.000Z`);
+          date.setUTCDate(date.getUTCDate() + days);
+          return date.toISOString().slice(0, 10);
+        };
+        const longDate = (value) =>
+          new Intl.DateTimeFormat('en', {
+            dateStyle: 'long',
+            timeZone: 'UTC',
+          }).format(new Date(`${value}T00:00:00.000Z`));
+        const project = await coreApi('POST', '/projects', {
+          name: 'WP12 recurring series project',
+        });
+        const ordinary = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          title: 'Ordinary unrelated task',
+        });
+        const claimed = await coreApi(
+          'POST',
+          `/tasks/${ordinary.id}/claim`,
+          {},
+          ordinary.version,
+        );
+        const claimGeneration = claimed.active_claim?.generation;
+        assert.equal(
+          typeof claimGeneration,
+          'string',
+          'the ordinary fixture must hold a real claim generation',
+        );
+        assert.match(
+          claimGeneration,
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+          'the ordinary claim generation must be a UUID',
+        );
+        await navigate(`#projects/${project.id}/recurrence`);
+        const tab = page.getByTestId('project-recurrence-open');
+        await expect(tab).toBeVisible();
+        await expect(tab).toHaveAttribute('aria-current', 'page');
+        await expect(page.getByTestId('recurrence-empty')).toBeVisible();
+        await page.getByTestId('recurrence-new').click();
+        const form = page.getByTestId('recurrence-form');
+        await expect(form).toBeVisible();
+        await expect(page.getByTestId('recurrence-form-timezone')).toHaveValue(
+          'Europe/Berlin',
+        );
+        // The proposal is today in the series' own zone, observed around the
+        // creation action so a midnight crossing is not a false failure.
+        const todayBefore = zoneToday();
+        const proposed = await page
+          .getByTestId('recurrence-form-start')
+          .inputValue();
+        const todayAfter = zoneToday();
+        assert.ok(
+          [todayBefore, todayAfter].includes(proposed),
+          `the proposed first date must be today in the selected zone, got ${proposed}`,
+        );
+        const start = addDays(proposed, 1);
+        await page
+          .getByTestId('recurrence-form-title')
+          .fill('WP12 future daily series');
+        await page.getByTestId('recurrence-form-start').fill(start);
+        const createdResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('recurrence-form-submit').click();
+        const created = await bounded(createdResponse);
+        assert.equal(created.status(), 201);
+        const series = await created.json();
+        assert.equal(series.state, 'active');
+        assert.equal(series.project_id, project.id);
+        assert.match(created.headers().etag, /^"[1-9][0-9]*"$/);
+        assert.equal(created.headers().etag, `"${series.version}"`);
+        await expect(form).toHaveCount(0);
+        await expect(page.getByTestId('recurrence-detail')).toBeVisible();
+        await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+          'WP12 future daily series',
+        );
+        await expect(page.getByTestId('recurrence-state')).toHaveText('Active');
+        await expect(page.getByTestId('recurrence-next-date')).toHaveText(
+          longDate(start),
+        );
+        // The list projection names the series by its authored title, so the
+        // reader never has to open a detail to tell two series apart.
+        await expect(
+          page.getByTestId(`recurrence-item-${series.id}`),
+        ).toHaveText('WP12 future daily series');
+        const preview = page.getByTestId('recurrence-preview');
+        await expect(preview).toBeVisible();
+        const previewDates = preview.locator('li');
+        await expect(previewDates.first()).toHaveText(longDate(start));
+        await expect(previewDates).toHaveCount(10);
+        await expect(previewDates.nth(1)).not.toHaveText(longDate(start));
+        const persisted = await coreApi(
+          'GET',
+          `/projects/${project.id}/recurrence-series/${series.id}`,
+        );
+        assert.equal(persisted.series.state, 'active');
+        assert.equal(persisted.series.next_local_date, start);
+        assert.equal(
+          persisted.revision.planned.title,
+          'WP12 future daily series',
+        );
+        assert.equal(persisted.revision.cadence, 'daily');
+        assert.equal(persisted.revision.timezone, 'Europe/Berlin');
+        assert.equal(persisted.revision.start_local_date, start);
+        // Pause from the keyboard, on a control sized for touch.
+        const pause = page.getByTestId('recurrence-pause');
+        await assertMinimumTarget(pause);
+        const pauseResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${series.id}/pause` &&
+            response.request().method() === 'POST',
+        );
+        await pause.focus();
+        await expect(pause).toBeFocused();
+        await page.keyboard.press('Enter');
+        const pausedResponse = await bounded(pauseResponse);
+        assert.equal(pausedResponse.status(), 200);
+        const paused = await pausedResponse.json();
+        assert.equal(paused.state, 'paused');
+        assert.equal(paused.version, series.version + 1);
+        assert.equal(pausedResponse.headers().etag, `"${paused.version}"`);
+        await expect(page.getByTestId('recurrence-state')).toHaveText('Paused');
+        await expect(page.getByTestId('recurrence-resume')).toBeVisible();
+        await expect(page.getByTestId('recurrence-pause')).toHaveCount(0);
+        const afterPause = await coreApi(
+          'GET',
+          `/projects/${project.id}/recurrence-series/${series.id}`,
+        );
+        assert.equal(afterPause.series.state, 'paused');
+        assert.equal(afterPause.series.version, series.version + 1);
+
+        // An owner can explicitly reauthorise their own paused series. The
+        // command appends a new immutable revision, so the view must drop the
+        // stale pairing and reload the authoritative detail at that revision;
+        // reauthorising is not a resume and leaves the series paused.
+        let seriesVersion = afterPause.series.version;
+        const reauthorizePost = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${series.id}/reauthorize` &&
+            response.request().method() === 'POST',
+        );
+        const reauthorizeReload = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${series.id}` &&
+            response.request().method() === 'GET',
+        );
+        await page.getByTestId('recurrence-reauthorize').click();
+        const reauthorizeResponse = await bounded(reauthorizePost);
+        assert.equal(reauthorizeResponse.status(), 200);
+        const reauthorizedSeries = await reauthorizeResponse.json();
+        seriesVersion = reauthorizedSeries.version;
+        assert.equal(seriesVersion, afterPause.series.version + 1);
+        assert.equal(reauthorizedSeries.state, 'paused');
+        assert.equal(reauthorizeResponse.headers().etag, `"${seriesVersion}"`);
+        const reloadedResponse = await bounded(reauthorizeReload);
+        assert.equal(reloadedResponse.status(), 200);
+        const reloaded = await reloadedResponse.json();
+        assert.equal(reloaded.series.version, seriesVersion);
+        assert.equal(reloaded.series.state, 'paused');
+        assert.equal(
+          reloaded.revision.template_revision,
+          afterPause.revision.template_revision + 1,
+        );
+        await expect(page.getByTestId('recurrence-version')).toHaveText(
+          String(seriesVersion),
+        );
+        // The paused state and the distinct resume control survive the
+        // reauthorisation; it never silently resumes the schedule.
+        await expect(page.getByTestId('recurrence-state')).toHaveText('Paused');
+        await expect(page.getByTestId('recurrence-resume')).toBeVisible();
+        await expect(page.getByTestId('recurrence-reauthorize')).toBeVisible();
+        await expect(page.getByTestId('recurrence-pause')).toHaveCount(0);
+
+        // A late command response must never overwrite the detail the reader
+        // has since selected. Hold the reauthorise response, switch to a second
+        // series, then release and prove the selected detail cannot regress.
+        const switched = await coreApi(
+          'POST',
+          `/projects/${project.id}/recurrence-series`,
+          {
+            cadence: 'daily',
+            interval: 1,
+            start_local_date: addDays(start, 1),
+            timezone: 'Europe/Berlin',
+            planned: { title: 'WP12 switched detail series' },
+          },
+        );
+        assert.equal(switched.state, 'active');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        // The reload restores the persisted preference (German/light in this
+        // run), so re-assert English before reading the translated state.
+        await display('en', undefined);
+        await expect(page.getByTestId('project-recurrence-open')).toBeVisible();
+        await page.getByTestId(`recurrence-open-${series.id}`).click();
+        await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+          'WP12 future daily series',
+        );
+        let releaseReauthorize;
+        let observeReauthorize;
+        let countBDetailGet;
+        let lateBDetailGets = 0;
+        const reauthorizeGate = new Promise((resolve) => {
+          releaseReauthorize = resolve;
+        });
+        const reauthorizeObserved = new Promise((resolve) => {
+          observeReauthorize = resolve;
+        });
+        const reauthorizePattern = `**/api/v1/projects/${project.id}/recurrence-series/${series.id}/reauthorize`;
+        const delayedHandler = async (route) => {
+          if (route.request().method() !== 'POST') return route.continue();
+          const response = await route.fetch();
+          observeReauthorize();
+          await reauthorizeGate;
+          await route.fulfill({ response }).catch(() => {});
+        };
+        await page.route(reauthorizePattern, delayedHandler);
+        try {
+          const delayedResponse = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname ===
+                `/api/v1/projects/${project.id}/recurrence-series/${series.id}/reauthorize` &&
+              response.request().method() === 'POST',
+          );
+          await page.getByTestId('recurrence-reauthorize').click();
+          await bounded(reauthorizeObserved);
+          await page.getByTestId(`recurrence-open-${switched.id}`).click();
+          await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+            'WP12 switched detail series',
+          );
+          await expect(page.getByTestId('recurrence-version')).toHaveText(
+            String(switched.version),
+          );
+          // Count any B detail reload the late A response might trigger. Start
+          // after B is first rendered so the open reload is not counted, and
+          // remove the listener in finally.
+          countBDetailGet = (request) => {
+            if (request.method() !== 'GET') return;
+            if (
+              new URL(request.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${switched.id}`
+            ) {
+              lateBDetailGets += 1;
+            }
+          };
+          page.on('request', countBDetailGet);
+          releaseReauthorize();
+          const late = await bounded(delayedResponse);
+          assert.equal(late.status(), 200);
+          const lateSeries = await late.json();
+          assert.equal(lateSeries.version, seriesVersion + 1);
+          assert.equal(lateSeries.state, 'paused');
+          // Let the page process the late response (two animation frames plus a
+          // task), then prove the view issued no B detail reload for it: a
+          // transient wrong reload would still render the right title.
+          await page.evaluate(
+            () =>
+              new Promise((resolve) =>
+                requestAnimationFrame(() =>
+                  requestAnimationFrame(() => setTimeout(resolve, 0)),
+                ),
+              ),
+          );
+          assert.equal(lateBDetailGets, 0);
+          // The late response was applied but ignored by the view: the reader
+          // still sees the series they switched to, not the stale one.
+          await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+            'WP12 switched detail series',
+          );
+          await expect(page.getByTestId('recurrence-version')).toHaveText(
+            String(switched.version),
+          );
+          await expect(page.getByTestId('recurrence-state')).toHaveText(
+            'Active',
+          );
+          const authoritative = await coreApi(
+            'GET',
+            `/projects/${project.id}/recurrence-series/${series.id}`,
+          );
+          assert.equal(authoritative.series.state, 'paused');
+          assert.equal(authoritative.series.version, seriesVersion + 1);
+        } finally {
+          releaseReauthorize();
+          if (countBDetailGet) page.off('request', countBDetailGet);
+          await page.unroute(reauthorizePattern, delayedHandler);
+        }
+        // The ordinary task and its generation are untouched by the series work.
+        const after = await freshExecution(ordinary.id);
+        assert.equal(after.version, claimed.version);
+        assert.equal(after.lifecycle, claimed.lifecycle);
+        assert.equal(after.active_claim?.generation, claimGeneration);
+        const role = await coreApi('GET', `/projects/${project.id}`);
+        assert.equal(role.current_role, 'owner');
+        await page.setViewportSize({ width: 390, height: 844 });
+        await noOverflow();
+        await scanCurrent('WP12 recurring series');
+        await screenshot('recurring-series-paused-phone-en-dark.png');
+      } finally {
+        if (settingsWriteMayHaveRun) {
+          // A settings write persists the whole draft, so restore the durable
+          // locale, theme and timezone directly, then reload to resync the app.
+          await apiChange({
+            locale: durablePreferences.locale,
+            theme: durablePreferences.theme,
+            timezone: durablePreferences.timezone,
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+        }
+        await page.setViewportSize(
+          previousViewport ?? { width: 1440, height: 960 },
+        );
+        if (previousHash !== '') await navigate(previousHash);
+        await display(previousLocale, previousTheme);
+      }
+    },
+    { responsive: true },
+  );
+  await check(
     'browser execution has no unhandled errors, broken assets or external asset requests',
     async () => {
       assert.equal(runtime.pageErrors, 0);

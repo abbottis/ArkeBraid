@@ -1,4 +1,7 @@
-import type { NotificationDeliveryPayload } from '@arkebraid/contracts';
+import type {
+  NotificationDeliveryPayload,
+  RecurrencePlanned,
+} from '@arkebraid/contracts';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
@@ -3644,6 +3647,280 @@ export const reminderOccurrences = pgTable(
         or
         (${table.kind} <> 'stale_progress' and ${table.sourceVersion} is not null and ${table.sourceVersion} > 0)
       )`,
+    ),
+  ],
+);
+
+export const taskSeriesRevisions = pgTable(
+  'task_series_revisions',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    seriesId: uuid('series_id').notNull(),
+    // The immutable configuration revision number. A later edit appends the
+    // next revision and advances the series pointer; it never rewrites this row.
+    templateRevision: integer('template_revision').notNull(),
+    cadence: text('cadence', {
+      enum: ['daily', 'weekly', 'monthly'],
+    }).notNull(),
+    interval: integer('interval').notNull(),
+    weekday: integer('weekday'),
+    monthDay: integer('month_day'),
+    startLocalDate: date('start_local_date', { mode: 'string' }).notNull(),
+    // Inclusive: the occurrence on this exact local date is still due.
+    endLocalDate: date('end_local_date', { mode: 'string' }),
+    timezone: text('timezone').notNull(),
+    dueDateOffsetDays: integer('due_date_offset_days').notNull(),
+    planned: jsonb('planned').$type<RecurrencePlanned>().notNull(),
+    // The genuine human authoriser for this revision. Metadata only: no stored
+    // credential, no activity and no standing authority beyond this scope.
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    // True when this revision arrived through a V6 project restore. The local
+    // importer is recorded in `created_by_id`; the original source author and
+    // instant stay in the `source_*` pair so a second-hop export names the
+    // true origin rather than the latest bundle.
+    restored: boolean('restored').default(false).notNull(),
+    sourceCreatedById: uuid('source_created_by_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.seriesId,
+        table.templateRevision,
+      ],
+      name: 'task_series_revisions_identity_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.seriesId],
+      // Resolved lazily so the append-only revision can reference the series
+      // while the series pointer references this table without a circular
+      // definition; the staged insert keeps both constraints satisfiable.
+      get foreignColumns(): [AnyPgColumn, AnyPgColumn, AnyPgColumn] {
+        return [taskSeries.workspaceId, taskSeries.projectId, taskSeries.id];
+      },
+      name: 'task_series_revisions_series_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'task_series_revisions_authorizer_fk',
+    }),
+    check(
+      'task_series_revisions_cadence_valid',
+      sql`${table.cadence} in ('daily', 'weekly', 'monthly')`,
+    ),
+    check(
+      'task_series_revisions_interval_bounded',
+      sql`${table.interval} between 1 and 365`,
+    ),
+    check(
+      'task_series_revisions_revision_positive',
+      sql`${table.templateRevision} > 0`,
+    ),
+    check(
+      'task_series_revisions_due_offset_bounded',
+      sql`${table.dueDateOffsetDays} between 0 and 3650`,
+    ),
+    check(
+      'task_series_revisions_weekday_range',
+      sql`${table.weekday} is null or (${table.weekday} >= 1 and ${table.weekday} <= 7)`,
+    ),
+    check(
+      'task_series_revisions_month_day_range',
+      sql`${table.monthDay} is null or (${table.monthDay} >= 1 and ${table.monthDay} <= 31)`,
+    ),
+    check(
+      'task_series_revisions_end_not_before_start',
+      sql`${table.endLocalDate} is null or ${table.endLocalDate} >= ${table.startLocalDate}`,
+    ),
+    check(
+      'task_series_revisions_cadence_shape',
+      sql`(
+        (${table.cadence} = 'daily' and ${table.weekday} is null and ${table.monthDay} is null)
+        or
+        (${table.cadence} = 'weekly' and ${table.weekday} is not null and ${table.monthDay} is null)
+        or
+        (${table.cadence} = 'monthly' and ${table.monthDay} is not null and ${table.weekday} is null)
+      )`,
+    ),
+    check(
+      'task_series_revisions_dates_in_supported_range',
+      sql`(
+        ${table.startLocalDate} between '0001-01-01' and '9999-12-31'
+        and (${table.endLocalDate} is null or ${table.endLocalDate} between '0001-01-01' and '9999-12-31')
+      )`,
+    ),
+    check(
+      'task_series_revisions_restored_shape',
+      sql`${table.restored} = false or (${table.sourceCreatedById} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+  ],
+);
+
+export const taskSeries = pgTable(
+  'task_series',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    state: text('state', { enum: ['active', 'paused', 'ended'] })
+      .default('active')
+      .notNull(),
+    // Optimistic concurrency for the mutable series row (state transitions).
+    version: integer('version').default(1).notNull(),
+    // The current configuration revision. Nullable only so a series and its
+    // first revision can be staged inside one transaction: insert the series
+    // with no pointer, insert the revision, then advance the pointer. The
+    // composite foreign key is skipped while the pointer is null, so no
+    // circular insert is required.
+    currentRevision: integer('current_revision'),
+    // The next unresolved occurrence, or null when there is no next slot (the
+    // series ended, or the next occurrence would leave the supported calendar).
+    nextLocalDate: date('next_local_date', { mode: 'string' }),
+    // Compact watermark: the last occurrence local date a bounded pass skipped.
+    // Older missed dates are never revisited and never stored as occurrence rows.
+    skippedThroughLocalDate: date('skipped_through_local_date', {
+      mode: 'string',
+    }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    // True when this series arrived through a V6 project restore. The source
+    // lifecycle and creation instant stay in the `source_*` pair, distinct
+    // from the parked local state and the local import transaction.
+    restored: boolean('restored').default(false).notNull(),
+    sourceState: text('source_state', { enum: ['active', 'paused', 'ended'] }),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId],
+      foreignColumns: [workspaces.id],
+      name: 'task_series_workspace_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'task_series_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.id,
+        table.currentRevision,
+      ],
+      foreignColumns: [
+        taskSeriesRevisions.workspaceId,
+        taskSeriesRevisions.projectId,
+        taskSeriesRevisions.seriesId,
+        taskSeriesRevisions.templateRevision,
+      ],
+      name: 'task_series_current_revision_fk',
+    }),
+    unique('task_series_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    index('task_series_workspace_project_state_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.state,
+      table.nextLocalDate,
+    ),
+    check(
+      'task_series_state_valid',
+      sql`${table.state} in ('active', 'paused', 'ended')`,
+    ),
+    check('task_series_version_positive', sql`${table.version} > 0`),
+    check(
+      'task_series_current_revision_positive',
+      sql`${table.currentRevision} is null or ${table.currentRevision} > 0`,
+    ),
+    check(
+      'task_series_dates_in_supported_range',
+      sql`(
+        (${table.nextLocalDate} is null or ${table.nextLocalDate} between '0001-01-01' and '9999-12-31')
+        and (${table.skippedThroughLocalDate} is null or ${table.skippedThroughLocalDate} between '0001-01-01' and '9999-12-31')
+      )`,
+    ),
+    check(
+      'task_series_skipped_through_before_next',
+      sql`${table.skippedThroughLocalDate} is null or ${table.nextLocalDate} is null or ${table.skippedThroughLocalDate} < ${table.nextLocalDate}`,
+    ),
+    check(
+      'task_series_restored_shape',
+      sql`${table.restored} = false or (${table.sourceState} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+    check(
+      'task_series_source_state_valid',
+      sql`${table.sourceState} is null or ${table.sourceState} in ('active', 'paused', 'ended')`,
+    ),
+  ],
+);
+
+export const recurrenceOccurrences = pgTable(
+  'recurrence_occurrences',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    seriesId: uuid('series_id').notNull(),
+    localDate: date('local_date', { mode: 'string' }).notNull(),
+    // The exact immutable configuration revision the emitted task was created
+    // under. A later series edit never rewrites this link.
+    seriesRevision: integer('series_revision').notNull(),
+    // A real materialisation only. Missed dates are never rows.
+    taskId: uuid('task_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.seriesId, table.localDate],
+      name: 'recurrence_occurrences_identity_pk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.seriesId,
+        table.seriesRevision,
+      ],
+      foreignColumns: [
+        taskSeriesRevisions.workspaceId,
+        taskSeriesRevisions.projectId,
+        taskSeriesRevisions.seriesId,
+        taskSeriesRevisions.templateRevision,
+      ],
+      name: 'recurrence_occurrences_revision_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'recurrence_occurrences_task_fk',
+    }),
+    // One emitted task proves at most one occurrence, across every series in
+    // its actual workspace and project.
+    unique('recurrence_occurrences_task_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+    ),
+    check(
+      'recurrence_occurrences_revision_positive',
+      sql`${table.seriesRevision} > 0`,
+    ),
+    check(
+      'recurrence_occurrences_date_in_supported_range',
+      sql`${table.localDate} between '0001-01-01' and '9999-12-31'`,
     ),
   ],
 );

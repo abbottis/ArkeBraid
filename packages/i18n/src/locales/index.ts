@@ -12,6 +12,7 @@ import { taskMovement } from './taskMovement.js';
 import { viewPreferences } from './viewPreferences.js';
 import { notifications } from './notifications.js';
 import { decisions } from './decisions.js';
+import { recurrence } from './recurrence.js';
 
 export const resources = {
   en: {
@@ -25,6 +26,7 @@ export const resources = {
     viewPreferences: viewPreferences.en,
     notifications: notifications.en,
     decisions: decisions.en,
+    recurrence: recurrence.en,
   },
   de: {
     ...de,
@@ -37,6 +39,7 @@ export const resources = {
     viewPreferences: viewPreferences.de,
     notifications: notifications.de,
     decisions: decisions.de,
+    recurrence: recurrence.de,
   },
   es: {
     ...es,
@@ -49,6 +52,7 @@ export const resources = {
     viewPreferences: viewPreferences.es,
     notifications: notifications.es,
     decisions: decisions.es,
+    recurrence: recurrence.es,
   },
   fr: {
     ...fr,
@@ -61,5 +65,6 @@ export const resources = {
     viewPreferences: viewPreferences.fr,
     notifications: notifications.fr,
     decisions: decisions.fr,
+    recurrence: recurrence.fr,
   },
 } satisfies Resource;
