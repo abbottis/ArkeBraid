@@ -194,16 +194,29 @@ export const milestoneListResponseSchema = z.strictObject({
   next_cursor: milestoneCursorSchema.nullable(),
 });
 
-/** The separate scoped task-to-milestone association, never a task field. */
-export const milestoneAssignmentInputSchema = z.strictObject({
-  task_id: z.uuid(),
-  milestone_id: z.uuid(),
+/**
+ * The explicit one-task membership command payload. The task is the command
+ * selector, so it is not repeated here. `null` removes the association; a UUID
+ * assigns or moves the task. This is deliberately not a task PATCH field: the
+ * existing task table and every old task wire shape stay byte-identical.
+ */
+export const milestoneMembershipInputSchema = z.strictObject({
+  milestone_id: z.uuid().nullable(),
 });
 
-export const milestoneAssignmentSchema = milestoneAssignmentInputSchema.extend({
+/**
+ * The read-back of one task's optional association. `milestone_id: null` means
+ * unassigned. `task_version` is the task's optimistic version from the same
+ * locked snapshot, so an HTTP layer can emit the task ETag without an
+ * unlocked reread. The association is read normally even when its milestone
+ * is archived, because archived planning history stays readable.
+ */
+export const milestoneMembershipSchema = z.strictObject({
+  task_id: z.uuid(),
   project_id: z.uuid(),
-  created_by_id: z.uuid(),
-  created_at: z.iso.datetime(),
+  milestone_id: z.uuid().nullable(),
+  // Same inclusive bounds as every other optimistic version in the API.
+  task_version: milestoneVersionSchema,
 });
 
 export type MilestoneState = z.infer<typeof milestoneStateSchema>;
@@ -215,7 +228,7 @@ export type MilestoneSummary = z.infer<typeof milestoneSummarySchema>;
 export type MilestoneProgress = z.infer<typeof milestoneProgressSchema>;
 export type MilestoneRecord = z.infer<typeof milestoneRecordSchema>;
 export type MilestoneListResponse = z.infer<typeof milestoneListResponseSchema>;
-export type MilestoneAssignmentInput = z.infer<
-  typeof milestoneAssignmentInputSchema
+export type MilestoneMembershipInput = z.infer<
+  typeof milestoneMembershipInputSchema
 >;
-export type MilestoneAssignment = z.infer<typeof milestoneAssignmentSchema>;
+export type MilestoneMembership = z.infer<typeof milestoneMembershipSchema>;

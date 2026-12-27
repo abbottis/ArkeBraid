@@ -203,6 +203,15 @@ export {
   applyTaskTemplate,
   applyProjectTemplate,
 } from './templates.js';
+export {
+  createMilestone,
+  getMilestone,
+  listMilestones,
+  updateMilestone,
+  setMilestoneArchived,
+  getTaskMilestone,
+  setTaskMilestone,
+} from './milestones.js';
 export type {
   Actor,
   Project,

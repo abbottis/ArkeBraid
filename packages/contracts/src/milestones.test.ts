@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   milestoneArchiveInputSchema,
-  milestoneAssignmentInputSchema,
-  milestoneAssignmentSchema,
+  milestoneMembershipInputSchema,
+  milestoneMembershipSchema,
   milestoneCreateInputSchema,
   milestoneListQuerySchema,
   milestoneListResponseSchema,
@@ -312,22 +312,38 @@ describe('milestone summaries and associations', () => {
     ).toBe(false);
   });
 
-  it('models the separate scoped task-to-milestone association', () => {
-    const input = { task_id: taskId, milestone_id: milestoneId };
-    expect(milestoneAssignmentInputSchema.parse(input)).toEqual(input);
-    const assignment = {
-      ...input,
-      project_id: projectId,
-      created_by_id: principalId,
-      created_at: instant,
-    };
-    expect(milestoneAssignmentSchema.parse(assignment)).toEqual(assignment);
+  it('models the separate one-task membership command and read-back', () => {
     expect(
-      milestoneAssignmentInputSchema.safeParse({ ...input, extra: true })
-        .success,
+      milestoneMembershipInputSchema.parse({ milestone_id: milestoneId }),
+    ).toEqual({ milestone_id: milestoneId });
+    expect(
+      milestoneMembershipInputSchema.parse({ milestone_id: null }),
+    ).toEqual({ milestone_id: null });
+    const membership = {
+      task_id: taskId,
+      project_id: projectId,
+      milestone_id: milestoneId,
+      task_version: 1,
+    };
+    expect(milestoneMembershipSchema.parse(membership)).toEqual(membership);
+    expect(
+      milestoneMembershipSchema.parse({ ...membership, milestone_id: null }),
+    ).toEqual({ ...membership, milestone_id: null });
+    expect(
+      milestoneMembershipSchema.safeParse({
+        task_id: taskId,
+        project_id: projectId,
+        milestone_id: milestoneId,
+      }).success,
     ).toBe(false);
     expect(
-      milestoneAssignmentInputSchema.safeParse({ task_id: taskId }).success,
+      milestoneMembershipInputSchema.safeParse({ ...membership, extra: true })
+        .success,
+    ).toBe(false);
+    expect(milestoneMembershipInputSchema.safeParse({}).success).toBe(false);
+    expect(
+      milestoneMembershipInputSchema.safeParse({ milestone_id: 'not-a-uuid' })
+        .success,
     ).toBe(false);
   });
 });
