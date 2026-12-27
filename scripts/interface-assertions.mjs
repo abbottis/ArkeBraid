@@ -6001,11 +6001,10 @@ try {
       // The settings UI saves a complete draft, so a later write can persist a
       // transient locale/theme. Capture the durable profile before any change.
       const durablePreferences = await apiPreferences();
-      let previousTimezone = '';
       let settingsWriteMayHaveRun = false;
       try {
         await settings();
-        previousTimezone = await page
+        const previousTimezone = await page
           .getByTestId('timezone-input')
           .inputValue();
         // Save is disabled for an unchanged preference, so only write when the
