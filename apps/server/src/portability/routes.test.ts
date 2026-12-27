@@ -14,6 +14,7 @@ import {
   projectExportV4Schema,
   projectExportV5Schema,
   projectExportV6Schema,
+  projectExportV7Schema,
   projectImportResponseSchema,
   projectImportV4ResponseSchema,
 } from '@arkebraid/contracts';
@@ -193,6 +194,59 @@ const v6Bundle = projectExportV6Schema.parse({
   recurrence_series_revisions: [],
   recurrence_occurrences: [],
 });
+const milestoneId = id(5);
+const milestoneTaskId = id(6);
+// A real, complete strict V7 fixture: the V6 collections plus a milestone and
+// one membership that names a task carried by the same bundle.
+const v7Bundle = projectExportV7Schema.parse({
+  ...v6Bundle,
+  schema_version: 7,
+  tasks: [
+    {
+      id: milestoneTaskId,
+      number: 1,
+      title: 'Fixture task',
+      description: '',
+      acceptance_criteria: '',
+      lifecycle: 'open',
+      priority: 'normal',
+      position: 0,
+      due_date: null,
+      pull_enabled: false,
+      parent_id: null,
+      origin_idea_id: null,
+      assignee_id: null,
+      created_by_id: principalId,
+      label_ids: [],
+      trashed_at: null,
+      trashed_by_id: null,
+      created_at: instant,
+      updated_at: instant,
+    },
+  ],
+  milestones: [
+    {
+      id: milestoneId,
+      name: 'Fixture milestone',
+      description: '',
+      target_date: '2027-03-04',
+      state: 'active',
+      version: 1,
+      created_by_id: principalId,
+      created_at: instant,
+      archived_by_id: null,
+      archived_at: null,
+    },
+  ],
+  task_milestone_links: [
+    {
+      milestone_id: milestoneId,
+      task_id: milestoneTaskId,
+      created_by_id: principalId,
+      created_at: instant,
+    },
+  ],
+});
 const v4Counts = {
   labels: 0,
   ideas: 0,
@@ -344,16 +398,17 @@ describe('portability HTTP integration', () => {
   });
 
   it('accepts the explicit V7 milestone export format', async () => {
-    vi.mocked(exportProject).mockResolvedValueOnce({
-      schema_version: 7,
-      milestones: [],
-      task_milestone_links: [],
-    } as Awaited<ReturnType<typeof exportProject>>);
+    vi.mocked(exportProject).mockResolvedValueOnce(v7Bundle);
     const result = await request({
       method: 'GET',
       url: `${exportUrl}?format=v7`,
     });
     expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({
+      schema_version: 7,
+      milestones: [{ id: milestoneId, target_date: '2027-03-04' }],
+      task_milestone_links: [{ milestone_id: milestoneId }],
+    });
     expect(exportProject).toHaveBeenCalledWith(
       expect.anything(),
       expect.anything(),

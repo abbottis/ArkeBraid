@@ -36,6 +36,7 @@ import {
   setProjectAccess,
 } from '../packages/domain/dist/index.js';
 import { JSON_API_ROUTE_POLICIES } from '../apps/server/dist/authorization/policies.js';
+import { AUTH_LIMITS } from '../packages/contracts/dist/index.js';
 
 const REPO = new URL('..', import.meta.url).pathname.replace(/\/$/, '');
 const PG_ROOT =
@@ -986,28 +987,43 @@ async function main() {
       /:(project_id|task_id|idea_id|question_id)/.test(operation.path);
     const scopedOperations = OPERATIONS.filter(isDomainResourceScope);
 
+    // Every scoped operation is probed with both synthetic principals, which is
+    // more requests than one agent token may spend in a single window. The
+    // fixture therefore resets its own disposable bucket between batches instead
+    // of relaxing the policy, skipping an operation or altering a denial.
+    const agentBudget = AUTH_LIMITS.agentTokenMax;
+    const batches = (items, size) => {
+      const chunks = [];
+      for (let index = 0; index < items.length; index += size)
+        chunks.push(items.slice(index, index + size));
+      return chunks;
+    };
+
     for (const [label, token] of [
       ['outsider', outsider.token],
       ['foreign', foreign.token],
     ]) {
       let denied = 0;
-      for (const operation of scopedOperations) {
-        const response = await fetchJson(
-          base,
-          operation.method,
-          resolveUrl(operation.path),
-          {
-            token,
-            body: {},
-          },
-        );
-        if (response.status === 404 && errorCode(response) === 'not_found')
-          denied += 1;
-        else
-          fail(
-            `${label} on ${operation.key}`,
-            `status ${response.status} code ${errorCode(response)}`,
+      for (const batch of batches(scopedOperations, agentBudget)) {
+        await database.pool.query('DELETE FROM public.auth_rate_limits');
+        for (const operation of batch) {
+          const response = await fetchJson(
+            base,
+            operation.method,
+            resolveUrl(operation.path),
+            {
+              token,
+              body: {},
+            },
           );
+          if (response.status === 404 && errorCode(response) === 'not_found')
+            denied += 1;
+          else
+            fail(
+              `${label} on ${operation.key}`,
+              `status ${response.status} code ${errorCode(response)}`,
+            );
+        }
       }
       check(
         `${label} principal denied with 404 on all ${scopedOperations.length} scoped operations`,
@@ -1021,6 +1037,9 @@ async function main() {
       (operation) =>
         !isDomainResourceScope(operation) && operation.policy !== 'public',
     );
+
+    // The scoped probes above already spent this token's window.
+    await database.pool.query('DELETE FROM public.auth_rate_limits');
 
     for (const [label, token] of [
       ['outsider', outsider.token],

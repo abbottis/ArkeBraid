@@ -7056,7 +7056,9 @@ try {
           'WP13 launch',
         );
         await expect(
-          page.getByTestId('milestone-detail').getByText('Archived'),
+          page
+            .getByTestId('milestone-detail')
+            .getByText('Archived', { exact: true }),
         ).toBeVisible();
         await expect(page.getByTestId('milestone-empty')).toBeVisible();
         await page.getByTestId('milestone-include-archived').check();
