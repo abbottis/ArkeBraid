@@ -159,9 +159,14 @@ and optional; final release and publication remain owner-approved.
   hidden execution. Existing default REST, project export and import report
   shapes are unchanged; recurring work is portable only through an explicit
   `format=v6` export. See [Recurrence API](RECURRENCE_API.md).
-- **Reusable task and project templates (WP12).** Proposed. Capture a reusable
-  task shape as a template, separate from the recurring-work series above. This
-  remains a later candidate and needs its own design.
+- **Reusable task and project templates (WP12).** Implemented in this pull
+  request. Publication pending. Capture an inert portable `arkebraid.template` v1 plan
+  from a task subtree or a project plan, import/export it explicitly, and apply
+  it later: task templates create ordinary open work only in their owning
+  project, while project templates create a wholly new project for the workspace
+  owner. Templates are separate from recurring work and from the versioned
+  project export/backup formats; they carry no runtime state, authority or
+  system identifiers in structured fields. See [TEMPLATES.md](TEMPLATES.md).
 - **Milestones and estimates (WP13, WP15).** Proposed. Milestones would group
   work against a target; estimates would record planned effort.
 - **Delegated run records and an optional completion gate (WP09A).** Deferred.

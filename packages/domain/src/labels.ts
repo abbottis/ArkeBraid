@@ -144,6 +144,41 @@ export async function listProjectLabels(
   });
 }
 
+/** Insert one project label inside the caller's locked project transaction. */
+export async function createProjectLabelIn(
+  client: PoolClient,
+  current: Actor,
+  projectId: string,
+  supplied: ProjectLabelCreate,
+): Promise<ProjectLabel> {
+  const input = parsed(projectLabelCreateSchema, supplied);
+  try {
+    const inserted = await client.query<ProjectLabelRow>(
+      `INSERT INTO public.project_labels (workspace_id, project_id, name, color, description)
+      VALUES ($1,$2,$3,$4,$5) RETURNING ${LABEL_COLUMNS}`,
+      [
+        current.workspaceId,
+        projectId,
+        input.name,
+        input.color,
+        input.description,
+      ],
+    );
+    const row = inserted.rows[0];
+    if (row === undefined) throw new DomainError('service_unavailable');
+    const saved = projectLabel(row);
+    await audit(client, current, 'label_created', saved.id, {
+      project_id: projectId,
+      version: saved.version,
+    });
+    return saved;
+  } catch (error) {
+    if (isUniqueViolation(error))
+      throw new DomainError('conflict_label_exists');
+    throw error;
+  }
+}
+
 export async function createProjectLabel(
   pool: Pool,
   actor: Actor,
@@ -177,31 +212,7 @@ export async function createProjectLabel(
       async () => {
         writable(project);
         await currentProof(client, current);
-        try {
-          const inserted = await client.query<ProjectLabelRow>(
-            `INSERT INTO public.project_labels (workspace_id, project_id, name, color, description)
-            VALUES ($1,$2,$3,$4,$5) RETURNING ${LABEL_COLUMNS}`,
-            [
-              current.workspaceId,
-              projectId,
-              input.name,
-              input.color,
-              input.description,
-            ],
-          );
-          const row = inserted.rows[0];
-          if (row === undefined) throw new DomainError('service_unavailable');
-          const saved = projectLabel(row);
-          await audit(client, current, 'label_created', saved.id, {
-            project_id: projectId,
-            version: saved.version,
-          });
-          return saved;
-        } catch (error) {
-          if (isUniqueViolation(error))
-            throw new DomainError('conflict_label_exists');
-          throw error;
-        }
+        return createProjectLabelIn(client, current, projectId, input);
       },
     );
   });

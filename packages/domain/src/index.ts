@@ -191,6 +191,18 @@ export {
   listProjectEvidenceForContext,
 } from './evidence.js';
 export { searchWorkspace } from './search.js';
+export {
+  captureTaskTemplate,
+  captureProjectTemplate,
+  importTemplate,
+  getTemplate,
+  exportTemplate,
+  listTemplates,
+  updateTemplate,
+  setTemplateArchived,
+  applyTaskTemplate,
+  applyProjectTemplate,
+} from './templates.js';
 export type {
   Actor,
   Project,

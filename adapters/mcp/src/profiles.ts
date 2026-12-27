@@ -79,6 +79,8 @@ export const PLANNING_ONLY_MCP_TOOLS = [
   'list_recurrence_series',
   'get_recurrence_series',
   'preview_recurrence_series',
+  'list_project_templates',
+  'get_project_template',
 ] as const;
 
 export const FULL_ONLY_MCP_TOOLS = [

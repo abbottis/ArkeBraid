@@ -1,6 +1,7 @@
 import type {
   NotificationDeliveryPayload,
   RecurrencePlanned,
+  TemplateDocument,
 } from '@arkebraid/contracts';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
@@ -3921,6 +3922,138 @@ export const recurrenceOccurrences = pgTable(
     check(
       'recurrence_occurrences_date_in_supported_range',
       sql`${table.localDate} between '0001-01-01' and '9999-12-31'`,
+    ),
+  ],
+);
+
+/**
+ * One project-scoped, immutable portable template snapshot.
+ *
+ * `payload` is the validated `arkebraid.template` v1 document (no identifiers,
+ * history or authority) and is written once. The row's own id ties the snapshot
+ * to that fixed payload; `payload_format`/`payload_version` are checked against
+ * the payload itself so a later read can never reinterpret it. Only the
+ * metadata columns (`name`, `description`, `state`, `version`, `updated_at` and
+ * the archive pair) may change through the runtime's column-scoped UPDATE
+ * grant; identity, scope, kind and the snapshot are insert-only.
+ *
+ * `created_by_id`/`archived_by_id` are local workspace memberships: attribution
+ * inside this database, never data carried by the portable document.
+ */
+export const taskTemplates = pgTable(
+  'task_templates',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    kind: text('kind', { enum: ['task', 'project'] }).notNull(),
+    state: text('state', { enum: ['active', 'archived'] })
+      .default('active')
+      .notNull(),
+    name: text('name').notNull(),
+    description: text('description').default('').notNull(),
+    payloadFormat: text('payload_format')
+      .default('arkebraid.template')
+      .notNull(),
+    payloadVersion: integer('payload_version').default(1).notNull(),
+    payload: jsonb('payload').$type<TemplateDocument>().notNull(),
+    // Optimistic concurrency for the mutable metadata/archive row only.
+    version: integer('version').default(1).notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    archivedById: uuid('archived_by_id'),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId],
+      foreignColumns: [workspaces.id],
+      name: 'task_templates_workspace_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'task_templates_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'task_templates_creator_membership_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.archivedById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'task_templates_archiver_membership_fk',
+    }),
+    unique('task_templates_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    // Keyset pagination for an ordered project template list.
+    index('task_templates_workspace_project_keyset_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.state,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'task_templates_kind_valid',
+      sql`${table.kind} in ('task', 'project')`,
+    ),
+    check(
+      'task_templates_state_valid',
+      sql`${table.state} in ('active', 'archived')`,
+    ),
+    check('task_templates_version_positive', sql`${table.version} > 0`),
+    // Authored limits are code-point counts in the application contract; the
+    // database only backstops them with encoding-independent byte bounds
+    // (4 UTF-8 bytes per code point) so a SQL_ASCII database still accepts
+    // every valid Unicode name.
+    check(
+      'task_templates_name_bounded',
+      sql`octet_length(${table.name}) between 1 and 800`,
+    ),
+    check(
+      'task_templates_description_bounded',
+      sql`octet_length(${table.description}) between 0 and 8000`,
+    ),
+    check(
+      'task_templates_payload_format_fixed',
+      sql`${table.payloadFormat} = 'arkebraid.template'`,
+    ),
+    check(
+      'task_templates_payload_version_fixed',
+      sql`${table.payloadVersion} = 1`,
+    ),
+    check(
+      'task_templates_payload_object',
+      sql`jsonb_typeof(${table.payload}) = 'object'`,
+    ),
+    // Typed JSON discriminators: a missing key, JSON null, or a stringified
+    // number must fail rather than pass through a NULL CHECK result.
+    check(
+      'task_templates_payload_format_ties',
+      sql`${table.payload}->'format' is not distinct from to_jsonb(${table.payloadFormat})`,
+    ),
+    check(
+      'task_templates_payload_version_ties',
+      sql`${table.payload}->'schema_version' is not distinct from to_jsonb(${table.payloadVersion})`,
+    ),
+    check(
+      'task_templates_payload_kind_ties',
+      sql`${table.payload}->'kind' is not distinct from to_jsonb(${table.kind})`,
+    ),
+    check(
+      'task_templates_archived_shape',
+      sql`(${table.state} = 'active' and ${table.archivedAt} is null and ${table.archivedById} is null)
+        or (${table.state} = 'archived' and ${table.archivedAt} is not null and ${table.archivedById} is not null)`,
     ),
   ],
 );

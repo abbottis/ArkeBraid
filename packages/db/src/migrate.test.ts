@@ -234,6 +234,7 @@ describe('loadMigrationManifest', () => {
       '0031_task_reminders',
       '0032_recurring_work',
       '0033_v6_recurrence_provenance',
+      '0034_task_templates',
     ]);
   });
 
@@ -278,6 +279,26 @@ describe('loadMigrationManifest', () => {
       }),
     );
     expect(checksums).toEqual(expected);
+  });
+
+  it('keeps the new template snapshot forward-only with strict typed checks', async () => {
+    const sql = await readFile(
+      new URL('../migrations/0034_task_templates.sql', import.meta.url),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE TABLE "task_templates"');
+    expect(sql).toContain('task_templates_workspace_project_keyset_idx');
+    // Missing, JSON-null or stringified discriminators must fail, not pass a
+    // NULL CHECK result.
+    expect(sql).toContain('is not distinct from to_jsonb(');
+    // Code-point limits are backstopped with encoding-independent byte bounds.
+    expect(sql).toContain('octet_length(');
+    expect(sql).not.toContain('char_length(');
+    expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|CONSTRAINT)/i);
+    const altered = [...sql.matchAll(/ALTER TABLE "([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(new Set(altered)).toEqual(new Set(['task_templates']));
   });
 
   it('preserves all nine released journal entries before appending a migration', async () => {

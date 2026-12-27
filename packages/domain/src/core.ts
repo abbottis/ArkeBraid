@@ -648,6 +648,41 @@ export async function agentPullEnabled(
   return result.rows[0]?.pull_enabled === true;
 }
 
+export async function createProjectIn(
+  client: PoolClient,
+  current: Actor,
+  input: ProjectCreate,
+): Promise<Project> {
+  const inserted = await client.query<ProjectRow>(
+    `INSERT INTO public.projects AS p
+    (workspace_id,name,description,objective,working_rules,repo_url,repo_default_branch,repo_monorepo_dir,readiness_policy)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING ${COLUMNS}`,
+    [
+      current.workspaceId,
+      input.name,
+      input.description,
+      input.objective,
+      input.working_rules,
+      input.repo_url ?? null,
+      input.repo_default_branch ?? null,
+      input.repo_monorepo_dir ?? null,
+      JSON.stringify(
+        input.readiness_policy ?? {
+          mode: 'advisory',
+          require_description: true,
+          require_acceptance_criteria: false,
+        },
+      ),
+    ],
+  );
+  const row = inserted.rows[0];
+  if (!row) throw new DomainError('service_unavailable');
+  await audit(client, current, 'project_created', row.id, {
+    version: row.version,
+  });
+  return project({ ...row, current_role: 'owner' });
+}
+
 export async function createProject(
   pool: Pool,
   supplied: Actor,
@@ -669,36 +704,7 @@ export async function createProject(
       input,
       201,
       projectSchema,
-      async () => {
-        const inserted = await client.query<ProjectRow>(
-          `INSERT INTO public.projects AS p
-        (workspace_id,name,description,objective,working_rules,repo_url,repo_default_branch,repo_monorepo_dir,readiness_policy)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING ${COLUMNS}`,
-          [
-            current.workspaceId,
-            input.name,
-            input.description,
-            input.objective,
-            input.working_rules,
-            input.repo_url ?? null,
-            input.repo_default_branch ?? null,
-            input.repo_monorepo_dir ?? null,
-            JSON.stringify(
-              input.readiness_policy ?? {
-                mode: 'advisory',
-                require_description: true,
-                require_acceptance_criteria: false,
-              },
-            ),
-          ],
-        );
-        const row = inserted.rows[0];
-        if (!row) throw new DomainError('service_unavailable');
-        await audit(client, current, 'project_created', row.id, {
-          version: row.version,
-        });
-        return project({ ...row, current_role: 'owner' });
-      },
+      async () => createProjectIn(client, current, input),
     );
   });
 }
@@ -731,6 +737,58 @@ function requireCommandActor(commandActor: Actor | null): Actor {
 }
 
 /**
+ * The one readiness-event predicate. It matches the ordinary task-insert
+ * condition exactly; callers that defer emission until a whole graph exists
+ * use the same predicate on the final counts, so a parent or blocked node is
+ * never advertised early.
+ */
+export function taskReadyForDelivery(
+  project: Pick<ProjectRow, 'status'>,
+  task: Pick<
+    Task,
+    | 'lifecycle'
+    | 'child_count'
+    | 'blocking_question_count'
+    | 'blocking_prerequisite_count'
+    | 'manual_blocker'
+  >,
+): boolean {
+  return (
+    project.status === 'active' &&
+    task.lifecycle === 'open' &&
+    task.child_count === 0 &&
+    task.blocking_question_count === 0 &&
+    task.blocking_prerequisite_count === 0 &&
+    task.manual_blocker === null
+  );
+}
+
+export async function enqueueTaskReadyIfEligible(
+  client: PoolClient,
+  workspaceId: string,
+  projectId: string,
+  project: Pick<ProjectRow, 'status'>,
+  task: Pick<
+    Task,
+    | 'id'
+    | 'number'
+    | 'lifecycle'
+    | 'child_count'
+    | 'blocking_question_count'
+    | 'blocking_prerequisite_count'
+    | 'manual_blocker'
+  >,
+): Promise<void> {
+  if (!taskReadyForDelivery(project, task)) return;
+  await enqueueWebhookEvent(client, {
+    workspaceId,
+    projectId,
+    eventType: 'task.ready',
+    data: { task_id: task.id, number: task.number },
+  });
+}
+
+/**
  * The shared task-insert body. `commandActor` is the live authenticated Actor
  * for the command and null for the bounded recurrence pass: a scheduled task
  * never carries a parent or a label, and the authoriser did not issue a live
@@ -746,6 +804,7 @@ async function insertTaskIn(
   input: TaskCreate,
   originIdeaId: string | null,
   recurrence: ScheduledTaskOrigin | null,
+  deferReady = false,
 ): Promise<Task> {
   writable(selected);
   const parentId = input.parent_id ?? null;
@@ -860,20 +919,14 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::date,$12,$13,$14) RETURNING id`,
       origin_idea_id: created.origin_idea_id,
     },
   });
-  if (
-    selected.status === 'active' &&
-    created.lifecycle === 'open' &&
-    created.child_count === 0 &&
-    created.blocking_question_count === 0 &&
-    created.blocking_prerequisite_count === 0 &&
-    created.manual_blocker === null
-  )
-    await enqueueWebhookEvent(client, {
-      workspaceId: creator.workspaceId,
-      projectId: input.project_id,
-      eventType: 'task.ready',
-      data: { task_id: created.id, number: created.number },
-    });
+  if (!deferReady)
+    await enqueueTaskReadyIfEligible(
+      client,
+      creator.workspaceId,
+      input.project_id,
+      selected,
+      created,
+    );
   return created;
 }
 
@@ -884,6 +937,7 @@ export async function insertTask(
   selected: ProjectRow,
   input: TaskCreate,
   originIdeaId: string | null = null,
+  deferReady = false,
 ): Promise<Task> {
   return insertTaskIn(
     client,
@@ -893,6 +947,7 @@ export async function insertTask(
     input,
     originIdeaId,
     null,
+    deferReady,
   );
 }
 

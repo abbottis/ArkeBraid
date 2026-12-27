@@ -32,6 +32,7 @@ const namespaces = [
   'notifications',
   'decisions',
   'recurrence',
+  'templates',
 ] as const;
 
 /**

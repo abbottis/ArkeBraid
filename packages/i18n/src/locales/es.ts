@@ -77,6 +77,7 @@ export const es = {
     projectCreated: 'Proyecto creado.',
     projectQuestions: 'Preguntas',
     projectDecisions: 'Decisiones',
+    projectTemplates: 'Plantillas reutilizables',
     projectRecurrence: 'Trabajo recurrente',
     assignedToMe: 'Asignado a mí',
     inboxPreview: 'Vista previa de la bandeja de entrada',

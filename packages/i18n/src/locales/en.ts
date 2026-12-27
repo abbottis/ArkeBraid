@@ -75,6 +75,7 @@ export const en = {
     projectCreated: 'Project created.',
     projectQuestions: 'Questions',
     projectDecisions: 'Decisions',
+    projectTemplates: 'Reusable templates',
     projectRecurrence: 'Recurring work',
     assignedToMe: 'Assigned to me',
     inboxPreview: 'Inbox preview',

@@ -54,6 +54,8 @@ import {
   recurrenceSeriesDetailSchema,
   recurrenceSeriesListResponseSchema,
   recurrenceSeriesRefSchema,
+  templateListResponseSchema,
+  templateRecordSchema,
   reviewHistoryQuerySchema,
   searchResponseSchema,
   taskClaimSchema,
@@ -1964,6 +1966,39 @@ export function registerArkeBraidTools(
       client.request(
         `/projects/${project_id}/recurrence-series/${series_id}`,
         recurrenceSeriesDetailSchema,
+      ),
+  );
+
+  register(
+    'list_project_templates',
+    'List reusable templates in a project with bounded pagination. Follow next_cursor for the next page.',
+    projectSelector.extend({
+      limit,
+      cursor: z.string().min(1).max(1024).optional(),
+      archived: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+    }),
+    'read',
+    (query) =>
+      client.request(
+        queryPath(`/projects/${query.project_id}/templates`, {
+          limit: query.limit,
+          cursor: query.cursor,
+          archived:
+            query.archived === undefined ? undefined : String(query.archived),
+        }),
+        templateListResponseSchema,
+      ),
+  );
+
+  register(
+    'get_project_template',
+    'Read one reusable template with its immutable portable payload and strong version.',
+    projectSelector.extend({ template_id: z.uuid() }),
+    'read',
+    ({ project_id, template_id }) =>
+      client.request(
+        `/projects/${project_id}/templates/${template_id}`,
+        templateRecordSchema,
       ),
   );
 

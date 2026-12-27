@@ -232,11 +232,15 @@ async function reportFailure(caught) {
   }
 }
 
-async function check(name, operation, { responsive = false } = {}) {
+async function check(
+  name,
+  operation,
+  { responsive = false, networkFree = false } = {},
+) {
   if (focused && !responsive) return;
   currentCheck = name;
   currentScenario = '';
-  await paceApiTraffic();
+  if (!networkFree) await paceApiTraffic();
   await operation();
   passed += 1;
   console.log(`PASS ${name}`);
@@ -6350,6 +6354,478 @@ try {
     { responsive: true },
   );
   await check(
+    'WP12 reusable templates capture preview and apply plans',
+    async () => {
+      const previousViewport = page.viewportSize() ?? {
+        width: 1440,
+        height: 960,
+      };
+      const previousHash = await page.evaluate(() => globalThis.location.hash);
+      const previousLocale =
+        (await page.locator('html').getAttribute('lang')) ?? 'en';
+      const previousTheme =
+        (await page.locator('html').getAttribute('data-theme')) ?? 'light';
+      const durablePreferences = await apiPreferences();
+      let settingsWriteMayHaveRun = false;
+      try {
+        // This case deliberately starts from a persisted German/light display
+        // and performs a real reload before touching any fixture.
+        await apiChange({ locale: 'de', theme: 'light' });
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await display('de', 'light');
+        await page.setViewportSize({ width: 1440, height: 960 });
+        const project = await coreApi('POST', '/projects', {
+          name: 'WP12 template source project',
+          description: 'Portable planning fixture',
+          objective: 'Exercise inert reusable templates',
+          working_rules: 'Keep runtime state out of templates',
+        });
+        const label = await coreApi('POST', `/projects/${project.id}/labels`, {
+          name: 'Kern',
+          color: 'blue',
+          description: 'Recreated only for a project clone',
+        });
+        const outside = await coreApi('POST', '/projects', {
+          name: 'WP12 template outside project',
+        });
+        const outsideTask = await coreApi('POST', '/tasks', {
+          project_id: outside.id,
+          title: 'Outside prerequisite',
+        });
+        const root = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          title: 'Planned root',
+          description: 'Root description',
+          priority: 'high',
+          pull_enabled: true,
+          due_date: '2027-01-15',
+          position: 0,
+          label_ids: [label.id],
+        });
+        const child = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          parent_id: root.id,
+          parent_version: root.version,
+          title: 'Planned child',
+          position: 1,
+        });
+        const rootAfterChild = await coreApi('GET', `/tasks/${root.id}`);
+        const dependent = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          parent_id: root.id,
+          parent_version: rootAfterChild.version,
+          title: 'Planned dependent',
+          position: 2,
+        });
+        const linked = await coreApi(
+          'POST',
+          `/tasks/${dependent.id}/dependencies`,
+          {
+            prerequisite_task_id: child.id,
+            prerequisite_version: child.version,
+          },
+          dependent.version,
+        );
+        await coreApi(
+          'POST',
+          `/tasks/${dependent.id}/dependencies`,
+          {
+            prerequisite_task_id: outsideTask.id,
+            prerequisite_version: outsideTask.version,
+          },
+          linked.version,
+        );
+        const taskRoot = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          title: 'Task capture root',
+          description: 'Selected subtree only',
+          position: 3,
+          label_ids: [label.id],
+        });
+        const taskChild = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          parent_id: taskRoot.id,
+          parent_version: taskRoot.version,
+          title: 'Task capture child',
+          position: 0,
+        });
+        const taskRootAfterChild = await coreApi(
+          'GET',
+          `/tasks/${taskRoot.id}`,
+        );
+        const taskDependent = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          parent_id: taskRoot.id,
+          parent_version: taskRootAfterChild.version,
+          title: 'Task capture dependent',
+          position: 1,
+        });
+        await coreApi(
+          'POST',
+          `/tasks/${taskDependent.id}/dependencies`,
+          {
+            prerequisite_task_id: taskChild.id,
+            prerequisite_version: taskChild.version,
+          },
+          taskDependent.version,
+        );
+
+        await navigate(`#projects/${project.id}/templates`);
+        const tab = page.getByTestId('project-templates-open');
+        await expect(tab).toBeVisible();
+        await expect(tab).toHaveAttribute('aria-current', 'page');
+        await expect(tab).toHaveText('Wiederverwendbare Vorlagen');
+        await expect(page.getByTestId('templates-empty')).toBeVisible();
+
+        // Capture the ordinary project plan. No work may be created yet.
+        await page.getByTestId('templates-capture-project').click();
+        await page
+          .getByTestId('template-capture-project-name')
+          .fill('WP12 captured project plan');
+        await page
+          .getByTestId('template-capture-project-description')
+          .fill('Plan only; no runtime state');
+        const capturedResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/capture-project` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-capture-project-submit').click();
+        const captured = await bounded(capturedResponse);
+        assert.equal(captured.status(), 201);
+        assert.match(captured.headers().etag ?? '', /^"[1-9][0-9]*"$/);
+        const projectTemplate = await captured.json();
+        assert.equal(projectTemplate.kind, 'project');
+        assert.equal(projectTemplate.state, 'active');
+        const capturedTasks = await coreApi(
+          'GET',
+          `/tasks?project_id=${project.id}&sort=manual`,
+        );
+        assert.equal(capturedTasks.tasks.length, 6);
+        await expect(page.getByTestId('template-preview')).toBeVisible();
+        const hierarchy = page.getByTestId('template-preview-hierarchy');
+        await expect(hierarchy).toContainText('Planned root');
+        await expect(hierarchy).toContainText('Planned child');
+        await expect(hierarchy).toContainText('muss vor');
+        await expect(hierarchy).toContainText('abgeschlossen sein');
+        await expect(hierarchy).toContainText('Externe Kanten');
+        await expect(hierarchy).toContainText('Voraussetzung');
+        await expect(hierarchy).toContainText('projektlokalen Labels neu');
+        // The outside prerequisite title must stay redacted in the portable
+        // preview; only the selected local node and direction are shown.
+        await expect(hierarchy).not.toContainText('Outside prerequisite');
+        await assertMinimumTarget(page.getByTestId('template-apply'));
+
+        // Export downloads the standalone document, then import proves the
+        // same portable shape can be brought back as a second inert template.
+        const downloadPromise = page.waitForEvent('download');
+        await page.getByTestId('template-export').click();
+        const download = await bounded(downloadPromise);
+        assert.match(
+          download.suggestedFilename(),
+          /^arkebraid-template-[0-9a-f-]+\.json$/i,
+        );
+        const downloadedPath = await download.path();
+        assert.ok(downloadedPath);
+        await page.getByTestId('templates-import-open').click();
+        await page
+          .getByTestId('template-import-file')
+          .setInputFiles(downloadedPath);
+        await expect(page.getByTestId('template-import-preview')).toBeVisible();
+        const importedResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/import` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-import-submit').click();
+        const imported = await bounded(importedResponse);
+        assert.equal(imported.status(), 201);
+        const importedTemplate = await imported.json();
+        assert.equal(importedTemplate.kind, 'project');
+        assert.notEqual(importedTemplate.id, projectTemplate.id);
+
+        // Applying a project template must never happen from simply previewing
+        // or confirming-open; only the explicit confirm may create the clone.
+        await page.getByTestId(`template-row-${projectTemplate.id}`).click();
+        await expect(page.getByTestId('template-preview')).toBeVisible();
+        const beforeApply = await coreApi(
+          'GET',
+          `/tasks?project_id=${project.id}&sort=manual`,
+        );
+        assert.equal(beforeApply.tasks.length, 6);
+        await page.getByTestId('template-apply').click();
+        await expect(page.getByTestId('template-apply-confirm')).toBeVisible();
+        const stillBefore = await coreApi(
+          'GET',
+          `/tasks?project_id=${project.id}&sort=manual`,
+        );
+        assert.equal(stillBefore.tasks.length, 6);
+        // Drop one committed apply response so the client cannot see it. The
+        // retry must reuse the same idempotency key and return the same clone
+        // IDs instead of creating a second graph.
+        const applyPath = `/api/v1/projects/${project.id}/templates/${projectTemplate.id}/apply`;
+        let firstClone = null;
+        const applyKeys = [];
+        const ambiguousApply = async (route) => {
+          applyKeys.push(route.request().headers()['idempotency-key']);
+          if (applyKeys.length > 1) return route.continue();
+          const response = await route.fetch();
+          if (response.ok()) firstClone = await response.json();
+          return route.fulfill({
+            status: 503,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              error: {
+                code: 'service_unavailable',
+                message: 'Deliberately hidden apply response',
+              },
+            }),
+          });
+        };
+        await page.route(`**${applyPath}`, ambiguousApply);
+        await page.getByTestId('template-apply-submit').click();
+        await expect(page.getByTestId('templates-error')).toBeVisible();
+        assert.equal(applyKeys.length, 1);
+        assert.ok(firstClone);
+        const cloneResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === applyPath &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-apply-submit').click();
+        const cloned = await bounded(cloneResponse);
+        await page.unroute(`**${applyPath}`, ambiguousApply);
+        assert.equal(cloned.status(), 201);
+        const clone = await cloned.json();
+        assert.equal(applyKeys.length, 2);
+        assert.equal(applyKeys[0], applyKeys[1]);
+        assert.equal(clone.project_id, firstClone.project_id);
+        assert.deepEqual(
+          clone.tasks.map((task) => task.task_id),
+          firstClone.tasks.map((task) => task.task_id),
+        );
+        assert.notEqual(clone.project_id, project.id);
+        assert.equal(clone.tasks.length, 6);
+        assert.equal(
+          clone.warnings.filter((warning) => warning.kind === 'external_edge')
+            .length,
+          1,
+        );
+        await expect(page).toHaveURL(
+          new RegExp(`#projects/${clone.project_id}$`),
+        );
+        await expect(page.locator('#page-title')).toHaveText(
+          'WP12 template source project',
+        );
+        const cloneLabels = await coreApi(
+          'GET',
+          `/projects/${clone.project_id}/labels`,
+        );
+        assert.ok(cloneLabels.labels.some((item) => item.name === 'Kern'));
+        const cloneTasks = await coreApi(
+          'GET',
+          `/tasks?project_id=${clone.project_id}&sort=manual`,
+        );
+        assert.equal(cloneTasks.tasks.length, 6);
+        assert.deepEqual(
+          cloneTasks.tasks
+            .filter((task) => task.parent_id === null)
+            .map((task) => task.title)
+            .sort(),
+          ['Planned root', 'Task capture root'].sort(),
+        );
+        assert.ok(
+          cloneTasks.tasks.some(
+            (task) => task.title === 'Planned child' && task.parent_id !== null,
+          ),
+        );
+        // A real reload keeps the downstream destination and the durable
+        // German/light display.
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.locator('#page-title')).toHaveText(
+          'WP12 template source project',
+        );
+        assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+        assert.equal(
+          await page.locator('html').getAttribute('data-theme'),
+          'light',
+        );
+
+        // Capture the selected task subtree from TaskDetail, then apply it as a
+        // task template into its own project.
+        await navigate(`#projects/${project.id}/tasks/${taskRoot.id}`);
+        await expect(page.getByTestId('task-template-capture')).toBeVisible();
+        await page.getByTestId('task-template-capture').click();
+        await page
+          .getByTestId('task-template-capture-name')
+          .fill('WP12 task capture');
+        const taskTemplateResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/capture-task` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('task-template-capture-submit').click();
+        const taskTemplateCreated = await bounded(taskTemplateResponse);
+        assert.equal(taskTemplateCreated.status(), 201);
+        const taskTemplate = await taskTemplateCreated.json();
+        assert.equal(taskTemplate.kind, 'task');
+        await expect(
+          page.getByTestId('task-template-capture-success'),
+        ).toBeVisible();
+        await navigate(`#projects/${project.id}/templates`);
+        await page.getByTestId(`template-row-${taskTemplate.id}`).click();
+        await expect(
+          page.getByTestId('template-preview-hierarchy'),
+        ).toContainText('Task capture child');
+        await expect(
+          page.getByTestId('template-preview-hierarchy'),
+        ).toContainText('ordnet sie vorhandenen Labels');
+        const taskApplyResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/${taskTemplate.id}/apply` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-apply').click();
+        await page.getByTestId('template-apply-submit').click();
+        const taskApplied = await bounded(taskApplyResponse);
+        assert.equal(taskApplied.status(), 201);
+        const taskApply = await taskApplied.json();
+        assert.equal(taskApply.project_id, project.id);
+        assert.equal(taskApply.tasks.length, 3);
+        assert.equal(taskApply.labels.length, 1);
+        assert.equal(taskApply.labels[0].mapped, true);
+        await expect(page.getByTestId('template-apply-result')).toBeVisible();
+        const appliedTasks = await Promise.all(
+          taskApply.tasks.map((task) =>
+            coreApi('GET', `/tasks/${task.task_id}`),
+          ),
+        );
+        for (const applied of appliedTasks) {
+          assert.equal(applied.lifecycle, 'open');
+          assert.equal(applied.assignee_id, null);
+        }
+        assert.equal(
+          appliedTasks.filter((task) => task.parent_id === null).length,
+          1,
+        );
+        const appliedDependents = appliedTasks.filter(
+          (task) => task.title === 'Task capture dependent',
+        );
+        assert.equal(appliedDependents.length, 1);
+        const dependency = await coreApi(
+          'GET',
+          `/tasks/${appliedDependents[0].id}/dependencies`,
+        );
+        assert.equal(dependency.items.length, 1);
+        assert.equal(
+          dependency.items[0].prerequisite_task_id,
+          appliedTasks.find((task) => task.title === 'Task capture child').id,
+        );
+
+        // Metadata, archive and restore are explicit and versioned.
+        await page.getByTestId('template-edit-open').click();
+        await page
+          .getByTestId('template-edit-name')
+          .fill('WP12 renamed template');
+        const editResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/${taskTemplate.id}` &&
+            response.request().method() === 'PATCH',
+        );
+        await page.getByTestId('template-edit-save').click();
+        const edited = await bounded(editResponse);
+        assert.equal(edited.status(), 200);
+        await expect(
+          page.getByTestId('template-preview').locator('h3'),
+        ).toHaveText('WP12 renamed template');
+        await page.getByTestId('template-archive').click();
+        const archiveResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/${taskTemplate.id}/archive` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-archive-submit').click();
+        const archived = await bounded(archiveResponse);
+        assert.equal(archived.status(), 200);
+        await expect(page.getByTestId('template-restore')).toBeVisible();
+        const restoreResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/${taskTemplate.id}/archive` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-restore').click();
+        await page.getByTestId('template-archive-submit').click();
+        const restored = await bounded(restoreResponse);
+        assert.equal(restored.status(), 200);
+
+        // A concurrent metadata change makes the displayed version stale; the
+        // archive confirmation must fail explicitly and must not archive.
+        const staleVersion = (
+          await coreApi(
+            'GET',
+            `/projects/${project.id}/templates/${taskTemplate.id}`,
+          )
+        ).version;
+        await coreApi(
+          'PATCH',
+          `/projects/${project.id}/templates/${taskTemplate.id}`,
+          { name: 'WP12 remote rename' },
+          staleVersion,
+        );
+        await page.getByTestId('template-archive').click();
+        const staleResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/templates/${taskTemplate.id}/archive` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('template-archive-submit').click();
+        const stale = await bounded(staleResponse);
+        assert.equal(stale.status(), 409);
+        await expect(page.getByTestId('templates-error')).toBeVisible();
+        const afterStale = await coreApi(
+          'GET',
+          `/projects/${project.id}/templates/${taskTemplate.id}`,
+        );
+        assert.equal(afterStale.state, 'active');
+        assert.equal(afterStale.name, 'WP12 remote rename');
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await noOverflow();
+        await assertMinimumTarget(page.getByTestId('project-templates-open'));
+        await scanCurrent('WP12 reusable templates');
+        await screenshot('wp12-templates-phone-de-light.png');
+      } finally {
+        if (settingsWriteMayHaveRun) {
+          await apiChange({
+            locale: durablePreferences.locale,
+            theme: durablePreferences.theme,
+            timezone: durablePreferences.timezone,
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+        } else {
+          await apiChange({
+            locale: durablePreferences.locale,
+            theme: durablePreferences.theme,
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+        }
+        await page.setViewportSize(previousViewport);
+        if (previousHash !== '') await navigate(previousHash);
+        await display(previousLocale, previousTheme);
+      }
+    },
+    { responsive: true },
+  );
+
+  await check(
     'browser execution has no unhandled errors, broken assets or external asset requests',
     async () => {
       assert.equal(runtime.pageErrors, 0);
@@ -6357,7 +6833,7 @@ try {
       assert.equal(runtime.failedAssets, 0);
       assert.equal(runtime.externalRequests, 0);
     },
-    { responsive: true },
+    { responsive: true, networkFree: true },
   );
   await writeFile(
     join(fixture.screenshotDir, 'accessibility-summary.json'),
