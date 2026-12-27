@@ -475,9 +475,11 @@ behaviour). A V2 bundle also requires `restore_decisions: true`, with owner
 authority re-checked inside the import transaction before preview, write and
 replay; a V5 bundle additionally requires `restore_reviews: true` and a V6
 bundle additionally requires `restore_recurrence: true`, each rejected as an
-unknown scope on a bundle that cannot carry it. The report `schema_version`
-matches the bundle and the V1–V5 report shapes are frozen, so an older request
-never sees the newer counters. `external_dependencies` cannot be linked during
+unknown scope on a bundle that cannot carry it. Only the V2–V6 import reports
+explicitly carry `schema_version`; the V1 report keeps its exact legacy shape
+without that field. Each report's `schema_version` matches the bundle and the
+V1–V5 report shapes are frozen, so an older request never sees the newer
+counters. `external_dependencies` cannot be linked during
 a project-scoped import and are surfaced as warnings rather than imported.
 
 ## Task evidence

@@ -97,7 +97,7 @@ reclassified.
 | Task-view extraction with component tests (WP03)  | Engineering follow-up | Released            | Implemented on main after 0.2.1                    |
 | Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released            | Implemented on main after 0.2.1                    |
 | Opt-in execution leases with heartbeats           | Later candidate       | Deferred            | Governance, below                                  |
-| Recurring work                                    | Later candidate       | Proposed            | Work Record, below                                 |
+| Recurring work                                    | Later candidate       | Implemented on main | Work Record, below                                 |
 | Reminders                                         | Later candidate       | Implemented on main | Management, below                                  |
 | Calendar views                                    | Later candidate       | Proposed            | Management, below                                  |
 | Timeline views                                    | Later candidate       | Proposed            | Management, below                                  |
@@ -149,10 +149,19 @@ and optional; final release and publication remain owner-approved.
   portability carries review history as provenance, never authority.
   Product [PR 47](https://github.com/abbottis/ArkeBraid/pull/47); see
   [Review API](REVIEW_API.md).
-- **Recurring work, workflow and task templates (WP12).** Proposed. Repeat a
-  task on a schedule, and reuse task structures as templates. Recurring work
-  would repeat a task on a schedule; templates would capture a reusable task
-  shape. Each needs its own design.
+- **Recurring work (WP12).** Implemented on main. Publication pending. Repeat a
+  task on a schedule from an immutable planned template. Every series is
+  project-scoped, and every write is the ordinary project write surface plus a
+  live human session, so named agents and owner API tokens can read and preview
+  but never enable, edit, pause, resume, end or reauthorise a schedule. The
+  bounded pass materialises at most the latest eligible slot per active series
+  inside the existing server lifecycle, with no new service and no hidden
+  execution. Existing default REST, project export and import report shapes are
+  unchanged; recurring work is portable only through an explicit `format=v6`
+  export. Product PR pending. See [Recurrence API](RECURRENCE_API.md).
+- **Reusable task and project templates (WP12).** Proposed. Capture a reusable
+  task shape as a template, separate from the recurring-work series above. This
+  remains a later candidate and needs its own design.
 - **Milestones and estimates (WP13, WP15).** Proposed. Milestones would group
   work against a target; estimates would record planned effort.
 - **Delegated run records and an optional completion gate (WP09A).** Deferred.

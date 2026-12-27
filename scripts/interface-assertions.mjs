@@ -6154,6 +6154,132 @@ try {
         );
         assert.equal(afterPause.series.state, 'paused');
         assert.equal(afterPause.series.version, series.version + 1);
+
+        // An owner can explicitly reauthorise their own paused series. The
+        // command appends a new immutable revision, so the view must drop the
+        // stale pairing and reload the authoritative detail at that revision;
+        // reauthorising is not a resume and leaves the series paused.
+        let seriesVersion = afterPause.series.version;
+        const reauthorizePost = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${series.id}/reauthorize` &&
+            response.request().method() === 'POST',
+        );
+        const reauthorizeReload = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/recurrence-series/${series.id}` &&
+            response.request().method() === 'GET',
+        );
+        await page.getByTestId('recurrence-reauthorize').click();
+        const reauthorizeResponse = await bounded(reauthorizePost);
+        assert.equal(reauthorizeResponse.status(), 200);
+        const reauthorizedSeries = await reauthorizeResponse.json();
+        seriesVersion = reauthorizedSeries.version;
+        assert.equal(seriesVersion, afterPause.series.version + 1);
+        assert.equal(reauthorizedSeries.state, 'paused');
+        assert.equal(reauthorizeResponse.headers().etag, `"${seriesVersion}"`);
+        const reloadedResponse = await bounded(reauthorizeReload);
+        assert.equal(reloadedResponse.status(), 200);
+        const reloaded = await reloadedResponse.json();
+        assert.equal(reloaded.series.version, seriesVersion);
+        assert.equal(reloaded.series.state, 'paused');
+        assert.equal(
+          reloaded.revision.template_revision,
+          afterPause.revision.template_revision + 1,
+        );
+        await expect(page.getByTestId('recurrence-version')).toHaveText(
+          String(seriesVersion),
+        );
+        // The paused state and the distinct resume control survive the
+        // reauthorisation; it never silently resumes the schedule.
+        await expect(page.getByTestId('recurrence-state')).toHaveText('Paused');
+        await expect(page.getByTestId('recurrence-resume')).toBeVisible();
+        await expect(page.getByTestId('recurrence-reauthorize')).toBeVisible();
+        await expect(page.getByTestId('recurrence-pause')).toHaveCount(0);
+
+        // A late command response must never overwrite the detail the reader
+        // has since selected. Hold the reauthorise response, switch to a second
+        // series, then release and prove the selected detail cannot regress.
+        const switched = await coreApi(
+          'POST',
+          `/projects/${project.id}/recurrence-series`,
+          {
+            cadence: 'daily',
+            interval: 1,
+            start_local_date: addDays(start, 1),
+            timezone: 'Europe/Berlin',
+            planned: { title: 'WP12 switched detail series' },
+          },
+        );
+        assert.equal(switched.state, 'active');
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await expect(page.getByTestId('project-recurrence-open')).toBeVisible();
+        await page.getByTestId(`recurrence-open-${series.id}`).click();
+        await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+          'WP12 future daily series',
+        );
+        let releaseReauthorize;
+        let observeReauthorize;
+        const reauthorizeGate = new Promise((resolve) => {
+          releaseReauthorize = resolve;
+        });
+        const reauthorizeObserved = new Promise((resolve) => {
+          observeReauthorize = resolve;
+        });
+        const reauthorizePattern = `**/api/v1/projects/${project.id}/recurrence-series/${series.id}/reauthorize`;
+        const delayedHandler = async (route) => {
+          if (route.request().method() !== 'POST') return route.continue();
+          const response = await route.fetch();
+          observeReauthorize();
+          await reauthorizeGate;
+          await route.fulfill({ response }).catch(() => {});
+        };
+        await page.route(reauthorizePattern, delayedHandler);
+        try {
+          const delayedResponse = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname ===
+                `/api/v1/projects/${project.id}/recurrence-series/${series.id}/reauthorize` &&
+              response.request().method() === 'POST',
+          );
+          await page.getByTestId('recurrence-reauthorize').click();
+          await bounded(reauthorizeObserved);
+          await page.getByTestId(`recurrence-open-${switched.id}`).click();
+          await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+            'WP12 switched detail series',
+          );
+          await expect(page.getByTestId('recurrence-version')).toHaveText(
+            String(switched.version),
+          );
+          releaseReauthorize();
+          const late = await bounded(delayedResponse);
+          assert.equal(late.status(), 200);
+          const lateSeries = await late.json();
+          assert.equal(lateSeries.version, seriesVersion + 1);
+          assert.equal(lateSeries.state, 'paused');
+          // The late response was applied but ignored by the view: the reader
+          // still sees the series they switched to, not the stale one.
+          await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
+            'WP12 switched detail series',
+          );
+          await expect(page.getByTestId('recurrence-version')).toHaveText(
+            String(switched.version),
+          );
+          await expect(page.getByTestId('recurrence-state')).toHaveText(
+            'Active',
+          );
+          const authoritative = await coreApi(
+            'GET',
+            `/projects/${project.id}/recurrence-series/${series.id}`,
+          );
+          assert.equal(authoritative.series.state, 'paused');
+          assert.equal(authoritative.series.version, seriesVersion + 1);
+        } finally {
+          releaseReauthorize();
+          await page.unroute(reauthorizePattern, delayedHandler);
+        }
         // The ordinary task and its generation are untouched by the series work.
         const after = await freshExecution(ordinary.id);
         assert.equal(after.version, claimed.version);

@@ -244,7 +244,8 @@ bounds, planned snapshot and source author) and `recurrence_occurrences` (each
 materialised occurrence with the exact revision that produced it and the scoped
 task it became). The default `format=v1` and every V1–V5 body are unchanged, and
 the `format` selector, the strict JSON envelopes, the query and count/replay
-semantics and the V1 owner-token paths are untouched.
+semantics and existing import authorization are unchanged: the import routes
+still require the current human workspace-owner session with CSRF.
 
 Import restores the recurrence graph only when the request adds an explicit
 `restore_recurrence: true` on top of `restore_decisions: true` and
@@ -277,5 +278,8 @@ self-merge, is idempotent and audit/counter-accurate, and an
 internally inconsistent graph (a current revision that is not the highest
 immutable revision, a cursor pair violating `skipped_through < next`, an
 occurrence off its revision's schedule, or an unresolved task) is refused with
-`validation_failed` in both the dry run and the apply, with no partial row. See
+`validation_failed` in both the dry run and the apply, with no partial row.
+Transferring a recurrence occurrence is not a task transfer: a normal project
+transfer may create copied tasks, but an occurrence only links an already
+resolved task and can never materialise or execute new scheduled work. See
 [project portability](PROJECT_PORTABILITY.md).
