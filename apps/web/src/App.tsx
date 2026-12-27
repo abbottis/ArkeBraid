@@ -69,7 +69,7 @@ function routeFromHash(): Route {
   if (location.hash === '#search') return { kind: 'search' };
   if (location.hash === '#inbox') return { kind: 'inbox' };
   const selected =
-    /^#projects\/([0-9a-f-]{36})(?:\/(assigned|inbox|questions|decisions|ideas|activity|recurrence|templates|milestones|manage|tasks)(?:\/([0-9a-f-]{36}))?)?$/i.exec(
+    /^#projects\/([0-9a-f-]{36})(?:\/(assigned|inbox|questions|decisions|ideas|activity|recurrence|templates|milestones|calendar|manage|tasks)(?:\/([0-9a-f-]{36}))?)?$/i.exec(
       location.hash,
     );
   const projectId = selected?.[1]?.toLowerCase();
@@ -77,7 +77,11 @@ function routeFromHash(): Route {
   const itemId = selected?.[3]?.toLowerCase();
   if (
     !projectId ||
-    (itemId && view !== 'questions' && view !== 'ideas' && view !== 'tasks')
+    (itemId &&
+      view !== 'questions' &&
+      view !== 'ideas' &&
+      view !== 'tasks' &&
+      view !== 'milestones')
   )
     return { kind: 'projects' };
   if (itemId && view === 'tasks')
@@ -85,6 +89,12 @@ function routeFromHash(): Route {
       kind: 'projects',
       projectId,
       view: { kind: 'task', taskId: itemId },
+    };
+  if (itemId && view === 'milestones')
+    return {
+      kind: 'projects',
+      projectId,
+      view: { kind: 'milestone', milestoneId: itemId },
     };
   if (itemId && view === 'ideas')
     return {
@@ -108,6 +118,7 @@ function routeFromHash(): Route {
     view === 'recurrence' ||
     view === 'templates' ||
     view === 'milestones' ||
+    view === 'calendar' ||
     view === 'manage'
   )
     return { kind: 'projects', projectId, view: { kind: view } };

@@ -99,7 +99,7 @@ reclassified.
 | Opt-in execution leases with heartbeats           | Later candidate       | Deferred                         | Governance, below                                  |
 | Recurring work                                    | Later candidate       | Implemented on main              | Work Record, below                                 |
 | Reminders                                         | Later candidate       | Implemented on main              | Management, below                                  |
-| Calendar views                                    | Later candidate       | Proposed                         | Management, below                                  |
+| Calendar views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
 | Timeline views                                    | Later candidate       | Proposed                         | Management, below                                  |
 | Milestones                                        | Later candidate       | Implemented; publication pending | Work Record, below                                 |
 | Estimates                                         | Later candidate       | Proposed                         | Work Record, below                                 |
@@ -216,10 +216,23 @@ and optional; final release and publication remain owner-approved.
   source with a typed internal reason instead of sending. There is no new
   service, transport, binding administration, automatic release or claim/process
   identity. Publication of any release remains pending and is not claimed here.
-- **Calendar and timeline views (WP13, WP15).** Proposed. Present scheduled work
-  visually on a calendar or a timeline. This is independent work from project
-  milestones: it is not part of the milestone implementation, and it keeps its own
-  separate bounded date-only read design.
+- **Project calendar (WP13).** Implemented; publication pending. An optional,
+  read-only project view of days that already exist: a non-trashed task's due date
+  and an active milestone's target date inside an explicit inclusive range of at
+  most 366 days, ordered by ascending date and then milestone before task and id.
+  It adds one scoped `project:read` endpoint with a cursor bound to caller, project,
+  range and projection, and a project Calendar tab with localized month navigation
+  and a compact day-grouped list whose entries link to the existing task and
+  milestone destinations. It writes nothing, emits no audit, sync, scheduling or
+  notification, changes no readiness, execution, date, preference or lifecycle
+  state, and includes no other resource detail or other project's data. It is
+  deliberately excluded from the MCP tool registry because the existing planning
+  tools already expose scoped task dates and milestone targets. See
+  [Calendar API](CALENDAR_API.md).
+- **Timeline views (WP15).** Proposed. Present scheduled work visually as a
+  timeline. This remains a separate undecided candidate: it is independent of the
+  verified project calendar and keeps its own separate bounded date-only read
+  design.
 
 ### Governance
 

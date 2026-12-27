@@ -209,6 +209,9 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
     'project:write',
   'GET /api/v1/tasks/:task_id/milestone': 'task:read',
   'PUT /api/v1/tasks/:task_id/milestone': 'task:write',
+  // Calendar: one read-only projection of existing task due dates and
+  // active milestone targets. No write route exists.
+  'GET /api/v1/projects/:project_id/calendar': 'project:read',
   'GET /api/v1/tasks/:task_id/questions': 'task:read',
   'POST /api/v1/tasks/:task_id/questions': 'task:write',
   'GET /api/v1/questions/:question_id': 'question:read',

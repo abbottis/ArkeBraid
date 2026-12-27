@@ -81,6 +81,7 @@ export const fr = {
     projectTemplates: 'Modèles réutilisables',
     projectRecurrence: 'Travail récurrent',
     projectMilestones: 'Jalons',
+    projectCalendar: 'Calendrier',
     assignedToMe: 'Mes attributions',
     inboxPreview: 'Aperçu de la boîte de réception',
     assignedTasks: 'Tâches attribuées',
