@@ -495,6 +495,7 @@ const PARAMS = {
   link_id: null,
   reference_id: null,
   decision_id: null,
+  series_id: null,
   channel: 'email',
 };
 
@@ -797,6 +798,7 @@ async function main() {
     PARAMS.webhook_id = uuid();
     PARAMS.link_id = uuid();
     PARAMS.reference_id = uuid();
+    PARAMS.series_id = uuid();
 
     server = await startServer(databaseUrl);
     const base = server.baseUrl;
@@ -970,6 +972,7 @@ async function main() {
     PARAMS.label_id = labelA.id;
     PARAMS.link_id = uuid();
     PARAMS.reference_id = uuid();
+    PARAMS.series_id = uuid();
     PARAMS.decision_id = scopeDecisionResponse.body.decision.id;
 
     const isDomainResourceScope = (operation) =>
