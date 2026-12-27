@@ -14,20 +14,25 @@ export const reminderRunner: FastifyPluginAsync<{
   let cursor: ReminderCursor | null = null;
   let active: Promise<void> | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
+  let closing = false;
+  const shutdown = new AbortController();
 
   const tick = async (): Promise<void> => {
     const result = await runReminderPass(pool, {
       cursor,
+      signal: shutdown.signal,
       ...(now === undefined ? {} : { now }),
     });
     cursor = result.cursor;
   };
 
   const start = (): Promise<void> => {
+    if (closing) return Promise.resolve();
     if (active !== undefined) return active;
     active = tick()
-      .catch((error: unknown) => {
-        app.log.warn({ err: error }, 'reminder pass failed');
+      .catch(() => {
+        // Match auth maintenance: never log query text, parameters or errors.
+        app.log.warn({ event: 'reminder_pass_failed' }, 'Reminder pass failed');
       })
       .finally(() => {
         active = undefined;
@@ -42,8 +47,11 @@ export const reminderRunner: FastifyPluginAsync<{
   });
 
   app.addHook('preClose', async () => {
+    // Stop scheduling and ask the pass to stop between candidates. Any
+    // in-flight candidate transaction completes; no new pass starts after close.
+    closing = true;
+    shutdown.abort();
     if (timer !== undefined) clearInterval(timer);
-    // Join one bounded in-flight pass; no new pass is started after close.
     await active;
   });
 };

@@ -28,6 +28,8 @@ interface Candidate {
   claim_generation: string | null;
   source_version: number | null;
   task_version: number | null;
+  expected_task_version: number | null;
+  request_task_version: number | null;
   recipient_id?: string;
 }
 
@@ -89,7 +91,9 @@ function candidate(kind: ReminderKind, projectId = projectA): Candidate {
     review_request_id: kind === 'review_pending' ? reviewId : null,
     claim_generation: kind === 'stale_progress' ? generation : null,
     source_version: 3,
-    task_version: 4,
+    task_version: kind === 'review_pending' ? 5 : 4,
+    expected_task_version: kind === 'review_pending' ? 4 : null,
+    request_task_version: kind === 'review_pending' ? 4 : null,
     recipient_id: recipientA,
   };
 }
@@ -111,6 +115,12 @@ function stateWith(
     occurrences: new Map(),
     notifications: [],
   };
+}
+
+function sqlKind(sql: string): ReminderKind {
+  const match = sql.match(/'([a-z_]+)' AS kind/);
+  if (match === null) throw new Error(`candidate SQL omits kind: ${sql}`);
+  return match[1] as ReminderKind;
 }
 
 function route(state: State, rawSql: string, params: readonly unknown[]) {
@@ -152,13 +162,15 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
     sql.includes('ORDER BY t.due_date')
   ) {
     return {
-      rows: (state.candidates.due_tasks ?? []).filter(
-        (entry) =>
-          (entry.recipient_id ?? recipientA) === params[1] &&
-          state.occurrences.get(
-            occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
-          ) === undefined,
-      ),
+      rows: (state.candidates.due_tasks ?? [])
+        .filter(
+          (entry) =>
+            (entry.recipient_id ?? recipientA) === params[1] &&
+            state.occurrences.get(
+              occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
+            ) === undefined,
+        )
+        .map((entry) => ({ ...entry, kind: sqlKind(sql) })),
       rowCount: state.candidates.due_tasks?.length ?? 0,
     };
   }
@@ -167,13 +179,15 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
     sql.includes('ORDER BY q.created_at')
   ) {
     return {
-      rows: (state.candidates.unanswered_questions ?? []).filter(
-        (entry) =>
-          (entry.recipient_id ?? recipientA) === params[1] &&
-          state.occurrences.get(
-            occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
-          ) === undefined,
-      ),
+      rows: (state.candidates.unanswered_questions ?? [])
+        .filter(
+          (entry) =>
+            (entry.recipient_id ?? recipientA) === params[1] &&
+            state.occurrences.get(
+              occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
+            ) === undefined,
+        )
+        .map((entry) => ({ ...entry, kind: sqlKind(sql) })),
       rowCount: state.candidates.unanswered_questions?.length ?? 0,
     };
   }
@@ -183,13 +197,15 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
     sql.includes('ORDER BY q.created_at')
   ) {
     return {
-      rows: (state.candidates.review_pending ?? []).filter(
-        (entry) =>
-          (entry.recipient_id ?? recipientA) === params[1] &&
-          state.occurrences.get(
-            occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
-          ) === undefined,
-      ),
+      rows: (state.candidates.review_pending ?? [])
+        .filter(
+          (entry) =>
+            (entry.recipient_id ?? recipientA) === params[1] &&
+            state.occurrences.get(
+              occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
+            ) === undefined,
+        )
+        .map((entry) => ({ ...entry, kind: sqlKind(sql) })),
       rowCount: state.candidates.review_pending?.length ?? 0,
     };
   }
@@ -198,13 +214,15 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
     sql.includes('ORDER BY last_activity')
   ) {
     return {
-      rows: (state.candidates.stale_progress ?? []).filter(
-        (entry) =>
-          (entry.recipient_id ?? recipientA) === params[1] &&
-          state.occurrences.get(
-            occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
-          ) === undefined,
-      ),
+      rows: (state.candidates.stale_progress ?? [])
+        .filter(
+          (entry) =>
+            (entry.recipient_id ?? recipientA) === params[1] &&
+            state.occurrences.get(
+              occurrenceKey(entry.kind, entry.subject_id, String(params[2])),
+            ) === undefined,
+        )
+        .map((entry) => ({ ...entry, kind: sqlKind(sql) })),
       rowCount: state.candidates.stale_progress?.length ?? 0,
     };
   }
@@ -246,10 +264,12 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
       rows: [
         {
           request_version: 3,
-          task_version: 4,
+          request_task_version: 4,
+          expected_task_version: 4,
+          pending_expected_task_version: 4,
           requested_by_id: recipientB,
           restored: false,
-          current_task_version: 4,
+          current_task_version: 5,
           lifecycle: 'open',
           trashed_at: null,
         },
@@ -356,6 +376,76 @@ describe('bounded reminder pass', () => {
       true,
     );
     expect(state.occurrences.size).toBe(4);
+    const review = state.notifications.find(
+      (row) => row.event === 'task_review_pending_reminder',
+    );
+    expect(review?.task_version).toBe(5);
+  });
+
+  it('stops between candidates when the shutdown signal aborts', async () => {
+    const state = stateWith({
+      due_tasks: [
+        candidate('due_tasks'),
+        {
+          ...candidate('due_tasks'),
+          subject_id: '00000000-0000-4000-8000-000000000033',
+        },
+      ],
+    });
+    const base = fakePool(state);
+    const controller = new AbortController();
+    const pool = {
+      ...base,
+      connect: async () => {
+        const client = await base.connect();
+        return {
+          ...client,
+          query: async (sql: string, params?: readonly unknown[]) => {
+            const result = await client.query(sql, (params ?? []) as unknown[]);
+            if (sql.includes('INSERT INTO public.notifications'))
+              controller.abort();
+            return result;
+          },
+        };
+      },
+    } as Pool;
+    const result = await runReminderPass(pool, {
+      now,
+      signal: controller.signal,
+      limits: { total: 10, perKind: 2 },
+    });
+    expect(result.emitted).toBe(1);
+    // The recipient is not marked visited, so the next tick starts before it.
+    expect(result.cursor).toBeNull();
+    expect(state.notifications).toHaveLength(1);
+  });
+
+  it('selects the exact known kind in every candidate SQL branch', async () => {
+    const state = stateWith({
+      due_tasks: [candidate('due_tasks')],
+      unanswered_questions: [candidate('unanswered_questions')],
+      review_pending: [candidate('review_pending')],
+      stale_progress: [candidate('stale_progress')],
+    });
+    const base = fakePool(state);
+    const queries: string[] = [];
+    const pool = {
+      ...base,
+      query: async (sql: string, params?: readonly unknown[]) => {
+        queries.push(sql);
+        return base.query(sql, (params ?? []) as unknown[]);
+      },
+    } as Pool;
+    await runReminderPass(pool, { now });
+    for (const kind of [
+      'due_tasks',
+      'unanswered_questions',
+      'review_pending',
+      'stale_progress',
+    ])
+      expect(queries.some((query) => query.includes(`'${kind}' AS kind`))).toBe(
+        true,
+      );
   });
 
   it('does not let two zero-emission recipients hide a later recipient', async () => {

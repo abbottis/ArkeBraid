@@ -209,12 +209,17 @@ interface CandidateRow {
   claim_generation: string | null;
   source_version: number | null;
   task_version: number | null;
+  /** Live pending-review pointer version; null for other kinds. */
+  expected_task_version: number | null;
+  /** Immutable request's task revision; null for other kinds. */
+  request_task_version: number | null;
 }
 
-const candidateColumns = `t.id AS subject_id,t.project_id,
+const candidateColumns = `'due_tasks' AS kind,t.id AS subject_id,t.project_id,
   t.id AS task_id,NULL::uuid AS question_id,NULL::uuid AS review_request_id,
   NULL::uuid AS claim_generation,t.version AS source_version,
-  t.version AS task_version`;
+  t.version AS task_version,NULL::integer AS expected_task_version,
+  NULL::integer AS request_task_version`;
 
 async function candidates(
   pool: Pool,
@@ -226,6 +231,13 @@ async function candidates(
   limit: number,
 ): Promise<CandidateRow[]> {
   if (limit <= 0) return [];
+  const guard = (rows: CandidateRow[]): CandidateRow[] => {
+    // The SQL, not the caller's requested kind, is the source of this value.
+    if (rows.some((row) => row.kind !== kind)) {
+      throw new DomainError('service_unavailable');
+    }
+    return rows;
+  };
   if (kind === 'due_tasks') {
     const { rows } = await pool.query<CandidateRow>(
       `SELECT ${candidateColumns}
@@ -248,14 +260,15 @@ async function candidates(
       ORDER BY t.due_date,t.project_id,t.id LIMIT $4`,
       [workspaceId, recipientId, localDate, limit],
     );
-    return rows;
+    return guard(rows);
   }
   if (kind === 'unanswered_questions') {
     const { rows } = await pool.query<CandidateRow>(
-      `SELECT q.id AS subject_id,q.project_id,NULL::uuid AS task_id,
-        q.id AS question_id,NULL::uuid AS review_request_id,
+      `SELECT 'unanswered_questions' AS kind,q.id AS subject_id,q.project_id,
+        NULL::uuid AS task_id,q.id AS question_id,NULL::uuid AS review_request_id,
         NULL::uuid AS claim_generation,q.version AS source_version,
-        NULL::integer AS task_version
+        NULL::integer AS task_version,NULL::integer AS expected_task_version,
+        NULL::integer AS request_task_version
       FROM public.questions q
       JOIN public.projects p ON p.workspace_id=q.workspace_id AND p.id=q.project_id
       JOIN public.memberships m ON m.workspace_id=q.workspace_id AND m.principal_id=q.addressee_id
@@ -277,13 +290,15 @@ async function candidates(
       ORDER BY q.created_at,q.project_id,q.id LIMIT $4`,
       [workspaceId, recipientId, localDate, limit],
     );
-    return rows;
+    return guard(rows);
   }
   if (kind === 'review_pending') {
     const { rows } = await pool.query<CandidateRow>(
-      `SELECT r.id AS subject_id,q.project_id,q.task_id,NULL::uuid AS question_id,
-        r.id AS review_request_id,NULL::uuid AS claim_generation,
-        r.request_version AS source_version,r.task_version
+      `SELECT 'review_pending' AS kind,r.id AS subject_id,q.project_id,
+        q.task_id,NULL::uuid AS question_id,r.id AS review_request_id,
+        NULL::uuid AS claim_generation,r.request_version AS source_version,
+        t.version AS task_version,q.expected_task_version,
+        r.task_version AS request_task_version
       FROM public.task_review_pending q
       JOIN public.task_reviews r ON r.workspace_id=q.workspace_id AND r.id=q.request_id
       JOIN public.tasks t ON t.workspace_id=q.workspace_id AND t.project_id=q.project_id AND t.id=q.task_id
@@ -303,12 +318,14 @@ async function candidates(
       ORDER BY q.created_at,q.project_id,r.id LIMIT $4`,
       [workspaceId, recipientId, localDate, limit],
     );
-    return rows;
+    return guard(rows);
   }
   const { rows } = await pool.query<CandidateRow & { last_activity: Date }>(
-    `SELECT c.generation AS subject_id,c.project_id,c.task_id,NULL::uuid AS question_id,
-      NULL::uuid AS review_request_id,c.generation AS claim_generation,
-      NULL::integer AS source_version,t.version AS task_version,
+    `SELECT 'stale_progress' AS kind,c.generation AS subject_id,c.project_id,
+      c.task_id,NULL::uuid AS question_id,NULL::uuid AS review_request_id,
+      c.generation AS claim_generation,NULL::integer AS source_version,
+      t.version AS task_version,NULL::integer AS expected_task_version,
+      NULL::integer AS request_task_version,
       COALESCE(c.last_progress_at,c.acquired_at) AS last_activity
     FROM public.claims c
     JOIN public.tasks t ON t.workspace_id=c.workspace_id AND t.project_id=c.project_id AND t.id=c.task_id
@@ -339,7 +356,7 @@ async function candidates(
       limit,
     ],
   );
-  return rows;
+  return guard(rows);
 }
 
 interface EligibleRow {
@@ -491,26 +508,41 @@ async function emitCandidate(
     taskId = null;
     taskVersion = null;
   } else if (candidate.kind === 'review_pending') {
+    if (
+      candidate.expected_task_version === null ||
+      candidate.request_task_version === null
+    )
+      return false;
     // The review row is append-only history; lock the canonical project and
     // read the history plainly instead of taking a lock the writer never uses.
+    // The live pending pointer must still reference this immutable request and
+    // its expected version; the current task ETag may legitimately advance
+    // while pending, so the outgoing reminder uses that live task version.
     const source = await client.query<{
       request_version: number;
-      task_version: number;
+      request_task_version: number;
+      expected_task_version: number;
+      pending_expected_task_version: number;
       requested_by_id: string;
       restored: boolean;
       current_task_version: number;
       lifecycle: string;
       trashed_at: Date | null;
     }>(
-      `SELECT r.request_version,r.task_version,r.requested_by_id,r.restored,
+      `SELECT r.request_version,r.task_version AS request_task_version,
+        r.expected_task_version,q.expected_task_version
+          AS pending_expected_task_version,r.requested_by_id,r.restored,
         t.version AS current_task_version,t.lifecycle,t.trashed_at
       FROM public.task_review_pending q
       JOIN public.task_reviews r ON r.workspace_id=q.workspace_id AND r.id=q.request_id
       JOIN public.tasks t ON t.workspace_id=q.workspace_id AND t.project_id=q.project_id AND t.id=q.task_id
-      WHERE q.workspace_id=$1 AND r.id=$2 AND q.task_id=$3
+      WHERE q.workspace_id=$1 AND q.request_id=$2 AND q.task_id=$3
         AND q.project_id=$7 AND r.project_id=$7 AND t.project_id=$7
         AND r.request_version=$4 AND r.task_version=$5
-        AND r.requested_by_id <> $6
+        AND r.expected_task_version=$6
+        AND q.expected_task_version=r.expected_task_version
+        AND t.version=$8
+        AND r.requested_by_id <> $9
         AND r.restored=false
         AND t.lifecycle IN ('open','in_progress') AND t.trashed_at IS NULL`,
       [
@@ -518,9 +550,11 @@ async function emitCandidate(
         candidate.subject_id,
         candidate.task_id,
         candidate.source_version,
+        candidate.request_task_version,
+        candidate.expected_task_version,
+        candidate.project_id,
         candidate.task_version,
         recipientId,
-        candidate.project_id,
       ],
     );
     const row = source.rows[0];
@@ -528,11 +562,14 @@ async function emitCandidate(
     if (
       row.restored ||
       row.requested_by_id === recipientId ||
+      row.expected_task_version !== candidate.expected_task_version ||
+      row.pending_expected_task_version !== row.expected_task_version ||
+      row.request_task_version !== candidate.request_task_version ||
       row.current_task_version !== candidate.task_version
     )
       return false;
     taskId = candidate.task_id;
-    taskVersion = row.task_version;
+    taskVersion = row.current_task_version;
   } else {
     const claim = await client.query<{
       state: string;
@@ -660,6 +697,8 @@ export interface ReminderPassOptions {
   limits?: Partial<Record<keyof typeof REMINDER_PASS_LIMITS, number>>;
   /** Continue after this recipient; null/omitted starts at the beginning. */
   cursor?: ReminderCursor | null;
+  /** Stop before the next candidate; an in-flight transaction completes. */
+  signal?: AbortSignal;
 }
 
 export interface ReminderPassResult {
@@ -691,14 +730,21 @@ export async function runReminderPass(
   options: ReminderPassOptions = {},
 ): Promise<ReminderPassResult> {
   const limits = { ...REMINDER_PASS_LIMITS, ...options.limits };
+  const stopped = (): boolean => options.signal?.aborted === true;
   const now = options.now ?? (await serverNow(pool));
   let after: ReminderCursor | null = options.cursor ?? null;
   let wrapped = false;
   let pages = 0;
   let candidatesSeen = 0;
+  let attempts = 0;
   let emitted = 0;
   let recipientsSeen = 0;
-  while (pages < limits.recipientPages && emitted < limits.total) {
+  while (
+    !stopped() &&
+    pages < limits.recipientPages &&
+    attempts < limits.total &&
+    emitted < limits.total
+  ) {
     const { rows } = await pool.query<RecipientRow>(
       `SELECT rp.workspace_id,rp.principal_id,COALESCE(f.timezone,'UTC') AS timezone,
         COALESCE(f.locale,'en') AS locale,rp.due_tasks,rp.unanswered_questions,
@@ -731,7 +777,7 @@ export async function runReminderPass(
     pages += 1;
     let complete = true;
     for (const recipient of rows) {
-      if (emitted >= limits.total) {
+      if (stopped() || attempts >= limits.total || emitted >= limits.total) {
         complete = false;
         break;
       }
@@ -747,7 +793,7 @@ export async function runReminderPass(
       if (recipient.review_pending) kinds.push('review_pending');
       if (recipient.stale_progress) kinds.push('stale_progress');
       for (const kind of kinds) {
-        if (emitted >= limits.total) {
+        if (stopped() || attempts >= limits.total || emitted >= limits.total) {
           recipientComplete = false;
           break;
         }
@@ -758,13 +804,18 @@ export async function runReminderPass(
           localDate,
           now,
           kind,
-          Math.min(limits.perKind, limits.total - emitted),
+          Math.min(limits.perKind, limits.total - attempts),
         );
         for (const candidate of selectedCandidates) {
-          if (emitted >= limits.total) {
+          if (
+            stopped() ||
+            attempts >= limits.total ||
+            emitted >= limits.total
+          ) {
             recipientComplete = false;
             break;
           }
+          attempts += 1;
           candidatesSeen += 1;
           const saved = await transaction(pool, (client) =>
             emitCandidate(
@@ -779,9 +830,9 @@ export async function runReminderPass(
           if (saved) emitted += 1;
         }
       }
-      if (!recipientComplete) {
-        // A cap reached mid-recipient leaves that recipient unvisited, so the
-        // next tick starts before it instead of silently skipping its kinds.
+      if (stopped() || !recipientComplete) {
+        // A cap or shutdown mid-recipient leaves that recipient unvisited, so
+        // the next tick starts before it instead of skipping its kinds.
         complete = false;
         break;
       }
