@@ -55,6 +55,18 @@ A read-level grant keeps a stored preset dormant. The grant read reports the
 stored preset but only the `read` capability, and no shared write is possible
 until the level is raised again.
 
+## Reusable template reads
+
+The `planning` and `full` MCP profiles expose two bounded read-only template
+tools: `list_project_templates` (project-scoped summaries with cursor and
+explicit archived opt-in) and `get_project_template` (detail with the immutable
+portable payload and strong version). `core` is unchanged. Standalone export and
+every template write remain HTTP-only: capture, import, metadata edits,
+archive/restore and apply are human-session project writes, and applying a
+project template additionally requires the workspace owner. An agent token can
+therefore read a template but can never create or apply one. The MCP route
+matrix in [MCP_ADAPTER.md](MCP_ADAPTER.md) records each exclusion.
+
 ## Cooperative outcome notes (WP09B)
 
 A cooperative outcome can be recorded today only as an ordinary attributed task

@@ -60,8 +60,8 @@ describe('readMcpProfile', () => {
 describe('MCP profile tool sets', () => {
   it('defines cumulative profile sets of the documented sizes', () => {
     expect(MCP_PROFILE_TOOLS.core.size).toBe(32);
-    expect(MCP_PROFILE_TOOLS.planning.size).toBe(71);
-    expect(MCP_PROFILE_TOOLS.full.size).toBe(77);
+    expect(MCP_PROFILE_TOOLS.planning.size).toBe(73);
+    expect(MCP_PROFILE_TOOLS.full.size).toBe(79);
     for (const tool of CORE_MCP_TOOLS) {
       expect(MCP_PROFILE_TOOLS.core.has(tool)).toBe(true);
       expect(MCP_PROFILE_TOOLS.planning.has(tool)).toBe(true);
@@ -85,28 +85,28 @@ describe('MCP profile tool sets', () => {
     ]);
   });
 
-  it('lists exactly the 71 planning tools', async () => {
+  it('lists exactly the 73 planning tools', async () => {
     const client = await start('planning');
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       [...MCP_PROFILE_TOOLS.planning].sort(),
     );
-    expect(tools).toHaveLength(71);
+    expect(tools).toHaveLength(73);
   });
 
-  it('lists exactly the 77 full tools, also by default', async () => {
+  it('lists exactly the 79 full tools, also by default', async () => {
     const explicit = await start('full');
     const explicitTools = await explicit.listTools();
     expect(explicitTools.tools.map((tool) => tool.name).sort()).toEqual(
       [...MCP_PROFILE_TOOLS.full].sort(),
     );
-    expect(explicitTools.tools).toHaveLength(77);
+    expect(explicitTools.tools).toHaveLength(79);
 
     const fallback = await start();
     const fallbackTools = await fallback.listTools();
     expect(fallbackTools.tools.map((tool) => tool.name).sort()).toEqual(
       explicitTools.tools.map((tool) => tool.name).sort(),
     );
-    expect(fallbackTools.tools).toHaveLength(77);
+    expect(fallbackTools.tools).toHaveLength(79);
   });
 });

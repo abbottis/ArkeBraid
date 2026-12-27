@@ -184,6 +184,20 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
     'project:write',
   'POST /api/v1/projects/:project_id/recurrence-series/:series_id/reauthorize':
     'project:write',
+  // Reusable templates: project-scoped reads, human-session writes.
+  'GET /api/v1/projects/:project_id/templates': 'project:read',
+  'GET /api/v1/projects/:project_id/templates/:template_id': 'project:read',
+  'GET /api/v1/projects/:project_id/templates/:template_id/export':
+    'project:read',
+  'POST /api/v1/projects/:project_id/templates/capture-task': 'project:write',
+  'POST /api/v1/projects/:project_id/templates/capture-project':
+    'project:write',
+  'POST /api/v1/projects/:project_id/templates/import': 'project:write',
+  'PATCH /api/v1/projects/:project_id/templates/:template_id': 'project:write',
+  'POST /api/v1/projects/:project_id/templates/:template_id/archive':
+    'project:write',
+  'POST /api/v1/projects/:project_id/templates/:template_id/apply':
+    'project:write',
   'GET /api/v1/tasks/:task_id/questions': 'task:read',
   'POST /api/v1/tasks/:task_id/questions': 'task:write',
   'GET /api/v1/questions/:question_id': 'question:read',

@@ -32,7 +32,7 @@ describe('released OpenAPI transport contract', () => {
     expect(sorted(operations())).toEqual(
       sorted(Object.keys(JSON_API_ROUTE_POLICIES)),
     );
-    expect(operations()).toHaveLength(167);
+    expect(operations()).toHaveLength(176);
     const ids = Object.values(document.paths).flatMap((methods) =>
       Object.values(methods).map((value) => value.operationId),
     );
@@ -2033,6 +2033,10 @@ describe('automated OpenAPI contract matrix', () => {
       'createTaskQuestion',
       'createDecision',
       'createRecurrenceSeries',
+      'captureProjectTaskTemplate',
+      'captureProjectProjectTemplate',
+      'importProjectTemplate',
+      'applyProjectTemplate',
       'recordTaskSubmission',
       'recordTaskEvidence',
       'observeTaskEvidence',

@@ -67,6 +67,15 @@ en/de/es/fr. Authored content is preserved.
 | `POST /projects/{project_id}/recurrence-series/{series_id}/resume`      | Human-session resume after an explicit authority recheck                                  |
 | `POST /projects/{project_id}/recurrence-series/{series_id}/end`         | Human-session permanent end; never reactivates implicitly                                 |
 | `POST /projects/{project_id}/recurrence-series/{series_id}/reauthorize` | Human-session explicit re-stake of authority (new revision)                               |
+| `GET /projects/{project_id}/templates`                                  | Bounded project template summaries; archived rows opt-in                                  |
+| `POST /projects/{project_id}/templates/capture-task`                    | Human-session capture of one task subtree as a task template                              |
+| `POST /projects/{project_id}/templates/capture-project`                 | Human-session capture of a project plan as a project template                             |
+| `POST /projects/{project_id}/templates/import`                          | Human-session inert import of a standalone `arkebraid.template` v1 document               |
+| `GET /projects/{project_id}/templates/{template_id}`                    | Scoped template detail with immutable payload and strong ETag                             |
+| `GET /projects/{project_id}/templates/{template_id}/export`             | Standalone portable template document; no identifiers or history                          |
+| `PATCH /projects/{project_id}/templates/{template_id}`                  | Human-session versioned metadata-only edit                                                |
+| `POST /projects/{project_id}/templates/{template_id}/archive`           | Human-session versioned archive or restore                                                |
+| `POST /projects/{project_id}/templates/{template_id}/apply`             | Human-session apply or clone by stored template kind                                      |
 | `GET /openapi.json`                                                     | Authenticated OpenAPI 3.1 contract                                                        |
 
 All paths use `/api/v1`. Existing login/CSRF/logout and own-profile preferences
@@ -399,6 +408,46 @@ clock, and materialises at most the latest eligible slot per active series.
 
 Full request/response shapes, cursor semantics, authority/pause behaviour and the
 attribution model are in [RECURRENCE_API.md](RECURRENCE_API.md).
+
+## Reusable templates
+
+A reusable template is an inert, portable plan, separate from the versioned
+project export bundle. The `arkebraid.template` v1 document carries only planned
+task/project content and source-relative keys: it has no task, project,
+workspace or principal UUIDs, no history, no attribution and no authority. The
+REST surface is `/projects/{project_id}/templates`.
+
+Reads are the ordinary project read surface, so a named agent with read access
+may list, read or export. Every write is the ordinary project write surface and
+the domain kernel additionally requires a **live human session**; a named agent
+or an owner API token can therefore never capture, import, edit, archive or
+apply. Capture and import are inert and return `201` with `Location`, a strong
+`ETag` and `Idempotency-Replayed`. Listing uses a bounded project-principal-
+archive-scoped keyset cursor and returns summaries only; archived rows are
+strictly opt-in. Detail returns the immutable payload with the current metadata
+version as its strong `ETag`. Export overlays the current name and description
+on the payload and strictly revalidates before returning the standalone
+document. Metadata edits and archive/restore take the current version from
+`If-Match`; only allowed metadata or archive state changes, never the payload,
+identity, kind or scope. Apply takes the version from `If-Match` and an empty
+body, dispatches by the stored immutable kind, and returns the created target
+with `Idempotency-Replayed`.
+
+A task template applies only into its owning project and creates ordinary open,
+unassigned tasks with copied authored pull intent, date-only due dates, sibling
+order, mapped same-project labels, internal dependency references and
+warning-only external markers. A project template creates one wholly new project
+under the existing workspace-owner session fence with ordinary defaults, and
+recreates only bounded project-local labels; it never copies grants, readiness,
+review, reminder, repository settings, bindings or history. Readiness delivery
+is deferred to the final graph, so a parent or blocked dependent is never
+advertised early. A stale version, archived template, foreign scope or lost
+authority is refused before any effect.
+
+The standalone document and transport are documented in
+[TEMPLATES.md](TEMPLATES.md). MCP exposes bounded planning/full reads only:
+`list_project_templates` and `get_project_template`; standalone export and all
+writes remain HTTP-only.
 
 ## Verification and recovery
 

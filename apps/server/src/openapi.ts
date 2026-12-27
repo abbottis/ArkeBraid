@@ -214,6 +214,18 @@ import {
   recurrenceSeriesDetailSchema,
   recurrenceSeriesListResponseSchema,
   recurrenceSeriesSchema,
+  templateApplyResultSchema,
+  templateArchiveInputSchema,
+  templateDocumentSchema,
+  templateImportInputSchema,
+  templateListQuerySchema,
+  templateListResponseSchema,
+  templateProjectCaptureInputSchema,
+  templateRecordSchema,
+  templateSummarySchema,
+  templateTaskCaptureInputSchema,
+  authoredNameSchema,
+  authoredTextSchema,
   webhookDeliveryListQuerySchema,
   webhookDeliveryListResponseSchema,
   webhookDeliveryRetryResponseSchema,
@@ -600,6 +612,35 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     RecurrencePreviewResult: jsonSchema(recurrencePreviewResultSchema),
     RecurrenceCreate: jsonSchema(recurrenceCreateInputSchema, 'input'),
     RecurrenceEdit: jsonSchema(recurrenceEditInputSchema, 'input'),
+    TemplateSummary: jsonSchema(templateSummarySchema),
+    TemplateRecord: jsonSchema(templateRecordSchema),
+    TemplateListResponse: jsonSchema(templateListResponseSchema),
+    TemplateExport: jsonSchema(templateDocumentSchema),
+    TemplateApplyResult: jsonSchema(templateApplyResultSchema),
+    TemplateTaskCapture: jsonSchema(templateTaskCaptureInputSchema, 'input'),
+    TemplateProjectCapture: jsonSchema(
+      templateProjectCaptureInputSchema,
+      'input',
+    ),
+    TemplateImport: jsonSchema(templateImportInputSchema, 'input'),
+    // The route owns the optimistic version through If-Match; the body carries
+    // only the authored metadata fields.
+    TemplatePatch: {
+      ...jsonSchema(
+        z
+          .strictObject({
+            name: authoredNameSchema.optional(),
+            description: authoredTextSchema(2_000).optional(),
+          })
+          .refine(
+            (patch) =>
+              patch.name !== undefined || patch.description !== undefined,
+          ),
+        'input',
+      ),
+      minProperties: 1,
+    },
+    TemplateArchive: jsonSchema(templateArchiveInputSchema, 'input'),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -856,6 +897,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const taskId = parameter('TaskId');
   const decisionId = parameter('DecisionId');
   const seriesId = parameter('SeriesId');
+  const templateId = parameter('TemplateId');
   const questionId = parameter('QuestionId');
   const notificationChannel = {
     name: 'channel',
@@ -1069,6 +1111,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(taskIdSchema),
           description:
             'Selector only; foreign or inaccessible series are indistinguishable from missing records.',
+        },
+        TemplateId: {
+          name: 'template_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(z.uuid()),
+          description:
+            'Selector only; foreign or inaccessible templates are indistinguishable from missing records.',
         },
         IdeaId: {
           name: 'idea_id',
@@ -3943,6 +3993,181 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             'Appends an identical revision authored by the current permitted human so a series can recover after its authoriser lost in-project write.',
           ),
         },
+      '/api/v1/projects/{project_id}/templates': {
+        get: operation(
+          'listProjectTemplates',
+          'List reusable templates in one accessible project',
+          {
+            200: response(
+              'TemplateListResponse',
+              'Project-scoped template summaries ordered by creation; archived rows are strictly opt-in and the continuation is project- and principal-scoped.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(templateListQuerySchema, '20').map((item) =>
+                item.name === 'limit'
+                  ? {
+                      ...item,
+                      schema: {
+                        type: 'string',
+                        pattern: '^(?:[1-9]|[1-4][0-9]|50)$',
+                        default: '20',
+                      },
+                    }
+                  : item,
+              ),
+            ],
+            description:
+              'Project read access required. Current project and caller access are decided before ordering, limit and cursor lookup. The keyset cursor is bound to the project, principal and archived selector rather than carrying record data, and a cursor minted for another scope is refused as validation_failed. Summaries never include the portable payload; use detail or export for that.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/{template_id}': {
+        get: operation(
+          'getProjectTemplate',
+          'Read one reusable template and its immutable portable payload',
+          {
+            200: response(
+              'TemplateRecord',
+              'Current metadata plus the exact stored portable document.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, templateId],
+            description:
+              'Project read access required. The strong ETag is the exact current metadata version, so an ordinary conditional metadata edit can send If-Match with the value just read. The payload is the immutable document captured or imported at creation; metadata edits never rewrite it.',
+          },
+        ),
+        patch: operation(
+          'updateProjectTemplate',
+          'Edit only reusable-template metadata',
+          {
+            200: response('TemplateRecord', 'Updated template metadata.', etag),
+          },
+          {
+            parameters: [projectId, templateId, parameter('IfMatch')],
+            requestBody: jsonBody('TemplatePatch'),
+            ...mutation,
+            description:
+              'A live human project writer session is required; a named agent or an owner API token is refused. The current metadata version is required via If-Match. Only name and description change; the immutable payload, identity, kind, scope, creator and archive state are never rewritten. An exported document that would exceed the portable limits after the edit is refused as validation_failed. Body limit: 262144 bytes.',
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/{template_id}/export': {
+        get: operation(
+          'exportProjectTemplate',
+          'Export the standalone portable template document',
+          {
+            200: response(
+              'TemplateExport',
+              'The immutable v1 payload overlaid with current name and description, strictly revalidated before return.',
+            ),
+          },
+          {
+            parameters: [projectId, templateId],
+            description:
+              'Project read access required, including a named agent read credential. Returns the `arkebraid.template` v1 document only: no task, project, workspace or principal identifiers, history, ownership or authority. Current metadata is overlaid and validated, but the export never writes. This standalone export is HTTP-only and has no MCP tool.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/capture-task': {
+        post: operation(
+          'captureProjectTaskTemplate',
+          'Capture one task subtree as a reusable task template',
+          { 201: creation('TemplateRecord') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('TemplateTaskCapture'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required. The selected task must be in this project and the project writable; the planned subtree is bounded before materialisation, its local keys are remapped deterministically, and external dependency markers carry only local node and direction. Only planned task content and label metadata are captured; runtime identifiers, claims, history, review, recurrence, decisions and authority are never copied. The response is the immutable stored template. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/capture-project': {
+        post: operation(
+          'captureProjectProjectTemplate',
+          'Capture an accessible project plan as a reusable project template',
+          { 201: creation('TemplateRecord') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('TemplateProjectCapture'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required. The project plan is bounded before materialisation and copies only planned project metadata, tasks and local label metadata; governance/readiness policies, settings, bindings, sources, actual actors and history are never copied. An empty forest is a valid project template. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/import': {
+        post: operation(
+          'importProjectTemplate',
+          'Import a standalone portable template document',
+          { 201: creation('TemplateRecord') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('TemplateImport'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required. The wrapper is bounded and the document is strictly validated, including its compact UTF-8 size, field shape, kind-specific rooting, bounded graph and wait-cycle rules. Import is inert: it never creates tasks or applies the plan. Body limit: 1179648 bytes (the 1 MiB document plus a small wrapper).`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/{template_id}/archive': {
+        post: operation(
+          'archiveProjectTemplate',
+          'Archive or restore a reusable template',
+          {
+            200: response(
+              'TemplateRecord',
+              'Updated template metadata and archive state.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, templateId, parameter('IfMatch')],
+            requestBody: jsonBody('TemplateArchive'),
+            ...mutation,
+            description:
+              'A live human project writer session is required. The current metadata version is required via If-Match. The immutable payload and identity are never changed; archiving and restoring update only the archive metadata and version. Archived templates cannot be applied but remain readable.',
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/templates/{template_id}/apply': {
+        post: operation(
+          'applyProjectTemplate',
+          'Apply or clone one stored template into its scoped target',
+          {
+            201: response(
+              'TemplateApplyResult',
+              'The created target identifier plus created task and label mappings and reviewable warnings, or the stored identical result on replay.',
+              {
+                Location: {
+                  schema: { type: 'string', format: 'uri-reference' },
+                },
+                'Idempotency-Replayed': replayHeader,
+              },
+            ),
+          },
+          {
+            parameters: [projectId, templateId, parameter('IfMatch'), ...keyed],
+            requestBody: commandBody,
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required, and the current template version is required via If-Match; the body must be absent or an empty object. The route dispatches by the stored, immutable template kind. A task template applies only into its owning project and creates ordinary open, unassigned tasks with copied authored pull intent, date-only due dates, sibling order, mapped same-project labels, internal dependency refs, and warning-only external markers. A project template creates one wholly new project under the existing workspace-owner session fence with ordinary defaults, recreates bounded project-local labels, and never copies grants, settings, bindings or history. Readiness delivery is deferred until the final graph so no parent or blocked dependent is advertised early. An archived, stale or foreign template is refused before any effect, and replay rechecks current access.`,
+          },
+          true,
+          true,
+        ),
+      },
       '/api/v1/tasks/{task_id}/questions': {
         get: operation(
           'listTaskQuestions',

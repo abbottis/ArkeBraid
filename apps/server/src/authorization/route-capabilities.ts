@@ -116,6 +116,18 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
     'POST /api/v1/projects/:project_id/recurrence-series/:series_id/reauthorize':
       'human-only',
 
+    // Templates are a human-session project write. The domain kernel re-checks
+    // the live session, and application additionally requires the workspace
+    // owner for a project clone.
+    'POST /api/v1/projects/:project_id/templates/capture-task': 'human-only',
+    'POST /api/v1/projects/:project_id/templates/capture-project': 'human-only',
+    'POST /api/v1/projects/:project_id/templates/import': 'human-only',
+    'PATCH /api/v1/projects/:project_id/templates/:template_id': 'human-only',
+    'POST /api/v1/projects/:project_id/templates/:template_id/archive':
+      'human-only',
+    'POST /api/v1/projects/:project_id/templates/:template_id/apply':
+      'human-only',
+
     // project:write.
     'POST /api/v1/projects/:project_id/ideas': 'idea.create',
     // The coarse project:write policy is only a precheck; the import command
