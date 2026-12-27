@@ -244,8 +244,11 @@ blocking: true}}`. This atomically records the progress, creates the blocking
   claim while a human owner or maintainer decides. Until then the task is
   excluded from Ready and refuses PATCH, cancel/reopen, trash/restore, move,
   dependency/blocker writes and child changes with `review_required`. It still
-  appears in `assigned_work`, so do not treat it as abandoned. Agents cannot
-  decide or activate a review; only a human owner or maintainer can.
+  appears in `assigned_work`, so do not treat it as abandoned. Agents can submit
+  through `submit_task_review` but cannot perform either binding action. Only the
+  active human workspace owner enables the review policy, and only a different
+  active human workspace owner or the affected project's current active human
+  maintainer accepts or requests changes on another principal's submission.
 
 ## 6. Recovery after losing a process or claim
 
