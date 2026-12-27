@@ -55,6 +55,25 @@ A read-level grant keeps a stored preset dormant. The grant read reports the
 stored preset but only the `read` capability, and no shared write is possible
 until the level is raised again.
 
+## Cooperative outcome notes (WP09B)
+
+A cooperative outcome can be recorded today only as an ordinary attributed task
+comment by an actor with existing scoped collaboration write authority. Project
+write alone can be narrowed by capability. The MCP `add_comment` tool is exposed
+in the `planning` and `full` profiles only, not `core`; do not broaden a profile
+or grant to make a note possible, and let the owner post it through ordinary
+manual collaboration instead.
+
+The comment surface has no generation precondition, so a note is not
+verification and not a structured event; it does not change the claim, task
+version, lifecycle or progress timing and never releases a claim. Pi 1.10.0
+documents `agent_end`, `agent_settled` and `session_shutdown`, but these are
+documented events, not a verified callback and not confirmed process death; no
+harness hook was installed or tested. See the
+[operational sequence](STARTUP_RECOVERY.md#cooperative-outcome-note-wp09b),
+[ADR 0003](adr/0003-harness-outcome-trust.md) and
+[roadmap](ROADMAP.md#interoperability).
+
 ## Client setup and evidence
 
 | Client       | Skill discovery root                                                      | Local MCP registration                                                                                                                                              | Evidence                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |

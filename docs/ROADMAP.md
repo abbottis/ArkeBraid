@@ -103,8 +103,8 @@ reclassified.
 | Timeline views                                    | Later candidate       | Proposed            | Management, below                                  |
 | Milestones                                        | Later candidate       | Proposed            | Work Record, below                                 |
 | Estimates                                         | Later candidate       | Proposed            | Work Record, below                                 |
-| Delegated run records and completion gate (WP09A) | Later candidate       | Proposed            | Work Record, below                                 |
-| External termination reporting (WP09B)            | Later candidate       | Proposed            | Interoperability, below                            |
+| Delegated run records and completion gate (WP09A) | Later candidate       | Deferred            | Work Record, below                                 |
+| External termination reporting (WP09B)            | Later candidate       | Deferred            | Interoperability, below                            |
 | Decision records (WP04)                           | Later candidate       | Released            | Implemented on main after 0.2.1                    |
 | Structured artifact references (WP05)             | Later candidate       | Released            | Implemented on main after 0.2.1                    |
 | Granular agent capabilities (WP07)                | Later candidate       | Implemented on main | Governance, below                                  |
@@ -117,8 +117,9 @@ reclassified.
 
 The headings below organise candidate work by area. Each entry carries its own
 status: Released once a published release includes it, Implemented on main when
-the change is merged and publication is pending, and Proposed while it remains
-an undecided candidate. None of the optional changes is enabled by default.
+the change is merged and publication is pending, Proposed while it remains an
+undecided candidate, and Deferred when the decision to wait is recorded with its
+reason or trigger. None of the optional changes is enabled by default.
 Ordinary work is completed directly: a person or named agent claims a task,
 records progress and completes it. The governance proposals below are additive
 and optional; final release and publication remain owner-approved.
@@ -154,17 +155,13 @@ and optional; final release and publication remain owner-approved.
   shape. Each needs its own design.
 - **Milestones and estimates (WP13, WP15).** Proposed. Milestones would group
   work against a target; estimates would record planned effort.
-- **Delegated run records and an optional completion gate (WP09A).** Proposed,
-  default-off and additive. The immediate safe mode is parent-mediated
-  attribution: the parent alone claims, writes and completes, and workers report
-  findings through their harness with no ArkeBraid write authority.
-  Parent-mediated attribution is the minimal proposed model; separately
-  authenticated worker reporting is a separate, contingent design decision. For
-  distinct accountable writers, configure separately named agents with distinct,
-  correctly scoped credentials; do not share or inherit a parent's writer
-  credential. A run identifier is correlation metadata and never authorises a
-  write, and no external agent is automatically completed or handed off. A
-  design gate and ADR are required before implementation.
+- **Delegated run records and an optional completion gate (WP09A).** Deferred.
+  Keep the sole-parent-writer workflow: the parent alone claims, writes progress
+  and completes or submits, while workers have no ArkeBraid write authority. A
+  run identifier is correlation metadata, not authority. Reopen only on
+  repeatable evidence of recurring required-work loss, duplicate effort or
+  premature parent completion under that workflow, with a new ADR first. See
+  [ADR 0003](adr/0003-harness-outcome-trust.md).
 
 ### Management
 
@@ -207,13 +204,16 @@ and optional; final release and publication remain owner-approved.
 
 ### Interoperability
 
-- **External termination reporting (WP09B).** Proposed. A bounded, structured
-  observation of an external run termination, tied to a task and its current
-  generation. Observe-only by default: it must not close a claim, reset
-  progress, mark a task done, unblock a dependency or replace
-  `last_progress_at`. A skill can teach reporting and handoff, but it cannot
-  reliably run after a crash, `SIGKILL` or disconnect, so prefer an external
-  trusted parent or controller. Do not assume a generic lifecycle hook API.
+- **External termination reporting (WP09B).** Deferred for structured and
+  automatic reporting; cooperative manual guidance is in
+  [startup recovery](STARTUP_RECOVERY.md#cooperative-outcome-note-wp09b). A
+  structured observe-only report may be reconsidered on repeatable operator
+  demand plus a bounded disposable fixture that proves source and delivery
+  without new authority. Automatic release, a trusted external callback and
+  independent direct credentials remain separate decisions requiring their own
+  ADR and owner approval; that fixture alone does not reopen or approve them.
+  See [ADR 0003](adr/0003-harness-outcome-trust.md) and
+  [agent compatibility](AGENT_COMPATIBILITY.md#cooperative-outcome-notes-wp09b).
 - **Extended client interoperability and simplified onboarding (WP16).**
   Proposed. Support more clients and reduce setup effort.
 - **Remote MCP evaluation (WP16).** Proposed, evaluation only. Assess remote MCP
