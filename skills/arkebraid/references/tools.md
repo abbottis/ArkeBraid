@@ -37,15 +37,15 @@ absent from discovery rather than denied at call time.
 
 ## Reading one task
 
-| Tool                    | Parameters                                    | Use                                                                                        |
-| ----------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `get_task`              | `{ task_id }`                                 | Current `version`, `active_claim`, lifecycle, blocking counts. Re-read before every write. |
-| `get_question`          | `{ question_id }`                             | Question `state`, `version`, `answer_revision`, current answer.                            |
-| `list_question_answers` | `{ question_id, limit?, cursor? }`            | Answer history.                                                                            |
-| `list_task_progress`    | `{ task_id, limit?, cursor? }`                | Progress and handoff records.                                                              |
-| `list_task_links`       | `{ task_id }`                                 | External GitHub pull request and commit links recorded on the task. Informational only.    |
-| `list_comments`         | `{ task_id \| question_id, limit?, cursor? }` | Comments; supply exactly one of `task_id` or `question_id`.                                |
-| `list_activity`         | `{ project_id \| task_id, limit?, cursor? }`  | Project or task activity; supply exactly one of `project_id` or `task_id`.                 |
+| Tool                    | Parameters                                    | Use                                                                                                                                                                                       |
+| ----------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_task`              | `{ task_id, claim_generation? }`              | Current `version`, `active_claim`, lifecycle, blocking counts. Re-read before every write. An optional `claim_generation` reads one past claim's bounded snapshot instead (see recovery). |
+| `get_question`          | `{ question_id }`                             | Question `state`, `version`, `answer_revision`, current answer.                                                                                                                           |
+| `list_question_answers` | `{ question_id, limit?, cursor? }`            | Answer history.                                                                                                                                                                           |
+| `list_task_progress`    | `{ task_id, limit?, cursor? }`                | Progress and handoff records.                                                                                                                                                             |
+| `list_task_links`       | `{ task_id }`                                 | External GitHub pull request and commit links recorded on the task. Informational only.                                                                                                   |
+| `list_comments`         | `{ task_id \| question_id, limit?, cursor? }` | Comments; supply exactly one of `task_id` or `question_id`.                                                                                                                               |
+| `list_activity`         | `{ project_id \| task_id, limit?, cursor? }`  | Project or task activity; supply exactly one of `project_id` or `task_id`.                                                                                                                |
 
 ## Claim, write and complete
 

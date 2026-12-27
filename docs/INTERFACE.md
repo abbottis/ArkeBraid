@@ -114,6 +114,19 @@ policy changed elsewhere. The control is disabled with an explicit owner-only
 explanation for everyone else, and the server accepts the write from the
 workspace owner alone. See the [review API](REVIEW_API.md).
 
+Directly below it, the same owner-only card shows **Context history**, off by
+default. Enabling it asks the server to retain the exact working rules and
+acceptance criteria for each new claim, so a later historical read can show
+what was in force for that claim. The control loads the stored policy and never
+saves on load or on toggle: a separate save action issues the versioned write
+with CSRF and an idempotency key, and a conflict reloads the current value. The
+card states the per-project bounds (256 captured claims, 8 MiB of retained
+text, 160,000 bytes per claim) and that disabling stops new copies while
+existing local copies and backups can persist. It also states that the two
+fields are stored exactly as written and are not cleaned of pasted secrets or
+URLs, so sensitive material should stay out of them. See
+[context snapshots](CONTEXT_SNAPSHOTS.md).
+
 Project settings also export the project as a JSON bundle and import a bundle
 into a new project or an existing one; the browser limits import to workspace
 owners. **Project members** lists the humans with access to the project and

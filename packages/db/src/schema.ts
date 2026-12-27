@@ -963,6 +963,63 @@ export const projectReviewPolicies = pgTable(
   ],
 );
 
+/**
+ * WP14: the separate, default-off per-project policy that decides whether a
+ * fresh normal claim also retains the exact authored working rules and
+ * acceptance criteria. No row at all is `disabled`, the unchanged default.
+ * Revisions are immutable and append-only. This table is excluded from
+ * interchange, so it has no restored/source columns.
+ */
+export const projectContextPolicies = pgTable(
+  'project_context_policies',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    mode: text('mode', { enum: ['disabled', 'enabled'] }).notNull(),
+    revisionVersion: integer('revision_version').notNull(),
+    actorId: uuid('actor_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique('project_context_policies_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    unique('project_context_policies_revision_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.revisionVersion,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'project_context_policies_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.actorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'project_context_policies_workspace_actor_fk',
+    }),
+    index('project_context_policies_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.revisionVersion.desc(),
+    ),
+    check(
+      'project_context_policies_mode_valid',
+      sql`${table.mode} in ('disabled', 'enabled')`,
+    ),
+    check(
+      'project_context_policies_revision_positive',
+      sql`${table.revisionVersion} > 0`,
+    ),
+  ],
+);
+
 export const claims = pgTable(
   'claims',
   {
@@ -1084,6 +1141,166 @@ export const claims = pgTable(
         ${table.recoveryReason} is not null
         and ${table.recoveredById} is not null
       )`,
+    ),
+  ],
+);
+
+export const contextSnapshots = pgTable(
+  'context_snapshots',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    generation: uuid('generation').notNull(),
+    schemaVersion: integer('schema_version').default(1).notNull(),
+    authorId: uuid('author_id').notNull(),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).notNull(),
+    projectVersion: integer('project_version').notNull(),
+    taskVersion: integer('task_version').notNull(),
+    metadata: jsonb('metadata').notNull(),
+  },
+  (table) => [
+    // The generation link is the identity of the claim this snapshot belongs
+    // to. It is also the idempotency guard: one immutable record per claim.
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.generation,
+      ],
+      foreignColumns: [
+        claims.workspaceId,
+        claims.projectId,
+        claims.taskId,
+        claims.generation,
+      ],
+      name: 'context_snapshots_workspace_project_task_generation_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'context_snapshots_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'context_snapshots_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'context_snapshots_workspace_author_fk',
+    }),
+    uniqueIndex('context_snapshots_generation_unique').on(table.generation),
+    // Forward-only addition in 0037: the scoped identity that the retained
+    // text row references, so a text row can never exist without its metadata.
+    uniqueIndex('context_snapshots_scope_generation_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.generation,
+    ),
+    index('context_snapshots_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.capturedAt,
+      table.id,
+    ),
+    check(
+      'context_snapshots_schema_version_positive',
+      sql`${table.schemaVersion} > 0`,
+    ),
+    check(
+      'context_snapshots_project_version_positive',
+      sql`${table.projectVersion} > 0`,
+    ),
+    check(
+      'context_snapshots_task_version_positive',
+      sql`${table.taskVersion} > 0`,
+    ),
+    check(
+      'context_snapshots_metadata_object',
+      sql`jsonb_typeof(${table.metadata}) = 'object'`,
+    ),
+    // A fixed snapshot cannot grow: the serialized metadata is byte-bounded.
+    check(
+      'context_snapshots_metadata_bounded',
+      sql`octet_length(${table.metadata}::text) <= 16384`,
+    ),
+  ],
+);
+
+/**
+ * WP14: the exact authored working rules and acceptance criteria retained for
+ * one claim, only when the project context policy was enabled at capture time.
+ * A row is either `captured` (both texts present) or an explicit `capacity`
+ * marker with no text; a policy that was off writes no row at all, so absence
+ * never implies content. The composite foreign key binds the row to the exact
+ * immutable claim, and the byte checks enforce the per-pair and project
+ * budgets independently of the application.
+ */
+export const contextSnapshotTexts = pgTable(
+  'context_snapshot_texts',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    generation: uuid('generation').notNull(),
+    state: text('state', { enum: ['captured', 'capacity'] }).notNull(),
+    workingRules: text('working_rules'),
+    acceptanceCriteria: text('acceptance_criteria'),
+    workingRulesBytes: integer('working_rules_bytes'),
+    acceptanceCriteriaBytes: integer('acceptance_criteria_bytes'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.generation,
+      ],
+      foreignColumns: [
+        contextSnapshots.workspaceId,
+        contextSnapshots.projectId,
+        contextSnapshots.taskId,
+        contextSnapshots.generation,
+      ],
+      name: 'context_snapshot_texts_snapshot_fk',
+    }),
+    uniqueIndex('context_snapshot_texts_generation_unique').on(
+      table.generation,
+    ),
+    index('context_snapshot_texts_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.createdAt,
+      table.id,
+    ),
+    // The capacity scan only ever counts and sums captured rows, so the
+    // partial index keeps accumulating capacity markers out of that scan.
+    index('context_snapshot_texts_project_captured_idx')
+      .on(table.workspaceId, table.projectId)
+      .where(sql`${table.state} = 'captured'`),
+    check(
+      'context_snapshot_texts_state_valid',
+      sql`${table.state} in ('captured', 'capacity')`,
+    ),
+    check(
+      'context_snapshot_texts_captured_shape',
+      sql`(${table.state} = 'captured' and ${table.workingRules} is not null and ${table.acceptanceCriteria} is not null and ${table.workingRulesBytes} is not null and ${table.acceptanceCriteriaBytes} is not null) or (${table.state} = 'capacity' and ${table.workingRules} is null and ${table.acceptanceCriteria} is null and ${table.workingRulesBytes} is null and ${table.acceptanceCriteriaBytes} is null)`,
+    ),
+    check(
+      'context_snapshot_texts_byte_guard',
+      sql`(${table.workingRules} is null or (${table.workingRulesBytes} = octet_length(${table.workingRules}) and ${table.workingRulesBytes} >= 0 and ${table.workingRulesBytes} <= 160000)) and (${table.acceptanceCriteria} is null or (${table.acceptanceCriteriaBytes} = octet_length(${table.acceptanceCriteria}) and ${table.acceptanceCriteriaBytes} >= 0 and ${table.acceptanceCriteriaBytes} <= 160000))`,
+    ),
+    check(
+      'context_snapshot_texts_pair_bounded',
+      sql`coalesce(${table.workingRulesBytes}, 0) + coalesce(${table.acceptanceCriteriaBytes}, 0) <= 160000`,
     ),
   ],
 );

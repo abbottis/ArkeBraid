@@ -2178,3 +2178,129 @@ describe('review tools', () => {
     ]);
   });
 });
+
+describe('WP14 historical claim context through get_task', () => {
+  const progressId = '10000000-0000-4000-8000-000000000009';
+  const claimContext = {
+    state: 'captured',
+    task_id: taskId,
+    generation,
+    schema_version: 1,
+    captured_at: instant,
+    author_id: actorId,
+    project_version: 2,
+    task_version: version,
+    metadata: {
+      decisions: [{ id: decisionId, revision: 1 }],
+      dependencies: [{ prerequisite_task_id: prerequisiteId, satisfied: true }],
+      handoffs: [{ progress_id: progressId }],
+      artifacts: [{ artifact_id: linkId }],
+      evidence: [],
+      redacted_cross_project: true,
+      truncated_sections: [],
+      missing_sections: [],
+    },
+    text: {
+      state: 'captured',
+      working_rules: 'No external writes',
+      acceptance_criteria: 'The criterion holds',
+    },
+  } as const;
+
+  it('keeps the current read unchanged when no generation is supplied', async () => {
+    const { client, seen } = await testPair();
+    const result = await client.callTool({
+      name: 'get_task',
+      arguments: { task_id: taskId },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: { id: taskId, version, active_claim: { generation } },
+    });
+    expect(seen.mock.calls[0]![0]).toBe(`/tasks/${taskId}`);
+  });
+
+  it('reads the exact historical generation through the scoped route', async () => {
+    const { client, seen } = await testPair((path) =>
+      path === `/tasks/${taskId}/claim-context/${generation}`
+        ? claimContext
+        : task,
+    );
+    const result = await client.callTool({
+      name: 'get_task',
+      arguments: { task_id: taskId, claim_generation: generation },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: {
+        state: 'captured',
+        generation,
+        schema_version: 1,
+        captured_at: instant,
+        author_id: actorId,
+        project_version: 2,
+        task_version: version,
+        metadata: { redacted_cross_project: true },
+        text: { state: 'captured' },
+      },
+    });
+    expect(seen.mock.calls[0]![0]).toBe(
+      `/tasks/${taskId}/claim-context/${generation}`,
+    );
+  });
+
+  it('reports a legacy claim as legacy rather than reconstructing it', async () => {
+    const { client } = await testPair(() => ({
+      state: 'legacy',
+      task_id: taskId,
+      generation,
+    }));
+    const result = await client.callTool({
+      name: 'get_task',
+      arguments: { task_id: taskId, claim_generation: generation },
+    });
+    expect(result.structuredContent).toMatchObject({
+      data: { state: 'legacy', task_id: taskId, generation },
+    });
+  });
+
+  it('reports a restricted reader without any copied text', async () => {
+    const { client } = await testPair(() => ({
+      ...claimContext,
+      text: { state: 'restricted' },
+    }));
+    const result = await client.callTool({
+      name: 'get_task',
+      arguments: { task_id: taskId, claim_generation: generation },
+    });
+    expect(result.structuredContent).toMatchObject({
+      data: { state: 'captured', text: { state: 'restricted' } },
+    });
+    expect(JSON.stringify(result)).not.toContain('No external writes');
+  });
+
+  it('keeps an authorization failure a tool error without leaking detail', async () => {
+    const { client, seen } = await testPair(() => {
+      throw new ApiClientError('not_found', 404);
+    });
+    const result = await client.callTool({
+      name: 'get_task',
+      arguments: { task_id: taskId, claim_generation: generation },
+    });
+    expect(result).toMatchObject({
+      isError: true,
+      structuredContent: { error: { code: 'not_found', status: 404 } },
+    });
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a malformed generation before any request', async () => {
+    const { client, seen } = await testPair();
+    const result = await client.callTool({
+      name: 'get_task',
+      arguments: { task_id: taskId, claim_generation: 'not-a-uuid' },
+    });
+    expect(result.isError).toBe(true);
+    expect(seen).not.toHaveBeenCalled();
+  });
+});

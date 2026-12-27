@@ -53,6 +53,21 @@ export const projectSettings = {
     reviewPolicySaved: 'Review policy saved.',
     reviewPolicyConflict:
       'The review policy changed elsewhere. The current mode was reloaded.',
+    contextPolicyTitle: 'Context history',
+    contextPolicyDescription:
+      'Retain the exact working rules and acceptance criteria for each new task claim. Off by default.',
+    contextPolicyBounds:
+      'At most 256 captured claims and 8 MiB of retained text per project; each claim stores at most 160,000 bytes. Captures stop when a limit is reached.',
+    contextPolicyAccess:
+      'Only the original claimant, or a current owner or maintainer of this project, can read retained text. Disabling stops new copies; existing local copies and backups can persist. The two fields are stored exactly as written and are not cleaned of pasted secrets or URLs, so keep sensitive material out of them.',
+    contextPolicyRetain: 'Retain former working rules and acceptance criteria',
+    contextPolicySave: 'Save context history',
+    contextPolicySaving: 'Saving…',
+    contextPolicyOwnerOnly:
+      'Only the workspace owner can change context history.',
+    contextPolicySaved: 'Context history saved.',
+    contextPolicyConflict:
+      'The context history setting changed elsewhere. The current value was reloaded.',
     membersHeading: 'Project members',
     membersHelp:
       'Grant workspace humans viewer, contributor, or maintainer access to this project.',
@@ -128,6 +143,21 @@ export const projectSettings = {
     reviewPolicySaved: 'Prüfrichtlinie gespeichert.',
     reviewPolicyConflict:
       'Die Prüfrichtlinie wurde andernorts geändert. Der aktuelle Modus wurde neu geladen.',
+    contextPolicyTitle: 'Kontextverlauf',
+    contextPolicyDescription:
+      'Bewahrt die genauen Arbeitsregeln und Abnahmakriterien für jeden neuen Task-Claim. Standardmäßig aus.',
+    contextPolicyBounds:
+      'Höchstens 256 erfasste Claims und 8 MiB bewahrter Text pro Projekt; jeder Claim speichert höchstens 160.000 Bytes. Erfassungen stoppen, wenn ein Limit erreicht ist.',
+    contextPolicyAccess:
+      'Nur der ursprüngliche Claimant oder ein aktueller Owner bzw. Maintainer dieses Projekts können bewahrten Text lesen. Deaktivieren stoppt neue Kopien; bestehende lokale Kopien und Backups können bestehen bleiben. Die beiden Felder werden genau wie eingetragen gespeichert und nicht von eingefügten Geheimnissen oder URLs bereinigt; halt sensible Angaben daher fern.',
+    contextPolicyRetain: 'Frühere Arbeitsregeln und Abnahmakriterien bewahren',
+    contextPolicySave: 'Kontextverlauf speichern',
+    contextPolicySaving: 'Speichern…',
+    contextPolicyOwnerOnly:
+      'Nur der Workspace-Owner kann den Kontextverlauf ändern.',
+    contextPolicySaved: 'Kontextverlauf gespeichert.',
+    contextPolicyConflict:
+      'Die Einstellung zum Kontextverlauf wurde andernorts geändert. Der aktuelle Wert wurde neu geladen.',
     membersHeading: 'Projektmitglieder',
     membersHelp:
       'Weisen Sie Workspace-Mitgliedern Betrachter-, Mitwirkenden- oder Betreuer-Rechte für dieses Projekt zu.',
@@ -203,6 +233,22 @@ export const projectSettings = {
     reviewPolicySaved: 'Política de revisión guardada.',
     reviewPolicyConflict:
       'La política de revisión cambió en otro lugar. Se ha recargado el modo actual.',
+    contextPolicyTitle: 'Historial de contexto',
+    contextPolicyDescription:
+      'Conserva las reglas de trabajo y los criterios de aceptación exactos para cada nueva reclamación de tarea. Desactivado por defecto.',
+    contextPolicyBounds:
+      'Como máximo 256 reclamaciones capturadas y 8 MiB de texto conservado por proyecto; cada reclamación guarda como máximo 160.000 bytes. Las capturas se detienen al alcanzar un límite.',
+    contextPolicyAccess:
+      'Solo el reclamante original, o un propietario o mantenedor actual de este proyecto, puede leer el texto conservado. Desactivar detiene las nuevas copias; las copias locales y las copias de seguridad existentes pueden persistir. Los dos campos se guardan exactamente como se escribieron y no se limpian de secretos ni URL pegados, así que mantén fuera el material sensible.',
+    contextPolicyRetain:
+      'Conservar las reglas de trabajo y criterios de aceptación anteriores',
+    contextPolicySave: 'Guardar historial de contexto',
+    contextPolicySaving: 'Guardando…',
+    contextPolicyOwnerOnly:
+      'Solo el propietario del espacio de trabajo puede cambiar el historial de contexto.',
+    contextPolicySaved: 'Historial de contexto guardado.',
+    contextPolicyConflict:
+      'La configuración del historial de contexto cambió en otro lugar. Se ha recargado el valor actual.',
     membersHeading: 'Miembros del proyecto',
     membersHelp:
       'Asigne acceso de lector, colaborador o mantenedor a miembros humanos del espacio de trabajo.',
@@ -277,6 +323,22 @@ export const projectSettings = {
     reviewPolicySaved: 'Politique de relecture enregistrée.',
     reviewPolicyConflict:
       'La politique de relecture a changé ailleurs. Le mode actuel a été rechargé.',
+    contextPolicyTitle: 'Historique de contexte',
+    contextPolicyDescription:
+      'Conserve les règles de travail et les critères d’acceptation exacts pour chaque nouvelle revendication de tâche. Désactivé par défaut.',
+    contextPolicyBounds:
+      'Au plus 256 revendications capturées et 8 Mio de texte conservé par projet ; chaque revendication stocke au plus 160 000 octets. Les captures s’arrêtent lorsqu’une limite est atteinte.',
+    contextPolicyAccess:
+      'Seul le revendicateur d’origine, ou un propriétaire ou mainteneur actuel de ce projet, peut lire le texte conservé. Désactiver arrête les nouvelles copies ; les copies locales et les sauvegardes existantes peuvent persister. Les deux champs sont stockés exactement tels qu’écrits et ne sont pas nettoyés des secrets ou URL collés ; gardez donc les données sensibles à l’extérieur.',
+    contextPolicyRetain:
+      'Conserver les anciennes règles de travail et critères d’acceptation',
+    contextPolicySave: 'Enregistrer l’historique de contexte',
+    contextPolicySaving: 'Enregistrement…',
+    contextPolicyOwnerOnly:
+      'Seul le propriétaire de l’espace de travail peut modifier l’historique de contexte.',
+    contextPolicySaved: 'Historique de contexte enregistré.',
+    contextPolicyConflict:
+      'Le paramètre d’historique de contexte a changé ailleurs. La valeur actuelle a été rechargée.',
     membersHeading: 'Membres du projet',
     membersHelp:
       'Accordez un accès lecteur, contributeur ou mainteneur aux membres humains de l’espace de travail.',

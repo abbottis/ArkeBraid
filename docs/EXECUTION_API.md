@@ -148,6 +148,23 @@ checks and independent SQL containment remain authoritative. It reserves no work
 and cannot guarantee that a later claim will succeed.
 See the [pull and readiness matrix](READINESS_API.md#derived-readiness).
 
+### Historical claim context
+
+`GET /api/v1/tasks/:task_id/claim-context/:generation` (`task:read`) returns the
+bounded snapshot captured for exactly one past claim. It is not a current read
+and never substitutes current content for a historical value. A nonexistent
+generation or one belonging to another task returns `404 not_found`; every real
+scoped claim without a snapshot returns `state: "legacy"`, including
+quick-completion and recovery generations. A captured claim returns its stored
+`schema_version`, `captured_at`, `author_id`, `project_version`, `task_version`,
+`metadata` and a `text` state of `captured`, `disabled`, `capacity` or
+`restricted`. Retained working rules and acceptance criteria are visible only to
+the original claimant with current task access, or to a current active human
+workspace owner or maintainer of that project; every other reader receives
+`restricted` with no content and no sizes. The current project version comes
+from `GET /projects/:project_id` and the current task version from a plain
+`GET /tasks/:task_id`. See [context snapshots](CONTEXT_SNAPSHOTS.md).
+
 ## Concurrency, retries and audit
 
 Execution commands use the same canonical project advisory lock and credential →

@@ -62,6 +62,7 @@ import {
   pinForNewClaim,
 } from './reviews.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
+import { captureContextSnapshot } from './context-snapshots.js';
 
 function versions(task: Task) {
   return {
@@ -132,6 +133,19 @@ export async function claimTask(
         null,
         acknowledgedHandoffId,
       );
+      // WP14: capture the bounded, immutable context snapshot for this fresh
+      // claim before the outer transaction commits. The hook runs only on the
+      // real claim path; the quick-completion, recovery and quick-review-submit
+      // callers of `acquireClaim` never reach it.
+      await captureContextSnapshot(client, current, {
+        projectId: project.id,
+        projectVersion: project.version,
+        taskId: previous.id,
+        taskVersion: previous.version,
+        generation,
+        workingRules: project.working_rules,
+        acceptanceCriteria: previous.acceptance_criteria,
+      });
       await applyTaskLifecycle(
         client,
         current,

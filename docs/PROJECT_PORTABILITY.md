@@ -198,6 +198,19 @@ membership and is never bumped, and an unchanged repeat, a self-export or a
 rejected import never bumps. Lifecycle, active claim generation, acceptance
 criteria and pending review are untouched by a restored link.
 
+## Context snapshots are out of interchange
+
+Context snapshots, their retained working rules and acceptance criteria, and the
+per-project context policy are deliberately absent from every transfer format.
+V1 through V7 keep their schemas, default projection and behavior unchanged and
+carry no snapshot, policy or capacity row; a V7 export never reads those tables
+and a V7 import never creates or changes them. The same exclusion applies to
+project clone and template flows. Importing a project therefore cannot restore
+a remote retention decision or recover another workspace's retained text, and
+the policy stays whatever the target project's own owner set. Retained text that
+already exists locally is not affected by an export or import. See
+[context snapshots](CONTEXT_SNAPSHOTS.md).
+
 ## Identity, remapping and history
 
 - Every exported id is a UUID. On import, ids are remapped deterministically

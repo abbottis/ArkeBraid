@@ -195,6 +195,9 @@ import {
   taskSchema,
   projectReviewPolicyCommandSchema,
   projectReviewPolicySchema,
+  contextPolicyCommandSchema,
+  contextPolicySchema,
+  contextSnapshotReadSchema,
   reviewHistoryQuerySchema,
   reviewQueueItemSchema,
   reviewQueueQuerySchema,
@@ -582,6 +585,9 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       projectReviewPolicyCommandSchema,
       'input',
     ),
+    ContextPolicy: jsonSchema(contextPolicySchema),
+    ContextPolicyCommand: jsonSchema(contextPolicyCommandSchema, 'input'),
+    ContextSnapshotRead: jsonSchema(contextSnapshotReadSchema),
     TaskReviewRequest: jsonSchema(taskReviewRequestSchema),
     TaskReviewDecision: jsonSchema(taskReviewDecisionSchema),
     TaskReview: jsonSchema(taskReviewSchema),
@@ -953,6 +959,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const savedViewId = parameter('SavedViewId');
   const ideaId = parameter('IdeaId');
   const taskId = parameter('TaskId');
+  const generation = parameter('Generation');
   const decisionId = parameter('DecisionId');
   const seriesId = parameter('SeriesId');
   const templateId = parameter('TemplateId');
@@ -1154,6 +1161,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           in: 'path',
           required: true,
           schema: jsonSchema(taskIdSchema),
+        },
+        Generation: {
+          name: 'generation',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(z.uuid()),
+          description:
+            'Selector only; a generation that is not a claim of this task is indistinguishable from a missing record.',
         },
         DecisionId: {
           name: 'decision_id',
@@ -3551,6 +3566,71 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
           true,
           true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/context-policy': {
+        get: operation(
+          'getContextPolicy',
+          'Read the opt-in context-retention policy',
+          {
+            200: response(
+              'ContextPolicy',
+              'Current policy revision, or disabled with null revision fields.',
+            ),
+          },
+          {
+            parameters: [projectId],
+            description:
+              'Project read ACL required. Absent state is disabled with null revision_id/revision_version/actor_id/changed_at. Turning the policy off never removes an existing copy; turning it on never backfills historical claims.',
+          },
+        ),
+        put: operation(
+          'setContextPolicy',
+          'Enable or disable opt-in context retention',
+          {
+            200: response(
+              'ContextPolicy',
+              'Stored policy revision, or the identical stored result on replay.',
+              { 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            security: cookie,
+            parameters: [
+              projectId,
+              {
+                name: 'If-Match',
+                in: 'header',
+                required: false,
+                schema: { type: 'string', pattern: '^"[1-9][0-9]{0,9}"$' },
+                description:
+                  'The current policy revision_version. Omit only to create the first revision from disabled; a stale or absent version for an existing revision returns 409 conflict_stale_version.',
+              },
+              ...keyed,
+            ],
+            requestBody: jsonBody('ContextPolicyCommand'),
+            ...mutation,
+            description: `${idempotency} Workspace owner session only; project maintainers and agents receive 403 forbidden. The current owner session and strong version fence the append-only revision. Changing the policy affects only new captures and never rewrites existing history. Body limit: 4096 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/claim-context/{generation}': {
+        get: operation(
+          'getClaimContext',
+          'Read one claim generation context snapshot',
+          {
+            200: response(
+              'ContextSnapshotRead',
+              'A captured snapshot with its bounded metadata and, for an entitled reader, the retained text; or a legacy claim with no snapshot.',
+            ),
+          },
+          {
+            parameters: [taskId, generation],
+            description:
+              'Task read ACL required. A real claim without a snapshot is legacy. The retained text is returned only to the current claimant with task access, a live human workspace owner, or a live human maintainer of this exact project; every other reader receives a restricted text state with no size or content. A generation that is not a claim of this task returns 404 not_found.',
+          },
         ),
       },
       '/api/v1/tasks/{task_id}/review': {

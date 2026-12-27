@@ -10,6 +10,7 @@ import {
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Notice, errorCode } from './components.js';
 import { newIdempotencyKey } from './drafts.js';
+import { ProjectContextPolicy } from './ProjectContextPolicy.js';
 import { ProjectLabelsSettings } from './ProjectLabelsSettings.js';
 import { ProjectMembers } from './ProjectMembers.js';
 import { ProjectPortability } from './ProjectPortability.js';
@@ -401,6 +402,12 @@ export function ProjectSettings({
           {t('reviewPolicySaved')}
         </Notice>
       )}
+      <ProjectContextPolicy
+        key={item.id}
+        api={api}
+        projectId={item.id}
+        workspaceRole={workspaceRole}
+      />
       <div className="notice-actions">
         {item.status === 'active' && (
           <button
