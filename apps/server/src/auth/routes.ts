@@ -54,6 +54,7 @@ import { decisionRoutes } from '../decisions/routes.js';
 import { recurrenceRoutes } from '../recurrence/routes.js';
 import { templatesRoutes } from '../templates/routes.js';
 import { milestoneRoutes } from '../milestones/routes.js';
+import { calendarRoutes } from '../calendar/routes.js';
 import { reviewRoutes } from '../reviews/routes.js';
 import { webhookRoutes } from '../webhooks/routes.js';
 import { openApiRoutes } from '../openapi.js';
@@ -565,6 +566,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(recurrenceRoutes, { pool });
   await app.register(templatesRoutes, { pool });
   await app.register(milestoneRoutes, { pool });
+  await app.register(calendarRoutes, { pool });
   await app.register(reviewRoutes, { pool });
   await app.register(webhookRoutes, {
     pool,

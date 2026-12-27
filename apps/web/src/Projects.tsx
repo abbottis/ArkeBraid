@@ -32,6 +32,7 @@ import { ActivityView } from './Activity.js';
 import { RecurrenceSection } from './Recurrence.js';
 import { TemplatesSection } from './Templates.js';
 import { MilestonesSection } from './Milestones.js';
+import { CalendarSection } from './Calendar.js';
 import { ProjectSettings } from './ProjectSettings.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
@@ -48,11 +49,13 @@ export type ProjectView =
         | 'recurrence'
         | 'templates'
         | 'milestones'
+        | 'calendar'
         | 'manage';
     }
   | { kind: 'question'; questionId: string }
   | { kind: 'task'; taskId: string }
-  | { kind: 'idea'; ideaId: string };
+  | { kind: 'idea'; ideaId: string }
+  | { kind: 'milestone'; milestoneId: string };
 const statusKey = {
   active: 'statusActive',
   paused: 'statusPaused',
@@ -282,6 +285,7 @@ export function ProjectDetail({
   const [reload, setReload] = useState(0);
   const projectPath = `#projects/${id}`;
   const taskView = view.kind === 'tasks' || view.kind === 'task';
+  const milestoneView = view.kind === 'milestones' || view.kind === 'milestone';
   const effectiveRole =
     item?.current_role ?? (workspaceRole === 'owner' ? 'owner' : 'viewer');
   const canMaintain =
@@ -345,6 +349,12 @@ export function ProjectDetail({
       href: `${projectPath}/milestones`,
       label: t('projectMilestones'),
       testId: 'project-milestones-open',
+    },
+    {
+      kind: 'calendar',
+      href: `${projectPath}/calendar`,
+      label: t('projectCalendar'),
+      testId: 'project-calendar-open',
     },
     ...(canMaintain
       ? [
@@ -434,7 +444,8 @@ export function ProjectDetail({
                 tab.kind === view.kind ||
                 (tab.kind === 'tasks' && taskView) ||
                 (tab.kind === 'questions' && view.kind === 'question') ||
-                (tab.kind === 'ideas' && view.kind === 'idea')
+                (tab.kind === 'ideas' && view.kind === 'idea') ||
+                (tab.kind === 'milestones' && milestoneView)
                   ? 'page'
                   : undefined
               }
@@ -584,13 +595,24 @@ export function ProjectDetail({
           }}
         />
       )}
-      {item && view.kind === 'milestones' && (
+      {item && milestoneView && (
         <MilestonesSection
           key={item.id}
           api={api}
           projectId={item.id}
           projectStatus={item.status}
           canWrite={canWrite && actorKind === 'human'}
+          draft={draft}
+          initialMilestoneId={
+            view.kind === 'milestone' ? view.milestoneId : undefined
+          }
+          onOpenTask={openTask}
+        />
+      )}
+      {item && view.kind === 'calendar' && (
+        <CalendarSection
+          api={api}
+          projectId={item.id}
           draft={draft}
           onOpenTask={openTask}
         />

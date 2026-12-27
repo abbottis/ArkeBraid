@@ -226,6 +226,11 @@ import {
   milestoneRecordSchema,
   milestoneSummarySchema,
   milestoneTargetDateSchema,
+  calendarListQuerySchema,
+  calendarListResponseSchema,
+  calendarTaskEntrySchema,
+  calendarMilestoneEntrySchema,
+  calendarEntrySchema,
   templateApplyResultSchema,
   templateArchiveInputSchema,
   templateDocumentSchema,
@@ -661,6 +666,10 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     MilestoneRecord: jsonSchema(milestoneRecordSchema),
     MilestoneListResponse: jsonSchema(milestoneListResponseSchema),
     MilestoneCreate: jsonSchema(milestoneCreateInputSchema, 'input'),
+    CalendarTaskEntry: jsonSchema(calendarTaskEntrySchema),
+    CalendarMilestoneEntry: jsonSchema(calendarMilestoneEntrySchema),
+    CalendarEntry: jsonSchema(calendarEntrySchema),
+    CalendarListResponse: jsonSchema(calendarListResponseSchema),
     // The route owns the optimistic version through If-Match; the body carries
     // only the authored fields, and `target_date: null` clears a target.
     MilestonePatch: {
@@ -4326,6 +4335,26 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
           true,
           true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/calendar': {
+        get: operation(
+          'listProjectCalendar',
+          'List dated tasks and active milestone targets in an inclusive date range',
+          {
+            200: response(
+              'CalendarListResponse',
+              'One page of calendar entries in ascending day, milestone-before-task, id order.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(calendarListQuerySchema, '50'),
+            ],
+            description:
+              'Project read access required. from_date and to_date are inclusive date-only selectors spanning at most 366 days. The projection is read-only: non-trashed tasks with a due date (terminal tasks keep their lifecycle) and active milestones with a target date. Archived milestones stay in their own view. No audit event, notification, write or lifecycle change occurs, and the cursor is bound to caller, project, range and projection.',
+          },
         ),
       },
       '/api/v1/tasks/{task_id}/milestone': {

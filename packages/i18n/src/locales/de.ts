@@ -79,6 +79,7 @@ export const de = {
     projectTemplates: 'Wiederverwendbare Vorlagen',
     projectRecurrence: 'Wiederkehrende Arbeit',
     projectMilestones: 'Meilensteine',
+    projectCalendar: 'Kalender',
     assignedToMe: 'Mir zugewiesen',
     inboxPreview: 'Postfachvorschau',
     assignedTasks: 'Zugewiesene Aufgaben',

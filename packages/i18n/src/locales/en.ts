@@ -78,6 +78,7 @@ export const en = {
     projectTemplates: 'Reusable templates',
     projectRecurrence: 'Recurring work',
     projectMilestones: 'Milestones',
+    projectCalendar: 'Calendar',
     assignedToMe: 'Assigned to me',
     inboxPreview: 'Inbox preview',
     assignedTasks: 'Assigned tasks',

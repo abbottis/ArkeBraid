@@ -1,0 +1,80 @@
+.calendar-view .section-heading > h2 {
+  margin: 0;
+}
+
+.calendar-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 4px;
+}
+
+.calendar-range {
+  margin: 4px 0 12px;
+  font-weight: 600;
+}
+
+.calendar-days {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-day {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--subtle);
+}
+
+.calendar-day-label {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.calendar-entries {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-entry {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+/* Every calendar target is a real button or link with a touch-sized box. */
+.calendar-entry-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.calendar-entry-link:hover {
+  border-color: var(--accent, var(--border));
+}
+
+.calendar-entry-link:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+
+.calendar-entry-state,
+.calendar-entry-kind {
+  font-size: 0.85rem;
+  color: var(--muted, inherit);
+}

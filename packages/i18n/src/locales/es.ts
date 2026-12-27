@@ -80,6 +80,7 @@ export const es = {
     projectTemplates: 'Plantillas reutilizables',
     projectRecurrence: 'Trabajo recurrente',
     projectMilestones: 'Hitos',
+    projectCalendar: 'Calendario',
     assignedToMe: 'Asignado a mí',
     inboxPreview: 'Vista previa de la bandeja de entrada',
     assignedTasks: 'Tareas asignadas',

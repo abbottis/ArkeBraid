@@ -203,6 +203,7 @@ export {
   applyTaskTemplate,
   applyProjectTemplate,
 } from './templates.js';
+export { listCalendar } from './calendar.js';
 export {
   createMilestone,
   getMilestone,

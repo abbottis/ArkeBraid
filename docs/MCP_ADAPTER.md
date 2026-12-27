@@ -168,6 +168,7 @@ are absent from discovery rather than denied at call time.
 | `PATCH /api/v1/projects/:project_id/templates/:template_id`                  | Excluded: human session project-write authority for template metadata                                                |
 | `POST /api/v1/projects/:project_id/templates/:template_id/archive`           | Excluded: human session project-write authority for template archive/restore                                         |
 | `POST /api/v1/projects/:project_id/templates/:template_id/apply`             | Excluded: human session project-write authority for template application                                             |
+| `GET /api/v1/projects/:project_id/calendar`                                  | Excluded: HTTP-only projection; `list_project_tasks` and `list_project_milestones` expose the same dates             |
 | `GET /api/v1/projects/:project_id/milestones`                                | `list_project_milestones`                                                                                            |
 | `POST /api/v1/projects/:project_id/milestones`                               | Excluded: human session project-write authority for milestone creation                                               |
 | `GET /api/v1/projects/:project_id/milestones/:milestone_id`                  | `get_project_milestone`                                                                                              |

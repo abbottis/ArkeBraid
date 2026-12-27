@@ -7039,6 +7039,91 @@ try {
         );
         await expect(page.getByTestId('milestone-complete')).toHaveCount(0);
 
+        // -------------------------------------------------------------------
+        // Calendar: the same authored days, read-only, with scoped links.
+        // -------------------------------------------------------------------
+        const due = await coreApi('GET', `/tasks/${open.id}`);
+        const duePatch = await coreApi(
+          'PATCH',
+          `/tasks/${open.id}`,
+          { due_date: '2027-03-05' },
+          due.version,
+        );
+        assert.equal(duePatch.due_date, '2027-03-05');
+
+        // The month is reached through the real navigation controls, so the
+        // calendar never depends on a hash or a wall-clock assumption.
+        const openCalendarMonth = async (monthStart) => {
+          await navigate(`#projects/${project.id}/calendar`);
+          const range = page.getByTestId('calendar-range');
+          await expect(range).toBeVisible();
+          await expect(
+            page.getByTestId('project-calendar-open'),
+          ).toHaveAttribute('aria-current', 'page');
+          for (let step = 0; step < 240; step += 1) {
+            const current = await range.getAttribute('data-from');
+            if (current === monthStart) return;
+            await (
+              current !== null && current < monthStart
+                ? page.getByTestId('calendar-next')
+                : page.getByTestId('calendar-previous')
+            ).click();
+          }
+          throw new Error(`calendar month ${monthStart} was never current`);
+        };
+
+        await openCalendarMonth('2027-03-01');
+        // An authored DATE keeps its day whatever the timezone is.
+        await expect(page.getByTestId('calendar-range')).toContainText(
+          longDate('2027-03-01'),
+        );
+        await expect(page.getByTestId('calendar-range')).toContainText(
+          longDate('2027-03-31'),
+        );
+        const calendarDay = page.getByTestId('calendar-day-2027-03-05');
+        await expect(calendarDay).toBeVisible();
+        await expect(
+          calendarDay.getByTestId(`calendar-milestone-${milestone.id}`),
+        ).toHaveAttribute(
+          'href',
+          `#projects/${project.id}/milestones/${milestone.id}`,
+        );
+        const calendarTask = calendarDay.getByTestId(
+          `calendar-task-${open.id}`,
+        );
+        await expect(calendarTask).toContainText('WP13 open member');
+        await expect(calendarTask).toContainText('task #');
+
+        // Keyboard and touch: the compact row is a real target that opens the
+        // existing task workflow hash.
+        await assertMinimumTarget(calendarTask);
+        await calendarTask.focus();
+        await page.keyboard.press('Enter');
+        await expect(page.getByTestId('task-edit-form')).toBeVisible();
+        assert.equal(
+          await page.evaluate(() => globalThis.location.hash),
+          `#projects/${project.id}`,
+        );
+
+        // A month with no authored days is empty, not an error.
+        await openCalendarMonth('2027-02-01');
+        await expect(page.getByTestId('calendar-empty')).toBeVisible();
+
+        // A milestone entry reuses the existing milestones view with one scoped
+        // selection, so the milestones root behaviour is unchanged. This leaves
+        // the already opened milestone detail current for the archive flow.
+        await openCalendarMonth('2027-03-01');
+        await page.getByTestId(`calendar-milestone-${milestone.id}`).click();
+        await expect(page).toHaveURL(
+          new RegExp(`#projects/${project.id}/milestones/${milestone.id}$`),
+        );
+        await expect(page.getByTestId('milestone-detail-name')).toHaveText(
+          'WP13 launch',
+        );
+        console.log(
+          'PASS WP13 calendar preserves authored days and scopes navigation',
+        );
+
         // Archive keeps the accepted record in the open detail, hides the group
         // from the active-only default, and keeps its members readable.
         const archivedResponse = page.waitForResponse(

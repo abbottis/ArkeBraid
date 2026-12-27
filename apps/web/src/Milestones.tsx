@@ -66,6 +66,7 @@ export function MilestonesSection({
   projectStatus,
   canWrite,
   draft,
+  initialMilestoneId,
   onOpenTask,
 }: {
   api: ApiClient;
@@ -73,6 +74,8 @@ export function MilestonesSection({
   projectStatus: 'active' | 'paused' | 'archived';
   canWrite: boolean;
   draft: { locale: Locale };
+  /** A scoped deep link selects one milestone on first render. */
+  initialMilestoneId?: string | undefined;
   onOpenTask: (taskId: string) => void;
 }) {
   const { t } = useTranslation('milestones');
@@ -93,15 +96,16 @@ export function MilestonesSection({
     limit: 10,
   });
 
-  // A selected milestone must belong to the project currently displayed.
+  // A selected milestone must belong to the project currently displayed. A
+  // scoped deep link selects it on arrival; leaving the deep link closes it.
   useEffect(() => {
-    setSelectedId(null);
+    setSelectedId(initialMilestoneId ?? null);
     setDetail(null);
     setDetailError(null);
     setCreating(false);
     setNotice(null);
     setStale(false);
-  }, [projectId]);
+  }, [projectId, initialMilestoneId]);
 
   useEffect(() => {
     if (selectedId === null) return;
