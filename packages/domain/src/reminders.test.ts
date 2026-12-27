@@ -1,7 +1,9 @@
 import type { Pool, PoolClient } from 'pg';
 import { describe, expect, it } from 'vitest';
 import {
+  REMINDER_STALE_PROGRESS_MS,
   getReminderPreferences,
+  reminderSuppressionCode,
   runReminderPass,
   updateReminderPreferences,
 } from './reminders.js';
@@ -16,6 +18,7 @@ const projectA = '00000000-0000-4000-8000-000000000020';
 const taskId = '00000000-0000-4000-8000-000000000030';
 const questionId = '00000000-0000-4000-8000-000000000031';
 const reviewId = '00000000-0000-4000-8000-000000000032';
+const notificationId = '00000000-0000-4000-8000-000000000040';
 const generation = '9';
 
 interface Candidate {
@@ -49,6 +52,10 @@ interface State {
   candidates: Partial<Record<ReminderKind, Candidate[]>>;
   occurrences: Map<string, string | null>;
   notifications: Array<Record<string, unknown>>;
+  channels: Array<{ channel: 'email' | 'telegram'; binding_id: string }>;
+  deliveries: Array<Record<string, unknown>>;
+  suppression: string | null;
+  lastSuppressionSql: string;
 }
 
 function recipient(
@@ -114,6 +121,10 @@ function stateWith(
     candidates,
     occurrences: new Map(),
     notifications: [],
+    channels: [],
+    deliveries: [],
+    suppression: null,
+    lastSuppressionSql: '',
   };
 }
 
@@ -297,6 +308,26 @@ function route(state: State, rawSql: string, params: readonly unknown[]) {
   if (sql.includes('SELECT task_id FROM public.task_review_pending'))
     return empty;
 
+  if (sql.startsWith('WITH eligible AS')) {
+    const delivered = state.channels.map((channel) => ({
+      notification_id: params[3],
+      channel: channel.channel,
+      binding_id: channel.binding_id,
+      locale: params[4],
+    }));
+    state.deliveries.push(...delivered);
+    return { rows: [], rowCount: delivered.length };
+  }
+  if (
+    sql.includes('AS code') &&
+    sql.includes('FROM public.reminder_occurrences o')
+  ) {
+    state.lastSuppressionSql = sql;
+    return {
+      rows: state.suppression === null ? [] : [{ code: state.suppression }],
+      rowCount: state.suppression === null ? 0 : 1,
+    };
+  }
   if (sql.startsWith('INSERT INTO public.reminder_occurrences')) {
     const key = occurrenceKey(
       String(params[3]) as ReminderKind,
@@ -356,7 +387,7 @@ function fakePool(state: State): Pool {
 const now = new Date('2026-12-16T00:00:00.000Z');
 
 describe('bounded reminder pass', () => {
-  it('emits one inbox record per source, with no actor and no delivery', async () => {
+  it('emits one inbox record per source with no actor and no silent delivery', async () => {
     const state = stateWith({
       due_tasks: [candidate('due_tasks')],
       unanswered_questions: [candidate('unanswered_questions')],
@@ -376,10 +407,56 @@ describe('bounded reminder pass', () => {
       true,
     );
     expect(state.occurrences.size).toBe(4);
+    // No verified channel means the reminder stays inbox-only.
+    expect(state.deliveries).toEqual([]);
     const review = state.notifications.find(
       (row) => row.event === 'task_review_pending_reminder',
     );
     expect(review?.task_version).toBe(5);
+  });
+
+  it('uses one fixed 168-hour staleness threshold across a daylight-saving boundary', async () => {
+    // America/New_York springs forward on 2026-03-08: seven local calendar
+    // days from 07:00 EST is 167 elapsed hours. Calendar-day arithmetic would
+    // mark a 167-hour-old progress entry stale; the fixed threshold does not.
+    const lastProgress = new Date('2026-03-08T12:00:00.000Z');
+    const nextSunday = new Date('2026-03-15T11:00:00.000Z');
+    expect(nextSunday.getTime() - lastProgress.getTime()).toBe(167 * 3_600_000);
+    expect(nextSunday.getTime() - lastProgress.getTime()).toBeLessThan(
+      REMINDER_STALE_PROGRESS_MS,
+    );
+    const state = stateWith({});
+    await reminderSuppressionCode(fakePool(state), workspaceId, notificationId);
+    expect(state.lastSuppressionSql).toContain("INTERVAL '168 hours'");
+    expect(state.lastSuppressionSql).not.toContain("INTERVAL '7 days'");
+  });
+
+  it('queues one bounded delivery per verified enabled channel', async () => {
+    const state = stateWith({ due_tasks: [candidate('due_tasks')] });
+    state.channels = [
+      { channel: 'email', binding_id: 'email-binding' },
+      { channel: 'telegram', binding_id: 'telegram-binding' },
+    ];
+    const result = await runReminderPass(fakePool(state), { now });
+    expect(result.emitted).toBe(1);
+    expect(state.deliveries.map((delivery) => delivery.channel).sort()).toEqual(
+      ['email', 'telegram'],
+    );
+    expect(state.deliveries.every((delivery) => delivery.binding_id)).toBe(
+      true,
+    );
+  });
+
+  it('returns typed suppression reasons only from a live occurrence', async () => {
+    const state = stateWith({});
+    const pool = fakePool(state);
+    expect(
+      await reminderSuppressionCode(pool, workspaceId, notificationId),
+    ).toBe('reminder_source_ineligible');
+    state.suppression = 'reminder_optout';
+    expect(
+      await reminderSuppressionCode(pool, workspaceId, notificationId),
+    ).toBe('reminder_optout');
   });
 
   it('stops between candidates when the shutdown signal aborts', async () => {

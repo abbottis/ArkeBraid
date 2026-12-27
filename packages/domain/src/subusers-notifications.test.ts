@@ -209,6 +209,8 @@ interface State {
   deliveries: DeliveryRow[];
   activity: Array<{ event: string; metadata: unknown }>;
   queries: RecordedQuery[];
+  /** Simulated reminder scope decision for the outbox recheck. */
+  reminderSuppression: string | null;
 }
 
 function normalize(sql: string): string {
@@ -346,6 +348,7 @@ function baseState(): State {
     deliveries: [],
     activity: [],
     queries: [],
+    reminderSuppression: null,
   };
 }
 
@@ -1220,7 +1223,11 @@ function route(
       )
     )
       return empty();
-    return { rows: [{ binding_id: channel.bindingId }], rowCount: 1 };
+    if (notification === undefined) return empty();
+    return {
+      rows: [{ binding_id: channel.bindingId, event: notification.event }],
+      rowCount: 1,
+    };
   }
 
   if (
@@ -1406,7 +1413,10 @@ function route(
       .filter(
         (entry) =>
           channels.includes(entry.channel) &&
-          (entry.state === 'pending' || entry.state === 'processing'),
+          (entry.state === 'pending' ||
+            (entry.state === 'processing' &&
+              entry.leaseUntil !== null &&
+              entry.leaseUntil.getTime() <= Date.now())),
       )
       .map((entry) => {
         const notification = state.notifications.find(
@@ -1484,6 +1494,15 @@ function route(
   ) {
     return { rows: [], rowCount: 1 };
   }
+
+  if (
+    sql.includes('AS code') &&
+    sql.includes('FROM public.reminder_occurrences o')
+  )
+    return {
+      rows: [{ code: state.reminderSuppression }],
+      rowCount: 1,
+    };
 
   if (sql.includes('AS binding_code') && !sql.includes('SKIP LOCKED')) {
     const delivery = state.deliveries.find(
@@ -2020,6 +2039,234 @@ describe('per-human notifications and outbox access fence', () => {
     expect(calls).toEqual([]);
     expect(state.deliveries[0]?.state).toBe('dead_letter');
     expect(state.deliveries[0]?.lastErrorCode).toBe('recipient_inactive');
+  });
+
+  it('dead-letters a reminder at claim time when the opt-in was withdrawn', async () => {
+    const state = baseState();
+    addChannel(state, memberPrincipalId, 'email');
+    state.projectAccess.push({
+      workspaceId,
+      projectId,
+      principalId: memberPrincipalId,
+      level: 'read',
+      role: 'viewer',
+      pullEnabled: false,
+    });
+    const reminder = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+    );
+    addDelivery(state, { notificationId: reminder.id });
+    state.reminderSuppression = 'reminder_optout';
+    const calls: string[] = [];
+    const outcome = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: {
+        email: {
+          async send(message) {
+            calls.push(message.deliveryId);
+          },
+        },
+      },
+    });
+    expect(outcome.deadLetter).toBe(1);
+    expect(calls).toEqual([]);
+    expect(state.deliveries[0]?.state).toBe('dead_letter');
+    expect(state.deliveries[0]?.lastErrorCode).toBe('reminder_optout');
+  });
+
+  it('suppresses a reminder at the pre-dispatch fence when its source changed', async () => {
+    const state = baseState();
+    addChannel(state, memberPrincipalId, 'email');
+    state.projectAccess.push({
+      workspaceId,
+      projectId,
+      principalId: memberPrincipalId,
+      level: 'read',
+      role: 'viewer',
+      pullEnabled: false,
+    });
+    const reminder = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_review_pending_reminder',
+    );
+    addDelivery(state, { notificationId: reminder.id });
+    const calls: string[] = [];
+    const outcome = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: {
+        email: {
+          async send(message) {
+            calls.push(message.deliveryId);
+          },
+        },
+      },
+      onClaimed: async () => {
+        state.reminderSuppression = 'reminder_source_ineligible';
+      },
+    });
+    expect(outcome.deadLetter).toBe(1);
+    expect(calls).toEqual([]);
+    expect(state.deliveries[0]?.lastErrorCode).toBe(
+      'reminder_source_ineligible',
+    );
+  });
+
+  it('retries a reminder once and never sends a duplicate', async () => {
+    const state = baseState();
+    addChannel(state, memberPrincipalId, 'email');
+    state.projectAccess.push({
+      workspaceId,
+      projectId,
+      principalId: memberPrincipalId,
+      level: 'read',
+      role: 'viewer',
+      pullEnabled: false,
+    });
+    const reminder = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+    );
+    addDelivery(state, { notificationId: reminder.id });
+    const calls: string[] = [];
+    let fail = true;
+    const transport: OutboxTransport = {
+      async send(message) {
+        calls.push(message.deliveryId);
+        if (fail) {
+          fail = false;
+          throw new Error('provider unavailable');
+        }
+      },
+    };
+    const first = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: { email: transport },
+    });
+    expect(first.scheduled).toBe(1);
+    expect(state.deliveries).toHaveLength(1);
+    const second = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: { email: transport },
+    });
+    expect(second.sent).toBe(1);
+    expect(state.deliveries).toHaveLength(1);
+    expect(state.deliveries[0]?.state).toBe('sent');
+    const third = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: { email: transport },
+    });
+    expect(third.claimed).toBe(0);
+    expect(calls).toHaveLength(2);
+    expect(new Set(calls).size).toBe(1);
+  });
+
+  it('does not reclaim a lease held by another engine pass', async () => {
+    const state = baseState();
+    addChannel(state, memberPrincipalId, 'email');
+    state.projectAccess.push({
+      workspaceId,
+      projectId,
+      principalId: memberPrincipalId,
+      level: 'read',
+      role: 'viewer',
+      pullEnabled: false,
+    });
+    const reminder = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+    );
+    addDelivery(state, { notificationId: reminder.id });
+    const calls: string[] = [];
+    const transport: OutboxTransport = {
+      async send(message) {
+        calls.push(message.deliveryId);
+      },
+    };
+    const concurrent: { claimed: number | null } = { claimed: null };
+    const outcome = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: { email: transport },
+      onClaimed: async () => {
+        concurrent.claimed = (
+          await processOutboxOnce({
+            database: { pool: subuserPool(state) },
+            transports: { email: transport },
+          })
+        ).claimed;
+      },
+    });
+    expect(concurrent.claimed).toBe(0);
+    expect(outcome.sent).toBe(1);
+    expect(calls).toEqual([deliveryId]);
+  });
+
+  it('preserves an existing binding denial over a reminder scope reason', async () => {
+    const state = baseState();
+    addChannel(state, memberPrincipalId, 'email', {
+      bindingId: '00000000-0000-4000-8000-0000000000ff',
+    });
+    state.projectAccess.push({
+      workspaceId,
+      projectId,
+      principalId: memberPrincipalId,
+      level: 'read',
+      role: 'viewer',
+      pullEnabled: false,
+    });
+    const reminder = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+    );
+    addDelivery(state, { notificationId: reminder.id });
+    state.reminderSuppression = 'reminder_optout';
+    const calls: string[] = [];
+    const outcome = await processOutboxOnce({
+      database: { pool: subuserPool(state) },
+      transports: {
+        email: {
+          async send(message) {
+            calls.push(message.deliveryId);
+          },
+        },
+      },
+    });
+    expect(outcome.deadLetter).toBe(1);
+    expect(calls).toEqual([]);
+    expect(state.deliveries[0]?.lastErrorCode).toBe('binding_changed');
+  });
+
+  it('refuses to revive a suppressed reminder on manual retry', async () => {
+    const state = baseState();
+    addChannel(state, memberPrincipalId, 'email');
+    state.projectAccess.push({
+      workspaceId,
+      projectId,
+      principalId: memberPrincipalId,
+      level: 'read',
+      role: 'viewer',
+      pullEnabled: false,
+    });
+    const reminder = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+    );
+    addDelivery(state, {
+      notificationId: reminder.id,
+      state: 'failed',
+      attempts: 1,
+    });
+    state.reminderSuppression = 'reminder_optout';
+    await expectDomainError(
+      retryNotificationDelivery(subuserPool(state), memberActor, deliveryId),
+      'notification_binding_unavailable',
+    );
   });
 
   it('dead-letters when the subuser principal is disabled', async () => {

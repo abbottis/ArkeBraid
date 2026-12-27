@@ -165,8 +165,23 @@ and optional; final release and publication remain owner-approved.
 
 ### Management
 
-- **Reminders and escalation (WP10).** Proposed. Notify about upcoming or stale
-  work.
+- **Reminders and escalation (WP10).** Implemented on main. Publication pending.
+  Four independently opt-in, per-human reminders: a due task still assigned to
+  the recipient, an unanswered question still addressed to them, a pending
+  review of another principal's submission that the recipient currently has
+  authority to review, and stale progress on an active claim at least seven
+  24-hour days old with no pending review. Reminders are system-attributed,
+  emitted once per recipient/kind/subject/local date, and returned only through
+  explicit
+  `reminders=true` inbox and read selectors; the legacy and review projections,
+  cursors and default transport shapes are unchanged. A reminder is inbox-only
+  unless the recipient independently opted in and still holds a current
+  verified, enabled, already authorized matching channel binding. The outbox
+  rechecks the live scope and exact captured binding at claim time and again
+  before dispatch, dead-lettering a withdrawn, relinked, archived or stale
+  source with a typed internal reason instead of sending. There is no new
+  service, transport, binding administration, automatic release or claim/process
+  identity. Publication of any release remains pending and is not claimed here.
 - **Calendar and timeline views (WP13, WP15).** Proposed. Present scheduled work
   visually on a calendar or a timeline.
 

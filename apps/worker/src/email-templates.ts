@@ -21,7 +21,23 @@ const NOTIFICATION_EVENTS = [
   'task_assigned',
   'task_review_requested',
   'task_review_decided',
+  'task_due_reminder',
+  'question_unanswered_reminder',
+  'task_review_pending_reminder',
+  'task_progress_stale_reminder',
 ] as const;
+
+/** System-attributed reminders have no human requester line. */
+const REMINDER_EVENTS = new Set<string>([
+  'task_due_reminder',
+  'question_unanswered_reminder',
+  'task_review_pending_reminder',
+  'task_progress_stale_reminder',
+]);
+
+function isReminderEvent(event: string): boolean {
+  return REMINDER_EVENTS.has(event);
+}
 
 type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
 
@@ -139,7 +155,10 @@ export function buildProtectedNotificationLink(
   const taskScoped =
     event === 'task_assigned' ||
     event === 'task_review_requested' ||
-    event === 'task_review_decided';
+    event === 'task_review_decided' ||
+    event === 'task_due_reminder' ||
+    event === 'task_review_pending_reminder' ||
+    event === 'task_progress_stale_reminder';
   const preferred = taskScoped ? taskFragment : questionFragment;
   const fallback = taskScoped ? questionFragment : taskFragment;
   return `${origin}${preferred ?? fallback ?? '#inbox'}`;
@@ -196,8 +215,13 @@ export async function renderNotificationEmail(
   if (input.payload !== null) {
     detailLines.push(
       `${t('notifications:email_project')}: ${singleLine(input.payload.projectName)}`,
-      `${t('notifications:email_requester')}: ${singleLine(input.payload.actorName)}`,
     );
+    // A reminder is attributed to the system, never to a human author.
+    if (!isReminderEvent(input.event)) {
+      detailLines.push(
+        `${t('notifications:email_requester')}: ${singleLine(input.payload.actorName)}`,
+      );
+    }
     const line = taskLine(t, input.payload);
     if (line !== null) detailLines.push(line);
   }

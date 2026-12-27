@@ -20,12 +20,15 @@ import {
 } from './context.js';
 
 /**
- * A saved progress entry older than this is stale. The threshold is fixed and
- * documented here so two workers make the same observation; it is never
- * inferred from the claim or treated as liveness.
+ * A saved progress entry older than this is stale. The threshold is a fixed
+ * 168 elapsed hours (seven 24-hour days), not calendar days: `INTERVAL '7
+ * days'` on a timestamptz is calendar arithmetic in the session zone and would
+ * shift across a daylight-saving boundary. The same fixed interval is used in
+ * selection and in delivery suppression so two workers make the same
+ * observation; it is never inferred from the claim or treated as liveness.
  */
 export const REMINDER_STALE_PROGRESS_MS = 7 * 24 * 60 * 60 * 1000;
-const staleProgressInterval = '7 days';
+const staleProgressInterval = '168 hours';
 
 /**
  * A pass is deliberately small and positional. Recipients are selected in
@@ -406,6 +409,141 @@ const eventForKind: Record<ReminderKind, string> = {
   stale_progress: 'task_progress_stale_reminder',
 };
 
+/**
+ * The four system-attributed reminder events. They are the only events that
+ * may be queued without a human actor; the outbox uses this list to apply the
+ * reminder-specific scope recheck before a claim and again before dispatch.
+ */
+export const reminderEvents = new Set<string>(Object.values(eventForKind));
+
+export function isReminderEvent(event: string): boolean {
+  return reminderEvents.has(event);
+}
+
+/**
+ * Typed suppression reasons. They are internal outbox outcomes, never a
+ * provider error: a suppressed reminder is dead-lettered without a send and
+ * never weakens the binding or recipient checks that already exist.
+ */
+export type ReminderSuppressionCode =
+  | 'reminder_optout'
+  | 'reminder_recipient_inactive'
+  | 'reminder_project_inactive'
+  | 'reminder_source_ineligible';
+
+type ReminderQueryClient = {
+  query: (
+    sql: string,
+    params?: unknown[],
+  ) => Promise<{
+    rows: Record<string, unknown>[];
+    rowCount: number | null;
+  }>;
+};
+
+/**
+ * Revalidates a queued reminder against live state: the exact occurrence and
+ * its captured subject, the recipient's current opt-in, the project's current
+ * state, and whether the source still matches the reminder kind. A relinked,
+ * finished, archived or reverted source is suppressed with a typed reason.
+ * It reads only; it never mutates the source or the occurrence.
+ */
+export async function reminderSuppressionCode(
+  client: ReminderQueryClient,
+  workspaceId: string,
+  notificationId: string,
+): Promise<ReminderSuppressionCode | null> {
+  const { rows } = await client.query(
+    `SELECT CASE
+      WHEN o.kind='due_tasks' AND NOT COALESCE(rp.due_tasks,false)
+        THEN 'reminder_optout'
+      WHEN o.kind='unanswered_questions' AND NOT COALESCE(rp.unanswered_questions,false)
+        THEN 'reminder_optout'
+      WHEN o.kind='review_pending' AND NOT COALESCE(rp.review_pending,false)
+        THEN 'reminder_optout'
+      WHEN o.kind='stale_progress' AND NOT COALESCE(rp.stale_progress,false)
+        THEN 'reminder_optout'
+      WHEN p.status <> 'active' THEN 'reminder_project_inactive'
+      WHEN NOT EXISTS (
+        SELECT 1 FROM public.memberships m
+        JOIN public.principals pr ON pr.workspace_id=m.workspace_id
+          AND pr.id=m.principal_id
+        WHERE m.workspace_id=o.workspace_id
+          AND m.principal_id=o.recipient_id
+          AND pr.kind='human' AND pr.status='active'
+          AND (m.role='owner' OR (
+            CASE WHEN o.kind IN ('due_tasks','unanswered_questions')
+              THEN EXISTS (SELECT 1 FROM public.project_access pa
+                WHERE pa.workspace_id=o.workspace_id
+                  AND pa.project_id=o.project_id
+                  AND pa.principal_id=o.recipient_id AND pa.level='write')
+              ELSE EXISTS (SELECT 1 FROM public.project_access pa
+                WHERE pa.workspace_id=o.workspace_id
+                  AND pa.project_id=o.project_id
+                  AND pa.principal_id=o.recipient_id
+                  AND pa.level='write' AND pa.role='maintainer')
+            END))
+      ) THEN 'reminder_recipient_inactive'
+      WHEN o.kind='due_tasks' AND NOT EXISTS (
+        SELECT 1 FROM public.tasks t
+        WHERE t.workspace_id=o.workspace_id AND t.project_id=o.project_id
+          AND t.id=o.task_id AND t.assignee_id=o.recipient_id
+          AND t.lifecycle IN ('open','in_progress') AND t.trashed_at IS NULL
+          AND t.due_date IS NOT NULL AND t.due_date <= o.local_date
+      ) THEN 'reminder_source_ineligible'
+      WHEN o.kind='unanswered_questions' AND NOT EXISTS (
+        SELECT 1 FROM public.questions q
+        WHERE q.workspace_id=o.workspace_id AND q.project_id=o.project_id
+          AND q.id=o.subject_id AND q.addressee_id=o.recipient_id
+          AND q.state='open'
+          AND (q.task_id IS NULL OR EXISTS (SELECT 1 FROM public.tasks t
+            WHERE t.workspace_id=q.workspace_id AND t.project_id=q.project_id
+              AND t.id=q.task_id AND t.trashed_at IS NULL
+              AND t.lifecycle IN ('open','in_progress')))
+      ) THEN 'reminder_source_ineligible'
+      WHEN o.kind='review_pending' AND NOT EXISTS (
+        SELECT 1 FROM public.task_review_pending pending
+        JOIN public.task_reviews r ON r.workspace_id=pending.workspace_id
+          AND r.id=pending.request_id
+        JOIN public.tasks t ON t.workspace_id=pending.workspace_id
+          AND t.project_id=pending.project_id AND t.id=pending.task_id
+        WHERE pending.workspace_id=o.workspace_id
+          AND pending.project_id=o.project_id
+          AND pending.task_id=o.task_id AND pending.request_id=o.review_request_id
+          AND r.project_id=o.project_id
+          AND r.request_version=o.source_version
+          AND r.restored=false AND r.requested_by_id <> o.recipient_id
+          AND t.lifecycle IN ('open','in_progress') AND t.trashed_at IS NULL
+      ) THEN 'reminder_source_ineligible'
+      WHEN o.kind='stale_progress' AND NOT EXISTS (
+        SELECT 1 FROM public.claims c
+        JOIN public.tasks t ON t.workspace_id=c.workspace_id
+          AND t.project_id=c.project_id AND t.id=c.task_id
+        WHERE c.workspace_id=o.workspace_id AND c.project_id=o.project_id
+          AND c.generation=o.claim_generation
+          AND c.task_id=o.task_id AND c.state='active'
+          AND COALESCE(c.last_progress_at,c.acquired_at)
+            <= clock_timestamp() - INTERVAL '168 hours'
+          AND t.lifecycle='in_progress' AND t.trashed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM public.task_review_pending p
+            WHERE p.workspace_id=c.workspace_id AND p.project_id=c.project_id
+              AND p.task_id=c.task_id)
+      ) THEN 'reminder_source_ineligible'
+      ELSE NULL
+    END AS code
+    FROM public.reminder_occurrences o
+    LEFT JOIN public.reminder_preferences rp ON rp.workspace_id=o.workspace_id
+      AND rp.principal_id=o.recipient_id
+    LEFT JOIN public.projects p ON p.workspace_id=o.workspace_id
+      AND p.id=o.project_id
+    WHERE o.workspace_id=$1 AND o.notification_id=$2`,
+    [workspaceId, notificationId],
+  );
+  const row = rows[0];
+  if (row === undefined) return 'reminder_source_ineligible';
+  return (row.code as ReminderSuppressionCode | null) ?? null;
+}
+
 async function emitCandidate(
   client: PoolClient,
   workspaceId: string,
@@ -682,6 +820,50 @@ async function emitCandidate(
     ],
   );
   if (linked.rowCount !== 1) throw new DomainError('service_unavailable');
+  // Queue optional provider delivery in the same outbox transaction, but only
+  // for this recipient's current verified, enabled and still-bound channels.
+  // The captured payload is the existing bounded snapshot; it carries no
+  // destination and the system label is never a human author. An absent or
+  // unverified channel leaves the reminder inbox-only.
+  await client.query(
+    `WITH eligible AS (
+      SELECT c.channel,c.binding_id
+      FROM public.notification_channels c
+      WHERE c.workspace_id=$1 AND c.principal_id=$2
+        AND c.enabled AND c.verified_at IS NOT NULL
+        AND c.binding_id IS NOT NULL AND c.destination IS NOT NULL
+      ORDER BY c.channel
+      FOR SHARE
+    )
+    INSERT INTO public.notification_deliveries
+      (workspace_id,project_id,notification_id,channel,state,locale,
+       template_version,binding_id,payload,created_at)
+    SELECT $1,$3,$4,e.channel,'pending',$5,1,e.binding_id,
+      jsonb_build_object(
+        'projectName',p.name,
+        'actorName',$8,
+        'taskId',$6::uuid,
+        'taskNumber',t.number,
+        'taskTitle',t.title,
+        'questionId',$7::uuid
+      ),
+      clock_timestamp()
+    FROM eligible e
+    JOIN public.projects p ON p.workspace_id=$1 AND p.id=$3
+    LEFT JOIN public.tasks t ON t.workspace_id=$1
+      AND t.project_id=$3 AND t.id=$6::uuid
+    ON CONFLICT (notification_id,channel) DO NOTHING`,
+    [
+      workspaceId,
+      recipientId,
+      candidate.project_id,
+      inserted.id,
+      preferences.locale,
+      taskId,
+      questionId,
+      'ArkeBraid',
+    ],
+  );
   return true;
 }
 

@@ -1892,7 +1892,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       '/api/v1/reminder-preferences': {
         get: operation(
           'getReminderPreferences',
-          'Read the human owner’s reminder opt-in',
+          'Read the current human’s reminder opt-in',
           {
             200: response(
               'ReminderPreferencesResponse',
@@ -1907,7 +1907,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ),
         patch: operation(
           'updateReminderPreferences',
-          'Set the human owner’s reminder opt-in',
+          'Set the current human’s reminder opt-in',
           {
             200: response(
               'ReminderPreferencesResponse',
@@ -1917,11 +1917,21 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
           {
             security: cookie,
-            parameters: versioned,
+            parameters: [
+              {
+                ...projectViewVersionHeader,
+                name: 'If-Match',
+                in: 'header',
+                required: true,
+                description:
+                  'One strong quoted decimal version, at most 2147483647. Version "0" creates the caller’s first saved reminder preferences. Missing, weak, wildcard, malformed, multi-valued or stale preconditions return 409 conflict_stale_version.',
+              },
+              parameter('CsrfToken'),
+            ],
             requestBody: jsonBody('ReminderPreferencesPatch'),
             ...mutation,
             description:
-              'Human session only. Only the four boolean categories are writable; an omitted category keeps its previous value. The first save uses If-Match "0" and creates version one. No audit payload or external delivery is created.',
+              'Human session only. Only the four boolean categories are writable; an omitted category keeps its previous value. The first save uses If-Match "0" and creates version one. No audit payload is created; only an opted-in verified channel queues a system-attributed delivery.',
           },
           true,
           true,

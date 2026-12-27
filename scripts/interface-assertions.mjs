@@ -820,6 +820,76 @@ function executionSnapshot(taskId, projectId = fixture.executionProjectId) {
   return JSON.parse(result.stdout);
 }
 
+/**
+ * Schedules the real reminder pass against only this disposable browser
+ * database, using the same private-driver guards as executionSnapshot.
+ * The pass is the production domain code, not a direct insert, so the helper
+ * exercises the same candidate, opt-in and occurrence rules the worker uses.
+ */
+function scheduleDueReminder(taskId, projectId) {
+  if (
+    process.env.ARKEBRAID_BROWSER_DATABASE !== '1' ||
+    !/^arkebraid-browser-[0-9a-f]{10}_default$/.test(fixture.dockerNetwork) ||
+    !/^[0-9a-f-]{36}$/.test(taskId) ||
+    !/^[0-9a-f-]{36}$/.test(projectId)
+  )
+    throw new Error('Reminder evidence requires the private browser driver.');
+  const result = spawnSync(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '-i',
+      '--network',
+      fixture.dockerNetwork,
+      '--label',
+      `com.docker.compose.project=${fixture.dockerNetwork.slice(0, -8)}`,
+      '--label',
+      'com.docker.compose.service=browser-reminder',
+      '--env',
+      'DATABASE_URL',
+      'arkebraid:test-runtime-build',
+      'node',
+      '--input-type=module',
+      '-e',
+      `import assert from 'node:assert/strict';
+       import {createDatabase,INITIAL_WORKSPACE_ID} from './packages/db/dist/index.js';
+       import {runReminderPass} from './packages/domain/dist/index.js';
+       const url=new URL(process.env.DATABASE_URL);
+       assert.equal(url.hostname,'postgres'); assert.equal(url.username,'arkebraid_browser');
+       assert.equal(url.pathname,'/arkebraid_browser');
+       let input=''; for await(const chunk of process.stdin) input+=chunk;
+       const f=JSON.parse(input), d=createDatabase(process.env.DATABASE_URL);
+       try {
+         const task=await d.pool.query('SELECT id,project_id,assignee_id,lifecycle,version FROM tasks WHERE workspace_id=$1 AND id=$2 AND project_id=ANY($3::uuid[])',
+           [INITIAL_WORKSPACE_ID,f.taskId,f.projects]);
+         assert.equal(task.rowCount,1);
+         assert.equal(task.rows[0].assignee_id,f.ownerId);
+         assert.ok(task.rows[0].lifecycle==='open'||task.rows[0].lifecycle==='in_progress');
+         const result=await runReminderPass(d.pool,{limits:{recipients:1,recipientPages:1,perKind:4,total:8}});
+         const occurrence=await d.pool.query('SELECT notification_id FROM reminder_occurrences WHERE workspace_id=$1 AND project_id=$2 AND recipient_id=$3 AND kind=$4 AND subject_id=$5',
+           [INITIAL_WORKSPACE_ID,task.rows[0].project_id,f.ownerId,'due_tasks',f.taskId]);
+         assert.equal(occurrence.rowCount,1);
+         process.stdout.write(JSON.stringify({emitted:result.emitted,notificationId:occurrence.rows[0].notification_id}));
+       } finally {await d.close();}`,
+    ],
+    {
+      input: JSON.stringify({
+        taskId,
+        projectId,
+        ownerId: fixture.ownerId,
+        projects: [projectId],
+      }),
+      encoding: 'utf8',
+      timeout: 30_000,
+      maxBuffer: 1024 * 1024,
+    },
+  );
+  if (result.error || result.status !== 0)
+    throw new Error('Private reminder scheduling inspection failed.');
+  return JSON.parse(result.stdout);
+}
+
 async function openExecutionTask(id, projectId = fixture.executionProjectId) {
   await settings();
   await navigate(`#projects/${projectId}`);
@@ -5825,6 +5895,97 @@ try {
       await save.click();
       await expect(capability('maintain')).toBeVisible();
       await display(previousLocale, previousTheme);
+    },
+    { responsive: true },
+  );
+  await check(
+    'WP10 work reminders respect opt-in and preserve the underlying task',
+    async () => {
+      const previousLocale = await page.locator('html').getAttribute('lang');
+      const previousTheme = await page
+        .locator('html')
+        .getAttribute('data-theme-preference');
+      try {
+        await settings();
+        await display('en', undefined);
+        const toggle = page.getByTestId('reminder-due_tasks-toggle');
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+        const prefs = await coreApi('GET', '/reminder-preferences');
+        assert.deepEqual(prefs.reminders, {
+          due_tasks: true,
+          unanswered_questions: false,
+          review_pending: false,
+          stale_progress: false,
+        });
+        assert.equal(prefs.version, 1);
+        const task = await executionTask('WP10 due reminder task', {
+          assignee_id: fixture.ownerId,
+          due_date: '2020-01-01',
+        });
+        const before = await freshExecution(task.id);
+        assert.equal(before.lifecycle, 'open');
+        const scheduled = scheduleDueReminder(
+          task.id,
+          fixture.executionProjectId,
+        );
+        assert.equal(scheduled.emitted, 1);
+        await navigate('#inbox');
+        await expect(page.getByTestId('workspace-inbox')).toBeVisible();
+        const reminders = await coreApi(
+          'GET',
+          '/notifications?state=all&review=true&reminders=true',
+        );
+        const reminder = reminders.notifications.find(
+          (item) => item.id === scheduled.notificationId,
+        );
+        assert.ok(reminder);
+        assert.equal(reminder.event, 'task_due_reminder');
+        assert.equal(reminder.task_id, task.id);
+        const legacy = await coreApi('GET', '/notifications');
+        assert.equal(
+          legacy.notifications.some(
+            (item) => item.id === scheduled.notificationId,
+          ),
+          false,
+        );
+        const link = page.getByTestId(
+          `notification-link-${scheduled.notificationId}`,
+        );
+        await expect(link).toBeVisible();
+        await expect(link).toContainText('Automatic reminder');
+        await expect(link).toContainText('Task');
+        await display('de', undefined);
+        await expect(link).toContainText('Automatische Erinnerung');
+        await display('en', undefined);
+        const mark = page.getByTestId(
+          `notification-mark-read-${scheduled.notificationId}`,
+        );
+        await mark.click();
+        await expect(mark).toHaveCount(0);
+        const after = await freshExecution(task.id);
+        assert.equal(after.version, before.version);
+        assert.equal(after.lifecycle, before.lifecycle);
+        assert.equal(after.due_date, before.due_date);
+        const read = await coreApi(
+          'GET',
+          '/notifications?state=all&review=true&reminders=true',
+        );
+        assert.ok(
+          read.notifications.find(
+            (item) => item.id === scheduled.notificationId,
+          ).read_at,
+        );
+        await scanCurrent('WP10 work reminders');
+      } finally {
+        await settings();
+        const toggle = page.getByTestId('reminder-due_tasks-toggle');
+        if ((await toggle.getAttribute('aria-pressed')) === 'true')
+          await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+        await display(previousLocale, previousTheme);
+      }
     },
     { responsive: true },
   );

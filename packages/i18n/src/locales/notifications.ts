@@ -20,6 +20,12 @@ export const notifications = {
     task_assigned: 'A task was assigned to you',
     task_review_requested: 'A task is waiting for your review',
     task_review_decided: 'Your submitted task was reviewed',
+    task_due_reminder: 'A task you are assigned is due',
+    question_unanswered_reminder:
+      'A question addressed to you is still unanswered',
+    task_review_pending_reminder: 'A task is still waiting for your review',
+    task_progress_stale_reminder:
+      'Work you maintain has had no progress for seven days',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} addressed a question to you in {{projectName}}.',
@@ -35,6 +41,14 @@ export const notifications = {
       '{{actorName}} submitted a task for review in {{projectName}}.',
     email_summary_task_review_decided:
       '{{actorName}} decided on your submitted task in {{projectName}}.',
+    email_summary_task_due_reminder:
+      'A task assigned to you in {{projectName}} is due.',
+    email_summary_question_unanswered_reminder:
+      'A question addressed to you in {{projectName}} is still unanswered.',
+    email_summary_task_review_pending_reminder:
+      'A task in {{projectName}} is still waiting for your review.',
+    email_summary_task_progress_stale_reminder:
+      'Work you maintain in {{projectName}} has had no progress for seven days.',
     email_project: 'Project',
     email_requester: 'From',
     email_task: 'Task',
@@ -55,6 +69,14 @@ export const notifications = {
       '{{actorName}} submitted a task for review in {{projectName}}.',
     telegram_summary_task_review_decided:
       '{{actorName}} decided on your submitted task in {{projectName}}.',
+    telegram_summary_task_due_reminder:
+      'A task assigned to you in {{projectName}} is due.',
+    telegram_summary_question_unanswered_reminder:
+      'A question addressed to you in {{projectName}} is still unanswered.',
+    telegram_summary_task_review_pending_reminder:
+      'A task in {{projectName}} is still waiting for your review.',
+    telegram_summary_task_progress_stale_reminder:
+      'Work you maintain in {{projectName}} has had no progress for seven days.',
     telegram_task: 'Task',
     telegram_link: 'Open this notification in ArkeBraid',
     telegram_security:
@@ -68,6 +90,27 @@ export const notifications = {
     telegram: 'Telegram',
     allow_email: 'Allow email notifications',
     allow_telegram: 'Allow Telegram notifications',
+    reminderSettingsTitle: 'Work reminders',
+    reminderSettingsDescription:
+      'Get one automatic reminder per local day for work that needs attention. Every category is off until you turn it on, and reminders only use your verified channels.',
+    reminder_due_tasks: 'Tasks due',
+    reminder_due_tasks_help: 'A task assigned to you reaches its due date.',
+    reminder_unanswered_questions: 'Unanswered questions',
+    reminder_unanswered_questions_help:
+      'A question addressed to you stays open.',
+    reminder_review_pending: 'Reviews waiting',
+    reminder_review_pending_help: 'A submitted task waits for your review.',
+    reminder_stale_progress: 'Stalled work',
+    reminder_stale_progress_help:
+      'Work you maintain has no progress for seven days.',
+    reminderAllowNamed: 'Allow {{category}} reminders',
+    reminderSaving: 'Saving reminder preferences…',
+    reminderSaved: 'Reminder preferences saved.',
+    reminderConflict:
+      'These reminder preferences changed elsewhere. Review the latest settings before making another change.',
+    reminderSystem: 'Automatic reminder',
+    reminderSourceTask: 'Task',
+    reminderSourceQuestion: 'Question',
     settingsConflict:
       'These preferences changed elsewhere. Review the latest settings before making another change.',
     saving: 'Saving notification preferences…',
@@ -156,6 +199,12 @@ export const notifications = {
     task_assigned: 'Dir wurde eine Aufgabe zugewiesen',
     task_review_requested: 'Eine Aufgabe wartet auf deine Prüfung',
     task_review_decided: 'Deine eingereichte Aufgabe wurde geprüft',
+    task_due_reminder: 'Eine dir zugewiesene Aufgabe ist fällig',
+    question_unanswered_reminder:
+      'Eine an dich gerichtete Frage ist noch unbeantwortet',
+    task_review_pending_reminder: 'Eine Aufgabe wartet noch auf deine Prüfung',
+    task_progress_stale_reminder:
+      'Von dir gepflegte Arbeit hat seit sieben Tagen keine Fortschritte',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} hat eine Frage an dich in {{projectName}} gerichtet.',
@@ -171,6 +220,14 @@ export const notifications = {
       '{{actorName}} hat eine Aufgabe in {{projectName}} zur Prüfung eingereicht.',
     email_summary_task_review_decided:
       '{{actorName}} hat über deine eingereichte Aufgabe in {{projectName}} entschieden.',
+    email_summary_task_due_reminder:
+      'Eine dir in {{projectName}} zugewiesene Aufgabe ist fällig.',
+    email_summary_question_unanswered_reminder:
+      'Eine an dich in {{projectName}} gerichtete Frage ist noch unbeantwortet.',
+    email_summary_task_review_pending_reminder:
+      'Eine Aufgabe in {{projectName}} wartet noch auf deine Prüfung.',
+    email_summary_task_progress_stale_reminder:
+      'Von dir in {{projectName}} gepflegte Arbeit hat seit sieben Tagen keine Fortschritte.',
     email_project: 'Projekt',
     email_requester: 'Absender',
     email_task: 'Aufgabe',
@@ -191,6 +248,14 @@ export const notifications = {
       '{{actorName}} hat eine Aufgabe in {{projectName}} zur Prüfung eingereicht.',
     telegram_summary_task_review_decided:
       '{{actorName}} hat über deine eingereichte Aufgabe in {{projectName}} entschieden.',
+    telegram_summary_task_due_reminder:
+      'Eine dir in {{projectName}} zugewiesene Aufgabe ist fällig.',
+    telegram_summary_question_unanswered_reminder:
+      'Eine an dich in {{projectName}} gerichtete Frage ist noch unbeantwortet.',
+    telegram_summary_task_review_pending_reminder:
+      'Eine Aufgabe in {{projectName}} wartet noch auf deine Prüfung.',
+    telegram_summary_task_progress_stale_reminder:
+      'Von dir in {{projectName}} gepflegte Arbeit hat seit sieben Tagen keine Fortschritte.',
     telegram_task: 'Aufgabe',
     telegram_link: 'Diese Benachrichtigung in ArkeBraid öffnen',
     telegram_security:
@@ -204,6 +269,29 @@ export const notifications = {
     telegram: 'Telegram',
     allow_email: 'E-Mail-Benachrichtigungen erlauben',
     allow_telegram: 'Telegram-Benachrichtigungen erlauben',
+    reminderSettingsTitle: 'Arbeitserinnerungen',
+    reminderSettingsDescription:
+      'Erhalte eine automatische Erinnerung pro lokalem Tag für Arbeit, die Aufmerksamkeit braucht. Jede Kategorie ist aus, bis du sie aktivierst; Erinnerungen nutzen nur deine bestätigten Kanäle.',
+    reminder_due_tasks: 'Fällige Aufgaben',
+    reminder_due_tasks_help:
+      'Eine dir zugewiesene Aufgabe erreicht ihr Fälligkeitsdatum.',
+    reminder_unanswered_questions: 'Unbeantwortete Fragen',
+    reminder_unanswered_questions_help:
+      'Eine an dich gerichtete Frage bleibt offen.',
+    reminder_review_pending: 'Ausstehende Prüfungen',
+    reminder_review_pending_help:
+      'Eine eingereichte Aufgabe wartet auf deine Prüfung.',
+    reminder_stale_progress: 'Stillstehende Arbeit',
+    reminder_stale_progress_help:
+      'Von dir gepflegte Arbeit hat sieben Tage lang keine Fortschritte.',
+    reminderAllowNamed: 'Erinnerungen für {{category}} erlauben',
+    reminderSaving: 'Erinnerungseinstellungen werden gespeichert …',
+    reminderSaved: 'Erinnerungseinstellungen gespeichert.',
+    reminderConflict:
+      'Diese Erinnerungseinstellungen wurden an anderer Stelle geändert. Prüfe den aktuellen Stand, bevor du etwas änderst.',
+    reminderSystem: 'Automatische Erinnerung',
+    reminderSourceTask: 'Aufgabe',
+    reminderSourceQuestion: 'Frage',
     settingsConflict:
       'Diese Einstellungen wurden an anderer Stelle geändert. Prüfe den aktuellen Stand, bevor du etwas änderst.',
     saving: 'Benachrichtigungseinstellungen werden gespeichert …',
@@ -292,6 +380,12 @@ export const notifications = {
     task_assigned: 'Te han asignado una tarea',
     task_review_requested: 'Una tarea espera tu revisión',
     task_review_decided: 'Tu tarea enviada fue revisada',
+    task_due_reminder: 'Una tarea asignada a ti vence',
+    question_unanswered_reminder:
+      'Una pregunta dirigida a ti sigue sin respuesta',
+    task_review_pending_reminder: 'Una tarea sigue esperando tu revisión',
+    task_progress_stale_reminder:
+      'El trabajo que mantienes lleva siete días sin avances',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} te ha dirigido una pregunta en {{projectName}}.',
@@ -307,6 +401,14 @@ export const notifications = {
       '{{actorName}} ha enviado una tarea a revisión en {{projectName}}.',
     email_summary_task_review_decided:
       '{{actorName}} ha decidido sobre tu tarea enviada en {{projectName}}.',
+    email_summary_task_due_reminder:
+      'Una tarea asignada a ti en {{projectName}} vence.',
+    email_summary_question_unanswered_reminder:
+      'Una pregunta dirigida a ti en {{projectName}} sigue sin respuesta.',
+    email_summary_task_review_pending_reminder:
+      'Una tarea en {{projectName}} sigue esperando tu revisión.',
+    email_summary_task_progress_stale_reminder:
+      'El trabajo que mantienes en {{projectName}} lleva siete días sin avances.',
     email_project: 'Proyecto',
     email_requester: 'Remitente',
     email_task: 'Tarea',
@@ -327,6 +429,14 @@ export const notifications = {
       '{{actorName}} ha enviado una tarea a revisión en {{projectName}}.',
     telegram_summary_task_review_decided:
       '{{actorName}} ha decidido sobre tu tarea enviada en {{projectName}}.',
+    telegram_summary_task_due_reminder:
+      'Una tarea asignada a ti en {{projectName}} vence.',
+    telegram_summary_question_unanswered_reminder:
+      'Una pregunta dirigida a ti en {{projectName}} sigue sin respuesta.',
+    telegram_summary_task_review_pending_reminder:
+      'Una tarea en {{projectName}} sigue esperando tu revisión.',
+    telegram_summary_task_progress_stale_reminder:
+      'El trabajo que mantienes en {{projectName}} lleva siete días sin avances.',
     telegram_task: 'Tarea',
     telegram_link: 'Abrir esta notificación en ArkeBraid',
     telegram_security:
@@ -340,6 +450,28 @@ export const notifications = {
     telegram: 'Telegram',
     allow_email: 'Permitir notificaciones por correo electrónico',
     allow_telegram: 'Permitir notificaciones por Telegram',
+    reminderSettingsTitle: 'Recordatorios de trabajo',
+    reminderSettingsDescription:
+      'Recibe un recordatorio automático por día local para el trabajo que requiere tu atención. Cada categoría está desactivada hasta que la actives, y los recordatorios solo usan tus canales verificados.',
+    reminder_due_tasks: 'Tareas vencidas',
+    reminder_due_tasks_help:
+      'Una tarea asignada a ti alcanza su fecha de vencimiento.',
+    reminder_unanswered_questions: 'Preguntas sin respuesta',
+    reminder_unanswered_questions_help:
+      'Una pregunta dirigida a ti sigue abierta.',
+    reminder_review_pending: 'Revisiones pendientes',
+    reminder_review_pending_help: 'Una tarea enviada espera tu revisión.',
+    reminder_stale_progress: 'Trabajo estancado',
+    reminder_stale_progress_help:
+      'El trabajo que mantienes lleva siete días sin avances.',
+    reminderAllowNamed: 'Permitir recordatorios de {{category}}',
+    reminderSaving: 'Guardando los ajustes de recordatorios…',
+    reminderSaved: 'Ajustes de recordatorios guardados.',
+    reminderConflict:
+      'Estos ajustes de recordatorios se han modificado en otro lugar. Revisa los ajustes actuales antes de hacer otro cambio.',
+    reminderSystem: 'Recordatorio automático',
+    reminderSourceTask: 'Tarea',
+    reminderSourceQuestion: 'Pregunta',
     settingsConflict:
       'Estos ajustes se han modificado en otro lugar. Revisa los ajustes actuales antes de hacer otro cambio.',
     saving: 'Guardando los ajustes de notificaciones…',
@@ -429,6 +561,12 @@ export const notifications = {
     task_assigned: 'Une tâche vous a été attribuée',
     task_review_requested: 'Une tâche attend votre révision',
     task_review_decided: 'Votre tâche soumise a été révisée',
+    task_due_reminder: 'Une tâche qui vous est attribuée arrive à échéance',
+    question_unanswered_reminder:
+      'Une question qui vous est adressée reste sans réponse',
+    task_review_pending_reminder: 'Une tâche attend toujours votre révision',
+    task_progress_stale_reminder:
+      'Un travail que vous suivez stagne depuis sept jours',
     email_subject: '[ArkeBraid] {{title}}',
     email_summary_question_created:
       '{{actorName}} vous a adressé une question dans {{projectName}}.',
@@ -444,6 +582,14 @@ export const notifications = {
       '{{actorName}} a soumis une tâche à révision dans {{projectName}}.',
     email_summary_task_review_decided:
       '{{actorName}} a statué sur votre tâche soumise dans {{projectName}}.',
+    email_summary_task_due_reminder:
+      'Une tâche qui vous est attribuée dans {{projectName}} arrive à échéance.',
+    email_summary_question_unanswered_reminder:
+      'Une question qui vous est adressée dans {{projectName}} reste sans réponse.',
+    email_summary_task_review_pending_reminder:
+      'Une tâche dans {{projectName}} attend toujours votre révision.',
+    email_summary_task_progress_stale_reminder:
+      'Un travail que vous suivez dans {{projectName}} stagne depuis sept jours.',
     email_project: 'Projet',
     email_requester: 'Expéditeur',
     email_task: 'Tâche',
@@ -464,6 +610,14 @@ export const notifications = {
       '{{actorName}} a soumis une tâche à révision dans {{projectName}}.',
     telegram_summary_task_review_decided:
       '{{actorName}} a statué sur votre tâche soumise dans {{projectName}}.',
+    telegram_summary_task_due_reminder:
+      'Une tâche qui vous est attribuée dans {{projectName}} arrive à échéance.',
+    telegram_summary_question_unanswered_reminder:
+      'Une question qui vous est adressée dans {{projectName}} reste sans réponse.',
+    telegram_summary_task_review_pending_reminder:
+      'Une tâche dans {{projectName}} attend toujours votre révision.',
+    telegram_summary_task_progress_stale_reminder:
+      'Un travail que vous suivez dans {{projectName}} stagne depuis sept jours.',
     telegram_task: 'Tâche',
     telegram_link: 'Ouvrir cette notification dans ArkeBraid',
     telegram_security:
@@ -477,6 +631,28 @@ export const notifications = {
     telegram: 'Telegram',
     allow_email: 'Autoriser les notifications par e-mail',
     allow_telegram: 'Autoriser les notifications par Telegram',
+    reminderSettingsTitle: 'Rappels de travail',
+    reminderSettingsDescription:
+      'Recevez un rappel automatique par jour local pour le travail qui demande votre attention. Chaque catégorie est désactivée jusqu’à son activation, et les rappels utilisent uniquement vos canaux vérifiés.',
+    reminder_due_tasks: 'Tâches à échéance',
+    reminder_due_tasks_help:
+      'Une tâche qui vous est attribuée atteint son échéance.',
+    reminder_unanswered_questions: 'Questions sans réponse',
+    reminder_unanswered_questions_help:
+      'Une question qui vous est adressée reste ouverte.',
+    reminder_review_pending: 'Révisions en attente',
+    reminder_review_pending_help: 'Une tâche soumise attend votre révision.',
+    reminder_stale_progress: 'Travail bloqué',
+    reminder_stale_progress_help:
+      'Un travail que vous suivez n’a pas progressé pendant sept jours.',
+    reminderAllowNamed: 'Autoriser les rappels pour {{category}}',
+    reminderSaving: 'Enregistrement des préférences de rappel…',
+    reminderSaved: 'Préférences de rappel enregistrées.',
+    reminderConflict:
+      'Ces préférences de rappel ont été modifiées ailleurs. Consultez les réglages actuels avant de faire un autre changement.',
+    reminderSystem: 'Rappel automatique',
+    reminderSourceTask: 'Tâche',
+    reminderSourceQuestion: 'Question',
     settingsConflict:
       'Ces préférences ont été modifiées ailleurs. Consultez les réglages actuels avant de faire un autre changement.',
     saving: 'Enregistrement des préférences de notification…',

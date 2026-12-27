@@ -26,6 +26,10 @@ const NOTIFICATION_EVENTS = [
   'task_assigned',
   'task_review_requested',
   'task_review_decided',
+  'task_due_reminder',
+  'question_unanswered_reminder',
+  'task_review_pending_reminder',
+  'task_progress_stale_reminder',
 ] as const;
 
 type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
