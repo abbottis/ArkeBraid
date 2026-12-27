@@ -413,9 +413,9 @@ attribution model are in [RECURRENCE_API.md](RECURRENCE_API.md).
 
 A reusable template is an inert, portable plan, separate from the versioned
 project export bundle. The `arkebraid.template` v1 document carries only planned
-task/project content and source-relative keys: it has no task, project,
-workspace or principal UUIDs, no history, no attribution and no authority. The
-REST surface is `/projects/{project_id}/templates`.
+task/project content and source-relative keys: its structured fields have no
+task, project, workspace or principal UUIDs, no history, no attribution and no
+authority. The REST surface is `/projects/{project_id}/templates`.
 
 Reads are the ordinary project read surface, so a named agent with read access
 may list, read or export. Every write is the ordinary project write surface and

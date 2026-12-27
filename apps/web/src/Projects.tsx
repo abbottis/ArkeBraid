@@ -30,6 +30,7 @@ import { AssignedView, InboxPreview } from './ProjectCollaboration.js';
 import { IdeasView } from './Ideas.js';
 import { ActivityView } from './Activity.js';
 import { RecurrenceSection } from './Recurrence.js';
+import { TemplatesSection } from './Templates.js';
 import { ProjectSettings } from './ProjectSettings.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
@@ -44,6 +45,7 @@ export type ProjectView =
         | 'ideas'
         | 'activity'
         | 'recurrence'
+        | 'templates'
         | 'manage';
     }
   | { kind: 'question'; questionId: string }
@@ -330,6 +332,12 @@ export function ProjectDetail({
       label: t('projectRecurrence'),
       testId: 'project-recurrence-open',
     },
+    {
+      kind: 'templates',
+      href: `${projectPath}/templates`,
+      label: t('projectTemplates'),
+      testId: 'project-templates-open',
+    },
     ...(canMaintain
       ? [
           {
@@ -553,6 +561,19 @@ export function ProjectDetail({
           projectStatus={item.status}
           canWrite={canWrite}
           draft={draft}
+        />
+      )}
+      {item && view.kind === 'templates' && (
+        <TemplatesSection
+          api={api}
+          projectId={item.id}
+          projectStatus={item.status}
+          canWrite={canWrite && item.status !== 'archived'}
+          workspaceRole={workspaceRole}
+          onOpenTask={openTask}
+          onOpenProject={(projectId) => {
+            location.hash = `#projects/${projectId}`;
+          }}
         />
       )}
       {item && view.kind === 'manage' && (

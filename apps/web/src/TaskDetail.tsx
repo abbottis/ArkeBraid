@@ -46,6 +46,7 @@ import {
   taskNumber,
 } from './TaskHierarchy.js';
 import { TaskPlanning } from './TaskPlanning.js';
+import { TaskTemplateCapture } from './Templates.js';
 import { TaskLinks } from './TaskLinks.js';
 import { TaskArtifactReferences } from './TaskArtifactReferences.js';
 import { TaskEvidence } from './TaskEvidence.js';
@@ -1232,6 +1233,18 @@ export function TaskDetail({
           {decisions}
         </section>
       )}
+      <TaskTemplateCapture
+        api={api}
+        projectId={projectId}
+        taskId={taskId}
+        title={item.title}
+        canCapture={
+          actorKind === 'human' &&
+          writing &&
+          status !== 'archived' &&
+          !isTrashed
+        }
+      />
       <TaskPlanning
         api={api}
         task={item}

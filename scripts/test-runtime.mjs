@@ -1941,7 +1941,7 @@ try {
   );
 
   await check(
-    'idle SIGTERM and explicit stop stay stopped, then manual candidate start preserves all 28 tables',
+    `idle SIGTERM and explicit stop stay stopped, then manual candidate start preserves all ${businessTables.length} business tables`,
     async () => {
       const before = snapshot();
       stopPair();

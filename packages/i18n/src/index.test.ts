@@ -35,6 +35,7 @@ describe('createI18n', () => {
       'notifications',
       'decisions',
       'recurrence',
+      'templates',
     ]);
     expect(instance.options.initAsync).toBe(false);
     expect(instance.options.interpolation?.escapeValue).toBe(false);

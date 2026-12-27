@@ -13,6 +13,7 @@ import { viewPreferences } from './viewPreferences.js';
 import { notifications } from './notifications.js';
 import { decisions } from './decisions.js';
 import { recurrence } from './recurrence.js';
+import { templates } from './templates.js';
 
 export const resources = {
   en: {
@@ -27,6 +28,7 @@ export const resources = {
     notifications: notifications.en,
     decisions: decisions.en,
     recurrence: recurrence.en,
+    templates: templates.en,
   },
   de: {
     ...de,
@@ -40,6 +42,7 @@ export const resources = {
     notifications: notifications.de,
     decisions: decisions.de,
     recurrence: recurrence.de,
+    templates: templates.de,
   },
   es: {
     ...es,
@@ -53,6 +56,7 @@ export const resources = {
     notifications: notifications.es,
     decisions: decisions.es,
     recurrence: recurrence.es,
+    templates: templates.es,
   },
   fr: {
     ...fr,
@@ -66,5 +70,6 @@ export const resources = {
     notifications: notifications.fr,
     decisions: decisions.fr,
     recurrence: recurrence.fr,
+    templates: templates.fr,
   },
 } satisfies Resource;

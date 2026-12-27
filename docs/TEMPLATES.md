@@ -1,9 +1,12 @@
 # Reusable templates
 
 A reusable template is an inert, portable plan. It is deliberately separate from
-the versioned [project export](PROJECT_PORTABILITY.md) bundle: a bundle restores
-one project's complete state, while a template carries only planned content and
-can be applied into a chosen local project.
+the versioned [project export](PROJECT_PORTABILITY.md) bundle and from a full
+database backup. A project export carries that project's versioned projections
+and intentionally omits active runtime state; a full database backup is a
+different operational artefact. A template carries only planned content and is
+applied later: a task template into its owning project, or a project template as a
+new project.
 
 ## Portable document (`arkebraid.template`, schema version 1)
 
@@ -19,11 +22,12 @@ The document is strict JSON with `format: "arkebraid.template"` and
   `objective` and `working_rules`.
 
 Only source-relative keys are allowed. Keys are 1–64 lowercase letters, digits,
-`.`, `_` or `-`, and are never UUID-shaped. The document carries no task,
+`.`, `_` or `-`, and are never UUID-shaped. Structured fields carry no task,
 project, workspace or principal UUIDs, no timestamps, no history, no actual
-ownership and no authority. An external dependency is represented only by a
-marker naming the local node and the edge direction; the outside identity and
-any raw edge count stay outside the document.
+ownership and no authority. Free-text fields are authored content and may
+contain arbitrary text, so review it before sharing the document. Capture emits
+at most one external marker per planned node and direction; the outside identity
+and any raw edge count stay outside the document.
 
 Limits: 50 nodes, depth 8, 200 dependency edges, 20 labels, 20 labels per node,
 200 external-edge markers, and a total compact UTF-8 document of 1 MiB. A task

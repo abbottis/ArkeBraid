@@ -76,6 +76,7 @@ export const de = {
     projectCreated: 'Projekt erstellt.',
     projectQuestions: 'Fragen',
     projectDecisions: 'Entscheidungen',
+    projectTemplates: 'Wiederverwendbare Vorlagen',
     projectRecurrence: 'Wiederkehrende Arbeit',
     assignedToMe: 'Mir zugewiesen',
     inboxPreview: 'Postfachvorschau',

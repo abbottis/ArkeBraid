@@ -4,12 +4,13 @@ Project export and import move a project's planning state between instances.
 The wire format is versioned so a newer export can still be read by an older
 client and an older export can still be imported by a newer one.
 
-Project export/import moves **one project's complete state**, including
-identifiers and history. It is not a reusable template format. Reusable
-templates use the separate inert `arkebraid.template` v1 document and the
-`/api/v1/projects/{project_id}/templates` routes; they carry no task, project,
-workspace or principal identifiers, no history and no authority, and applying
-one creates ordinary local work. See [CORE_API.md](CORE_API.md#reusable-templates)
+Project export/import moves **one project's versioned projections**, including
+identifiers and history, and intentionally omits active runtime state; it is not
+a full database backup. It is not a reusable template format. Reusable templates
+use the separate inert `arkebraid.template` v1 document and the
+`/api/v1/projects/{project_id}/templates` routes; their structured fields carry
+no task, project, workspace or principal identifiers, no history and no
+authority, and applying one creates ordinary local work. See [CORE_API.md](CORE_API.md#reusable-templates)
 and [TEMPLATES.md](TEMPLATES.md). Template import never restores a project
 bundle.
 
