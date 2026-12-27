@@ -36,6 +36,12 @@ clients and their verification status.
   after a fresh state read and confirmation that the previous writer has
   stopped. A released or invalidated claim requires a fresh eligible acquisition;
   a stale, foreign or inaccessible claim must not be used.
+- A context snapshot, when the project owner opted in, is a bounded historical
+  observation for one past claim, not part of this read-only startup context.
+  Read it on demand with `get_task` plus the optional `claim_generation`, or
+  with `GET /tasks/:task_id/claim-context/:generation`; it never grants
+  authority and never replaces a fresh read. See
+  [context snapshots](CONTEXT_SNAPSHOTS.md).
 - For distinct accountable writers, configure separately named agents with
   distinct, correctly scoped credentials. Do not share or inherit a parent's
   writer credential; alternatively make the parent the sole ArkeBraid writer.

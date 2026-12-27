@@ -7177,6 +7177,61 @@ try {
         await assertMinimumTarget(page.getByTestId('project-milestones-open'));
         await scanCurrent('WP13 milestones');
         await screenshot('wp13-milestones-phone-en-dark.png');
+
+        // WP14 context history: the owner opts in and back out explicitly.
+        // coreApi already prefixes /api/v1, so the route here is project-scoped.
+        const policyPath = `/projects/${project.id}/context-policy`;
+        await navigate(`#projects/${project.id}/manage`);
+        await expect(page.getByTestId('project-manage-view')).toBeVisible();
+        const contextToggle = page.getByTestId('project-context-policy');
+        const contextSave = page.getByTestId('project-context-policy-save');
+        // Loading the default-off policy never writes and states its bounds.
+        await expect(contextToggle).toBeEnabled();
+        await expect(contextToggle).not.toBeChecked();
+        await expect(contextSave).toBeDisabled();
+        await expect(
+          page.getByTestId('project-context-policy-bounds'),
+        ).toContainText('256');
+        await expect(
+          page.getByTestId('project-context-policy-access'),
+        ).toContainText('Disabling stops new copies');
+        assert.equal((await coreApi('GET', policyPath)).mode, 'disabled');
+
+        await contextToggle.check();
+        await expect(contextSave).toBeEnabled();
+        const contextOnResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `/api/v1${policyPath}` &&
+            response.request().method() === 'PUT',
+        );
+        await contextSave.click();
+        const contextOn = await bounded(contextOnResponse);
+        assert.equal(contextOn.status(), 200);
+        assert.equal((await contextOn.json()).mode, 'enabled');
+        await expect(
+          page.getByTestId('project-context-policy-saved'),
+        ).toBeVisible();
+        assert.equal((await coreApi('GET', policyPath)).mode, 'enabled');
+
+        await expect(contextToggle).toBeChecked();
+        await contextToggle.uncheck();
+        await expect(contextSave).toBeEnabled();
+        const contextOffResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname === `/api/v1${policyPath}` &&
+            response.request().method() === 'PUT',
+        );
+        await contextSave.click();
+        const contextOff = await bounded(contextOffResponse);
+        assert.equal(contextOff.status(), 200);
+        assert.equal((await contextOff.json()).mode, 'disabled');
+        await expect(
+          page.getByTestId('project-context-policy-saved'),
+        ).toBeVisible();
+        assert.equal((await coreApi('GET', policyPath)).mode, 'disabled');
+        console.log(
+          'PASS WP14 context history is an explicit owner project opt-in',
+        );
       } finally {
         await page.setViewportSize(previousViewport);
         if (previousHash !== '') await navigate(previousHash);

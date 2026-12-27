@@ -108,6 +108,7 @@ reclassified.
 | Decision records (WP04)                           | Later candidate       | Released                         | Implemented on main after 0.2.1                    |
 | Structured artifact references (WP05)             | Later candidate       | Released                         | Implemented on main after 0.2.1                    |
 | Granular agent capabilities (WP07)                | Later candidate       | Implemented on main              | Governance, below                                  |
+| Context snapshots (WP14)                          | Later candidate       | Implemented; publication pending | Governance, below                                  |
 | Automated OpenAPI contract matrix                 | Engineering follow-up | Released                         | Cross-cutting QA, below                            |
 | Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released                         | Implemented on main after 0.2.1                    |
 | Matched cross-harness comparison (WP06)           | Later candidate       | Proposed                         | Cross-cutting QA, below                            |
@@ -270,8 +271,26 @@ and optional; final release and publication remain owner-approved.
   carries an explicit agent-route classification at startup, and only `GET`/`HEAD`
   may inherit a read class. Broader client support and performance work remain
   open.
-- **Context snapshots (WP14).** Proposed. Captured, reproducible views of project
-  context for an agent session.
+- **Context snapshots (WP14).** Implemented; publication pending. Optional,
+  default-off per-project retention of the exact working rules and acceptance
+  criteria that were in force for a task claim, beside an always-captured,
+  bounded metadata observation. Every genuine fresh normal claim records
+  metadata (accepted decisions, local dependency edges with their observed
+  satisfied state, the acknowledged handoff, same-task artifact and evidence
+  ids, a boolean redacted cross-project marker, and explicit truncation and
+  missing lists) inside the existing claim transaction; only an owner-enabled
+  project policy additionally retains the two authored texts, up to 256 claims,
+  8 MiB of retained text per project and 160,000 bytes per claim, with no
+  pruning and an explicit capacity state. The policy is read and written by a
+  current active human workspace-owner session through the versioned project
+  route. Retained text is returned only to the original claimant with current
+  task access, or to a current active human workspace owner or a current human
+  maintainer of that exact project; every other reader receives a restricted
+  state with no content or sizes. The existing `get_task` tool gains one
+  optional `claim_generation` for the historical read; there is no policy
+  mutation tool, no new MCP resource, and snapshots are excluded from the
+  read-only startup context, MCP resources and V1–V7 project transfer. See
+  [Context snapshots](CONTEXT_SNAPSHOTS.md).
 
 ### Interoperability
 

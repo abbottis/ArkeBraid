@@ -133,9 +133,9 @@ are absent from discovery rather than denied at call time.
 | `GET /api/v1/projects/:project_id/context`                                   | `get_project_context`                                                                                                |
 | `GET /api/v1/projects/:project_id/review-policy`                             | `get_project_review_policy`                                                                                          |
 | `PUT /api/v1/projects/:project_id/review-policy`                             | Excluded: owner-only review-policy administration                                                                    |
-| `GET /api/v1/projects/:project_id/context-policy`                            | Excluded: project context-retention policy; S3 decides the surface.                                                  |
-| `PUT /api/v1/projects/:project_id/context-policy`                            | Excluded: owner-only context-retention policy administration.                                                        |
-| `GET /api/v1/tasks/:task_id/claim-context/:generation`                       | Excluded: claim-context read; S3 decides the surface.                                                                |
+| `GET /api/v1/projects/:project_id/context-policy`                            | Excluded: project context-retention policy administration                                                            |
+| `PUT /api/v1/projects/:project_id/context-policy`                            | Excluded: owner-only context-retention policy administration                                                         |
+| `GET /api/v1/tasks/:task_id/claim-context/:generation`                       | `get_task`                                                                                                           |
 | `GET /api/v1/review-queue`                                                   | Excluded: human reviewer queue; agent identities never receive entries                                               |
 | `PATCH /api/v1/projects/:project_id`                                         | `update_project`                                                                                                     |
 | `POST /api/v1/projects/:project_id/pause`                                    | `transition_project` (`action: "pause"`)                                                                             |
@@ -332,6 +332,31 @@ readable project in the workspace and `404 not_found` otherwise.
 
 Current task reads expose `origin_idea_id` for tasks converted from ideas.
 Idea conversion returns the created task record.
+
+`get_task` reads the current task unless the caller supplies the optional
+`claim_generation` argument. With it, the tool reads the bounded historical
+observation for exactly that past claim through the task-scoped route; without
+it, the input, output shape and current-state semantics are unchanged. Locate a
+real generation from the `active_claim.generation` that `get_task` and
+`start_task` return, from a generation you saved earlier, or from the known
+generation on task progress or completion; the submission contract does not
+carry a claim generation. The historical read is scoped to the task and the
+exact claim generation: a generation that never existed or belongs to another
+task returns `404 not_found`, while every real scoped claim that has no
+snapshot, including quick-completion and recovery generations, returns
+`state: "legacy"`, and a captured claim returns its stored `schema_version`,
+`captured_at`, `author_id`, `project_version`, `task_version` and `metadata`.
+Current project version comes from `get_project` and the current task version
+from the unparameterised `get_task`; the historical
+`project_version`/`task_version` are the values at capture time and are never
+substituted for legacy or missing records. Retained working rules and
+acceptance criteria appear only in `text` when the caller is the original
+claimant or a current authorized human owner/maintainer; every other reader
+receives `text: {state: "restricted"}` with no content or sizes. `text.state`
+is `captured`, `disabled`, `capacity` or `restricted`, and the response never
+implies content when none was captured. `claim_generation` is read-only: it
+never grants authority, reopens a task or changes the current record, and it
+is not a policy control.
 
 The project summary is the canonical `GET /api/v1/projects/:project_id/context`
 read. It runs in one repeatable-read read-only transaction and reports a

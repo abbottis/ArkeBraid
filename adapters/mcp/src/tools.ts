@@ -7,6 +7,7 @@ import {
   commentListQuerySchema,
   commentListResponseSchema,
   commentSchema,
+  contextSnapshotReadSchema,
   decisionCreateSchema,
   decisionDetailSchema,
   decisionIdSchema,
@@ -880,10 +881,16 @@ export function registerArkeBraidTools(
   );
   register(
     'get_task',
-    'Read current task metadata, claim generation and completion result.',
-    taskSelector,
+    'Read current task metadata, claim generation and completion result. Pass claim_generation to read the bounded historical observation for exactly that past claim instead of the current task; the response states legacy, captured or not-found, and whether retained text is captured, disabled, at capacity or restricted.',
+    taskSelector.extend({ claim_generation: z.uuid().optional() }),
     'read',
-    ({ task_id }) => client.request(`/tasks/${task_id}`, taskSchema),
+    ({ task_id, claim_generation: claimGeneration }) =>
+      claimGeneration === undefined
+        ? client.request(`/tasks/${task_id}`, taskSchema)
+        : client.request(
+            `/tasks/${task_id}/claim-context/${claimGeneration}`,
+            contextSnapshotReadSchema,
+          ),
   );
   register(
     'create_task',
