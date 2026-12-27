@@ -8,6 +8,8 @@ type QuestionEvent =
   | 'question_reassigned'
   | 'question_answered';
 
+type ReviewEvent = 'task_review_requested' | 'task_review_decided';
+
 type NotificationSource = {
   projectId: string;
 } & (
@@ -19,7 +21,7 @@ type NotificationSource = {
       taskVersion: null;
     }
   | {
-      event: 'task_assigned';
+      event: 'task_assigned' | ReviewEvent;
       questionId: null;
       questionVersion: null;
       taskId: string;
@@ -27,12 +29,22 @@ type NotificationSource = {
     }
 );
 
+interface NotificationOptions {
+  /**
+   * Restrict the recipient to a human owner or a human maintainer with write
+   * access to the project. Used by the review request event, whose audience is
+   * exactly the people who may decide, not every project participant.
+   */
+  reviewersOnly?: boolean;
+}
+
 /** Runs inside the source mutation's transaction and project lock. */
 async function writeNotification(
   client: PoolClient,
   actor: Actor,
   recipient: string,
   source: NotificationSource,
+  options: NotificationOptions = {},
 ): Promise<void> {
   if (recipient === actor.principalId) return;
   const found = await client.query<{ locale: string }>(
@@ -43,9 +55,15 @@ async function writeNotification(
       AND m.role IN ('owner','member')
       AND (m.role='owner' OR EXISTS (SELECT 1 FROM public.project_access pa
           WHERE pa.workspace_id=p.workspace_id AND pa.project_id=$3
-            AND pa.principal_id=p.id))
+            AND pa.principal_id=p.id
+            AND ($4::boolean = false OR (pa.level='write' AND pa.role='maintainer'))))
     FOR SHARE OF p,m`,
-    [actor.workspaceId, recipient, source.projectId],
+    [
+      actor.workspaceId,
+      recipient,
+      source.projectId,
+      options.reviewersOnly === true,
+    ],
   );
   const person = found.rows[0];
   if (!person) return;
@@ -151,5 +169,78 @@ export async function writeTaskAssignmentNotification(
     questionVersion: null,
     taskId: task.id,
     taskVersion: task.version,
+  });
+}
+
+/**
+ * The human reviewers of one project: workspace owners and human maintainers
+ * with write access. They are exactly the principals the kernel allows to
+ * decide a request, so the notification audience never exceeds the deciders.
+ */
+async function reviewRecipients(
+  client: PoolClient,
+  actor: Actor,
+  projectId: string,
+): Promise<string[]> {
+  const found = await client.query<{ id: string }>(
+    `SELECT p.id FROM public.principals p
+      JOIN public.memberships m ON m.workspace_id=p.workspace_id AND m.principal_id=p.id
+    WHERE p.workspace_id=$1 AND p.kind='human' AND p.status='active'
+      AND m.role IN ('owner','member')
+      AND (m.role='owner' OR EXISTS (SELECT 1 FROM public.project_access pa
+          WHERE pa.workspace_id=p.workspace_id AND pa.project_id=$2
+            AND pa.principal_id=p.id AND pa.level='write' AND pa.role='maintainer'))
+      AND p.id <> $3
+    ORDER BY p.id`,
+    [actor.workspaceId, projectId, actor.principalId],
+  );
+  return found.rows.map((row) => row.id);
+}
+
+/**
+ * Tell the human reviewers that one request is waiting. The payload is the
+ * ordinary immutable snapshot; the criterion text, the submitted result and
+ * any reason are never copied into a notification.
+ */
+export async function writeReviewRequestNotifications(
+  client: PoolClient,
+  actor: Actor,
+  task: Pick<Task, 'id' | 'project_id'>,
+  request: { task_version: number },
+): Promise<void> {
+  const recipients = await reviewRecipients(client, actor, task.project_id);
+  for (const recipient of recipients) {
+    await writeNotification(
+      client,
+      actor,
+      recipient,
+      {
+        event: 'task_review_requested',
+        projectId: task.project_id,
+        questionId: null,
+        questionVersion: null,
+        taskId: task.id,
+        taskVersion: request.task_version,
+      },
+      { reviewersOnly: true },
+    );
+  }
+}
+
+/** Tell the human submitter how their request was decided. */
+export async function writeReviewDecisionNotification(
+  client: PoolClient,
+  actor: Actor,
+  task: Pick<Task, 'id' | 'project_id'>,
+  request: { expected_task_version: number },
+  recipient: string,
+): Promise<void> {
+  await writeNotification(client, actor, recipient, {
+    event: 'task_review_decided',
+    projectId: task.project_id,
+    questionId: null,
+    questionVersion: null,
+    taskId: task.id,
+    taskVersion: request.expected_task_version,
   });
 }

@@ -2,11 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   projectPatchSchema,
+  projectReviewPolicySchema,
   projectSchema,
   type ProjectReadinessPolicy,
+  type ProjectReviewPolicy,
 } from '@arkebraid/contracts';
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Notice, errorCode } from './components.js';
+import { newIdempotencyKey } from './drafts.js';
 import { ProjectLabelsSettings } from './ProjectLabelsSettings.js';
 import { ProjectMembers } from './ProjectMembers.js';
 import { ProjectPortability } from './ProjectPortability.js';
@@ -53,8 +56,88 @@ export function ProjectSettings({
   const [failure, setFailure] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [policy, setPolicy] = useState<ProjectReviewPolicy | null>(null);
+  const [policyBusy, setPolicyBusy] = useState(false);
+  const [policyFailure, setPolicyFailure] = useState<string | null>(null);
+  const [policySaved, setPolicySaved] = useState(false);
+  const [policyConflict, setPolicyConflict] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    setPolicy(null);
+    setPolicyFailure(null);
+    setPolicySaved(false);
+    setPolicyConflict(false);
+    api
+      .request(
+        `/projects/${item.id}/review-policy`,
+        projectReviewPolicySchema,
+        { signal: controller.signal },
+      )
+      .then((current) => {
+        if (!controller.signal.aborted) setPolicy(current);
+      })
+      .catch((error) => {
+        if (!aborted(error) && !controller.signal.aborted)
+          setPolicyFailure(errorCode(error));
+      });
+    return () => controller.abort();
+  }, [api, item.id]);
+
+  async function writeReviewMode(mode: 'direct' | 'review') {
+    if (policyBusy || workspaceRole !== 'owner' || policy === null) return;
+    const controller = new AbortController();
+    setPolicyBusy(true);
+    setPolicyFailure(null);
+    setPolicySaved(false);
+    setPolicyConflict(false);
+    try {
+      const updated = await api.request(
+        `/projects/${item.id}/review-policy`,
+        projectReviewPolicySchema,
+        {
+          method: 'PUT',
+          body: { mode },
+          // The direct/absent state has no version to match on.
+          ...(policy.revision_version === null
+            ? {}
+            : { version: policy.revision_version }),
+          csrf: true,
+          idempotencyKey: newIdempotencyKey(),
+          signal: controller.signal,
+        },
+      );
+      if (controller.signal.aborted) return;
+      setPolicy(updated);
+      setPolicySaved(true);
+    } catch (error) {
+      if (aborted(error) || controller.signal.aborted) return;
+      if (
+        error instanceof ApiFailure &&
+        error.code === 'conflict_stale_version'
+      ) {
+        // Another tab changed the policy: reload the authoritative mode and
+        // leave the control on the value the server actually holds.
+        try {
+          const latest = await api.request(
+            `/projects/${item.id}/review-policy`,
+            projectReviewPolicySchema,
+            { signal: controller.signal },
+          );
+          if (!controller.signal.aborted) {
+            setPolicy(latest);
+            setPolicyConflict(true);
+          }
+        } catch (refresh) {
+          if (!aborted(refresh) && !controller.signal.aborted)
+            setPolicyFailure(errorCode(refresh));
+        }
+      } else setPolicyFailure(errorCode(error));
+    } finally {
+      if (!controller.signal.aborted) setPolicyBusy(false);
+    }
+  }
   const archived = item.status === 'archived';
   const readiness = edit.readiness ?? item.readiness_policy;
   const readinessChanged =
@@ -280,6 +363,44 @@ export function ProjectSettings({
           </button>
         </fieldset>
       </form>
+      <div className="form-field">
+        <label htmlFor="project-setting-review-mode">
+          {t('reviewPolicyTitle')}
+        </label>
+        <p className="field-help">{t('reviewPolicyDescription')}</p>
+        <select
+          id="project-setting-review-mode"
+          data-testid="project-setting-review-mode"
+          value={policy?.mode ?? 'direct'}
+          disabled={policyBusy || policy === null || workspaceRole !== 'owner'}
+          onChange={(event) =>
+            void writeReviewMode(
+              event.target.value === 'review' ? 'review' : 'direct',
+            )
+          }
+        >
+          <option value="direct">{t('reviewPolicyDirect')}</option>
+          <option value="review">{t('reviewPolicyReview')}</option>
+        </select>
+        {workspaceRole !== 'owner' && (
+          <p className="field-help" data-testid="project-review-owner-only">
+            {t('reviewPolicyOwnerOnly')}
+          </p>
+        )}
+      </div>
+      {policyFailure && (
+        <ErrorNotice code={policyFailure} testId="project-review-error" />
+      )}
+      {policyConflict && (
+        <Notice tone="info" testId="project-review-conflict">
+          {t('reviewPolicyConflict')}
+        </Notice>
+      )}
+      {policySaved && (
+        <Notice tone="info" testId="project-review-saved">
+          {t('reviewPolicySaved')}
+        </Notice>
+      )}
       <div className="notice-actions">
         {item.status === 'active' && (
           <button

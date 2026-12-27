@@ -35,6 +35,7 @@ import {
   versioned,
 } from './core.js';
 import { bumpRelatedTasks, unfinished } from './hierarchy.js';
+import { assertNoPendingReview } from './review-fence.js';
 import {
   checkDependencyCycle,
   checkWaitCycle,
@@ -229,6 +230,10 @@ async function changeDependency(
       taskSchema,
       async () => {
         liveTask(project, previous);
+        // Dependency and blocker relationships decide readiness for the very
+        // task under review; changing them while it is pending would make the
+        // frozen decision stale, so they are refused.
+        await assertNoPendingReview(client, actor, previous);
         if (!unfinished(previous.lifecycle))
           throw new DomainError('invalid_transition');
         if (!prerequisiteProjectId) throw new DomainError('not_found');
@@ -375,11 +380,16 @@ function changeManualBlocker(
     input ? 'blocker.set' : 'blocker.clear',
     input ?? {},
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
       if (!unfinished(previous.lifecycle))
         throw new DomainError('invalid_transition');
       versioned(previous, version);
+      // A manual blocker decides readiness for the task under review, so
+      // setting or clearing one while it is pending would make the frozen
+      // decision stale. This is a separate command from dependency.add/remove.
+      await assertNoPendingReview(client, actor, previous);
       const active = previous.manual_blocker;
       if (!input && !active) throw new DomainError('invalid_transition');
       await currentProof(client, current);

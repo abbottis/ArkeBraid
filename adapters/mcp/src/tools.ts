@@ -33,6 +33,7 @@ import {
   projectListResponseSchema,
   projectPatchSchema,
   projectQuestionCreateSchema,
+  projectReviewPolicySchema,
   projectSchema,
   projectViewPreferencesPatchSchema,
   projectViewPreferencesResponseSchema,
@@ -49,6 +50,7 @@ import {
   questionWriteResponseSchema,
   readyTaskQuerySchema,
   readyTaskResponseSchema,
+  reviewHistoryQuerySchema,
   searchResponseSchema,
   taskClaimSchema,
   taskCompleteSchema,
@@ -88,6 +90,8 @@ import {
   taskQuestionCreateSchema,
   taskReleaseSchema,
   taskResultSchema,
+  taskReviewHistorySchema,
+  taskReviewSchema,
   taskSchema,
   type ContextQuestion,
   type ReadyTask,
@@ -124,6 +128,8 @@ const contextQuery = projectSelector.extend({
   handoff_cursor: z.string().min(1).max(1024).optional(),
   evidence: z.boolean().optional(),
   evidence_cursor: z.string().min(1).max(1024).optional(),
+  review: z.boolean().optional(),
+  review_cursor: z.string().min(1).max(1024).optional(),
 });
 const questionScope = {
   project_id: projectIdSchema.optional(),
@@ -583,6 +589,8 @@ async function projectContext(
     handoff_cursor,
     evidence,
     evidence_cursor,
+    review,
+    review_cursor,
   }: z.output<typeof contextQuery>,
 ) {
   const readStartedAt = new Date().toISOString();
@@ -592,6 +600,8 @@ async function projectContext(
       handoff_cursor,
       evidence: evidence === true ? 'true' : undefined,
       evidence_cursor,
+      review: review === true ? 'true' : undefined,
+      review_cursor,
     }),
     projectContextResponseSchema,
   );
@@ -707,6 +717,28 @@ async function projectContext(
             ),
           },
         }),
+    // Review is likewise a strictly opt-in projection; without the flag the
+    // key is absent and the legacy default shape is unchanged.
+    ...(context.review === undefined
+      ? {}
+      : {
+          review:
+            context.review.status === 'available'
+              ? {
+                  status: 'available' as const,
+                  scope: context.review.scope,
+                  items: context.review.items,
+                  returned: context.review.returned,
+                  truncated: context.review.truncated,
+                  continuation: toolContinuation(
+                    context.review.next_cursor,
+                    'get_project_context',
+                    { project_id, limit, review: true },
+                    'review_cursor',
+                  ),
+                }
+              : { status: 'forbidden' as const },
+        }),
     truncation: context.truncation,
     freshness: context.freshness,
   };
@@ -778,6 +810,40 @@ export function registerArkeBraidTools(
       data: await projectContext(client, query),
       replayed: null,
     }),
+  );
+  register(
+    'get_project_review_policy',
+    'Read the project’s current optional task-review policy. Direct mode returns null revision fields.',
+    projectSelector,
+    'read',
+    ({ project_id }) =>
+      client.request(
+        `/projects/${project_id}/review-policy`,
+        projectReviewPolicySchema,
+      ),
+  );
+  register(
+    'get_task_review',
+    'Read the latest review request and its decision for a task.',
+    taskSelector,
+    'read',
+    ({ task_id }) =>
+      client.request(`/tasks/${task_id}/review`, taskReviewSchema),
+  );
+  register(
+    'list_task_review_history',
+    'List bounded append-only review history for a task, oldest or newest first.',
+    taskSelector.extend({ ...reviewHistoryQuerySchema.shape, limit }),
+    'read',
+    ({ task_id, limit: pageSize, cursor, order }) =>
+      client.request(
+        queryPath(`/tasks/${task_id}/review/history`, {
+          limit: pageSize,
+          ...(cursor === undefined ? {} : { cursor }),
+          ...(order === undefined ? {} : { order }),
+        }),
+        taskReviewHistorySchema,
+      ),
   );
   register(
     'list_project_tasks',
@@ -1706,6 +1772,37 @@ export function registerArkeBraidTools(
   );
 
   register(
+    'submit_task_review',
+    'Submit the current task state for human review with the current strong task version and idempotency key. A review-required task then refuses ordinary completion; accepting and requesting changes stay outside the agent surface.',
+    taskSelector.extend({
+      mode: z.enum(['claimed', 'quick', 'grouping']),
+      generation: z.uuid().optional(),
+      result: z.string().min(1).max(20_000),
+      expected_version: expectedVersion,
+      idempotency_key: idempotencyKeySchema,
+    }),
+    'keyed-write',
+    ({
+      task_id,
+      mode,
+      generation,
+      result,
+      expected_version: version,
+      idempotency_key: idempotencyKey,
+    }) =>
+      client.request(`/tasks/${task_id}/review/submit`, taskReviewSchema, {
+        method: 'POST',
+        body: {
+          mode,
+          ...(generation === undefined ? {} : { generation }),
+          result,
+        },
+        version,
+        idempotencyKey,
+      }),
+  );
+
+  register(
     'list_task_evidence',
     'List the append-only evidence recorded on a task, newest first.',
     evidenceListInput,
@@ -1894,6 +1991,18 @@ export function registerArkeBraidResources(
     async (_, { id }) =>
       (await client.request(`/tasks/${taskIdSchema.parse(id)}`, taskSchema))
         .data,
+  );
+  register(
+    'task-review',
+    'arkebraid://task/{id}/review',
+    'Latest review request and decision for one task.',
+    async (_, { id }) =>
+      (
+        await client.request(
+          `/tasks/${taskIdSchema.parse(id)}/review`,
+          taskReviewSchema,
+        )
+      ).data,
   );
   register(
     'question',

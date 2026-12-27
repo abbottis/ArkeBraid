@@ -37,7 +37,12 @@ import {
   grantAuditState,
   authorizedProject,
 } from './context.js';
-export { DomainError, lockProjects, projectLockKey } from './context.js';
+export {
+  DomainError,
+  lockProjects,
+  projectLockKey,
+  readTransaction,
+} from './context.js';
 export { transitionProject } from './project-lifecycle.js';
 export { evaluateTaskReadiness } from './readiness.js';
 export { listProjectActivity, listTaskActivity } from './activity.js';
@@ -69,6 +74,8 @@ export {
 export {
   writeQuestionNotification,
   writeTaskAssignmentNotification,
+  writeReviewRequestNotifications,
+  writeReviewDecisionNotification,
 } from './notification-writer.js';
 export type { DeliveryListQuery } from './deliveries.js';
 export {
@@ -185,6 +192,24 @@ export type {
   ContextBlocker,
 } from './startup-context.js';
 export * from './execution.js';
+export {
+  currentReviewPolicy,
+  reviewRequiredForTask,
+  pinForNewClaim,
+  claimReviewPin,
+  assertClaimNotReviewBound,
+  assertNoPendingReview,
+  assertTaskNotReviewBound,
+  setProjectReviewPolicy,
+  submitTaskForReview,
+  acceptTaskReview,
+  requestReviewChanges,
+  getTaskReview,
+  getTaskReviewHistory,
+  getTaskReviewStatus,
+  listProjectReviewsForContext,
+  listReviewQueue,
+} from './reviews.js';
 export {
   listIdeas,
   restoreIdea,

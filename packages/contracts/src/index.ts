@@ -88,6 +88,12 @@ export const errorEnvelopeSchema = z.strictObject({
       'conflict_label_exists',
       'conflict_link_exists',
       'webhook_not_configured',
+      // WP09: review-required completion is refused, and a decision without a
+      // live pending request is rejected.
+      'review_required',
+      'review_not_pending',
+      'review_not_required',
+      'review_stale_criterion',
     ]),
     message: z.string(),
     request_id: z.string(),
@@ -195,5 +201,6 @@ export * from './notifications.js';
 export * from './labels.js';
 export * from './portability.js';
 export * from './evidence.js';
+export * from './reviews.js';
 export * from './webhooks.js';
 export * from './security.js';

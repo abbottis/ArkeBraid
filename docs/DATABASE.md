@@ -9,7 +9,7 @@ Use the exact Node/pnpm baseline in the root README.
 The schema source is `packages/db/src/schema.ts`. Applied SQL migrations,
 their journal and their snapshots live under `packages/db/migrations/`.
 The released schema defines 38 tables. Forward-only SQL migrations run from
-`0000_foundation.sql` through `0024_cross_project_dependencies.sql`; an applied
+`0000_foundation.sql` through `0030_review_notifications.sql`; an applied
 migration is never edited. Scoped foreign keys bind task hierarchies to their
 workspace and project.
 A grouping completion may have a null generation and still references its
@@ -25,6 +25,16 @@ within the project/workspace scope. Database triggers protect comment rows
 from update, delete and truncate. The project timeline index makes historical
 domain rows readable through the scoped activity projection without rewriting
 existing audit rows. See the [collaboration API](COLLABORATION_API.md).
+The review kernel (`0029_task_review_kernel.sql`) keeps project policy revisions,
+review requests and decisions append-only behind
+`reject_task_review_history_mutation`, and every one of those rows carries a
+`restored` flag plus its source actor and source instant, so a portability
+restore keeps source attribution apart from the local one. A restored revision is
+never the current policy and a restored request is never a live pending pointer;
+only the mutable `task_review_pending` row carries live authority. Review
+notifications (`0030_review_notifications.sql`) extend the notification event
+shape without touching the projection, read marker or cursor. See the
+[review API](REVIEW_API.md) and [project portability](PROJECT_PORTABILITY.md).
 Project view preferences use composite membership and project keys within the
 same workspace. Stored records have a positive version and a bounded expansion
 array. Version 0 is the API default before a row exists. See the
@@ -63,7 +73,7 @@ task contents or result rows.
 | question_events                 | Append-only state/reassignment history with authored reasons                                                                                                      |
 | task_progress                   | Append-only generation-bound intermediate results and handoffs                                                                                                    |
 | comments                        | Append-only authored text for exactly one scoped task or question                                                                                                 |
-| notifications                   | Scoped human inbox and read markers for a versioned question or assigned task                                                                                     |
+| notifications                   | Scoped human inbox and read markers for a versioned question, assigned task or human task-review request/outcome                                                  |
 | notification_deliveries         | Durable channel obligations: pending/processing/sent/failed/dead_letter, expiring lease, attempt/backoff/error state and captured binding/locale/template version |
 | notification_channels           | Private recipient settings and verified destination bindings, keyed by workspace, person and channel                                                              |
 | webhook_endpoints               | Workspace/project-scoped HTTPS endpoints with encrypted current and rotating previous secret, event types and version                                             |
@@ -93,7 +103,13 @@ A SQL helper validates bounded distinct choices; answer, question-event and
 progress guards reject ordinary update/delete/truncate with SQLSTATE 55000.
 Human inbox records and each eligible channel obligation commit with the
 source mutation. Assignment notifications share the same table, with a
-versioned task source. Private bindings use scoped membership keys and keep
+versioned task source. The two human task-review events share it as well:
+`task_review_requested` targets the current owner/maintainer audience and
+`task_review_decided` the human submitter, both on the same versioned task
+source, and neither payload carries the criterion, result or reason. Review
+rows stay outside the default inbox projection and the default read marker
+until the caller opts in with `review=true`, and their reads re-check the live
+project ACL. Private bindings use scoped membership keys and keep
 verified destination, binding UUID and verification time together. Existing
 pending obligations retain a null binding and are ineligible for dispatch.
 Delivery records hold state, bounded attempts, a retry schedule and an expiring
@@ -186,7 +202,7 @@ migration, malformed journal, unexpected SQL file or ahead/unknown ledger fails
 closed. A rerun applies only pending entries. Health never migrates implicitly.
 The infrastructure ledger is managed by the migration runner, outside Drizzle's
 business schema; use the repository runner rather than `drizzle-kit push/migrate`.
-The current head is `0027_agent_capability_presets`; its runtime inventory entry
+The current head is `0030_review_notifications`; its runtime inventory entry
 is asserted by the runtime suite so the released tag list cannot drift.
 
 Production migrations remain forward-only. Use expand/contract changes and a

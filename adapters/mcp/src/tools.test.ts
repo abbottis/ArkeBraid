@@ -859,7 +859,7 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(70);
+    expect(tools).toHaveLength(74);
     expect(byName.get('list_task_references')?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,
@@ -965,6 +965,7 @@ describe('P2.5 MCP tool mapping', () => {
       'arkebraid://context/summary{?project_id}',
       'arkebraid://question/{id}',
       'arkebraid://task/{id}',
+      'arkebraid://task/{id}/review',
     ]);
   });
 
@@ -2046,6 +2047,134 @@ describe('P2.5 MCP tool mapping', () => {
         },
       ],
       [`/tasks/${taskId}/activity?limit=3`, undefined],
+    ]);
+  });
+});
+
+describe('review tools', () => {
+  const submissionId = '10000000-0000-4000-8000-000000000020';
+  const requestId = '10000000-0000-4000-8000-000000000021';
+  const digest = 'a'.repeat(64);
+  const review = {
+    request: {
+      id: requestId,
+      workspace_id: workspaceId,
+      project_id: projectId,
+      task_id: taskId,
+      submission_id: submissionId,
+      mode: 'claimed',
+      request_version: 1,
+      task_version: 5,
+      expected_task_version: 6,
+      criterion_ref: 'acceptance_criteria',
+      criterion_version: '5',
+      criterion_digest: digest,
+      criterion_text: 'It works',
+      criteria_missing: false,
+      generation,
+      requested_by_id: actorId,
+      requested_at: instant,
+      restored: false,
+    },
+    decision: null,
+    status: 'pending',
+  } as const;
+  const policy = {
+    project_id: projectId,
+    mode: 'review',
+    revision_id: '10000000-0000-4000-8000-000000000022',
+    revision_version: 1,
+    actor_id: ownerId,
+    changed_at: instant,
+  } as const;
+  const reviewRoute: Handler = (path, options) => {
+    if (path === `/projects/${projectId}/review-policy`) return policy;
+    if (path.split('?')[0] === '/review-queue')
+      return { items: [], next_cursor: null, has_more: false };
+    if (path.split('?')[0] === `/tasks/${taskId}/review/history`)
+      return { items: [review], next_cursor: null, has_more: false };
+    if (path === `/tasks/${taskId}/review`) return review;
+    if (path === `/tasks/${taskId}/review/submit`) return review;
+    return defaultRoute(path, options);
+  };
+
+  it('submits claimed work with the pinned generation and idempotency key', async () => {
+    const { client, seen } = await testPair(reviewRoute);
+    const result = await client.callTool({
+      name: 'submit_task_review',
+      arguments: {
+        task_id: taskId,
+        mode: 'claimed',
+        generation,
+        result: 'implemented',
+        expected_version: version,
+        idempotency_key: key,
+      },
+    });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      data: { request: { id: requestId }, status: 'pending' },
+    });
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/tasks/${taskId}/review/submit`,
+      {
+        method: 'POST',
+        version,
+        idempotencyKey: key,
+        body: { mode: 'claimed', generation, result: 'implemented' },
+      },
+    ]);
+  });
+
+  it('reads the latest review and the bounded history', async () => {
+    const { client, seen } = await testPair(reviewRoute);
+    const latest = await client.callTool({
+      name: 'get_task_review',
+      arguments: { task_id: taskId },
+    });
+    expect(latest.isError).not.toBe(true);
+    expect(latest.structuredContent).toMatchObject({
+      data: { request: { id: requestId } },
+    });
+
+    const history = await client.callTool({
+      name: 'list_task_review_history',
+      arguments: { task_id: taskId, limit: 10, order: 'oldest' },
+    });
+    expect(history.isError).not.toBe(true);
+    expect(seen.mock.calls[1]).toMatchObject([
+      `/tasks/${taskId}/review/history?limit=10&order=oldest`,
+      undefined,
+    ]);
+  });
+
+  it('reads the project policy and never advertises the scoped review queue', async () => {
+    const { client, seen } = await testPair(reviewRoute);
+    const readPolicy = await client.callTool({
+      name: 'get_project_review_policy',
+      arguments: { project_id: projectId },
+    });
+    expect(readPolicy.isError).not.toBe(true);
+    expect(readPolicy.structuredContent).toMatchObject({
+      data: { mode: 'review' },
+    });
+
+    // The human review queue is intentionally excluded from the MCP surface:
+    // it is not advertised, and calling it must not reach the HTTP route.
+    const advertised = await client.listTools();
+    expect(advertised.tools.map((tool) => tool.name)).not.toContain(
+      'list_review_queue',
+    );
+    const refused = await client.callTool({
+      name: 'list_review_queue',
+      arguments: { limit: 5, order: 'newest' },
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toContain('-32602');
+    expect(seen.mock.calls).toHaveLength(1);
+    expect(seen.mock.calls[0]).toMatchObject([
+      `/projects/${projectId}/review-policy`,
+      undefined,
     ]);
   });
 });

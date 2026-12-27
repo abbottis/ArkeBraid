@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import {
   evidenceArtifactSnapshotSchema,
   idempotencyKeySchema,
@@ -24,6 +25,7 @@ import {
   type TaskSubmission,
   type TaskSubmissionCreate,
   type TaskSubmissionListResponse,
+  type Task,
 } from '@arkebraid/contracts';
 import { DomainError, currentProof, type Actor, type Pool } from './context.js';
 import {
@@ -200,6 +202,44 @@ function taskEvidenceArtifact(row: EvidenceRow): TaskEvidence['artifact'] {
 }
 
 /**
+ * Insert the immutable submission row for a locked task.
+ *
+ * Shared by the standalone WP08 submission command and the WP09 review-submit
+ * command, so both snapshot the same server-derived criterion identity and
+ * never accept caller-supplied criterion fields. Callers own the audit event.
+ */
+export async function insertSubmission(
+  client: PoolClient,
+  actor: Actor,
+  task: Task,
+  result: string,
+): Promise<TaskSubmission> {
+  const criterion = acceptanceCriterion(task.acceptance_criteria, task.version);
+  const inserted = await client.query<SubmissionRow>(
+    `INSERT INTO public.task_submissions
+    (workspace_id,project_id,task_id,task_version,submitter_id,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,result)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+    RETURNING ${SUBMISSION_COLUMNS}`,
+    [
+      actor.workspaceId,
+      task.project_id,
+      task.id,
+      task.version,
+      actor.principalId,
+      criterion.ref,
+      criterion.version,
+      criterion.digest,
+      criterion.text,
+      criterion.missing,
+      result,
+    ],
+  );
+  const saved = inserted.rows[0];
+  if (saved === undefined) throw new DomainError('service_unavailable');
+  return submission(saved);
+}
+
+/**
  * Record a minimal, independent, immutable submission snapshot for a task.
  *
  * The server attributes the submitter and the actual task version and snapshots
@@ -240,32 +280,13 @@ export async function recordSubmission(
         taskSubmissionSchema,
         async () => {
           liveTask(project, previous);
-          const criterion = acceptanceCriterion(
-            previous.acceptance_criteria,
-            previous.version,
-          );
           await currentProof(client, current);
-          const inserted = await client.query<SubmissionRow>(
-            `INSERT INTO public.task_submissions
-            (workspace_id,project_id,task_id,task_version,submitter_id,criterion_ref,criterion_version,criterion_digest,criterion_text,criteria_missing,result)
-            VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-            RETURNING ${SUBMISSION_COLUMNS}`,
-            [
-              current.workspaceId,
-              project.id,
-              previous.id,
-              previous.version,
-              current.principalId,
-              criterion.ref,
-              criterion.version,
-              criterion.digest,
-              criterion.text,
-              criterion.missing,
-              input.result,
-            ],
+          const saved = await insertSubmission(
+            client,
+            current,
+            previous,
+            input.result,
           );
-          const saved = inserted.rows[0];
-          if (saved === undefined) throw new DomainError('service_unavailable');
           await audit(
             client,
             current,
@@ -280,7 +301,7 @@ export async function recordSubmission(
               criteria_missing: saved.criteria_missing,
             },
           );
-          return submission(saved);
+          return saved;
         },
       ),
   );

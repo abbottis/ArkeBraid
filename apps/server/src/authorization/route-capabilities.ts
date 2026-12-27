@@ -60,6 +60,13 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
     // Workspace routes.
     'GET /api/v1/projects': 'read',
     'GET /api/v1/search': 'read',
+    // Reviewer queue is caller-scoped: it excludes the caller's own
+    // submissions and only lists pending requests in projects where the
+    // caller is a maintainer (or the workspace owner).
+    'GET /api/v1/review-queue': 'caller-scoped',
+    // Policy activation is owner-only; the domain kernel re-checks the owner
+    // session, so this class is a marker, not an agent grant.
+    'PUT /api/v1/projects/:project_id/review-policy': 'owner-only',
     'POST /api/v1/projects': 'owner-only',
     'POST /api/v1/projects/import': 'owner-only',
 
@@ -126,6 +133,12 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
     'POST /api/v1/tasks/:task_id/move': 'task.move',
     'POST /api/v1/tasks/:task_id/cancel': 'task.cancel',
     'POST /api/v1/tasks/:task_id/reopen': 'task.reopen',
+    // Bound submission reuses the existing execute capability; the domain
+    // kernel still refuses quick mode for agent credentials.
+    'POST /api/v1/tasks/:task_id/review/submit': 'evidence.submit',
+    // Human review decisions are never agent-reachable.
+    'POST /api/v1/tasks/:task_id/review/accept': 'human-only',
+    'POST /api/v1/tasks/:task_id/review/changes': 'human-only',
     // Visibility read: write-ACL visibility, read-only route.
     'GET /api/v1/projects/:project_id/question-recipients': 'read',
     'POST /api/v1/projects/:project_id/questions': 'question.create',

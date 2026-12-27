@@ -12,7 +12,7 @@ client and an older export can still be imported by a newer one.
 | `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponseVersioned` |
 | `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
-`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`). The **default
+`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`, `v5`). The **default
 export is the frozen V1 shape** — adding a new collection never changes a V1
 response, so existing consumers and recorded fixtures keep their exact bytes.
 Only an explicit `format=v2` adds the newer collections (currently decisions,
@@ -22,7 +22,13 @@ adds one full-fidelity `artifact_references` collection instead of the legacy
 V3 bundle. Explicit `format=v4` keeps every V3 collection and adds the evidence
 graph: `task_submissions` (immutable result submissions with their snapshotted
 criterion and server-derived digest) and `task_evidence` (every provenance class
-with its artifact snapshot, historical criterion, verdict and links).
+with its artifact snapshot, historical criterion, verdict and links). Explicit
+`format=v5` keeps every V4 collection and adds the immutable review graph:
+`review_policies` (project review-mode revisions), `review_requests` (each
+raised review with its frozen criterion and the reviewed task version) and
+`review_decisions` (the single decision recorded against a request, with its
+reason). The V1 shape, the V1 default and every V1–V4 response, outcome and
+recorded replay are unchanged.
 
 A V4 bundle additionally carries durable source provenance: each submission and
 evidence row keeps its original author, subject, artifact and creation time
@@ -31,6 +37,18 @@ becomes a locally authored one. A `verified` attestation is restored as
 `restored_verified`: it is preserved as history, never offered as a verification
 subject and never promoted to local authority. Restored rows report
 `restored: true` on the evidence and submission read routes.
+
+A V5 bundle carries the same kind of provenance for review history. Each
+`review_policies`, `review_requests` and `review_decisions` row reports its
+source actor, its source instant and its own `restored` flag separately from the
+local restore attribution, and a restored row keeps the ordinal it had at the
+source (`revision_version`, `request_version`). Restored review rows are history
+only: an import never creates a live `task_review_pending` pointer, never binds a
+claim, never makes a restored revision the project's current policy and never
+grants review, rework or verification authority. A restored request therefore
+reads as an unresolved historical record, not as a waiting review, and a restored
+decision never changes the lifecycle, policy or grouping/dependency state of an
+existing local task.
 
 `POST …/import` creates a new project; `POST /projects/{id}/import` merges into
 an existing writable project. Both require the current human workspace owner as
@@ -44,20 +62,44 @@ plus the `Idempotency-Replayed` header. `project_imported` is recorded outside
 the response JSON on qualifying writes; an unchanged V2 merge makes no project
 or audit change (V1 merges keep their historical update and audit behaviour).
 
-A V2, V3 or V4 bundle additionally requires `restore_decisions: true`. Owner
-authority is re-checked inside the import transaction on preview, write and
-replay, so a replayed key cannot restore decisions — or restored evidence —
-without a currently valid owner session.
+A V2, V3 or V4 bundle additionally requires `restore_decisions: true`. A V5
+bundle requires `restore_decisions: true` **and** an explicit
+`restore_reviews: true`, so the review graph is restored only by a request that
+names it. `restore_reviews` is opt-in, never a default; it is rejected as an
+unknown scope on a V1–V4 bundle, and an older bundle without
+`restore_decisions` is rejected as before. Owner authority is re-checked inside
+the import transaction on preview, write and replay, so a replayed key cannot
+restore decisions, restored evidence or restored review history without a
+currently valid owner session.
 There is no separate `restore_references` flag: a V3 or V4 import remaps its
 artifact references under the same target lock as every other row. A V4 import
 links evidence to the resolved live reference id while keeping the original
 source artifact id, and it validates every submission and evidence link — task,
 submission, evidence, progress and immutable meaning — before writing, so a
-changed or ambiguous row is rejected without partial effects. Import failures
+changed or ambiguous row is rejected without partial effects. A V5 import
+resolves the same scoped task and submission ids and then validates the whole
+review graph: one decision per request, a request raised by its submission's
+submitter, a decision recorded by someone other than that submitter and never
+before the request or the submission, an ordinal that is unique per project
+(`revision_version`) and per task (`request_version`), an immutable criterion
+that matches the submission it reviews, a coherent `mode`/`generation` pair and a
+known, same-task submission. A row whose ordinal is already held by a different
+row is rejected instead of being silently renumbered, because renumbering would
+lose the source ordinal. Import failures
 return `validation_failed` for malformed bundles, unmapped progress or
 cross-task progress relations, and conflicting immutable reference meaning, and
 `conflict_link_exists` when an incoming row collides with an existing primary
 key; a dry run reports the same failures without writing.
+
+A merge respects the fence a live review request already puts on the target
+project. A new child whose resolved parent, a new prerequisite whose dependent,
+or a new active blocker whose task is a local task with a pending request is
+refused with `review_required`, exactly like the ordinary guarded task and
+dependency commands, and a dry run refuses it too, because attaching either
+would re-author the topology or readiness the pending request is being decided
+against. An unchanged bundle still merges back with no write and no audit record,
+and a bundle whose new rows only touch tasks without a pending request applies as
+before.
 
 ## Identity, remapping and history
 
@@ -80,6 +122,15 @@ key; a dry run reports the same failures without writing.
   unknown required actor is attributed to the importing principal and an unknown
   assignee is cleared; these resolutions are reported as bounded `warnings`.
   No users or memberships are created during import.
+- Review history is matched like the rest of the evidence graph: a row that
+  already exists with the same id, or the deterministic target id, must be equal
+  on every immutable field (mode, ordinals, actors, criterion and instants) or
+  the import is rejected. A matching row is skipped rather than cloned, so a
+  project's own V5 export merges back with no write and no audit record.
+- A live project review revision is allocated inside the locked transaction as
+  the first ordinal no row holds — local or restored — so restoring history never
+  blocks the next real activation, and the default `direct` mode is untouched
+  until an owner activates review.
 - Append-only history (`answer_revisions`, `question_events`, `task_progress`,
   `comments`, decision revisions/links/events) is matched by stable identity so
   an identical re-import skips those rows. Decision revisions are compared
@@ -108,6 +159,10 @@ row). Imported decision rows are inserted in one bounded, FK-compatible
 set-based statement inside the import transaction, so a chain with both immediate
 predecessor and successor pointers resolves atomically; revisions, links, events
 and local restoration attestations are appended as validated individual rows.
+For V5 the same pre-write validation covers the review graph, so a malformed or
+ambiguous review link fails atomically with `validation_failed` and no partial
+row. Timestamps are compared at full microsecond precision, so an instant that
+differs only in its sub-millisecond fraction is still detected.
 
 ## Archive and retention
 

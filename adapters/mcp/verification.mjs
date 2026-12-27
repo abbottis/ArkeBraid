@@ -174,6 +174,7 @@ try {
       'arkebraid://context/summary{?project_id}',
       'arkebraid://question/{id}',
       'arkebraid://task/{id}',
+      'arkebraid://task/{id}/review',
     ].sort(),
   );
   const identity = (await call(client, 'get_me')).data;

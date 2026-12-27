@@ -863,6 +863,70 @@ const acknowledgedHandoffTarget = (): [
   taskProgress.id,
 ];
 
+/**
+ * WP09 slice 1: append-only project review policy revisions.
+ *
+ * The highest `revisionVersion` is the current policy. No row at all means
+ * `direct`, which is the unchanged default. Revisions are immutable: a policy
+ * change appends a new revision instead of updating history.
+ */
+export const projectReviewPolicies = pgTable(
+  'project_review_policies',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    mode: text('mode', { enum: ['direct', 'review'] }).notNull(),
+    revisionVersion: integer('revision_version').notNull(),
+    actorId: uuid('actor_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    restored: boolean('restored').default(false).notNull(),
+    sourceActorId: uuid('source_actor_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('project_review_policies_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    unique('project_review_policies_revision_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.revisionVersion,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'project_review_policies_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.actorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'project_review_policies_workspace_actor_fk',
+    }),
+    index('project_review_policies_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.revisionVersion.desc(),
+    ),
+    check(
+      'project_review_policies_mode_valid',
+      sql`${table.mode} in ('direct', 'review')`,
+    ),
+    check(
+      'project_review_policies_revision_positive',
+      sql`${table.revisionVersion} > 0`,
+    ),
+    check(
+      'project_review_policies_restored_shape',
+      sql`${table.restored} = false or (${table.sourceActorId} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+  ],
+);
+
 export const claims = pgTable(
   'claims',
   {
@@ -885,6 +949,12 @@ export const claims = pgTable(
     recoveryReason: text('recovery_reason'),
     recoveredById: uuid('recovered_by_id'),
     acknowledgedHandoffId: uuid('acknowledged_handoff_id'),
+    /**
+     * WP09 review pin. Absence of a pin on a previously existing claim means
+     * `direct`, so the default preserves every historical claim.
+     */
+    reviewRequired: boolean('review_required').default(false).notNull(),
+    reviewPolicyRevisionId: uuid('review_policy_revision_id'),
   },
   (table) => [
     foreignKey({
@@ -916,6 +986,19 @@ export const claims = pgTable(
       columns: [table.workspaceId, table.recoveredById],
       foreignColumns: [principals.workspaceId, principals.id],
       name: 'claims_workspace_recovering_principal_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.reviewPolicyRevisionId,
+      ],
+      foreignColumns: [
+        projectReviewPolicies.workspaceId,
+        projectReviewPolicies.projectId,
+        projectReviewPolicies.id,
+      ],
+      name: 'claims_workspace_project_review_policy_fk',
     }),
     unique('claims_workspace_project_task_generation_unique').on(
       table.workspaceId,
@@ -1547,6 +1630,8 @@ export const notifications = pgTable(
         'question_reassigned',
         'question_answered',
         'task_assigned',
+        'task_review_requested',
+        'task_review_decided',
       ],
     }).notNull(),
     questionVersion: integer('question_version'),
@@ -1630,7 +1715,7 @@ export const notifications = pgTable(
         )
         or
         (
-          ${table.event} = 'task_assigned'
+          ${table.event} in ('task_assigned', 'task_review_requested', 'task_review_decided')
           and ${table.taskId} is not null and ${table.taskVersion} is not null and ${table.taskVersion} > 0
           and ${table.questionId} is null and ${table.questionVersion} is null
         )
@@ -3052,6 +3137,243 @@ export const decisionEvents = pgTable(
     check(
       'decision_events_metadata_object',
       sql`jsonb_typeof(${table.metadata}) = 'object'`,
+    ),
+  ],
+);
+
+/**
+ * WP09 slice 1: immutable review requests.
+ *
+ * One request is appended per explicit review submission and is bound to the
+ * exact immutable WP08 submission, the task version it observed, the criterion
+ * identity and the claim generation that produced it. `expectedTaskVersion` is
+ * the task version after the submission transition and is stored separately
+ * from the input version. `generation` is null only for a non-claimable
+ * grouping submission.
+ */
+export const taskReviews = pgTable(
+  'task_reviews',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    submissionId: uuid('submission_id').notNull(),
+    /** The frozen completion mode the submission reused. */
+    mode: text('mode', { enum: ['claimed', 'quick', 'grouping'] }).notNull(),
+    requestVersion: integer('request_version').notNull(),
+    taskVersion: integer('task_version').notNull(),
+    expectedTaskVersion: integer('expected_task_version').notNull(),
+    criterionRef: text('criterion_ref').notNull(),
+    criterionVersion: text('criterion_version').notNull(),
+    criterionDigest: text('criterion_digest').notNull(),
+    criterionText: text('criterion_text').default('').notNull(),
+    criteriaMissing: boolean('criteria_missing').default(false).notNull(),
+    generation: uuid('generation'),
+    requestedById: uuid('requested_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    restored: boolean('restored').default(false).notNull(),
+    sourceRequestedById: uuid('source_requested_by_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('task_reviews_workspace_project_task_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.id,
+    ),
+    unique('task_reviews_submission_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.submissionId,
+    ),
+    unique('task_reviews_request_version_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.requestVersion,
+    ),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_reviews_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.submissionId,
+      ],
+      foreignColumns: [
+        taskSubmissions.workspaceId,
+        taskSubmissions.projectId,
+        taskSubmissions.taskId,
+        taskSubmissions.id,
+      ],
+      name: 'task_reviews_submission_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.requestedById],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_reviews_workspace_requester_fk',
+    }),
+    index('task_reviews_task_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.taskId,
+      table.requestVersion.desc(),
+    ),
+    check('task_reviews_task_version_positive', sql`${table.taskVersion} > 0`),
+    check(
+      'task_reviews_expected_task_version_positive',
+      sql`${table.expectedTaskVersion} > 0`,
+    ),
+    check(
+      'task_reviews_request_version_positive',
+      sql`${table.requestVersion} > 0`,
+    ),
+    check(
+      'task_reviews_mode_valid',
+      sql`${table.mode} in ('claimed', 'quick', 'grouping')`,
+    ),
+    check(
+      'task_reviews_generation_shape',
+      sql`(${table.mode} = 'grouping' and ${table.generation} is null) or (${table.mode} <> 'grouping' and ${table.generation} is not null)`,
+    ),
+    check(
+      'task_reviews_criterion_ref_valid',
+      sql`${table.criterionRef} = 'acceptance_criteria'`,
+    ),
+    check(
+      'task_reviews_criterion_version_bounded',
+      sql`char_length(${table.criterionVersion}) between 1 and 64`,
+    ),
+    check(
+      'task_reviews_criterion_digest_shape',
+      sql`${table.criterionDigest} ~ '^[0-9a-f]{64}$'`,
+    ),
+    check(
+      'task_reviews_criterion_text_bounded',
+      sql`char_length(${table.criterionText}) <= 20000`,
+    ),
+    check(
+      'task_reviews_restored_shape',
+      sql`${table.restored} = false or (${table.sourceRequestedById} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * At most one immutable decision per review request. The reviewer is the
+ * original authenticated principal; a same-principal decision is refused by the
+ * domain command and by the `reviewer <> submitter` check below.
+ */
+export const taskReviewDecisions = pgTable(
+  'task_review_decisions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    requestId: uuid('request_id').notNull(),
+    decision: text('decision', {
+      enum: ['accepted', 'changes_requested'],
+    }).notNull(),
+    reviewerId: uuid('reviewer_id').notNull(),
+    reason: text('reason').default('').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    restored: boolean('restored').default(false).notNull(),
+    sourceReviewerId: uuid('source_reviewer_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
+  },
+  (table) => [
+    unique('task_review_decisions_request_unique').on(table.requestId),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.requestId,
+      ],
+      foreignColumns: [
+        taskReviews.workspaceId,
+        taskReviews.projectId,
+        taskReviews.taskId,
+        taskReviews.id,
+      ],
+      name: 'task_review_decisions_request_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.reviewerId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'task_review_decisions_workspace_reviewer_fk',
+    }),
+    check(
+      'task_review_decisions_kind_valid',
+      sql`${table.decision} in ('accepted', 'changes_requested')`,
+    ),
+    check(
+      'task_review_decisions_reason_bounded',
+      sql`char_length(${table.reason}) <= 1000`,
+    ),
+    check(
+      'task_review_decisions_change_reason_nonblank',
+      sql`${table.decision} <> 'changes_requested' or ${table.reason} ~ '[^[:space:]]'`,
+    ),
+    check(
+      'task_review_decisions_restored_shape',
+      sql`${table.restored} = false or (${table.sourceReviewerId} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+  ],
+);
+
+/**
+ * Mutable current-state pointer: exactly one pending review per task, enforced
+ * by the primary key and the unique request id. It is not history; the
+ * append-only request and decision rows are.
+ */
+export const taskReviewPending = pgTable(
+  'task_review_pending',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    requestId: uuid('request_id').notNull(),
+    expectedTaskVersion: integer('expected_task_version').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      name: 'task_review_pending_task_pk',
+    }),
+    unique('task_review_pending_request_unique').on(table.requestId),
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.requestId,
+      ],
+      foreignColumns: [
+        taskReviews.workspaceId,
+        taskReviews.projectId,
+        taskReviews.taskId,
+        taskReviews.id,
+      ],
+      name: 'task_review_pending_request_fk',
+    }),
+    check(
+      'task_review_pending_expected_task_version_positive',
+      sql`${table.expectedTaskVersion} > 0`,
     ),
   ],
 );

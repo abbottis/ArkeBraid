@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import {
   taskClaimSchema,
@@ -6,6 +5,7 @@ import {
   taskMoveSchema,
   taskRecoverSchema,
   taskReleaseSchema,
+  taskSchema,
   type Task,
   type TaskClaim,
   type TaskComplete,
@@ -16,7 +16,6 @@ import {
 import {
   type Actor,
   type Pool,
-  type ProjectRow,
   DomainError,
   MAX_VERSION,
   currentProof,
@@ -24,215 +23,45 @@ import {
 } from './context.js';
 import {
   type WriteResult,
-  agentPullEnabled,
   audit,
   checkAttachment,
   parsed,
   taskRow,
   versioned,
-  writable,
 } from './core.js';
 import { bumpRelatedTasks, checkAncestors, unfinished } from './hierarchy.js';
 
 import { taskCommand, liveTask } from './task-command.js';
 import {
-  bumpDependentTasks,
   checkWaitCycle,
-  dependentTaskTargets,
   evaluateTaskReadiness,
   selectionReason,
 } from './readiness.js';
+import {
+  acquireClaim,
+  activeProject,
+  applyTaskLifecycle,
+  checkStructuredBlockers,
+  closeClaim,
+  enqueueReadyDependents,
+  executableLeaf,
+  insertCompletion,
+  isReadyLeaf,
+  noUnfinishedChildren,
+  requireClaim,
+  selectableForClaim,
+  unblocked,
+} from './execution-store.js';
+import {
+  assertClaimNotReviewBound,
+  assertNoPendingReview,
+  assertNoPendingReviewForParent,
+  assertTaskNotReviewBound,
+  claimReviewPin,
+  pendingReviewExists,
+  pinForNewClaim,
+} from './reviews.js';
 import { enqueueWebhookEvent } from './webhook-writer.js';
-
-type ActiveClaim = NonNullable<Task['active_claim']>;
-
-function isReadyLeaf(project: Pick<ProjectRow, 'status'>, task: Task): boolean {
-  return (
-    project.status === 'active' &&
-    task.trashed_at === null &&
-    task.lifecycle === 'open' &&
-    task.active_claim === null &&
-    task.child_count === 0 &&
-    task.blocking_question_count === 0 &&
-    task.blocking_prerequisite_count === 0 &&
-    task.manual_blocker === null
-  );
-}
-
-function activeProject(project: ProjectRow): void {
-  writable(project);
-  if (project.status === 'paused') throw new DomainError('project_paused');
-}
-
-function checkStructuredBlockers(task: Task): void {
-  if (task.manual_blocker !== null) throw new DomainError('blocked_manual');
-  if (task.blocking_prerequisite_count > 0)
-    throw new DomainError('blocked_prerequisite');
-}
-
-function unblocked(task: Task): void {
-  checkStructuredBlockers(task);
-  if (task.blocking_question_count > 0)
-    throw new DomainError('blocked_question');
-}
-
-function executableLeaf(task: Task): void {
-  if (task.child_count > 0) throw new DomainError('task_grouping');
-}
-
-function noUnfinishedChildren(task: Task): void {
-  if (task.open_child_count > 0)
-    throw new DomainError('conflict_open_children');
-}
-
-function currentClaim(
-  task: Task,
-  actor: Actor,
-  generation: string,
-): ActiveClaim {
-  const claim = task.active_claim;
-  if (
-    claim === null ||
-    claim.generation !== generation ||
-    claim.principal_id !== actor.principalId
-  )
-    throw new DomainError('claim_invalid_generation');
-  return claim;
-}
-
-/** Selection for a new flat execution; claimed completion rechecks its current ownership below. */
-async function selectable(
-  client: PoolClient,
-  actor: Actor,
-  task: Task,
-): Promise<void> {
-  if (task.lifecycle !== 'open' && task.lifecycle !== 'in_progress')
-    throw new DomainError('invalid_transition');
-  if (task.assignee_id !== null && task.assignee_id !== actor.principalId)
-    throw new DomainError('conflict_foreign_claim');
-  if (
-    task.lifecycle === 'in_progress' &&
-    task.assignee_id !== actor.principalId
-  )
-    throw new DomainError('invalid_transition');
-  if (
-    task.assignee_id === null &&
-    actor.proof.kind === 'api_token' &&
-    (!task.pull_enabled ||
-      !(await agentPullEnabled(client, actor, task.project_id)))
-  )
-    throw new DomainError('forbidden');
-}
-
-async function acquire(
-  client: PoolClient,
-  actor: Actor,
-  task: Task,
-  reason: string | null = null,
-  acknowledgedHandoffId: string | null = null,
-): Promise<string> {
-  const generation = randomUUID();
-  await client.query(
-    `INSERT INTO public.claims
-    (generation,workspace_id,project_id,task_id,principal_id,acquired_at,recovery_reason,recovered_by_id,
-      acknowledged_handoff_id)
-    VALUES ($1,$2,$3,$4,$5,clock_timestamp(),$6,$7,$8)`,
-    [
-      generation,
-      actor.workspaceId,
-      task.project_id,
-      task.id,
-      actor.principalId,
-      reason,
-      reason === null ? null : actor.principalId,
-      acknowledgedHandoffId,
-    ],
-  );
-  return generation;
-}
-
-async function close(
-  client: PoolClient,
-  actor: Actor,
-  task: Task,
-  claim: Pick<ActiveClaim, 'generation' | 'principal_id'>,
-  state: 'released' | 'completed' | 'invalidated',
-  reason: string | null = null,
-): Promise<void> {
-  const result = await client.query(
-    `UPDATE public.claims SET state=$6,closed_at=clock_timestamp(),closed_by_id=$7,
-      recovery_reason=COALESCE($8::text,recovery_reason),
-      recovered_by_id=CASE WHEN $8::text IS NULL THEN recovered_by_id ELSE $7::uuid END
-    WHERE workspace_id=$1 AND project_id=$2 AND task_id=$3 AND generation=$4
-      AND principal_id=$5 AND state='active' RETURNING generation`,
-    [
-      actor.workspaceId,
-      task.project_id,
-      task.id,
-      claim.generation,
-      claim.principal_id,
-      state,
-      actor.principalId,
-      reason,
-    ],
-  );
-  if (result.rowCount !== 1) throw new DomainError('claim_invalid_generation');
-}
-
-async function completion(
-  client: PoolClient,
-  actor: Actor,
-  task: Task,
-  generation: string | null,
-  result: string,
-): Promise<string> {
-  const inserted = await client.query<{ id: string }>(
-    `INSERT INTO public.task_completions
-    (workspace_id,project_id,task_id,generation,author_id,result,created_at)
-    VALUES ($1,$2,$3,$4,$5,$6,clock_timestamp()) RETURNING id`,
-    [
-      actor.workspaceId,
-      task.project_id,
-      task.id,
-      generation,
-      actor.principalId,
-      result,
-    ],
-  );
-  const id = inserted.rows[0]?.id;
-  if (!id) throw new DomainError('service_unavailable');
-  return id;
-}
-
-async function update(
-  client: PoolClient,
-  actor: Actor,
-  task: Task,
-  lifecycle: Task['lifecycle'],
-  assignee: string | null,
-): Promise<void> {
-  await currentProof(client, actor);
-  const result = await client.query(
-    `UPDATE public.tasks SET lifecycle=$4,assignee_id=$5,version=version+1,updated_at=clock_timestamp()
-    WHERE workspace_id=$1 AND project_id=$2 AND id=$3 AND version=$6 RETURNING id`,
-    [
-      actor.workspaceId,
-      task.project_id,
-      task.id,
-      lifecycle,
-      assignee,
-      task.version,
-    ],
-  );
-  if (result.rowCount !== 1) throw new DomainError('conflict_stale_version');
-  const parentId =
-    unfinished(lifecycle) === unfinished(task.lifecycle)
-      ? null
-      : task.parent_id;
-  await bumpRelatedTasks(client, actor, task.project_id, [parentId]);
-  if ((lifecycle === 'done') !== (task.lifecycle === 'done'))
-    await bumpDependentTasks(client, actor, task.project_id, task.id);
-}
 
 function versions(task: Task) {
   return {
@@ -260,8 +89,12 @@ export async function claimTask(
     'claim',
     input,
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
+      // A pending review fences every execution command, including after the
+      // policy is switched back to `direct`.
+      await assertNoPendingReview(client, current, previous);
       let acknowledgedHandoffId: string | null = null;
       if (input.acknowledged_handoff_id !== undefined) {
         acknowledgedHandoffId = uuid(input.acknowledged_handoff_id);
@@ -281,7 +114,7 @@ export async function claimTask(
         throw new DomainError('conflict_existing_claim');
       executableLeaf(previous);
       versioned(previous, expectedVersion);
-      await selectable(client, current, previous);
+      await selectableForClaim(client, current, previous);
       unblocked(previous);
       if (project.readiness_policy.mode === 'strict') {
         const readiness = evaluateTaskReadiness(previous, project);
@@ -291,14 +124,15 @@ export async function claimTask(
         )
           throw new DomainError('not_ready_for_handoff');
       }
-      const generation = await acquire(
+      const generation = await acquireClaim(
         client,
         current,
         previous,
+        await pinForNewClaim(client, current, previous),
         null,
         acknowledgedHandoffId,
       );
-      await update(
+      await applyTaskLifecycle(
         client,
         current,
         previous,
@@ -349,14 +183,15 @@ export async function releaseTask(
     'release',
     input,
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
-      const claim = currentClaim(previous, current, input.generation);
+      const claim = requireClaim(previous, current, input.generation);
       versioned(previous, expectedVersion);
       if (previous.lifecycle !== 'in_progress')
         throw new DomainError('invalid_transition');
-      await close(client, current, previous, claim, 'released');
-      await update(
+      await closeClaim(client, current, previous, claim, 'released');
+      await applyTaskLifecycle(
         client,
         current,
         previous,
@@ -397,12 +232,26 @@ export async function completeTask(
     'complete',
     input,
     input.mode === 'quick' ? 'human' : 'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
+      // Review-required work is never completed by an ordinary completion: the
+      // claim pin decides for the claimed mode and the current policy/rework
+      // obligation decides for the claim-free quick and grouping modes. A
+      // pending request fences all three modes until it is decided.
+      await assertNoPendingReview(client, current, previous);
+      if (input.mode === 'claimed')
+        await assertClaimNotReviewBound(
+          client,
+          current,
+          previous,
+          input.generation,
+        );
+      else await assertTaskNotReviewBound(client, current, previous);
       let generation: string | null;
       let assignee: Task['assignee_id'] = current.principalId;
       if (input.mode === 'claimed') {
-        const claim = currentClaim(previous, current, input.generation);
+        const claim = requireClaim(previous, current, input.generation);
         activeProject(project);
         checkStructuredBlockers(previous);
         versioned(previous, expectedVersion);
@@ -412,7 +261,7 @@ export async function completeTask(
         if (previous.assignee_id !== current.principalId)
           throw new DomainError('conflict_foreign_claim');
         generation = claim.generation;
-        await close(client, current, previous, claim, 'completed');
+        await closeClaim(client, current, previous, claim, 'completed');
       } else if (input.mode === 'quick') {
         activeProject(project);
         executableLeaf(previous);
@@ -424,10 +273,15 @@ export async function completeTask(
           );
         checkStructuredBlockers(previous);
         versioned(previous, expectedVersion);
-        await selectable(client, current, previous);
+        await selectableForClaim(client, current, previous);
         unblocked(previous);
-        generation = await acquire(client, current, previous);
-        await close(
+        generation = await acquireClaim(
+          client,
+          current,
+          previous,
+          await pinForNewClaim(client, current, previous),
+        );
+        await closeClaim(
           client,
           current,
           previous,
@@ -447,14 +301,14 @@ export async function completeTask(
         generation = null;
         assignee = previous.assignee_id;
       }
-      const resultId = await completion(
+      const resultId = await insertCompletion(
         client,
         current,
         previous,
         generation,
         input.result,
       );
-      await update(client, current, previous, 'done', assignee);
+      await applyTaskLifecycle(client, current, previous, 'done', assignee);
       await audit(client, current, 'task_completed', previous.id, {
         ...versions(previous),
         generation,
@@ -473,34 +327,7 @@ export async function completeTask(
           mode: input.mode,
         },
       });
-      if (project.status === 'active') {
-        const targets = await dependentTaskTargets(
-          client,
-          current,
-          project.id,
-          previous.id,
-        );
-        for (const target of targets) {
-          if (target.project_status !== 'active') continue;
-          const dep = await taskRow(
-            client,
-            current,
-            target.task_id,
-            target.project_id,
-          );
-          if (isReadyLeaf({ status: target.project_status }, dep))
-            await enqueueWebhookEvent(client, {
-              workspaceId: current.workspaceId,
-              projectId: target.project_id,
-              eventType: 'task.ready',
-              data: {
-                task_id: dep.id,
-                number: dep.number,
-                unblocked_by_task_id: previous.id,
-              },
-            });
-        }
-      }
+      await enqueueReadyDependents(client, current, project, previous.id);
       return taskRow(client, current, previous.id, project.id);
     },
     // Quick completion is a human-only decision; the capability gate must not
@@ -528,6 +355,7 @@ export async function recoverTask(
     'recover',
     input,
     'owner',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
       const old = previous.active_claim;
@@ -546,9 +374,12 @@ export async function recoverTask(
         activeProject(project);
         executableLeaf(previous);
         unblocked(previous);
+        // Owner takeover keeps its operational purpose but must not bypass a
+        // pending review.
+        await assertNoPendingReview(client, current, previous);
       }
       if (old !== null)
-        await close(
+        await closeClaim(
           client,
           current,
           previous,
@@ -559,16 +390,33 @@ export async function recoverTask(
       let generation: string | null = null;
       let resultId: string | null = null;
       if (input.action !== 'release') {
-        generation = await acquire(client, current, previous, input.reason);
+        // A superseding generation on review work retains the obligation: it
+        // inherits the old claim's pin, or resolves the current policy and any
+        // retained rework requirement when there was no live claim.
+        const pin =
+          old === null
+            ? await pinForNewClaim(client, current, previous)
+            : await claimReviewPin(client, current, previous, old.generation);
+        // Review-required recover-complete is refused; owner release and
+        // takeover keep their existing operational purpose.
+        if (input.action === 'complete' && pin.reviewRequired)
+          throw new DomainError('review_required');
+        generation = await acquireClaim(
+          client,
+          current,
+          previous,
+          pin,
+          input.reason,
+        );
         if (input.action === 'complete') {
-          await close(
+          await closeClaim(
             client,
             current,
             previous,
             { generation, principal_id: current.principalId },
             'completed',
           );
-          resultId = await completion(
+          resultId = await insertCompletion(
             client,
             current,
             previous,
@@ -577,7 +425,7 @@ export async function recoverTask(
           );
         }
       }
-      await update(
+      await applyTaskLifecycle(
         client,
         current,
         previous,
@@ -791,6 +639,7 @@ export async function moveTask(
     'move',
     input,
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
       versioned(previous, expectedVersion);
@@ -823,6 +672,19 @@ export async function moveTask(
         shifted.length === 0
       )
         return previous;
+      // A real hierarchy change would re-author what is under review; a
+      // no-op move above returns before this fence and never strands it.
+      await assertNoPendingReview(client, current, previous);
+      // Reparenting a child changes its parent's grouping topology. A pure
+      // reorder inside the same parent is not topology and stays allowed.
+      if (input.parent_id !== previous.parent_id) {
+        if (
+          input.parent_id !== null &&
+          (await pendingReviewExists(client, current, input.parent_id))
+        )
+          throw new DomainError('review_required');
+        await assertNoPendingReviewForParent(client, current, previous);
+      }
       if (previous.active_claim !== null)
         throw new DomainError('conflict_existing_claim');
       await currentProof(client, current);
@@ -893,9 +755,15 @@ function changeClosedState(
     operation,
     {},
     'writer',
+    taskSchema,
     async (client, current, project, previous) => {
       liveTask(project, previous);
       versioned(previous, expectedVersion);
+      // A pending review freezes the decision surface: cancelling or
+      // reopening the task would discard the immutable submission. A child's
+      // lifecycle change also re-authors its pending parent's grouping shape.
+      await assertNoPendingReview(client, current, previous);
+      await assertNoPendingReviewForParent(client, current, previous);
       if (previous.active_claim !== null)
         throw new DomainError('conflict_existing_claim');
       if (unfinished(previous.lifecycle) === reopen)
@@ -911,7 +779,13 @@ function changeClosedState(
         );
       else noUnfinishedChildren(previous);
       const lifecycle = reopen ? 'open' : 'cancelled';
-      await update(client, current, previous, lifecycle, previous.assignee_id);
+      await applyTaskLifecycle(
+        client,
+        current,
+        previous,
+        lifecycle,
+        previous.assignee_id,
+      );
       if (reopen)
         await checkWaitCycle(client, current, project.id, previous.id);
       await audit(

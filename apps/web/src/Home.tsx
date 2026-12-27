@@ -1,4 +1,4 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { ArrowUpRight, FolderOpen } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -6,9 +6,11 @@ import {
   projectListResponseSchema,
   questionListResponseSchema,
   readyTaskResponseSchema,
+  reviewQueueSchema,
   taskListResponseSchema,
   type Question,
   type ReadyTask,
+  type ReviewQueueItem,
   type Task,
 } from '@arkebraid/contracts';
 import { aborted, ApiFailure, type ApiClient } from './api.js';
@@ -208,6 +210,23 @@ export function Home({
     [actorId],
   );
   const projects = useCollection(api, '/projects', readPage);
+  // The queue items are not `id`-addressable, so this projection gets its own
+  // bounded read instead of the collection helper.
+  const [reviews, setReviews] = useState<ReviewQueueItem[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    api
+      .request('/review-queue?limit=5&order=newest', reviewQueueSchema, {
+        signal: controller.signal,
+      })
+      .then((page) => {
+        if (!controller.signal.aborted) setReviews(page.items);
+      })
+      .catch((error) => {
+        if (!aborted(error) && !controller.signal.aborted) setReviews([]);
+      });
+    return () => controller.abort();
+  }, [api]);
   const taskGroups = projects.items.filter(
     (project) => project.tasks.length > 0,
   );
@@ -258,6 +277,34 @@ export function Home({
         <ErrorNotice code={projects.error} onRetry={projects.retry} />
       )}
       {projects.loading && <Spinner />}
+      {reviews.length > 0 && (
+        <section
+          className="content-card home-reviews mb-4"
+          aria-labelledby="home-reviews-title"
+          data-testid="home-reviews"
+        >
+          <div className="section-heading mb-3">
+            <h2 id="home-reviews-title">{t('tasks:reviewTitle')}</h2>
+          </div>
+          <ul className="task-list" role="list">
+            {reviews.map((item) => (
+              <li key={item.request_id}>
+                <button
+                  type="button"
+                  className="task-row"
+                  data-testid={`home-review-${item.request_id}`}
+                  onClick={() => onTaskOpen(item.project_id, item.task_id)}
+                >
+                  <span className="task-row-main">
+                    <span className="task-row-title">{item.project_name}</span>
+                    <span className="task-row-meta">{item.mode}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {showSections && (
         <>
           <section

@@ -378,3 +378,38 @@ describe('project startup context evidence opt-in', () => {
     });
   });
 });
+
+describe('project startup context review opt-in', () => {
+  it('omits the review section unless it was explicitly requested', async () => {
+    installClient();
+    const context = await getProjectContext(
+      {} as never,
+      actor,
+      projectId,
+      contextQuerySchema.parse({}),
+    );
+    expect(context.review).toBeUndefined();
+    expect(
+      context.truncation.sections.map((section) => section.section),
+    ).not.toContain('review');
+  });
+
+  it('returns a forbidden review section to a caller without review authority', async () => {
+    installClient();
+    const context = await getProjectContext(
+      {} as never,
+      actor,
+      projectId,
+      contextQuerySchema.parse({ review: true }),
+    );
+    expect(context.review).toMatchObject({
+      status: 'forbidden',
+      items: [],
+    });
+    expect(
+      context.truncation.sections.some(
+        (section) => section.section === 'review',
+      ),
+    ).toBe(true);
+  });
+});

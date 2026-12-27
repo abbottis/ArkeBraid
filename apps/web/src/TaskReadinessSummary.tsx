@@ -3,8 +3,11 @@ import type { TaskReadiness } from '@arkebraid/contracts';
 
 export function TaskReadinessSummary({
   readiness,
+  pendingReview = false,
 }: {
   readiness: TaskReadiness;
+  /** A review request is waiting, so handoff readiness is not the whole story. */
+  pendingReview?: boolean;
 }) {
   const { t } = useTranslation('tasks');
   return (
@@ -31,6 +34,11 @@ export function TaskReadinessSummary({
             ))}
           </ul>
         </>
+      )}
+      {pendingReview && (
+        <p className="readiness-warn" data-testid="task-readiness-review">
+          {t('reviewWaiting')}
+        </p>
       )}
     </section>
   );

@@ -27,7 +27,9 @@ const readNotifications: ReadPage<NotificationItem> = async (
 
 function notificationHref(item: NotificationItem): string {
   const project = `#projects/${item.project_id}`;
-  return item.event === 'task_assigned'
+  return item.event === 'task_assigned' ||
+    item.event === 'task_review_requested' ||
+    item.event === 'task_review_decided'
     ? `${project}/tasks/${item.task_id}`
     : `${project}/questions/${item.question_id}`;
 }
@@ -59,7 +61,7 @@ export function Inbox({
     setAnnounced(false);
     try {
       await api.request(
-        `/notifications/${encodeURIComponent(id)}/read`,
+        `/notifications/${encodeURIComponent(id)}/read?review=true`,
         notificationReadResponseSchema,
         { method: 'PUT', csrf: true, signal: controller.signal },
       );
@@ -145,7 +147,7 @@ function InboxItems({
   const { t } = useTranslation('notifications');
   const page = useCollection(
     api,
-    `/notifications?state=${filter}`,
+    `/notifications?state=${filter}&review=true`,
     readNotifications,
     { refreshWhenVisible: 'authoritative' },
   );

@@ -135,6 +135,19 @@ describe('renderTelegramNotification', () => {
     expect(text).toContain('Open this notification in ArkeBraid');
   });
 
+  it('renders both review events as task links', async () => {
+    for (const event of [
+      'task_review_requested',
+      'task_review_decided',
+    ] as const) {
+      const text = await rendered(message(event));
+      expect(text).toContain('Open this notification in ArkeBraid');
+      expect(linkFrom(text)).toBe(
+        `https://app.example.com#projects/${projectId}/tasks/${taskId}`,
+      );
+    }
+  });
+
   it('rejects foreign template versions and unknown events structurally', async () => {
     const foreign = await captureFailure(() =>
       rendered({ ...message('task_assigned'), templateVersion: 999 }),

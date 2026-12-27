@@ -180,6 +180,13 @@ function route(
     return empty;
   if (sql.includes('pg_advisory_xact_lock')) return empty;
   if (sql.includes('WITH expired AS')) return empty;
+  // WP09 review kernel reads: no policy revision and no pending request means
+  // the unchanged direct mode.
+  if (sql.includes('FROM public.task_review_pending')) return empty;
+  if (sql.includes('FROM public.project_review_policies')) return empty;
+  if (sql.includes('FROM public.task_reviews')) return empty;
+  if (sql.startsWith('SELECT review_required,review_policy_revision_id'))
+    return empty;
 
   if (
     sql ===

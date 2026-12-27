@@ -8,6 +8,7 @@ import {
   type ContextQuestion,
   type ContextQuery,
   type ContextReadyTask,
+  type ContextReview,
   type ContextTask,
   type HandoffReceipt,
   type ProjectContext,
@@ -29,6 +30,7 @@ import { taskListIn } from './core.js';
 import { listAcceptedDecisionsForContext } from './decisions.js';
 import { listProjectArtifactReferencesForContext } from './artifacts.js';
 import { listProjectEvidenceForContext } from './evidence.js';
+import { listProjectReviewsForContext } from './reviews.js';
 import { listQuestionsIn } from './questions.js';
 import { cursor as cursorValue, encode, fingerprint } from './pagination.js';
 
@@ -812,6 +814,59 @@ export async function getProjectContext(
       );
     }
 
+    const canReview = owner || projectRow.current_role === 'maintainer';
+    const reviewSection =
+      query.review === true
+        ? canReview
+          ? await listProjectReviewsForContext(client, actor, projectId, {
+              limit,
+              cursor: query.review_cursor,
+            })
+          : null
+        : null;
+    let reviewItems: ContextReview[] = [];
+    let reviewMeta: SectionMeta | undefined;
+    if (query.review === true) {
+      if (reviewSection === null) {
+        reviewMeta = forbiddenMeta(limit);
+      } else {
+        reviewItems = reviewSection.reviews.map((row) => ({
+          request_id: row.request_id,
+          submission_id: row.submission_id,
+          task_id: row.task_id,
+          task_number: row.task_number,
+          task_title: row.task_title,
+          mode: row.mode,
+          task_version: row.task_version,
+          expected_task_version: row.expected_task_version,
+          criterion_ref: row.criterion_ref,
+          criterion_version: row.criterion_version,
+          criterion_digest: row.criterion_digest,
+          criteria_missing: row.criteria_missing,
+          generation: row.generation,
+          requested_by_id: row.requested_by_id,
+          requested_at: row.requested_at,
+          detail: `/api/v1/tasks/${row.task_id}/review`,
+        }));
+        reviewMeta = sectionMeta(
+          limit,
+          reviewSection.returned,
+          reviewSection.total,
+          reviewSection.next_cursor,
+          reviewSection.next_cursor
+            ? {
+                path: `/api/v1/projects/${projectId}/context`,
+                query: {
+                  limit: String(limit),
+                  review: 'true',
+                  review_cursor: reviewSection.next_cursor,
+                },
+              }
+            : null,
+        );
+      }
+    }
+
     const response = {
       identity: {
         principal: {
@@ -897,6 +952,24 @@ export async function getProjectContext(
               items: evidenceItems,
             },
           }),
+      ...(reviewMeta === undefined
+        ? {}
+        : canReview
+          ? {
+              review: {
+                status: 'available' as const,
+                scope: 'project_pending_reviews' as const,
+                ...reviewMeta,
+                items: reviewItems,
+              },
+            }
+          : {
+              review: {
+                status: 'forbidden' as const,
+                ...reviewMeta,
+                items: [],
+              },
+            }),
       truncation: {
         sections: [
           {
@@ -981,6 +1054,20 @@ export async function getProjectContext(
                   returned: evidenceMeta.returned,
                   truncated: evidenceMeta.truncated,
                   next_cursor: evidenceMeta.next_cursor,
+                },
+              ]),
+          ...(reviewMeta === undefined
+            ? []
+            : [
+                {
+                  section: 'review' as const,
+                  limit,
+                  returned: reviewMeta.returned,
+                  ...(reviewMeta.total === undefined
+                    ? {}
+                    : { total: reviewMeta.total }),
+                  truncated: reviewMeta.truncated,
+                  next_cursor: reviewMeta.next_cursor,
                 },
               ]),
         ],

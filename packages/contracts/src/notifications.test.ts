@@ -3,7 +3,11 @@ import {
   notificationDeliveryItemSchema,
   notificationDeliveryListQuerySchema,
   notificationDeliveryListResponseSchema,
+  notificationDeliveryPayloadSchema,
   notificationDeliveryRetryResponseSchema,
+  notificationInboxHttpQuerySchema,
+  notificationInboxQuerySchema,
+  notificationItemSchema,
   notificationVerificationConfirmSchema,
   notificationVerificationStartResponseSchema,
   notificationVerificationStartSchema,
@@ -244,5 +248,79 @@ describe('notification verification contracts', () => {
         channel: 'email',
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('human task-review notification projection', () => {
+  const taskId = '22222222-2222-4222-8222-222222222222';
+  const reviewItem = {
+    id: notificationId,
+    project_id: '11111111-1111-4111-8111-111111111111',
+    project_name: 'Release',
+    created_at: '2026-12-26T10:00:00.000Z',
+    read_at: null,
+    event: 'task_review_requested',
+    task_id: taskId,
+    question_id: null,
+  };
+
+  it('parses both review events as task-scoped items', () => {
+    expect(notificationItemSchema.parse(reviewItem)).toEqual(reviewItem);
+    expect(
+      notificationItemSchema.parse({
+        ...reviewItem,
+        event: 'task_review_decided',
+      }).event,
+    ).toBe('task_review_decided');
+    // A review event can never masquerade as a question event.
+    expect(
+      notificationItemSchema.safeParse({
+        ...reviewItem,
+        question_id: '33333333-3333-4333-8333-333333333333',
+      }).success,
+    ).toBe(false);
+  });
+
+  it('keeps the legacy inbox default and only projects review rows on opt-in', () => {
+    expect(notificationInboxQuerySchema.parse({})).toEqual({
+      limit: 25,
+      state: 'all',
+      review: false,
+    });
+    expect(notificationInboxHttpQuerySchema.parse({})).toEqual({
+      state: 'all',
+    });
+    expect(notificationInboxHttpQuerySchema.parse({ review: 'true' })).toEqual({
+      state: 'all',
+      review: true,
+    });
+    expect(notificationInboxHttpQuerySchema.parse({ review: 'false' })).toEqual(
+      { state: 'all', review: false },
+    );
+    expect(
+      notificationInboxHttpQuerySchema.safeParse({ review: 'yes' }).success,
+    ).toBe(false);
+  });
+
+  it('never accepts authored review content in a delivery payload', () => {
+    const payload = {
+      projectName: 'Release',
+      actorName: 'Owner',
+      taskId,
+      taskNumber: 7,
+      taskTitle: 'Ship it',
+      questionId: null,
+    };
+    expect(notificationDeliveryPayloadSchema.parse(payload)).toEqual(payload);
+    for (const authored of [
+      { result: 'the submitted result' },
+      { criterion_text: 'the acceptance criterion' },
+      { reason: 'the reviewer reason' },
+    ]) {
+      expect(
+        notificationDeliveryPayloadSchema.safeParse({ ...payload, ...authored })
+          .success,
+      ).toBe(false);
+    }
   });
 });

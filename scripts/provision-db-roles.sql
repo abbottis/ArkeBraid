@@ -56,6 +56,7 @@ GRANT SELECT, INSERT ON TABLE public.task_progress TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.decision_events TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.decision_revision_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.decision_revisions TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.project_review_policies TO "arkebraid_runtime";
 
 -- Operational tables: normal application DML without TRUNCATE or DDL.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_accounts TO "arkebraid_runtime";
@@ -86,8 +87,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.sessions TO "arkebraid_runt
 GRANT SELECT, INSERT ON TABLE public.task_completions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_dependencies TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_evidence TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_review_decisions TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.task_reviews TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_external_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_labels TO "arkebraid_runtime";
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.task_review_pending TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.task_submissions TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_invitations TO "arkebraid_runtime";
