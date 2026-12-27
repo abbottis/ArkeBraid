@@ -9,6 +9,7 @@ import {
 import {
   confirmNotificationVerification,
   getNotificationPreferences,
+  getReminderPreferences,
   listNotificationDeliveries,
   listNotifications,
   markNotificationRead,
@@ -16,6 +17,7 @@ import {
   startNotificationVerification,
   unbindNotificationChannel,
   updateNotificationPreference,
+  updateReminderPreferences,
 } from '@arkebraid/domain';
 import { AuthHttpError } from '../auth/errors.js';
 import { expectedVersion } from '../authorization/projects.js';
@@ -87,9 +89,10 @@ export const notificationRoutes: FastifyPluginAsync<{
       );
     return listNotifications(pool, authenticatedActor(request), {
       ...parsed.data,
-      // The review projection is explicit: an omitted selector keeps the
-      // legacy inbox result exactly as it was.
+      // Both projections are explicit: omitted selectors keep the legacy
+      // inbox result exactly as it was.
       review: parsed.data.review ?? false,
+      reminders: parsed.data.reminders ?? false,
     });
   });
 
@@ -114,10 +117,34 @@ export const notificationRoutes: FastifyPluginAsync<{
         pool,
         authenticatedActor(request),
         request.params.notification_id,
-        // A review row is only reachable and only returned through the same
-        // explicit selector the inbox list uses.
+        // A review or reminder row is only reachable and only returned
+        // through the same explicit selector the inbox list uses.
         parsed.data.review ?? false,
+        parsed.data.reminders ?? false,
       );
+    },
+  );
+
+  app.get('/reminder-preferences', { config }, (request) => {
+    checkNoQuery(request);
+    return getReminderPreferences(pool, authenticatedActor(request));
+  });
+
+  app.patch(
+    '/reminder-preferences',
+    { config, bodyLimit: 1024 },
+    async (request, reply) => {
+      checkNoQuery(request);
+      const ifMatch = request.headers['if-match'];
+      const version = ifMatch === '"0"' ? 0 : expectedVersion(ifMatch);
+      const result = await updateReminderPreferences(
+        pool,
+        authenticatedActor(request),
+        version,
+        request.body,
+      );
+      reply.header('ETag', `"${result.version}"`);
+      return result;
     },
   );
 

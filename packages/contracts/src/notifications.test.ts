@@ -9,6 +9,11 @@ import {
   notificationInboxQuerySchema,
   notificationItemSchema,
   notificationReminderEventSchema,
+  notificationReminderItemSchema,
+  notificationReminderListResponseSchema,
+  notificationReminderReadResponseSchema,
+  notificationListResponseSchema,
+  notificationReadResponseSchema,
   notificationVerificationConfirmSchema,
   notificationVerificationStartResponseSchema,
   notificationVerificationStartSchema,
@@ -287,6 +292,7 @@ describe('human task-review notification projection', () => {
       limit: 25,
       state: 'all',
       review: false,
+      reminders: false,
     });
     expect(notificationInboxHttpQuerySchema.parse({})).toEqual({
       state: 'all',
@@ -299,8 +305,47 @@ describe('human task-review notification projection', () => {
       { state: 'all', review: false },
     );
     expect(
+      notificationInboxHttpQuerySchema.parse({ reminders: 'true' }),
+    ).toEqual({ state: 'all', reminders: true });
+    expect(
+      notificationInboxHttpQuerySchema.safeParse({ reminders: 'yes' }).success,
+    ).toBe(false);
+    expect(
       notificationInboxHttpQuerySchema.safeParse({ review: 'yes' }).success,
     ).toBe(false);
+  });
+
+  it('keeps old response parsers closed and separate reminder projections opt-in', () => {
+    const reminder = {
+      ...reviewItem,
+      event: 'task_due_reminder',
+    };
+    expect(notificationItemSchema.safeParse(reminder).success).toBe(false);
+    expect(
+      notificationListResponseSchema.safeParse({
+        notifications: [reminder],
+        returned: 1,
+        next_cursor: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      notificationReadResponseSchema.safeParse({ notification: reminder })
+        .success,
+    ).toBe(false);
+    expect(notificationReminderItemSchema.parse(reminder).event).toBe(
+      'task_due_reminder',
+    );
+    expect(
+      notificationReminderListResponseSchema.parse({
+        notifications: [reminder],
+        returned: 1,
+        next_cursor: null,
+      }).returned,
+    ).toBe(1);
+    expect(
+      notificationReminderReadResponseSchema.parse({ notification: reminder })
+        .notification.event,
+    ).toBe('task_due_reminder');
   });
 
   it('never accepts authored review content in a delivery payload', () => {

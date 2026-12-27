@@ -69,6 +69,11 @@ export const notificationInboxQuerySchema = questionHistoryQuerySchema.extend({
    * before. Only the human inbox opts in explicitly.
    */
   review: z.boolean().default(false),
+  /**
+   * A separate opt-in for the reminder item shape. It is independent of
+   * `review`, and an omitted selector leaves the legacy inbox unchanged.
+   */
+  reminders: z.boolean().default(false),
 });
 
 /**
@@ -83,6 +88,10 @@ export const notificationInboxHttpQuerySchema = z.strictObject({
   cursor: z.string().optional(),
   state: z.enum(['all', 'unread']).default('all'),
   review: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
+  reminders: z
     .enum(['true', 'false'])
     .transform((value) => value === 'true')
     .optional(),
@@ -113,6 +122,10 @@ export const notificationReminderEventSchema = z.enum([
  */
 export const notificationReadHttpQuerySchema = z.strictObject({
   review: z
+    .enum(['true', 'false'])
+    .transform((value) => value === 'true')
+    .optional(),
+  reminders: z
     .enum(['true', 'false'])
     .transform((value) => value === 'true')
     .optional(),
@@ -149,6 +162,34 @@ export const notificationItemSchema = z.discriminatedUnion('event', [
     question_id: questionIdSchema,
   }),
 ]);
+/**
+ * A reminder row has the same envelope but a distinct item shape. It is kept
+ * separate from `notificationItemSchema` so the unchanged legacy parser still
+ * rejects reminder events even if a row were ever misrouted.
+ */
+export const notificationReminderItemSchema = z.discriminatedUnion('event', [
+  z.strictObject({
+    ...fields,
+    event: z.enum([
+      'task_due_reminder',
+      'task_review_pending_reminder',
+      'task_progress_stale_reminder',
+    ]),
+    task_id: taskIdSchema,
+    question_id: z.null(),
+  }),
+  z.strictObject({
+    ...fields,
+    event: z.literal('question_unanswered_reminder'),
+    task_id: z.null(),
+    question_id: questionIdSchema,
+  }),
+]);
+/** The union is used only by the explicit reminder and combined projections. */
+export const notificationProjectionItemSchema = z.union([
+  notificationItemSchema,
+  notificationReminderItemSchema,
+]);
 export const notificationListResponseSchema = z.strictObject({
   notifications: z.array(notificationItemSchema).max(100),
   returned: count,
@@ -156,6 +197,20 @@ export const notificationListResponseSchema = z.strictObject({
 });
 export const notificationReadResponseSchema = z.strictObject({
   notification: notificationItemSchema,
+});
+
+/**
+ * The reminder selector is a separate projection: only an explicit opt-in
+ * parses the reminder item shape. The unchanged legacy schemas above still
+ * reject a reminder event even if a row were ever misrouted.
+ */
+export const notificationReminderListResponseSchema = z.strictObject({
+  notifications: z.array(notificationProjectionItemSchema).max(100),
+  returned: count,
+  next_cursor: questionHistoryQuerySchema.shape.cursor.unwrap().nullable(),
+});
+export const notificationReminderReadResponseSchema = z.strictObject({
+  notification: notificationProjectionItemSchema,
 });
 
 export const notificationDeliveryStateSchema = z.enum([
@@ -234,6 +289,12 @@ export type NotificationReadHttpQuery = z.input<
   typeof notificationReadHttpQuerySchema
 >;
 export type NotificationItem = z.infer<typeof notificationItemSchema>;
+export type NotificationReminderItem = z.infer<
+  typeof notificationReminderItemSchema
+>;
+export type NotificationProjectionItem = z.infer<
+  typeof notificationProjectionItemSchema
+>;
 export type NotificationListResponse = z.infer<
   typeof notificationListResponseSchema
 >;

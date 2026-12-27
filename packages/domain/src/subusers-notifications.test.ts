@@ -9,6 +9,7 @@ import {
   getNotificationPreferences,
   listNotificationDeliveries,
   listNotifications,
+  markNotificationRead,
   processOutboxOnce,
   retryNotificationDelivery,
   startNotificationVerification,
@@ -141,13 +142,27 @@ interface ChallengeRow {
   consumedAt: Date | null;
 }
 
+type NotificationEvent =
+  | 'task_assigned'
+  | 'question_created'
+  | 'question_reopened'
+  | 'question_reassigned'
+  | 'question_answered'
+  | 'task_review_requested'
+  | 'task_review_decided'
+  | 'task_due_reminder'
+  | 'question_unanswered_reminder'
+  | 'task_review_pending_reminder'
+  | 'task_progress_stale_reminder';
+
 interface NotificationRow {
   id: string;
   workspaceId: string;
   projectId: string;
   recipientId: string;
-  event: 'task_assigned';
-  taskId: string;
+  event: NotificationEvent;
+  taskId: string | null;
+  questionId: string | null;
   projectName: string;
   readAt: Date | null;
   createdAt: Date;
@@ -183,7 +198,11 @@ interface State {
   projectAccess: ProjectAccessRow[];
   preferences: PreferenceRow[];
   invitations: InvitationRow[];
-  projects: Array<{ id: string; workspaceId: string }>;
+  projects: Array<{
+    id: string;
+    workspaceId: string;
+    status?: 'active' | 'paused' | 'archived';
+  }>;
   channels: ChannelRow[];
   challenges: ChallengeRow[];
   notifications: NotificationRow[];
@@ -320,7 +339,7 @@ function baseState(): State {
     projectAccess: [],
     preferences: [],
     invitations: [],
-    projects: [{ id: projectId, workspaceId }],
+    projects: [{ id: projectId, workspaceId, status: 'active' }],
     channels: [],
     challenges: [],
     notifications: [],
@@ -391,12 +410,55 @@ function addNotification(state: State, recipientId: string): NotificationRow {
     recipientId,
     event: 'task_assigned',
     taskId,
+    questionId: null,
     projectName: 'Project',
     readAt: null,
     createdAt: new Date(instant),
   };
   state.notifications.push(row);
   return row;
+}
+
+function addReminderNotification(
+  state: State,
+  recipientId: string,
+  event: NotificationEvent,
+  overrides: Partial<NotificationRow> = {},
+): NotificationRow {
+  const row: NotificationRow = {
+    id: `00000000-0000-4000-8000-${String(
+      state.notifications.length + 1,
+    ).padStart(12, '0')}`,
+    workspaceId,
+    projectId,
+    recipientId,
+    event,
+    taskId,
+    questionId: null,
+    projectName: 'Project',
+    readAt: null,
+    createdAt: new Date(instant),
+    ...overrides,
+  };
+  state.notifications.push(row);
+  return row;
+}
+
+function addProjectAccess(
+  state: State,
+  principalId: string,
+  level: ProjectAccessRow['level'],
+  role: ProjectAccessRow['role'],
+  project = projectId,
+): void {
+  state.projectAccess.push({
+    workspaceId,
+    projectId: project,
+    principalId,
+    level,
+    role,
+    pullEnabled: false,
+  });
 }
 
 function addDelivery(
@@ -506,6 +568,95 @@ function bindingCode(
   )
     return 'recipient_inactive';
   return null;
+}
+
+const LEGACY_EVENTS = new Set<NotificationEvent>([
+  'task_assigned',
+  'question_created',
+  'question_reopened',
+  'question_reassigned',
+  'question_answered',
+]);
+const REVIEW_EVENTS = new Set<NotificationEvent>([
+  'task_review_requested',
+  'task_review_decided',
+]);
+const REMINDER_EVENTS = new Set<NotificationEvent>([
+  'task_due_reminder',
+  'question_unanswered_reminder',
+  'task_review_pending_reminder',
+  'task_progress_stale_reminder',
+]);
+
+function projectRow(
+  state: State,
+  id: string | null,
+): State['projects'][number] | undefined {
+  return id === null
+    ? undefined
+    : state.projects.find((entry) => entry.id === id);
+}
+
+function accessRow(state: State, projectId: string, principalId: string) {
+  return state.projectAccess.find(
+    (entry) =>
+      entry.workspaceId === workspaceId &&
+      entry.projectId === projectId &&
+      entry.principalId === principalId,
+  );
+}
+
+function reviewVisible(state: State, row: NotificationRow): boolean {
+  const membership = state.memberships.find(
+    (entry) =>
+      entry.workspaceId === row.workspaceId &&
+      entry.principalId === row.recipientId,
+  );
+  if (membership?.role === 'owner') return true;
+  const access = accessRow(state, row.projectId, row.recipientId);
+  if (row.event === 'task_review_requested')
+    return access?.level === 'write' && access.role === 'maintainer';
+  if (row.event === 'task_review_decided') return access !== undefined;
+  return false;
+}
+
+function reminderVisible(state: State, row: NotificationRow): boolean {
+  const project = projectRow(state, row.projectId);
+  const principal = state.principals.find(
+    (entry) =>
+      entry.workspaceId === row.workspaceId && entry.id === row.recipientId,
+  );
+  const membership = state.memberships.find(
+    (entry) =>
+      entry.workspaceId === row.workspaceId &&
+      entry.principalId === row.recipientId,
+  );
+  if (project?.status !== undefined && project.status !== 'active')
+    return false;
+  if (principal?.kind !== 'human' || principal.status !== 'active')
+    return false;
+  if (membership === undefined) return false;
+  if (membership.role === 'owner') return true;
+  const access = accessRow(state, row.projectId, row.recipientId);
+  if (
+    row.event === 'task_review_pending_reminder' ||
+    row.event === 'task_progress_stale_reminder'
+  )
+    return access?.level === 'write' && access.role === 'maintainer';
+  return access !== undefined;
+}
+
+function notificationRow(row: NotificationRow): Record<string, unknown> {
+  return {
+    id: row.id,
+    project_id: row.projectId,
+    project_name: row.projectName,
+    task_id: row.taskId,
+    question_id: row.questionId,
+    event: row.event,
+    created_at: row.createdAt.toISOString(),
+    read_at: row.readAt === null ? null : row.readAt.toISOString(),
+  };
 }
 
 function route(
@@ -844,6 +995,102 @@ function route(
     return { rows: [], rowCount: 1 };
   }
 
+  // Reminder mark-read preliminary scope: only reminder events have a scope.
+  if (
+    sql.startsWith('SELECT project_id,event FROM public.notifications') &&
+    sql.includes('n.workspace_id=$1') === false
+  ) {
+    const row = state.notifications.find(
+      (entry) =>
+        entry.workspaceId === params[0] &&
+        entry.id === params[1] &&
+        REMINDER_EVENTS.has(entry.event),
+    );
+    return row === undefined
+      ? empty()
+      : {
+          rows: [{ project_id: row.projectId, event: row.event }],
+          rowCount: 1,
+        };
+  }
+
+  // Authorized project read used by reminder mark-read. The owner/member
+  // projection is intentionally not re-parsed here; ACL rechecks follow.
+  if (
+    sql.startsWith('SELECT p.') &&
+    sql.includes('FROM public.projects AS p') &&
+    sql.includes('p.workspace_id=$1') &&
+    sql.includes('p.id=$2')
+  ) {
+    const project = state.projects.find(
+      (entry) => entry.workspaceId === params[0] && entry.id === params[1],
+    );
+    return project === undefined
+      ? empty()
+      : {
+          rows: [
+            {
+              id: project.id,
+              workspace_id: project.workspaceId,
+              status: project.status ?? 'active',
+            },
+          ],
+          rowCount: 1,
+        };
+  }
+
+  if (
+    sql.startsWith(
+      'SELECT level,role,pull_enabled,preset FROM public.project_access',
+    )
+  ) {
+    const access = state.projectAccess.find(
+      (entry) =>
+        entry.workspaceId === params[0] &&
+        entry.projectId === params[1] &&
+        entry.principalId === params[2],
+    );
+    return access === undefined
+      ? empty()
+      : {
+          rows: [
+            {
+              level: access.level,
+              role: access.role,
+              pull_enabled: access.pullEnabled,
+              preset: access.role,
+            },
+          ],
+          rowCount: 1,
+        };
+  }
+
+  // Notification mark-read select (legacy/review and reminder selector paths).
+  if (
+    sql.includes('FROM public.notifications n') &&
+    sql.includes('FOR UPDATE OF n')
+  ) {
+    const row = state.notifications.find(
+      (entry) =>
+        entry.workspaceId === params[0] &&
+        entry.recipientId === params[1] &&
+        entry.id === params[2] &&
+        (params[3] === undefined || entry.projectId === params[3]),
+    );
+    return row === undefined
+      ? empty()
+      : {
+          rows: [
+            {
+              ...notificationRow(row),
+              review_visible: reviewVisible(state, row),
+              reminder_visible: reminderVisible(state, row),
+            },
+          ],
+          rowCount: 1,
+        };
+  }
+
   // Notification inbox and preference reads.
   if (
     sql.includes('FROM public.notifications n') &&
@@ -851,24 +1098,38 @@ function route(
     sql.includes('n.recipient_id=$2')
   ) {
     const unread = params[2] === true;
+    const review = params[6] === true;
+    const reminders = params[7] === true;
     const rows = state.notifications
-      .filter(
-        (entry) =>
-          entry.workspaceId === params[0] &&
-          entry.recipientId === params[1] &&
-          (!unread || entry.readAt === null),
-      )
-      .map((entry) => ({
-        id: entry.id,
-        project_id: entry.projectId,
-        project_name: entry.projectName,
-        task_id: entry.taskId,
-        question_id: null,
-        event: entry.event,
-        created_at: entry.createdAt.toISOString(),
-        read_at: entry.readAt === null ? null : entry.readAt.toISOString(),
-      }));
+      .filter((entry) => {
+        if (
+          entry.workspaceId !== params[0] ||
+          entry.recipientId !== params[1] ||
+          (unread && entry.readAt !== null) ||
+          projectRow(state, entry.projectId) === undefined
+        )
+          return false;
+        if (LEGACY_EVENTS.has(entry.event)) return true;
+        if (REVIEW_EVENTS.has(entry.event))
+          return review && reviewVisible(state, entry);
+        if (REMINDER_EVENTS.has(entry.event))
+          return reminders && reminderVisible(state, entry);
+        return false;
+      })
+      .map((entry) => notificationRow(entry));
     return { rows, rowCount: rows.length };
+  }
+
+  if (sql.startsWith('UPDATE public.notifications n SET read_at')) {
+    const row = state.notifications.find(
+      (entry) =>
+        entry.workspaceId === params[0] &&
+        entry.recipientId === params[1] &&
+        entry.id === params[2],
+    );
+    if (row === undefined) return empty();
+    row.readAt = new Date(instant);
+    return { rows: [notificationRow(row)], rowCount: 1 };
   }
 
   if (
@@ -1869,5 +2130,158 @@ describe('self-service channel verification and unbind', () => {
     expect(channel.bindingId).toBeNull();
     expect(channel.verifiedAt).toBeNull();
     expect(channel.enabled).toBe(false);
+  });
+});
+
+describe('reminder inbox projection live authority', () => {
+  it('omits reminder rows from the legacy default and exposes them only with the selector and live access', async () => {
+    const state = baseState();
+    addProjectAccess(state, memberPrincipalId, 'read', 'contributor');
+    addReminderNotification(state, memberPrincipalId, 'task_due_reminder');
+    const pool = subuserPool(state);
+
+    const legacy = await listNotifications(pool, memberActor, { limit: 10 });
+    expect(legacy.returned).toBe(0);
+
+    const projected = await listNotifications(pool, memberActor, {
+      limit: 10,
+      reminders: true,
+    });
+    expect(projected.returned).toBe(1);
+    expect(projected.notifications[0]?.event).toBe('task_due_reminder');
+
+    state.projectAccess.length = 0;
+    const downgraded = await listNotifications(pool, memberActor, {
+      limit: 10,
+      reminders: true,
+    });
+    expect(downgraded.returned).toBe(0);
+  });
+
+  it('requires current maintainer authority for review and stale reminders', async () => {
+    const state = baseState();
+    addProjectAccess(state, memberPrincipalId, 'write', 'viewer');
+    addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_review_pending_reminder',
+    );
+    addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_progress_stale_reminder',
+    );
+    const pool = subuserPool(state);
+
+    expect(
+      (
+        await listNotifications(pool, memberActor, {
+          limit: 10,
+          reminders: true,
+        })
+      ).returned,
+    ).toBe(0);
+
+    state.projectAccess[0]!.role = 'maintainer';
+    const maintained = await listNotifications(pool, memberActor, {
+      limit: 10,
+      reminders: true,
+    });
+    expect(maintained.returned).toBe(2);
+  });
+
+  it('omits reminders in paused projects and keeps review rows independently visible', async () => {
+    const state = baseState();
+    addProjectAccess(state, memberPrincipalId, 'read', 'contributor');
+    addReminderNotification(state, memberPrincipalId, 'task_due_reminder');
+    addReminderNotification(state, memberPrincipalId, 'task_review_decided');
+    state.notifications[1]!.event = 'task_review_decided';
+    state.projects[0]!.status = 'paused';
+    const pool = subuserPool(state);
+
+    expect(
+      (
+        await listNotifications(pool, memberActor, {
+          limit: 10,
+          reminders: true,
+          review: true,
+        })
+      ).returned,
+    ).toBe(1);
+  });
+
+  it('mark-read requires the reminder selector, current project access and live row before replay', async () => {
+    const state = baseState();
+    addProjectAccess(state, memberPrincipalId, 'read', 'contributor');
+    const row = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+    );
+    const pool = subuserPool(state);
+
+    await expectDomainError(
+      markNotificationRead(pool, memberActor, row.id),
+      'not_found',
+    );
+
+    const read = await markNotificationRead(
+      pool,
+      memberActor,
+      row.id,
+      false,
+      true,
+    );
+    expect(read.notification.event).toBe('task_due_reminder');
+    expect(read.notification.read_at).not.toBeNull();
+
+    state.projectAccess.length = 0;
+    await expectDomainError(
+      markNotificationRead(pool, memberActor, row.id, false, true),
+      'not_found',
+    );
+  });
+
+  it('rejects a reminder mark-read in a different project even when another project is visible', async () => {
+    const state = baseState();
+    const otherProjectId = '00000000-0000-4000-8000-000000000099';
+    state.projects.push({
+      id: otherProjectId,
+      workspaceId,
+      status: 'active',
+    });
+    addProjectAccess(state, memberPrincipalId, 'read', 'contributor');
+    const row = addReminderNotification(
+      state,
+      memberPrincipalId,
+      'task_due_reminder',
+      { projectId: otherProjectId, id: '00000000-0000-4000-8000-000000000098' },
+    );
+    const pool = subuserPool(state);
+
+    await expectDomainError(
+      markNotificationRead(pool, memberActor, row.id, false, true),
+      'not_found',
+    );
+  });
+
+  it('keeps the legacy mark-read response and review selector behavior unchanged', async () => {
+    const state = baseState();
+    addNotification(state, memberPrincipalId);
+    addReminderNotification(state, memberPrincipalId, 'task_review_decided');
+    const pool = subuserPool(state);
+
+    const legacy = await markNotificationRead(
+      pool,
+      memberActor,
+      notificationId,
+    );
+    expect(legacy.notification.event).toBe('task_assigned');
+    expect(legacy.notification.read_at).not.toBeNull();
+
+    await expectDomainError(
+      markNotificationRead(pool, memberActor, state.notifications[1]!.id, true),
+      'not_found',
+    );
   });
 });

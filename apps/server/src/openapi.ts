@@ -72,6 +72,8 @@ import {
   notificationVerificationConfirmSchema,
   notificationVerificationStartResponseSchema,
   notificationVerificationStartSchema,
+  reminderPreferencesPatchSchema,
+  reminderPreferencesResponseSchema,
   oidcCallbackRequestSchema,
   oidcConfigResponseSchema,
   oidcStartResponseSchema,
@@ -626,6 +628,11 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ),
     NotificationPreferencePatch: jsonSchema(
       notificationPreferencePatchSchema,
+      'input',
+    ),
+    ReminderPreferencesResponse: jsonSchema(reminderPreferencesResponseSchema),
+    ReminderPreferencesPatch: jsonSchema(
+      reminderPreferencesPatchSchema,
       'input',
     ),
     AnswerListResponse: jsonSchema(answerListResponseSchema),
@@ -1879,6 +1886,44 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               'Requires a live human owner session. A valid code marks the channel verified atomically with its preference version. Body limit: 1024 bytes.',
           },
           false,
+          true,
+        ),
+      },
+      '/api/v1/reminder-preferences': {
+        get: operation(
+          'getReminderPreferences',
+          'Read the human owner’s reminder opt-in',
+          {
+            200: response(
+              'ReminderPreferencesResponse',
+              'Per-category reminder choices and version.',
+            ),
+          },
+          {
+            security: cookie,
+            description:
+              'Human session only. An absent row returns all false and version zero. The inbox reminder projection is not enabled by this read.',
+          },
+        ),
+        patch: operation(
+          'updateReminderPreferences',
+          'Set the human owner’s reminder opt-in',
+          {
+            200: response(
+              'ReminderPreferencesResponse',
+              'Saved categories with incremented version.',
+              projectViewEtag,
+            ),
+          },
+          {
+            security: cookie,
+            parameters: versioned,
+            requestBody: jsonBody('ReminderPreferencesPatch'),
+            ...mutation,
+            description:
+              'Human session only. Only the four boolean categories are writable; an omitted category keeps its previous value. The first save uses If-Match "0" and creates version one. No audit payload or external delivery is created.',
+          },
+          true,
           true,
         ),
       },

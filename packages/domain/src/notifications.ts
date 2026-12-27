@@ -4,6 +4,10 @@ import {
   notificationInboxQuerySchema,
   notificationItemSchema,
   notificationListResponseSchema,
+  notificationProjectionItemSchema,
+  notificationReadResponseSchema,
+  notificationReminderListResponseSchema,
+  notificationReminderReadResponseSchema,
   notificationPreferencePatchSchema,
   notificationPreferenceResponseSchema,
   notificationPreferencesResponseSchema,
@@ -16,6 +20,7 @@ import {
 import type { PoolClient } from 'pg';
 import {
   asActor,
+  authorizedProject,
   currentProof,
   DomainError,
   MAX_VERSION,
@@ -45,6 +50,83 @@ const preferenceColumns = 'enabled,binding_id IS NOT NULL AS verified,version';
  * `task_review_decided` row is the ordinary authorized read of the submitter,
  * which only needs live project access.
  */
+/**
+ * Live ACL for the reminder projection. The row's recipient must still be an
+ * active human member, the project must be active, and the category's audience
+ * must still hold its current authority: due/question rows need project read
+ * access, while review/stale rows need owner or a current write maintainer.
+ * This is evaluated before the cursor/limit and before an already-read replay.
+ */
+const reminderReadAcl = `(
+  p.status='active'
+  AND EXISTS (SELECT 1 FROM public.memberships rm
+    JOIN public.principals rp ON rp.workspace_id=rm.workspace_id
+      AND rp.id=rm.principal_id
+    WHERE rm.workspace_id=n.workspace_id AND rm.principal_id=n.recipient_id
+      AND rp.kind='human' AND rp.status='active')
+  AND (
+    (
+      n.event IN ('task_due_reminder','question_unanswered_reminder')
+      AND (
+        EXISTS (SELECT 1 FROM public.memberships ro
+          WHERE ro.workspace_id=n.workspace_id
+            AND ro.principal_id=n.recipient_id AND ro.role='owner')
+        OR EXISTS (SELECT 1 FROM public.project_access rpa
+          WHERE rpa.workspace_id=n.workspace_id
+            AND rpa.project_id=n.project_id
+            AND rpa.principal_id=n.recipient_id)
+      )
+    )
+    OR (
+      n.event IN ('task_review_pending_reminder','task_progress_stale_reminder')
+      AND (
+        EXISTS (SELECT 1 FROM public.memberships ro
+          WHERE ro.workspace_id=n.workspace_id
+            AND ro.principal_id=n.recipient_id AND ro.role='owner')
+        OR EXISTS (SELECT 1 FROM public.project_access rpa
+          WHERE rpa.workspace_id=n.workspace_id
+            AND rpa.project_id=n.project_id
+            AND rpa.principal_id=n.recipient_id AND rpa.level='write'
+            AND rpa.role='maintainer')
+      )
+    )
+  )
+)`;
+const reminderEvents = [
+  'task_due_reminder',
+  'question_unanswered_reminder',
+  'task_review_pending_reminder',
+  'task_progress_stale_reminder',
+] as const;
+
+/**
+ * The preliminary selector is never trusted as decisive state. It only finds
+ * the notification's exact project so the real read can take the canonical
+ * project lock and re-check current authority before any replay or mutation.
+ */
+async function reminderScope(
+  pool: Pool,
+  actor: Actor,
+  id: string,
+): Promise<string | undefined> {
+  try {
+    const result = await transaction(pool, async (client) =>
+      client.query<{ project_id: string; event: string }>(
+        `SELECT project_id,event FROM public.notifications
+        WHERE workspace_id=$1 AND recipient_id=$2 AND id=$3`,
+        [actor.workspaceId, actor.principalId, id],
+      ),
+    );
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return reminderEvents.includes(row.event as (typeof reminderEvents)[number])
+      ? row.project_id
+      : undefined;
+  } catch {
+    throw new DomainError('service_unavailable');
+  }
+}
+
 const reviewReadAcl = `(
   (
     n.event = 'task_review_requested'
@@ -107,12 +189,21 @@ export async function listNotifications(
 ) {
   const input = pageInput(notificationInboxQuerySchema, supplied);
   return asHuman(pool, actor, async (client, current) => {
-    // The review projection gets a stable distinct selector; an omitted
-    // selector keeps the exact legacy cursor fingerprint, so an old
-    // continuation never mixes with the review projection.
-    const bound = input.review
-      ? fingerprint(current, current.workspaceId, 'review-inbox', input.state)
-      : fingerprint(current, current.workspaceId, 'inbox', input.state);
+    // The fingerprint names the exact explicit projection, so an old cursor
+    // for the legacy or review inbox can never continue a mixed page.
+    const projection = input.review
+      ? input.reminders
+        ? 'review-reminder-inbox'
+        : 'review-inbox'
+      : input.reminders
+        ? 'reminder-inbox'
+        : 'inbox';
+    const bound = fingerprint(
+      current,
+      current.workspaceId,
+      projection,
+      input.state,
+    );
     const selected = cursor(input.cursor, bound, 'time');
     if (selected && !('at' in selected))
       throw new DomainError('validation_failed');
@@ -127,6 +218,7 @@ export async function listNotifications(
         n.event IN ('question_created','question_reopened',
           'question_reassigned','question_answered','task_assigned')
         OR ($7::boolean AND ${reviewReadAcl})
+        OR ($8::boolean AND ${reminderReadAcl})
       )
       ORDER BY n.created_at DESC,n.id DESC LIMIT $6`,
       [
@@ -139,13 +231,24 @@ export async function listNotifications(
         // Legacy default: the two review events stay out of the unchanged
         // inbox unless the caller explicitly opts in to the review projection.
         input.review,
+        // The reminder projection is independent of the review selector; both
+        // may be requested, and an omitted selector never enables either.
+        input.reminders,
       ],
     );
     const notifications = result.rows
       .slice(0, input.limit)
-      .map((row) => notificationItemSchema.parse(row));
+      .map((row) =>
+        (input.reminders
+          ? notificationProjectionItemSchema
+          : notificationItemSchema
+        ).parse(row),
+      );
     const last = notifications.at(-1);
-    return notificationListResponseSchema.parse({
+    const responseSchema = input.reminders
+      ? notificationReminderListResponseSchema
+      : notificationListResponseSchema;
+    return responseSchema.parse({
       notifications,
       returned: notifications.length,
       next_cursor:
@@ -161,32 +264,62 @@ export async function markNotificationRead(
   actor: Actor,
   suppliedId: string,
   review = false,
+  reminders = false,
 ) {
   const id = uuid(suppliedId);
+  if (reminders) {
+    const projectId = await reminderScope(pool, actor, id);
+    if (projectId !== undefined)
+      return markReminderRead(pool, actor, id, projectId);
+  }
   return asHuman(pool, actor, async (client, current) => {
-    const select = `SELECT ${inboxColumns}, ${reviewReadAcl} AS review_visible
+    const select = `SELECT ${inboxColumns}, ${reviewReadAcl} AS review_visible,
+      ${reminderReadAcl} AS reminder_visible
       FROM public.notifications n
       JOIN public.projects p ON p.workspace_id=n.workspace_id AND p.id=n.project_id
       WHERE n.workspace_id=$1 AND n.recipient_id=$2 AND n.id=$3`;
     const values = [current.workspaceId, current.principalId, id];
     const result = await client.query(`${select} FOR UPDATE OF n`, values);
     const row = result.rows[0] as
-      | (Record<string, unknown> & { event: string; review_visible: boolean })
+      | (Record<string, unknown> & {
+          event: string;
+          review_visible: boolean;
+          reminder_visible: boolean;
+        })
       | undefined;
     if (!row) throw new DomainError('not_found');
     const reviewEvent =
       row.event === 'task_review_requested' ||
       row.event === 'task_review_decided';
+    const reminderEvent = reminderEvents.includes(
+      row.event as (typeof reminderEvents)[number],
+    );
     // A review row is reachable only through the explicit opt-in, and only
     // while the recipient still holds the authority its audience requires.
     // Without the selector it is indistinguishable from a missing record, so
     // a strict legacy parser never sees a review event here.
     if (reviewEvent && (!review || row.review_visible !== true))
       throw new DomainError('not_found');
-    const { review_visible: _reviewVisible, ...item } = row;
+    // The reminder selector is necessary but not sufficient: the live ACL is
+    // checked before an already-read replay or any mutation.
+    if (reminderEvent && (!reminders || row.reminder_visible !== true))
+      throw new DomainError('not_found');
+    const {
+      review_visible: _reviewVisible,
+      reminder_visible: _reminderVisible,
+      ...item
+    } = row;
     void _reviewVisible;
-    const notification = notificationItemSchema.parse(item);
-    if (notification.read_at !== null) return { notification };
+    void _reminderVisible;
+    const itemSchema = reminders
+      ? notificationProjectionItemSchema
+      : notificationItemSchema;
+    const responseSchema = reminders
+      ? notificationReminderReadResponseSchema
+      : notificationReadResponseSchema;
+    const notification = itemSchema.parse(item);
+    if (notification.read_at !== null)
+      return responseSchema.parse({ notification });
     await currentProof(client, current);
     const saved = await client.query(
       `UPDATE public.notifications n SET read_at=clock_timestamp()
@@ -197,11 +330,66 @@ export async function markNotificationRead(
           n.event IN ('question_created','question_reopened',
             'question_reassigned','question_answered','task_assigned')
           OR ($4::boolean AND ${reviewReadAcl})
+          OR ($5::boolean AND ${reminderReadAcl})
         )
       RETURNING ${inboxColumns}`,
-      [...values, review],
+      [...values, review, reminders],
     );
-    return { notification: notificationItemSchema.parse(saved.rows[0]) };
+    return responseSchema.parse({
+      notification: itemSchema.parse(saved.rows[0]),
+    });
+  });
+}
+
+/**
+ * Reminder reads use the same scoped pattern as task commands: find the exact
+ * project without authority, then lock that project, re-check the session and
+ * current project access, and only then replay or mutate the exact row.
+ */
+async function markReminderRead(
+  pool: Pool,
+  actor: Actor,
+  id: string,
+  projectId: string,
+) {
+  return asActor(pool, actor, projectId, async (client, current, owner) => {
+    if (current.proof.kind !== 'session') throw new DomainError('forbidden');
+    await authorizedProject(client, current, owner, projectId, 'read');
+    const select = `SELECT ${inboxColumns}, ${reminderReadAcl} AS reminder_visible
+      FROM public.notifications n
+      JOIN public.projects p ON p.workspace_id=n.workspace_id AND p.id=n.project_id
+      WHERE n.workspace_id=$1 AND n.recipient_id=$2 AND n.id=$3
+        AND n.project_id=$4
+        AND n.event IN ('task_due_reminder','question_unanswered_reminder',
+          'task_review_pending_reminder','task_progress_stale_reminder')`;
+    const values = [current.workspaceId, current.principalId, id, projectId];
+    const result = await client.query(`${select} FOR UPDATE OF n`, values);
+    const row = result.rows[0] as
+      (Record<string, unknown> & { reminder_visible: boolean }) | undefined;
+    if (row === undefined || row.reminder_visible !== true)
+      throw new DomainError('not_found');
+    const { reminder_visible: _reminderVisible, ...item } = row;
+    void _reminderVisible;
+    const notification = notificationProjectionItemSchema.parse(item);
+    // A live ACL miss is not an already-read replay: visibility was checked
+    // before this return, so only an exact authorized row reaches it.
+    if (notification.read_at !== null)
+      return notificationReminderReadResponseSchema.parse({ notification });
+    await currentProof(client, current);
+    const saved = await client.query(
+      `UPDATE public.notifications n SET read_at=clock_timestamp()
+      FROM public.projects p
+      WHERE n.workspace_id=$1 AND n.recipient_id=$2 AND n.id=$3
+        AND n.project_id=$4
+        AND p.workspace_id=n.workspace_id AND p.id=n.project_id
+        AND ${reminderReadAcl}
+      RETURNING ${inboxColumns}`,
+      values,
+    );
+    if (saved.rows[0] === undefined) throw new DomainError('not_found');
+    return notificationReminderReadResponseSchema.parse({
+      notification: notificationProjectionItemSchema.parse(saved.rows[0]),
+    });
   });
 }
 

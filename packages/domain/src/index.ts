@@ -68,6 +68,19 @@ export {
   confirmNotificationVerification,
 } from './notifications.js';
 export {
+  getReminderPreferences,
+  updateReminderPreferences,
+  reminderLocalDate,
+  runReminderPass,
+  REMINDER_PASS_LIMITS,
+  REMINDER_STALE_PROGRESS_MS,
+} from './reminders.js';
+export type {
+  ReminderCursor,
+  ReminderPassOptions,
+  ReminderPassResult,
+} from './reminders.js';
+export {
   listNotificationDeliveries,
   retryNotificationDelivery,
 } from './deliveries.js';
