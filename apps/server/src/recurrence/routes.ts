@@ -115,6 +115,7 @@ export const recurrenceRoutes: FastifyPluginAsync<{
     '/projects/:project_id/recurrence-series',
     { bodyLimit: 262_144, config: { accessPolicy: 'project:write' } },
     async (request, reply) => {
+      checkNoQuery(request);
       const projectId = selected(request.authorizedProject).id;
       const key = idempotencyKey(request.headers['idempotency-key']);
       const input = parsed(

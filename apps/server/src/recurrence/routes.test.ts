@@ -226,6 +226,24 @@ describe('recurring series HTTP integration', () => {
     expect(pauseRecurrenceSeries).not.toHaveBeenCalled();
   });
 
+  it('rejects an undeclared query on create before any write', async () => {
+    const result = await request({
+      method: 'POST',
+      url: `${base}?unexpected=true`,
+      headers: { 'idempotency-key': key },
+      payload: {
+        cadence: 'daily',
+        interval: 1,
+        start_local_date: '2026-11-20',
+        timezone: 'UTC',
+        planned: { title: 'Daily sweep' },
+      },
+    });
+    expect(result.statusCode).toBe(400);
+    expect(result.json().error.code).toBe('validation_failed');
+    expect(createRecurrenceSeries).not.toHaveBeenCalled();
+  });
+
   it('reads back the exact current series version as a strong ETag', async () => {
     const result = await request({
       method: 'GET',
