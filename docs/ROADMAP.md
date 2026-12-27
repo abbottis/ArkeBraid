@@ -115,11 +115,13 @@ reclassified.
 
 ## Proposed work
 
-The headings below organise proposals by area. They are proposals, not shipped
-behaviour, and none is enabled or released by default. Ordinary work is
-completed directly: a person or named agent claims a task, records progress and
-completes it. The governance proposals below are additive and optional; final
-release and publication remain owner-approved.
+The headings below organise candidate work by area. Each entry carries its own
+status: Released once a published release includes it, Implemented on main when
+the change is merged and publication is pending, and Proposed while it remains
+an undecided candidate. None of the optional changes is enabled by default.
+Ordinary work is completed directly: a person or named agent claims a task,
+records progress and completes it. The governance proposals below are additive
+and optional; final release and publication remain owner-approved.
 
 ### Work Record
 
@@ -133,8 +135,19 @@ release and publication remain owner-approved.
   reports are unchanged. Product PR:
   [PR 45](https://github.com/abbottis/ArkeBraid/pull/45). See
   [Evidence API](EVIDENCE_API.md).
-- **Review and approval policies (WP09).** Proposed. Optional human review and
-  approval steps before defined transitions.
+- **Review and approval policies (WP09).** Implemented on main. Publication
+  pending. Optional, opt-in human review before a defined transition.
+  Completion stays direct by default; a claim keeps the mode it was pinned to.
+  Only the active human workspace owner enables or removes the `review`
+  policy; only a different current human workspace owner or the affected
+  project's current human maintainer decides in a live human session, while
+  agents with current scoped access may submit via `submit_task_review`.
+  A submission freezes an immutable request and stays incomplete, unclaimed
+  and out of the ready queue; acceptance completes it and a change request
+  records the decision and returns it to an `open` state for rework. Explicit V5
+  portability carries review history as provenance, never authority.
+  Product [PR 47](https://github.com/abbottis/ArkeBraid/pull/47); see
+  [Review API](REVIEW_API.md).
 - **Recurring work, workflow and task templates (WP12).** Proposed. Repeat a
   task on a schedule, and reuse task structures as templates. Recurring work
   would repeat a task on a schedule; templates would capture a reusable task
