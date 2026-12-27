@@ -6356,7 +6356,7 @@ try {
         width: 1440,
         height: 960,
       };
-      const previousHash = await page.evaluate(() => location.hash);
+      const previousHash = await page.evaluate(() => globalThis.location.hash);
       const previousLocale =
         (await page.locator('html').getAttribute('lang')) ?? 'en';
       const previousTheme =
@@ -6507,7 +6507,7 @@ try {
         await expect(hierarchy).toContainText('abgeschlossen sein');
         await expect(hierarchy).toContainText('Externe Kanten');
         await expect(hierarchy).toContainText('Voraussetzung');
-        await expect(hierarchy).toContainText('projektlokale Labels neu');
+        await expect(hierarchy).toContainText('projektlokalen Labels neu');
         // The outside prerequisite title must stay redacted in the portable
         // preview; only the selected local node and direction are shown.
         await expect(hierarchy).not.toContainText('Outside prerequisite');
