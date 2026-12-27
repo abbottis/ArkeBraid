@@ -90,6 +90,7 @@ import {
   projectExportV4Schema,
   projectExportV5Schema,
   projectExportV6Schema,
+  projectExportV7Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
@@ -98,6 +99,7 @@ import {
   projectImportV4ResponseSchema,
   projectImportV5ResponseSchema,
   projectImportV6ResponseSchema,
+  projectImportV7ResponseSchema,
   portabilityExportRequestSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
@@ -495,6 +497,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectExportV4: jsonSchema(projectExportV4Schema),
     ProjectExportV5: jsonSchema(projectExportV5Schema),
     ProjectExportV6: jsonSchema(projectExportV6Schema),
+    ProjectExportV7: jsonSchema(projectExportV7Schema),
     ProjectExportVersioned: {
       anyOf: [
         ref('ProjectExport'),
@@ -503,6 +506,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ref('ProjectExportV4'),
         ref('ProjectExportV5'),
         ref('ProjectExportV6'),
+        ref('ProjectExportV7'),
       ],
     },
     ProjectImportCreateRequest: jsonSchema(
@@ -519,6 +523,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectImportResponseV4: jsonSchema(projectImportV4ResponseSchema),
     ProjectImportResponseV5: jsonSchema(projectImportV5ResponseSchema),
     ProjectImportResponseV6: jsonSchema(projectImportV6ResponseSchema),
+    ProjectImportResponseV7: jsonSchema(projectImportV7ResponseSchema),
     ProjectImportResponseVersioned: {
       anyOf: [
         ref('ProjectImportResponse'),
@@ -527,6 +532,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ref('ProjectImportResponseV4'),
         ref('ProjectImportResponseV5'),
         ref('ProjectImportResponseV6'),
+        ref('ProjectImportResponseV7'),
       ],
     },
     ProjectLabel: jsonSchema(projectLabelSchema),
@@ -2453,7 +2459,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectExportVersioned',
-              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, V5 with format=v5, or V6 with format=v6.',
+              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, V5 with format=v5, V6 with format=v6, or V7 with format=v7.',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',
@@ -2468,7 +2474,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               ...queryParameters(portabilityExportRequestSchema, '1'),
             ],
             description:
-              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row; `format=v6` additionally carries the bounded recurrence graph (every series with its source lifecycle and creation instant, every immutable revision with its source author and source instant, and every materialised occurrence with its addressed revision and resolved task). Export never writes or acknowledges anything.',
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row; `format=v6` additionally carries the bounded recurrence graph (every series with its source lifecycle and creation instant, every immutable revision with its source author and source instant, and every materialised occurrence with its addressed revision and resolved task); `format=v7` additionally carries the bounded project milestones with their authored name, description, date-only target and archived state, and the optional one-per-task memberships. Export never writes or acknowledges anything.',
           },
         ),
       },
@@ -2479,7 +2485,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V6).',
+              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V7).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2504,7 +2510,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V6).',
+              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V7).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },

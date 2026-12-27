@@ -7,6 +7,7 @@ import {
   projectExportV4Schema,
   projectExportV5Schema,
   projectExportV6Schema,
+  projectExportV7Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
@@ -16,6 +17,9 @@ import {
   type ProjectExportV4,
   type ProjectExportV5,
   type ProjectExportV6,
+  type ProjectExportV7,
+  type ExportMilestone,
+  type ExportTaskMilestoneLink,
   type ExportRecurrenceSeries,
   type ExportRecurrenceSeriesRevision,
   type ExportRecurrenceOccurrence,
@@ -986,6 +990,167 @@ function makeV6Bundle(
   } as unknown as ProjectExportV6;
 }
 
+const milestoneId = '00000000-0000-4000-8000-0000000000b0';
+const otherMilestoneId = '00000000-0000-4000-8000-0000000000b1';
+
+function makeMilestone(
+  overrides: Record<string, unknown> = {},
+): ExportMilestone {
+  return {
+    id: milestoneId,
+    name: 'Launch',
+    description: 'Ship the milestone',
+    target_date: '2026-12-31',
+    state: 'active',
+    version: 3,
+    created_by_id: participantId,
+    created_at: instant,
+    archived_by_id: null,
+    archived_at: null,
+    ...overrides,
+  } as ExportMilestone;
+}
+
+function makeMilestoneLink(
+  overrides: Record<string, unknown> = {},
+): ExportTaskMilestoneLink {
+  return {
+    milestone_id: milestoneId,
+    task_id: parentTaskId,
+    created_by_id: participantId,
+    created_at: instant,
+    ...overrides,
+  };
+}
+
+function makeV7Bundle(
+  milestones: ExportMilestone[] = [makeMilestone()],
+  links: ExportTaskMilestoneLink[] = [makeMilestoneLink()],
+): ProjectExportV7 {
+  const base = makeV6Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 7,
+    milestones,
+    task_milestone_links: links,
+  } as unknown as ProjectExportV7;
+}
+
+describe('V7 milestone portability', () => {
+  it('accepts a V7 bundle and the explicit milestone restore scope', () => {
+    const bundle = makeV7Bundle();
+    expect(projectExportV7Schema.parse(bundle).schema_version).toBe(7);
+    expect(validateProjectExportBundle(bundle)).toEqual({ ok: true });
+    expect(
+      projectImportCreateRequestSchema.parse({
+        strategy: 'create_new',
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        restore_milestones: true,
+        bundle,
+      }).restore_milestones,
+    ).toBe(true);
+    // Default V1 keeps its exact shape with no milestone fields.
+    expect(projectExportSchema.parse(makeBundle()).schema_version).toBe(1);
+    expect(portabilityExportRequestSchema.parse({}).format).toBe('v1');
+    expect(portabilityExportRequestSchema.parse({ format: 'v7' }).format).toBe(
+      'v7',
+    );
+    expect(() =>
+      portabilityExportRequestSchema.parse({ format: 'v8' }),
+    ).toThrow();
+  });
+
+  it('rejects duplicate milestone ids and one task in two milestones', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV7Bundle([makeMilestone(), makeMilestone()]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('duplicate milestone id'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV7Bundle(
+          [makeMilestone(), makeMilestone({ id: otherMilestoneId })],
+          [
+            makeMilestoneLink(),
+            makeMilestoneLink({ milestone_id: otherMilestoneId }),
+          ],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('more than one milestone'),
+    });
+  });
+
+  it('rejects a link whose milestone or task is unknown', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV7Bundle(undefined, [
+          makeMilestoneLink({ milestone_id: unknownId }),
+        ]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('unknown milestone'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV7Bundle(undefined, [makeMilestoneLink({ task_id: unknownId })]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('unknown task'),
+    });
+  });
+
+  it('rejects an archived milestone without its archive pair', () => {
+    expect(() =>
+      projectExportV7Schema.parse(
+        makeV7Bundle([
+          makeMilestone({
+            state: 'archived',
+            archived_by_id: null,
+            archived_at: null,
+          }),
+        ]),
+      ),
+    ).toThrow();
+    expect(
+      projectExportV7Schema.parse(
+        makeV7Bundle([
+          makeMilestone({
+            state: 'archived',
+            archived_by_id: participantId,
+            archived_at: instant,
+          }),
+        ]),
+      ).milestones[0]?.state,
+    ).toBe('archived');
+  });
+
+  it('keeps the older restore consents optional and rejects the new flag early', () => {
+    const v6 = makeV6Bundle();
+    expect(
+      projectImportCreateRequestSchema.parse({
+        strategy: 'create_new',
+        bundle: v6,
+      }).restore_milestones,
+    ).toBeUndefined();
+    expect(
+      projectImportCreateRequestSchema.parse({
+        strategy: 'create_new',
+        restore_milestones: true,
+        bundle: v6,
+      }).restore_milestones,
+    ).toBe(true);
+  });
+});
+
 describe('V5 review history validation', () => {
   it('accepts a well-formed V5 bundle with immutable review history', () => {
     expect(projectExportV5Schema.parse(makeV5Bundle()).schema_version).toBe(5);
@@ -1629,8 +1794,11 @@ describe('V4 evidence export schema', () => {
     expect(portabilityExportRequestSchema.parse({ format: 'v6' }).format).toBe(
       'v6',
     );
+    expect(portabilityExportRequestSchema.parse({ format: 'v7' }).format).toBe(
+      'v7',
+    );
     expect(() =>
-      portabilityExportRequestSchema.parse({ format: 'v7' }),
+      portabilityExportRequestSchema.parse({ format: 'v8' }),
     ).toThrow();
   });
 

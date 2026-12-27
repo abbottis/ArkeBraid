@@ -336,11 +336,31 @@ describe('portability HTTP integration', () => {
   it('rejects an unsupported export format', async () => {
     const result = await request({
       method: 'GET',
-      url: `${exportUrl}?format=v7`,
+      url: `${exportUrl}?format=v8`,
     });
     expect(result.statusCode).toBe(400);
     expect(result.json().error.code).toBe('validation_failed');
     expect(exportProject).not.toHaveBeenCalled();
+  });
+
+  it('accepts the explicit V7 milestone export format', async () => {
+    vi.mocked(exportProject).mockResolvedValueOnce({
+      schema_version: 7,
+      milestones: [],
+      task_milestone_links: [],
+    } as Awaited<ReturnType<typeof exportProject>>);
+    const result = await request({
+      method: 'GET',
+      url: `${exportUrl}?format=v7`,
+    });
+    expect(result.statusCode).toBe(200);
+    expect(exportProject).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      projectId,
+      'v7',
+    );
+    expect(result.json().schema_version).toBe(7);
   });
 
   it('returns the V4 response shape for a V4 merge import', async () => {

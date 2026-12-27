@@ -7,12 +7,16 @@ import type {
   ProjectExportV4,
   ProjectExportV5,
   ProjectExportV6,
+  ProjectExportV7,
   ProjectImportV4Counts,
   ProjectImportV5Counts,
   ProjectImportV6Counts,
+  ProjectImportV7Counts,
+  ExportMilestone,
   ExportRecurrenceSeries,
   ExportRecurrenceSeriesRevision,
   ExportRecurrenceOccurrence,
+  ExportTaskMilestoneLink,
 } from '@arkebraid/contracts';
 import {
   deterministicUuid,
@@ -63,6 +67,8 @@ const reviewGenerationId = '00000000-0000-4000-8000-000000000063';
 const otherReviewPolicyId = '00000000-0000-4000-8000-000000000064';
 const recurrenceSeriesId = '00000000-0000-4000-8000-000000000070';
 const recurrenceStart = '2026-11-16';
+const milestoneId = '00000000-0000-4000-8000-000000000080';
+const otherMilestoneId = '00000000-0000-4000-8000-000000000081';
 
 const sessionHash = 'a'.repeat(64);
 const tokenHash = 'b'.repeat(64);
@@ -734,6 +740,8 @@ interface FakeState {
   series: Record<string, unknown>[];
   seriesRevisions: Record<string, unknown>[];
   occurrences: Record<string, unknown>[];
+  milestones: Record<string, unknown>[];
+  milestoneLinks: Record<string, unknown>[];
   externalLinks: {
     id: string;
     task_id: string;
@@ -844,6 +852,8 @@ function seedState(): FakeState {
     series: [],
     seriesRevisions: [],
     occurrences: [],
+    milestones: [],
+    milestoneLinks: [],
     externalLinks: [],
     nextTaskNumber: 100,
     audits: [],
@@ -1011,6 +1021,14 @@ function route(
   if (sql.includes('FROM public.task_series')) return result(state.series);
   if (sql.includes('FROM public.recurrence_occurrences'))
     return result(state.occurrences);
+  if (sql.includes('FROM public.project_milestones'))
+    return result(
+      state.milestones.filter((row) => row.project_id === params[1]),
+    );
+  if (sql.includes('FROM public.task_milestone_links'))
+    return result(
+      state.milestoneLinks.filter((row) => row.project_id === params[1]),
+    );
   if (sql.includes('FROM public.project_review_policies'))
     return result(state.reviewPolicies);
   if (sql.includes('FROM public.task_review_decisions AS d'))
@@ -1035,20 +1053,67 @@ function route(
   if (sql.includes('FROM public.decision_revisions')) return empty;
   if (sql.includes('FROM public.decision_revision_links')) return empty;
   if (sql.includes('FROM public.decision_events')) return empty;
+  if (sql.includes('SELECT version FROM public.tasks'))
+    return result(state.tasks.filter((row) => row.id === params[2]));
+  if (sql.includes('UPDATE public.tasks SET version = version + 1')) {
+    const task = state.tasks.find((row) => row.id === params[2]);
+    if (task === undefined) return empty;
+    task.version = Number(task.version) + 1;
+    return { rows: [], rowCount: 1 };
+  }
   if (sql.includes('FROM public.tasks')) return result(state.tasks);
   if (/^\s*(INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+public\./iu.test(sql)) {
-    if (/^\s*INSERT\s+INTO\s+public\./iu.test(sql))
+    if (/^\s*INSERT\s+INTO\s+public\./iu.test(sql)) {
       state.inserts.push({ sql, params });
+      // Apply the two V7 tables so a repeated import can observe them.
+      if (sql.includes('INSERT INTO public.project_milestones'))
+        state.milestones.push({
+          id: params[0],
+          project_id: params[2],
+          name: params[3],
+          description: params[4],
+          target_date: params[5],
+          state: params[6],
+          version: 1,
+          created_by_id: params[7],
+          created_at_iso: params[8],
+          archived_at_iso: params[9],
+          archived_by_id: params[10],
+        });
+      if (sql.includes('INSERT INTO public.task_milestone_links'))
+        state.milestoneLinks.push({
+          milestone_id: params[3],
+          project_id: params[1],
+          task_id: params[2],
+          created_by_id: params[4],
+          created_at_iso: params[5],
+        });
+    }
     return empty;
   }
   throw new Error(`Unrouted SQL: ${sql}`);
 }
 
 class FakeClient {
+  private snapshot: { inserts: number; audits: number } | null = null;
+
   constructor(private readonly state: FakeState) {}
 
   async query(sql: string, params?: readonly unknown[]): Promise<QueryResult> {
-    return route(this.state, normalize(sql), params ?? []);
+    const normalized = normalize(sql);
+    // A rejected import rolls the whole transaction back, so a negative apply
+    // test can assert that no row or audit change survives.
+    if (normalized.startsWith('BEGIN'))
+      this.snapshot = {
+        inserts: this.state.inserts.length,
+        audits: this.state.audits.length,
+      };
+    const result = await route(this.state, normalized, params ?? []);
+    if (normalized === 'ROLLBACK' && this.snapshot !== null) {
+      this.state.inserts.length = this.snapshot.inserts;
+      this.state.audits.length = this.snapshot.audits;
+    }
+    return result;
   }
 
   on(): void {}
@@ -3853,5 +3918,491 @@ describe('V6 recurrence graph transfer', () => {
       }),
     ).rejects.toMatchObject({ code: 'validation_failed' });
     expect(writes(state)).toEqual([]);
+  });
+});
+
+function makeMilestone(
+  overrides: Record<string, unknown> = {},
+): ExportMilestone {
+  return {
+    id: milestoneId,
+    name: 'Launch',
+    description: 'Ship the milestone',
+    target_date: '2026-12-31',
+    state: 'active',
+    version: 3,
+    created_by_id: participantId,
+    created_at: instant,
+    archived_by_id: null,
+    archived_at: null,
+    ...overrides,
+  };
+}
+
+function makeMilestoneLink(
+  taskId: string,
+  milestone: string = milestoneId,
+): ExportTaskMilestoneLink {
+  return {
+    milestone_id: milestone,
+    task_id: taskId,
+    created_by_id: participantId,
+    created_at: instant,
+  };
+}
+
+function makeV7Bundle(
+  milestones: ExportMilestone[] = [makeMilestone()],
+  links: ExportTaskMilestoneLink[] = [makeMilestoneLink(rootTaskId)],
+): ProjectExportV7 {
+  const base = makeV6Bundle([], [], []) as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 7,
+    milestones,
+    task_milestone_links: links,
+  } as unknown as ProjectExportV7;
+}
+
+function makeV7MergeBundle(
+  taskId: string = mergeTaskId,
+  milestones: ExportMilestone[] = [makeMilestone()],
+  links: ExportTaskMilestoneLink[] = [makeMilestoneLink(taskId)],
+): ProjectExportV7 {
+  const base = makeV5MergeBundle(taskId) as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 7,
+    recurrence_series: [],
+    recurrence_series_revisions: [],
+    recurrence_occurrences: [],
+    milestones,
+    task_milestone_links: links,
+  } as unknown as ProjectExportV7;
+}
+
+/** A V7 merge bundle with every inherited graph empty except milestones. */
+function makeMinimalV7MergeBundle(
+  taskId: string,
+  links: ExportTaskMilestoneLink[] = [makeMilestoneLink(taskId)],
+): ProjectExportV7 {
+  const base = makeV3MergeBundle(taskId, []) as unknown as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...base,
+    schema_version: 7,
+    task_submissions: [],
+    task_evidence: [],
+    review_policies: [],
+    review_requests: [],
+    review_decisions: [],
+    recurrence_series: [],
+    recurrence_series_revisions: [],
+    recurrence_occurrences: [],
+    milestones: [makeMilestone()],
+    task_milestone_links: links,
+  } as unknown as ProjectExportV7;
+}
+
+const storedMilestoneId = deterministicUuid(
+  `${projectId}:milestone:${milestoneId}`,
+);
+
+function makeStoredMilestone(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: storedMilestoneId,
+    project_id: projectId,
+    name: 'Launch',
+    description: 'Ship the milestone',
+    target_date: '2026-12-31',
+    state: 'active',
+    version: 3,
+    created_by_id: ownerId,
+    archived_by_id: null,
+    created_at_iso: instantMicro,
+    archived_at_iso: null,
+    ...overrides,
+  };
+}
+
+function makeStoredMilestoneLink(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    milestone_id: storedMilestoneId,
+    project_id: projectId,
+    task_id: mergeTaskId,
+    created_by_id: ownerId,
+    created_at_iso: instantMicro,
+    ...overrides,
+  };
+}
+
+const v7Consent = {
+  restore_decisions: true,
+  restore_reviews: true,
+  restore_recurrence: true,
+  restore_milestones: true,
+};
+
+describe('V7 milestone graph transfer', () => {
+  it('requires restore_milestones in addition to the older consents', async () => {
+    const state = seedState();
+    for (const consent of [
+      {
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+      },
+      { ...v7Consent, restore_milestones: false },
+    ]) {
+      await expect(
+        importProjectCreate(fakePool(state), owner, key, {
+          strategy: 'create_new',
+          dry_run: true,
+          ...consent,
+          bundle: makeV7Bundle(),
+        }),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+    }
+    // The flag is not accepted by an older bundle.
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        ...v7Consent,
+        bundle: makeV6Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('previews a V7 create without writes and counts the milestone graph', async () => {
+    const state = seedState();
+    const preview = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: true,
+      ...v7Consent,
+      bundle: makeV7Bundle(),
+    });
+    expect((preview.value as { schema_version?: number }).schema_version).toBe(
+      7,
+    );
+    const created = preview.value.created as ProjectImportV7Counts;
+    expect(created.milestones).toBe(1);
+    expect(created.task_milestone_links).toBe(1);
+    // The inherited V6 recurrence collection is still counted.
+    expect(created.recurrence_series).toBe(0);
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('imports authored milestone content with local actor metadata', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      ...v7Consent,
+      bundle: makeV7Bundle(),
+    });
+    const created = outcome.value.created as ProjectImportV7Counts;
+    expect(created.milestones).toBe(1);
+    expect(created.task_milestone_links).toBe(1);
+
+    const milestone = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.project_milestones'),
+    );
+    expect(milestone).toBeDefined();
+    // Authored content crosses; the local import instant and principal do not
+    // come from the bundle.
+    expect(milestone!.params[3]).toBe('Launch');
+    expect(milestone!.params[5]).toBe('2026-12-31');
+    expect(milestone!.params[7]).toBe(ownerId);
+    expect(milestone!.params[8]).not.toBe(instant);
+
+    const link = state.inserts.find((insert) =>
+      insert.sql.includes('INSERT INTO public.task_milestone_links'),
+    );
+    expect(link).toBeDefined();
+    // The deterministic identity is scoped to the freshly created project id.
+    expect(link!.params[3]).toBe(milestone!.params[0]);
+    expect(link!.params[4]).toBe(ownerId);
+
+    const audit = state.audits.find(
+      (entry) => entry.event === 'project_imported',
+    );
+    const metadata = audit!.metadata as {
+      milestone_provenance?: { milestones: unknown[] };
+    };
+    expect(metadata.milestone_provenance!.milestones).toHaveLength(1);
+  });
+
+  it('exports the milestone graph with source actor and time as provenance', async () => {
+    const state = seedState();
+    // The export walks every inherited collection, so keep the unrelated rows
+    // out of the way and exercise only the V7 milestone graph.
+    state.labels = [];
+    state.tasks = [];
+    state.questions = [];
+    state.milestones = [makeStoredMilestone({ project_id: projectId })];
+    state.milestoneLinks = [makeStoredMilestoneLink({ project_id: projectId })];
+    const bundle = await exportProject(fakePool(state), owner, projectId, 'v7');
+    expect(bundle.schema_version).toBe(7);
+    if (bundle.schema_version !== 7) throw new Error('unreachable');
+    expect(bundle.milestones).toHaveLength(1);
+    expect(bundle.milestones[0]!.id).toBe(storedMilestoneId);
+    expect(bundle.milestones[0]!.target_date).toBe('2026-12-31');
+    expect(bundle.milestones[0]!.created_by_id).toBe(ownerId);
+    expect(bundle.task_milestone_links).toHaveLength(1);
+    expect(bundle.task_milestone_links[0]!.task_id).toBe(mergeTaskId);
+  });
+
+  it('refuses an unbounded V7 milestone or link collection', async () => {
+    const milestoneState = seedState();
+    milestoneState.milestones = Array.from({ length: 501 }, (_, index) =>
+      makeStoredMilestone({
+        id: deterministicUuid(`overflow-milestone:${index}`),
+      }),
+    );
+    await expect(
+      exportProject(fakePool(milestoneState), owner, projectId, 'v7'),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
+
+    const linkState = seedState();
+    linkState.milestones = [makeStoredMilestone({ project_id: projectId })];
+    linkState.milestoneLinks = Array.from({ length: 20_001 }, (_, index) =>
+      makeStoredMilestoneLink({
+        project_id: projectId,
+        task_id: deterministicUuid(`overflow-task:${index}`),
+      }),
+    );
+    await expect(
+      exportProject(fakePool(linkState), owner, projectId, 'v7'),
+    ).rejects.toMatchObject({ code: 'service_unavailable' });
+  });
+
+  it('merges a native target task and bumps its version exactly once', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7, version: 1 }];
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v7Consent,
+        bundle: makeV7MergeBundle(),
+      },
+    );
+    const created = outcome.value.created as ProjectImportV7Counts;
+    expect(created.milestones).toBe(1);
+    expect(created.task_milestone_links).toBe(1);
+    expect(state.tasks[0]!.version).toBe(2);
+    const bumps = state.queries.filter((sql) =>
+      sql.includes('UPDATE public.tasks SET version = version + 1'),
+    );
+    expect(bumps).toHaveLength(1);
+  });
+
+  it('does not bump a task this import inserts', async () => {
+    const state = seedState();
+    const bundle = makeV7Bundle();
+    await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      ...v7Consent,
+      bundle,
+    });
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('UPDATE public.tasks SET version = version + 1'),
+      ),
+    ).toBe(false);
+  });
+
+  it('leaves a repeated merge as a no-effect no-bump no-op', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7, version: 1 }];
+    const first = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v7Consent,
+        bundle: makeV7MergeBundle(),
+      },
+    );
+    expect(
+      (first.value.created as ProjectImportV7Counts).task_milestone_links,
+    ).toBe(1);
+
+    const queriesBefore = state.queries.length;
+    const insertsBefore = state.inserts.length;
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v7Consent,
+        bundle: makeV7MergeBundle(),
+      },
+    );
+    const skipped = outcome.value.skipped as ProjectImportV7Counts;
+    expect(skipped.milestones).toBe(1);
+    expect(skipped.task_milestone_links).toBe(1);
+    expect(state.tasks[0]!.version).toBe(2);
+    expect(
+      state.queries
+        .slice(queriesBefore)
+        .some((sql) =>
+          sql.includes('UPDATE public.tasks SET version = version + 1'),
+        ),
+    ).toBe(false);
+    const created = outcome.value.created as ProjectImportV7Counts;
+    expect(created.milestones).toBe(0);
+    expect(created.task_milestone_links).toBe(0);
+    expect(
+      state.inserts
+        .slice(insertsBefore)
+        .some(
+          (insert) =>
+            insert.sql.includes('INSERT INTO public.project_milestones') ||
+            insert.sql.includes('INSERT INTO public.task_milestone_links'),
+        ),
+    ).toBe(false);
+  });
+
+  it('refuses number-only linkage in preview and apply without side effects', async () => {
+    const state = seedState();
+    // An unrelated local task that merely shares the bundle's number.
+    state.tasks = [{ id: mergeTaskId, number: 7, version: 1 }];
+    const bundle = makeMinimalV7MergeBundle(otherTaskId);
+    for (const dry_run of [true, false]) {
+      await expect(
+        importProjectMerge(fakePool(state), owner, projectId, key, {
+          strategy: 'merge_append_only',
+          dry_run,
+          ...v7Consent,
+          bundle,
+        }),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+    }
+    // The rejection rolls the whole transaction back, so no row survives.
+    expect(state.inserts).toEqual([]);
+    expect(state.audits).toHaveLength(0);
+  });
+
+  it('refuses a conflicting pre-existing assignment', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7, version: 1 }];
+    state.milestones = [
+      makeStoredMilestone(),
+      makeStoredMilestone({
+        id: deterministicUuid(`${projectId}:milestone:${otherMilestoneId}`),
+        name: 'Other',
+      }),
+    ];
+    state.milestoneLinks = [
+      makeStoredMilestoneLink({ milestone_id: otherMilestoneId }),
+    ];
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        ...v7Consent,
+        bundle: makeV7MergeBundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
+  });
+
+  it('refuses two source tasks that resolve to one target task', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7, version: 1 }];
+    const base = makeV3MergeBundle(mergeTaskId, []) as unknown as Record<
+      string,
+      unknown
+    >;
+    base.tasks = [
+      makeTask(mergeTaskId, null, 5),
+      makeTask(otherTaskId, null, 7),
+    ];
+    const bundle = {
+      ...base,
+      schema_version: 7,
+      task_submissions: [],
+      task_evidence: [],
+      review_policies: [],
+      review_requests: [],
+      review_decisions: [],
+      recurrence_series: [],
+      recurrence_series_revisions: [],
+      recurrence_occurrences: [],
+      milestones: [makeMilestone()],
+      task_milestone_links: [
+        makeMilestoneLink(mergeTaskId),
+        makeMilestoneLink(otherTaskId),
+      ],
+    } as unknown as ProjectExportV7;
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        ...v7Consent,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('refuses a milestone whose target id is missing in the project', async () => {
+    const state = seedState();
+    state.tasks = [{ id: mergeTaskId, number: 7, version: 1 }];
+    const bundle = makeV7MergeBundle(
+      mergeTaskId,
+      [makeMilestone()],
+      [makeMilestoneLink(mergeTaskId, otherMilestoneId)],
+    );
+    // The link names a milestone that is not in the bundle.
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: true,
+        ...v7Consent,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('does not copy review or lifecycle state onto restored links', async () => {
+    const state = seedState();
+    state.tasks = [
+      { id: mergeTaskId, number: 7, version: 1, lifecycle: 'open' },
+    ];
+    await importProjectMerge(fakePool(state), owner, projectId, key, {
+      strategy: 'merge_append_only',
+      dry_run: false,
+      ...v7Consent,
+      bundle: makeV7MergeBundle(),
+    });
+    const taskInserts = state.inserts.filter((insert) =>
+      insert.sql.includes('INSERT INTO public.tasks'),
+    );
+    expect(taskInserts).toHaveLength(0);
+    const updates = state.queries.filter((sql) =>
+      sql.includes('UPDATE public.tasks'),
+    );
+    expect(updates).toHaveLength(1);
+    expect(updates[0]).toContain('SET version = version + 1');
   });
 });

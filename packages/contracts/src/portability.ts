@@ -35,6 +35,12 @@ import {
   recurrenceWeekdaySchema,
 } from './recurrence.js';
 import { canonicalTimezone } from './preferences.js';
+import {
+  milestoneDescriptionSchema,
+  milestoneNameSchema,
+  milestoneStateSchema,
+  milestoneTargetDateSchema,
+} from './milestones.js';
 
 const integer = z.number().int().min(0).max(2_147_483_647);
 const nonNegInt = integer;
@@ -231,6 +237,8 @@ export const portabilityExportRequestSchema = z.strictObject({
    * additionally carries the immutable review policy, request and decision
    * history with its source attribution. `v6` additionally carries the
    * recurrence series, their immutable revisions and their occurrence links.
+   * `v7` additionally carries the authored project milestones and their
+   * optional task memberships.
    */
   format: z
     .literal('v1')
@@ -239,6 +247,7 @@ export const portabilityExportRequestSchema = z.strictObject({
     .or(z.literal('v4'))
     .or(z.literal('v5'))
     .or(z.literal('v6'))
+    .or(z.literal('v7'))
     .default('v1'),
 });
 
@@ -613,6 +622,63 @@ export type ExportRecurrenceOccurrence = z.infer<
   typeof exportRecurrenceOccurrenceSchema
 >;
 
+/**
+ * One authored project milestone carried by a V7 export. Only authored
+ * planning content crosses the boundary (name, description, date-only target
+ * and archived state); the target rebuilds its own local actor and revision
+ * metadata, so no source authority or credential is transferred.
+ */
+export const exportMilestoneSchema = z
+  .strictObject({
+    id: uuid,
+    name: milestoneNameSchema,
+    description: milestoneDescriptionSchema,
+    target_date: milestoneTargetDateSchema.nullable(),
+    state: milestoneStateSchema,
+    version: positiveInt,
+    created_by_id: uuid,
+    created_at: sourceInstant,
+    archived_by_id: uuid.nullable(),
+    archived_at: sourceInstant.nullable(),
+  })
+  .refine(
+    (milestone) =>
+      milestone.state === 'active'
+        ? milestone.archived_at === null && milestone.archived_by_id === null
+        : milestone.archived_at !== null && milestone.archived_by_id !== null,
+    { message: 'An archived milestone carries its archive metadata.' },
+  );
+
+/**
+ * One optional task-to-milestone membership carried by a V7 export. It names
+ * the source task, which a restore resolves through the actual
+ * source-task-to-target-task map; a task number alone is never an identity.
+ */
+export const exportTaskMilestoneLinkSchema = z.strictObject({
+  milestone_id: uuid,
+  task_id: uuid,
+  created_by_id: uuid,
+  created_at: sourceInstant,
+});
+
+/**
+ * Full-fidelity transfer (`schema_version: 7`). V7 keeps every V6 collection
+ * and additionally carries the project's authored milestones and their
+ * optional task memberships. Restored memberships are ordinary scoped rows:
+ * they grant no authority, run no work, and leave task state untouched.
+ */
+export const projectExportV7Schema = projectExportV6Schema.extend({
+  schema_version: z.literal(7),
+  milestones: z.array(exportMilestoneSchema).max(500),
+  task_milestone_links: z.array(exportTaskMilestoneLinkSchema).max(20_000),
+});
+
+export type ProjectExportV7 = z.infer<typeof projectExportV7Schema>;
+export type ExportMilestone = z.infer<typeof exportMilestoneSchema>;
+export type ExportTaskMilestoneLink = z.infer<
+  typeof exportTaskMilestoneLinkSchema
+>;
+
 export const projectExportBundleSchema = z.discriminatedUnion(
   'schema_version',
   [
@@ -622,6 +688,7 @@ export const projectExportBundleSchema = z.discriminatedUnion(
     projectExportV4Schema,
     projectExportV5Schema,
     projectExportV6Schema,
+    projectExportV7Schema,
   ],
 );
 
@@ -648,6 +715,12 @@ export const projectImportCreateRequestSchema = z.strictObject({
    * a series is always a deliberate act and an unknown scope is rejected.
    */
   restore_recurrence: z.boolean().optional(),
+  /**
+   * Explicit consent to restore the V7 milestone graph in addition to every
+   * older scope. A V7 bundle requires all four, so restoring an authored
+   * milestone or its task membership is always a deliberate act.
+   */
+  restore_milestones: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -657,6 +730,7 @@ export const projectImportMergeRequestSchema = z.strictObject({
   restore_decisions: z.boolean().optional(),
   restore_reviews: z.boolean().optional(),
   restore_recurrence: z.boolean().optional(),
+  restore_milestones: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -718,6 +792,11 @@ export const projectImportV6CountsSchema = projectImportV5CountsSchema.extend({
   recurrence_occurrences: nonNegInt.default(0),
 });
 
+export const projectImportV7CountsSchema = projectImportV6CountsSchema.extend({
+  milestones: nonNegInt.default(0),
+  task_milestone_links: nonNegInt.default(0),
+});
+
 /**
  * V2 import report. The V1 report shape is preserved exactly for V1 bundles.
  */
@@ -763,6 +842,13 @@ export const projectImportV6ResponseSchema =
     schema_version: z.literal(6),
     created: projectImportV6CountsSchema,
     skipped: projectImportV6CountsSchema,
+  });
+
+export const projectImportV7ResponseSchema =
+  projectImportV6ResponseSchema.extend({
+    schema_version: z.literal(7),
+    created: projectImportV7CountsSchema,
+    skipped: projectImportV7CountsSchema,
   });
 
 type VisitState = 0 | 1 | 2;
@@ -848,7 +934,8 @@ export function validateProjectExportBundle(
   if (
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
-    bundle.schema_version === 6
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7
   ) {
     uniqueIdChecks.push([
       'task_submission',
@@ -859,7 +946,11 @@ export function validateProjectExportBundle(
       bundle.task_evidence.map((item) => item.id),
     ]);
   }
-  if (bundle.schema_version === 5 || bundle.schema_version === 6) {
+  if (
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7
+  ) {
     uniqueIdChecks.push([
       'review_policy',
       bundle.review_policies.map((item) => item.id),
@@ -1099,7 +1190,8 @@ export function validateProjectExportBundle(
   if (
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
-    bundle.schema_version === 6
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7
   ) {
     const submissionTaskOf = new Map(
       bundle.task_submissions.map(
@@ -1597,7 +1689,11 @@ export function validateProjectExportBundle(
     };
   }
 
-  if (bundle.schema_version === 5 || bundle.schema_version === 6) {
+  if (
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7
+  ) {
     const reviewVersions = new Set<number>();
     for (const policy of bundle.review_policies) {
       if (reviewVersions.has(policy.revision_version)) {
@@ -1732,7 +1828,7 @@ export function validateProjectExportBundle(
     }
   }
 
-  if (bundle.schema_version === 6) {
+  if (bundle.schema_version === 6 || bundle.schema_version === 7) {
     const seriesIds = new Set<string>();
     for (const series of bundle.recurrence_series) {
       if (seriesIds.has(series.id)) {
@@ -1825,6 +1921,42 @@ export function validateProjectExportBundle(
     }
   }
 
+  if (bundle.schema_version === 7) {
+    const milestoneIds = new Set<string>();
+    for (const milestone of bundle.milestones) {
+      if (milestoneIds.has(milestone.id)) {
+        return {
+          ok: false,
+          reason: `duplicate milestone id: ${milestone.id}`,
+        };
+      }
+      milestoneIds.add(milestone.id);
+    }
+
+    const linkedTasks = new Set<string>();
+    for (const link of bundle.task_milestone_links) {
+      if (!milestoneIds.has(link.milestone_id)) {
+        return {
+          ok: false,
+          reason: `task_milestone_link references unknown milestone ${link.milestone_id}`,
+        };
+      }
+      if (!taskIds.has(link.task_id)) {
+        return {
+          ok: false,
+          reason: `task_milestone_link references unknown task ${link.task_id}`,
+        };
+      }
+      if (linkedTasks.has(link.task_id)) {
+        return {
+          ok: false,
+          reason: `task ${link.task_id} is bound to more than one milestone`,
+        };
+      }
+      linkedTasks.add(link.task_id);
+    }
+  }
+
   return { ok: true };
 }
 
@@ -1867,6 +1999,7 @@ export type ProjectImportV3Counts = z.infer<typeof projectImportV3CountsSchema>;
 export type ProjectImportV4Counts = z.infer<typeof projectImportV4CountsSchema>;
 export type ProjectImportV5Counts = z.infer<typeof projectImportV5CountsSchema>;
 export type ProjectImportV6Counts = z.infer<typeof projectImportV6CountsSchema>;
+export type ProjectImportV7Counts = z.infer<typeof projectImportV7CountsSchema>;
 export type ProjectImportV4Response = z.infer<
   typeof projectImportV4ResponseSchema
 >;
@@ -1876,6 +2009,9 @@ export type ProjectImportV5Response = z.infer<
 export type ProjectImportV6Response = z.infer<
   typeof projectImportV6ResponseSchema
 >;
+export type ProjectImportV7Response = z.infer<
+  typeof projectImportV7ResponseSchema
+>;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;
 export type ProjectImportResponseVersioned =
   | ProjectImportResponse
@@ -1883,4 +2019,5 @@ export type ProjectImportResponseVersioned =
   | z.infer<typeof projectImportV3ResponseSchema>
   | z.infer<typeof projectImportV4ResponseSchema>
   | z.infer<typeof projectImportV5ResponseSchema>
-  | z.infer<typeof projectImportV6ResponseSchema>;
+  | z.infer<typeof projectImportV6ResponseSchema>
+  | z.infer<typeof projectImportV7ResponseSchema>;

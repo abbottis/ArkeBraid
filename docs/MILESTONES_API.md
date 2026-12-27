@@ -174,7 +174,28 @@ execution. There is no listener and no runtime setting.
 
 ## Portability
 
-Milestones and memberships are not part of the frozen `arkebraid.project` v6
-bundle. If a later slice needs an authored projection transfer, it must add an
-explicit opt-in full-fidelity version with mapped link integrity, safe
-provenance, replay and unchanged frozen old paths.
+Milestones and memberships are carried by the explicit opt-in **V7** project
+bundle (`GET /api/v1/projects/{project_id}/export?format=v7`), which keeps every
+V6 collection and adds `milestones` (bounded to 500) and `task_milestone_links`
+(bounded to 20 000). V1 stays the default and every V1–V6 response, replay and
+frozen shape is unchanged. A V7 import additionally requires
+`restore_milestones: true` next to the older consents; the flag is rejected on
+any bundle that cannot carry it. See
+[PROJECT_PORTABILITY.md](PROJECT_PORTABILITY.md#v7-milestone-provenance-and-bounded-export).
+
+A membership is resolved from the actual source-task-to-target-task map the
+create and merge paths already built — a preserved native target id or the
+deterministic target id — never from a task number alone. A number-only match is
+refused instead of attaching a milestone to an unrelated local task, two source
+tasks resolving to one target are refused as ambiguous, and a target task that
+already carries a different milestone conflicts and is never overwritten. A
+restored milestone keeps its authored name, description, date-only target and
+archived state; its author and timestamps are the current human owner and the
+local import instant, and the bundle's source actor and time are recorded only
+as bounded observational provenance in the private `project_imported` audit —
+never in a JSON response or a dry-run report. An already-local
+target task whose membership changes advances its task version once (so the
+membership ETag changes exactly like a normal planning edit); a task the import
+inserts already begins with its initial membership, and a repeat, self-export or
+rejected import changes nothing. A restored link grants no authority and runs no
+work, alert or readiness.

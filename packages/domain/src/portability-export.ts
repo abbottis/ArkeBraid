@@ -5,9 +5,12 @@ import {
   projectExportV4Schema,
   projectExportV5Schema,
   projectExportV6Schema,
+  projectExportV7Schema,
+  type ExportMilestone,
   type ExportRecurrenceOccurrence,
   type ExportRecurrenceSeries,
   type ExportRecurrenceSeriesRevision,
+  type ExportTaskMilestoneLink,
   type HandoffReceipt,
   type ProjectExportBundle,
   type RecurrencePlanned,
@@ -20,6 +23,7 @@ import {
   actorInput,
   authorizedProject,
   currentProof,
+  DomainError,
   fenceActor,
   project,
   readTransaction,
@@ -90,6 +94,26 @@ interface ExportTaskReviewDecisionRow {
   restored: boolean;
   source_reviewer_id: string | null;
   source_created_at_iso: string | null;
+}
+
+export interface ExportMilestoneRow {
+  id: string;
+  name: string;
+  description: string;
+  target_date: string | null;
+  state: 'active' | 'archived';
+  version: number;
+  created_by_id: string;
+  created_at_iso: string;
+  archived_by_id: string | null;
+  archived_at_iso: string | null;
+}
+
+export interface ExportTaskMilestoneLinkRow {
+  milestone_id: string;
+  task_id: string;
+  created_by_id: string;
+  created_at_iso: string;
 }
 
 export interface ExportRecurrenceSeriesRow {
@@ -623,6 +647,32 @@ export function exportTaskReviewDecision(row: ExportTaskReviewDecisionRow) {
   };
 }
 
+export function exportMilestone(row: ExportMilestoneRow): ExportMilestone {
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    target_date: row.target_date,
+    state: row.state,
+    version: row.version,
+    created_by_id: row.created_by_id,
+    created_at: row.created_at_iso,
+    archived_by_id: row.archived_by_id,
+    archived_at: row.archived_at_iso,
+  };
+}
+
+export function exportTaskMilestoneLink(
+  row: ExportTaskMilestoneLinkRow,
+): ExportTaskMilestoneLink {
+  return {
+    milestone_id: row.milestone_id,
+    task_id: row.task_id,
+    created_by_id: row.created_by_id,
+    created_at: row.created_at_iso,
+  };
+}
+
 export function exportRecurrenceSeries(
   row: ExportRecurrenceSeriesRow,
 ): ExportRecurrenceSeries {
@@ -748,7 +798,7 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-  format: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' | 'v6' = 'v1',
+  format: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' = 'v1',
 ): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
@@ -881,10 +931,16 @@ export async function exportProject(
     // V1 and V2 export the frozen GitHub-only link projection; HTTPS
     // references exist only in V3 and later.
     const isV3 =
-      format === 'v3' || format === 'v4' || format === 'v5' || format === 'v6';
-    const isV4 = format === 'v4' || format === 'v5' || format === 'v6';
-    const isV5 = format === 'v5' || format === 'v6';
-    const isV6 = format === 'v6';
+      format === 'v3' ||
+      format === 'v4' ||
+      format === 'v5' ||
+      format === 'v6' ||
+      format === 'v7';
+    const isV4 =
+      format === 'v4' || format === 'v5' || format === 'v6' || format === 'v7';
+    const isV5 = format === 'v5' || format === 'v6' || format === 'v7';
+    const isV6 = format === 'v6' || format === 'v7';
+    const isV7 = format === 'v7';
     const externalLinks = await client.query<ExportExternalLinkRow>(
       `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
           external_ref, url, title, cached_state, cached_synced_at, created_by_id,
@@ -1054,6 +1110,48 @@ export async function exportProject(
         ).rows
       : [];
 
+    // The V7 milestone collections are bounded by the export contract. Each
+    // query reads one row past its declared maximum so an over-large project
+    // fails with a typed error instead of emitting a partial bundle or
+    // surfacing a raw schema parse failure. Older formats never run these
+    // queries and keep their exact prior shape.
+    const MILESTONE_EXPORT_LIMIT = 500;
+    const MILESTONE_LINK_EXPORT_LIMIT = 20_000;
+
+    const milestones = isV7
+      ? (
+          await client.query<ExportMilestoneRow>(
+            `SELECT id, name, description, target_date::text AS target_date,
+                    state, version, created_by_id, archived_by_id,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(archived_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS archived_at_iso
+             FROM public.project_milestones
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY created_at ASC, id ASC
+             LIMIT $3`,
+            [actor.workspaceId, projectId, MILESTONE_EXPORT_LIMIT + 1],
+          )
+        ).rows
+      : [];
+    if (milestones.length > MILESTONE_EXPORT_LIMIT)
+      throw new DomainError('service_unavailable');
+
+    const taskMilestoneLinks = isV7
+      ? (
+          await client.query<ExportTaskMilestoneLinkRow>(
+            `SELECT milestone_id, task_id, created_by_id,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
+             FROM public.task_milestone_links
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY created_at ASC, task_id ASC
+             LIMIT $3`,
+            [actor.workspaceId, projectId, MILESTONE_LINK_EXPORT_LIMIT + 1],
+          )
+        ).rows
+      : [];
+    if (taskMilestoneLinks.length > MILESTONE_LINK_EXPORT_LIMIT)
+      throw new DomainError('service_unavailable');
+
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
       if (value !== null) principalIds.add(value);
@@ -1112,6 +1210,13 @@ export async function exportProject(
       for (const row of recurrenceRevisions) {
         reference(row.source_created_by_id ?? row.created_by_id);
       }
+    }
+    if (isV7) {
+      for (const row of milestones) {
+        reference(row.created_by_id);
+        reference(row.archived_by_id);
+      }
+      for (const row of taskMilestoneLinks) reference(row.created_by_id);
     }
     if (decisionBundle !== null) {
       for (const decision of decisionBundle.decisions) {
@@ -1212,6 +1317,29 @@ export async function exportProject(
         ...decisionArrays,
         task_submissions: taskSubmissions.map(exportTaskSubmission),
         task_evidence: taskEvidence.map(exportTaskEvidence),
+      });
+    }
+
+    if (isV7) {
+      return projectExportV7Schema.parse({
+        ...base,
+        schema_version: 7 as const,
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+        task_submissions: taskSubmissions.map(exportTaskSubmission),
+        task_evidence: taskEvidence.map(exportTaskEvidence),
+        review_policies: reviewPolicies.map(exportReviewPolicy),
+        review_requests: reviewRequests.map(exportTaskReviewRequest),
+        review_decisions: reviewDecisions.map(exportTaskReviewDecision),
+        recurrence_series: recurrenceSeries.map(exportRecurrenceSeries),
+        recurrence_series_revisions: recurrenceRevisions.map(
+          exportRecurrenceSeriesRevision,
+        ),
+        recurrence_occurrences: recurrenceOccurrences.map(
+          exportRecurrenceOccurrence,
+        ),
+        milestones: milestones.map(exportMilestone),
+        task_milestone_links: taskMilestoneLinks.map(exportTaskMilestoneLink),
       });
     }
 

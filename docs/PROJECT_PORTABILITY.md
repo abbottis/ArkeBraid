@@ -22,7 +22,7 @@ bundle.
 | `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponseVersioned` |
 | `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
-`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`, `v5`, `v6`). The **default
+`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`, `v5`, `v6`, `v7`). The **default
 export is the frozen V1 shape** — adding a new collection never changes a V1
 response, so existing consumers and recorded fixtures keep their exact bytes.
 Only an explicit `format=v2` adds the newer collections (currently decisions,
@@ -42,7 +42,11 @@ recurrence graph: `recurrence_series` (each series with its lifecycle and
 creation instant), `recurrence_series_revisions` (every immutable revision with
 its cadence, bounds, planned snapshot and source author) and
 `recurrence_occurrences` (each materialised occurrence with the exact revision
-that produced it and the scoped task it became). The V1 shape, the V1 default
+that produced it and the scoped task it became). Explicit `format=v7` keeps
+every V6 collection and adds the bounded milestone graph: `milestones` (each
+project milestone with its authored name, description, date-only target and
+archived state) and `task_milestone_links` (the optional one-per-task
+membership). The V1 shape, the V1 default
 and every V1–V5 response, outcome and recorded replay are unchanged.
 
 A V4 bundle additionally carries durable source provenance: each submission and
@@ -98,10 +102,16 @@ bundle requires `restore_decisions: true` **and** an explicit
 `restore_reviews: true`, so the review graph is restored only by a request that
 names it. A V6 bundle additionally requires an explicit
 `restore_recurrence: true`, so the recurrence graph is restored only by a
-request that names it too. `restore_reviews` and `restore_recurrence` are
+request that names it too. A V7 bundle additionally requires an explicit
+`restore_milestones: true`, so the milestone graph is restored only by a
+request that names it too, and all four consents are then required together.
+`restore_reviews`, `restore_recurrence` and `restore_milestones` are
 opt-in, never a default; each is rejected as an unknown scope on a bundle that
-cannot carry it, and an older bundle without `restore_decisions` is rejected as
-before. Owner authority is re-checked inside
+cannot carry it — in particular, enabling `restore_milestones: true` on an
+older bundle is refused — and an older bundle without `restore_decisions` is
+rejected as before. The V1–V6 response versions, their shapes, their replays
+and their matching compatibility are unchanged; V7 is an additional version,
+not a revision of them. Owner authority is re-checked inside
 the import transaction on preview, write and replay, so a replayed key cannot
 restore decisions, restored evidence or restored review history without a
 currently valid owner session.
@@ -143,6 +153,50 @@ would re-author the topology or readiness the pending request is being decided
 against. An unchanged bundle still merges back with no write and no audit record,
 and a bundle whose new rows only touch tasks without a pending request applies as
 before.
+
+## V7 milestone provenance and bounded export
+
+A V7 bundle carries the authored milestone planning content and nothing that
+grants authority. Each `milestones` row reports its own source author, source
+creation instant and, when archived, its source archive author and instant;
+each `task_milestone_links` row reports its source author and source instant.
+Those values are **observational provenance only**: they are recorded in the
+bounded `milestone_provenance` entry of the **private `project_imported`
+audit** — never in a JSON response or a dry-run report (at most 200 entries per
+collection, with a `truncated` flag) — and are never re-applied as local
+authority, never turned into synthetic users and never copied into authored
+content. Each milestone provenance entry keeps its mapped source and target ids
+with the source author, source creation instant and, when archived, the source
+archive author and instant; each link provenance entry keeps its mapped source
+task, target task, source milestone and target milestone with the source author
+and source creation instant. Every restored row is authored by the current
+human owner and carries the local import instant. A later re-export of a
+restored project therefore reports the _local_ owner and import instant as that
+row's source, not the original remote one; the original remote actor is
+preserved only in the private import audit of the run that created the row.
+Nothing about milestones is copied from a bundle into policy, work, alerts or
+readiness.
+
+The two V7 collections are read with an explicit bound: the export reads one row
+past the declared maximum (500 milestones, 20 000 memberships) and fails with a
+typed `service_unavailable` error on overflow instead of emitting a partial
+bundle or surfacing a raw schema parse failure. Older export formats never run
+those queries and keep their exact prior shape.
+
+A V7 import resolves each membership from the actual source-task-to-target-task
+map the create and merge paths already built — the preserved native target id
+or the deterministic target id — never from a task number alone. A number-only
+match is refused instead of attaching a milestone to an unrelated local task,
+and two distinct source tasks that resolve to one target task are refused as an
+ambiguous assignment. A target task that already carries a different milestone
+conflicts and is never overwritten. An already-local target task whose
+membership changes advances its task `version` and `updated_at` exactly once in
+the same project transaction, with the established max-version guard in the dry
+run and the apply alike, so the scoped membership ETag changes exactly like a
+normal planning edit; a task the import inserts already begins with its initial
+membership and is never bumped, and an unchanged repeat, a self-export or a
+rejected import never bumps. Lifecycle, active claim generation, acceptance
+criteria and pending review are untouched by a restored link.
 
 ## Identity, remapping and history
 

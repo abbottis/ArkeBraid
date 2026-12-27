@@ -1648,6 +1648,7 @@ describe('released OpenAPI transport contract', () => {
     expect(exportOperation.description).toMatch(/repeatable-read snapshot/);
     expect(exportOperation.description).toMatch(/format=v3/);
     expect(exportOperation.description).toMatch(/format=v6/);
+    expect(exportOperation.description).toMatch(/format=v7/);
     expect(document.components!.schemas!.ProjectExportVersioned).toMatchObject({
       anyOf: [
         { $ref: '#/components/schemas/ProjectExport' },
@@ -1656,6 +1657,7 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectExportV4' },
         { $ref: '#/components/schemas/ProjectExportV5' },
         { $ref: '#/components/schemas/ProjectExportV6' },
+        { $ref: '#/components/schemas/ProjectExportV7' },
       ],
     });
     for (const name of [
@@ -1664,6 +1666,7 @@ describe('released OpenAPI transport contract', () => {
       'ProjectExportV4',
       'ProjectExportV5',
       'ProjectExportV6',
+      'ProjectExportV7',
     ]) {
       expect(document.components!.schemas![name]).toMatchObject({
         type: 'object',
@@ -1690,6 +1693,12 @@ describe('released OpenAPI transport contract', () => {
     );
     expect(document.components!.schemas!.ProjectExportV6).toHaveProperty(
       'properties.recurrence_occurrences',
+    );
+    expect(document.components!.schemas!.ProjectExportV7).toHaveProperty(
+      'properties.milestones',
+    );
+    expect(document.components!.schemas!.ProjectExportV7).toHaveProperty(
+      'properties.task_milestone_links',
     );
 
     for (const [path, operationId, schema] of [
@@ -1744,6 +1753,7 @@ describe('released OpenAPI transport contract', () => {
         { $ref: '#/components/schemas/ProjectImportResponseV4' },
         { $ref: '#/components/schemas/ProjectImportResponseV5' },
         { $ref: '#/components/schemas/ProjectImportResponseV6' },
+        { $ref: '#/components/schemas/ProjectImportResponseV7' },
       ],
     });
     expect(
@@ -1761,6 +1771,12 @@ describe('released OpenAPI transport contract', () => {
     expect(
       document.components!.schemas!.ProjectImportResponseV6,
     ).toHaveProperty('properties.created.properties.recurrence_occurrences');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV7,
+    ).toHaveProperty('properties.created.properties.milestones');
+    expect(
+      document.components!.schemas!.ProjectImportResponseV7,
+    ).toHaveProperty('properties.created.properties.task_milestone_links');
   });
 });
 
