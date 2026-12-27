@@ -1,0 +1,150 @@
+.milestones .section-heading > h2 {
+  margin: 0;
+}
+
+.milestone-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  margin: 12px 0;
+}
+
+.milestone-filter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 550;
+}
+
+.milestone-list {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.milestone-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  background: var(--subtle);
+}
+
+.milestone-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.milestone-row-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.milestone-date {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.milestone-badge {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 9px;
+  background: var(--background);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+.milestone-detail {
+  margin-top: 18px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+
+.milestone-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.milestone-detail-head > h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.milestone-progress {
+  margin-top: 14px;
+  display: grid;
+  gap: 8px;
+}
+
+.milestone-progress-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.milestone-progress-counts > li {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--subtle);
+}
+
+.milestone-task-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+}
+
+.milestone-task-title {
+  overflow-wrap: anywhere;
+}
+
+.milestone-task-state {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.milestone-membership-current {
+  margin: 0 0 10px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .milestone-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .milestone-row .button,
+  .milestone-task-row .button {
+    width: 100%;
+  }
+
+  .milestone-task-row {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

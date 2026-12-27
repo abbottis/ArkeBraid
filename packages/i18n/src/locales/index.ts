@@ -14,6 +14,7 @@ import { notifications } from './notifications.js';
 import { decisions } from './decisions.js';
 import { recurrence } from './recurrence.js';
 import { templates } from './templates.js';
+import { milestones } from './milestones.js';
 
 export const resources = {
   en: {
@@ -29,6 +30,7 @@ export const resources = {
     decisions: decisions.en,
     recurrence: recurrence.en,
     templates: templates.en,
+    milestones: milestones.en,
   },
   de: {
     ...de,
@@ -43,6 +45,7 @@ export const resources = {
     decisions: decisions.de,
     recurrence: recurrence.de,
     templates: templates.de,
+    milestones: milestones.de,
   },
   es: {
     ...es,
@@ -57,6 +60,7 @@ export const resources = {
     decisions: decisions.es,
     recurrence: recurrence.es,
     templates: templates.es,
+    milestones: milestones.es,
   },
   fr: {
     ...fr,
@@ -71,5 +75,6 @@ export const resources = {
     decisions: decisions.fr,
     recurrence: recurrence.fr,
     templates: templates.fr,
+    milestones: milestones.fr,
   },
 } satisfies Resource;

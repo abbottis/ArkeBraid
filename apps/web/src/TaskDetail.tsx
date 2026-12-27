@@ -46,6 +46,7 @@ import {
   taskNumber,
 } from './TaskHierarchy.js';
 import { TaskPlanning } from './TaskPlanning.js';
+import { TaskMilestoneSection } from './Milestones.js';
 import { TaskTemplateCapture } from './Templates.js';
 import { TaskLinks } from './TaskLinks.js';
 import { TaskArtifactReferences } from './TaskArtifactReferences.js';
@@ -1253,6 +1254,15 @@ export function TaskDetail({
         canWrite={writing && !isTrashed && !terminal}
         busy={executionDisabled || conflict}
         onTaskOpen={onTaskOpen}
+        onChanged={() => void refreshRelations()}
+      />
+      {/* Membership is optional and local. Only an effective human project
+          writer on a live, untrashed task may change it; reads stay available
+          to every role and the server remains the authority. */}
+      <TaskMilestoneSection
+        api={api}
+        task={item}
+        canWrite={canWrite && actorKind === 'human' && writing && !isTrashed}
         onChanged={() => void refreshRelations()}
       />
       <TaskLinks

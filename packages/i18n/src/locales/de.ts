@@ -78,6 +78,7 @@ export const de = {
     projectDecisions: 'Entscheidungen',
     projectTemplates: 'Wiederverwendbare Vorlagen',
     projectRecurrence: 'Wiederkehrende Arbeit',
+    projectMilestones: 'Meilensteine',
     assignedToMe: 'Mir zugewiesen',
     inboxPreview: 'Postfachvorschau',
     assignedTasks: 'Zugewiesene Aufgaben',

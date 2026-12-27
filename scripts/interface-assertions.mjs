@@ -6826,6 +6826,280 @@ try {
   );
 
   await check(
+    'WP13 milestones group planning without changing task execution',
+    async () => {
+      const previousViewport = page.viewportSize() ?? {
+        width: 1440,
+        height: 960,
+      };
+      const previousHash = await page.evaluate(() => globalThis.location.hash);
+      const previousLocale =
+        (await page.locator('html').getAttribute('lang')) ?? 'en';
+      const previousTheme =
+        (await page.locator('html').getAttribute('data-theme')) ?? 'light';
+      // An authored target is a day: format it in UTC so a zone change can
+      // never move it to a neighbouring date.
+      const longDate = (value) =>
+        new Intl.DateTimeFormat('en', {
+          dateStyle: 'long',
+          timeZone: 'UTC',
+        }).format(new Date(`${value}T00:00:00.000Z`));
+      try {
+        await display('en', undefined);
+        await page.setViewportSize({ width: 1440, height: 960 });
+        const project = await coreApi('POST', '/projects', {
+          name: 'WP13 milestone planning project',
+        });
+        const open = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          title: 'WP13 open member',
+        });
+        const finished = await coreApi('POST', '/tasks', {
+          project_id: project.id,
+          title: 'WP13 done member',
+        });
+        const completion = await coreApi(
+          'POST',
+          `/tasks/${finished.id}/complete`,
+          { mode: 'quick', result: 'WP13 fixture completion' },
+          finished.version,
+        );
+        assert.equal(completion.lifecycle, 'done');
+
+        // A real scoped hash makes the tab the current page.
+        await navigate(`#projects/${project.id}/milestones`);
+        await expect(
+          page.getByTestId('project-milestones-open'),
+        ).toHaveAttribute('aria-current', 'page');
+        await expect(page.getByTestId('milestone-empty')).toBeVisible();
+
+        // Create with an authored, nullable calendar-day target.
+        await page.getByTestId('milestone-new').click();
+        await page.getByTestId('milestone-name').fill('WP13 launch');
+        await page.getByTestId('milestone-target').fill('2027-03-04');
+        const createdResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/milestones` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('milestone-submit').click();
+        const created = await bounded(createdResponse);
+        assert.equal(created.status(), 201);
+        const milestone = await created.json();
+        assert.equal(milestone.state, 'active');
+        assert.equal(milestone.target_date, '2027-03-04');
+        assert.equal(milestone.progress.total, 0);
+        await expect(page.getByTestId('milestone-detail-name')).toHaveText(
+          'WP13 launch',
+        );
+        // An empty group is never reported as complete.
+        await expect(
+          page.getByTestId('milestone-progress-empty'),
+        ).toBeVisible();
+        await expect(page.getByTestId('milestone-complete')).toHaveCount(0);
+        await expect(
+          page.getByTestId('milestone-detail').locator('time'),
+        ).toHaveAttribute('datetime', '2027-03-04');
+        await expect(page.getByTestId('milestone-detail')).toContainText(
+          longDate('2027-03-04'),
+        );
+
+        // Editing adopts the accepted record, so the detail and its ETag follow
+        // the write instead of only refreshing the list.
+        await page.getByTestId('milestone-edit').click();
+        await expect(page.getByTestId('milestone-target')).toHaveValue(
+          '2027-03-04',
+        );
+        await page.getByTestId('milestone-target').fill('2027-03-05');
+        const editedResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/milestones/${milestone.id}` &&
+            response.request().method() === 'PATCH',
+        );
+        await page.getByTestId('milestone-submit').click();
+        const edited = await bounded(editedResponse);
+        assert.equal(edited.status(), 200);
+        const updated = await edited.json();
+        assert.equal(updated.version, milestone.version + 1);
+        assert.equal(updated.target_date, '2027-03-05');
+        assert.equal(edited.headers().etag, `"${updated.version}"`);
+        await expect(page.getByTestId('milestone-detail-name')).toHaveText(
+          'WP13 launch',
+        );
+        await expect(page.getByTestId('milestone-detail')).toContainText(
+          longDate('2027-03-05'),
+        );
+        await expect(
+          page.getByTestId('milestone-progress-empty'),
+        ).toBeVisible();
+
+        // Membership is optional and local: opening a task detail must not read
+        // it, and assigning never starts or finishes work.
+        let membershipReads = 0;
+        const observeMembership = (request) => {
+          if (
+            request.method() === 'GET' &&
+            new URL(request.url()).pathname ===
+              `/api/v1/tasks/${open.id}/milestone`
+          )
+            membershipReads += 1;
+        };
+        page.on('request', observeMembership);
+        try {
+          await navigate(`#projects/${project.id}`);
+          await taskDetail(open.id);
+          assert.equal(membershipReads, 0);
+          await page.getByTestId('task-milestone-open').click();
+          await expect(page.getByTestId('task-milestone-current')).toHaveText(
+            'Not assigned to a milestone',
+          );
+          assert.equal(membershipReads, 1);
+          await page
+            .getByTestId('task-milestone-select')
+            .selectOption(milestone.id);
+          const assignedResponse = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname ===
+                `/api/v1/tasks/${open.id}/milestone` &&
+              response.request().method() === 'PUT',
+          );
+          await page.getByTestId('task-milestone-assign').click();
+          const assigned = await bounded(assignedResponse);
+          assert.equal(assigned.status(), 200);
+          const membership = await assigned.json();
+          assert.equal(membership.milestone_id, milestone.id);
+          assert.equal(membership.task_version, open.version + 1);
+          await expect(page.getByTestId('task-milestone-current')).toHaveText(
+            'Milestone: WP13 launch',
+          );
+          const afterAssign = await coreApi('GET', `/tasks/${open.id}`);
+          assert.equal(afterAssign.lifecycle, 'open');
+          assert.equal(afterAssign.active_claim, null);
+          assert.equal(afterAssign.completion, null);
+
+          await backToTasks();
+          await taskDetail(finished.id);
+          await page.getByTestId('task-milestone-open').click();
+          await page
+            .getByTestId('task-milestone-select')
+            .selectOption(milestone.id);
+          const secondAssignedResponse = page.waitForResponse(
+            (response) =>
+              new URL(response.url()).pathname ===
+                `/api/v1/tasks/${finished.id}/milestone` &&
+              response.request().method() === 'PUT',
+          );
+          await page.getByTestId('task-milestone-assign').click();
+          const secondAssigned = await bounded(secondAssignedResponse);
+          assert.equal(secondAssigned.status(), 200);
+          assert.equal(
+            (await secondAssigned.json()).milestone_id,
+            milestone.id,
+          );
+        } finally {
+          page.off('request', observeMembership);
+        }
+
+        // Derived progress comes from the scoped detail, not from a local guess.
+        await navigate(`#projects/${project.id}/milestones`);
+        await page.getByTestId(`milestone-open-${milestone.id}`).click();
+        await expect(page.getByTestId('milestone-progress-done')).toHaveText(
+          '1 of 2 done',
+        );
+        await expect(page.getByTestId('milestone-progress-open')).toHaveText(
+          '1 open',
+        );
+        await expect(
+          page.getByTestId('milestone-progress-in-progress'),
+        ).toHaveText('0 in progress');
+        await expect(
+          page.getByTestId('milestone-progress-cancelled'),
+        ).toHaveText('0 cancelled');
+        await expect(page.getByTestId('milestone-complete')).toHaveCount(0);
+        await expect(
+          page.getByTestId('milestone-tasks').locator('li'),
+        ).toHaveCount(2);
+
+        // A live reopen changes the denominator truthfully on the next read.
+        const current = await coreApi('GET', `/tasks/${finished.id}`);
+        const reopened = await coreApi(
+          'POST',
+          `/tasks/${finished.id}/reopen`,
+          {},
+          current.version,
+        );
+        assert.equal(reopened.lifecycle, 'open');
+        await navigate(`#projects/${project.id}`);
+        await navigate(`#projects/${project.id}/milestones`);
+        await page.getByTestId(`milestone-open-${milestone.id}`).click();
+        await expect(page.getByTestId('milestone-progress-done')).toHaveText(
+          '0 of 2 done',
+        );
+        await expect(page.getByTestId('milestone-complete')).toHaveCount(0);
+
+        // Archive keeps the accepted record in the open detail, hides the group
+        // from the active-only default, and keeps its members readable.
+        const archivedResponse = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname ===
+              `/api/v1/projects/${project.id}/milestones/${milestone.id}/archive` &&
+            response.request().method() === 'POST',
+        );
+        await page.getByTestId('milestone-archive').click();
+        const archived = await bounded(archivedResponse);
+        assert.equal(archived.status(), 200);
+        const archivedRecord = await archived.json();
+        assert.equal(archivedRecord.state, 'archived');
+        await expect(page.getByTestId('milestone-detail-name')).toHaveText(
+          'WP13 launch',
+        );
+        await expect(
+          page.getByTestId('milestone-detail').getByText('Archived'),
+        ).toBeVisible();
+        await expect(page.getByTestId('milestone-empty')).toBeVisible();
+        await page.getByTestId('milestone-include-archived').check();
+        await expect(
+          page.getByTestId(`milestone-open-${milestone.id}`),
+        ).toBeVisible();
+        await page.getByTestId(`milestone-open-${milestone.id}`).click();
+        await expect(page.getByTestId('milestone-detail-name')).toHaveText(
+          'WP13 launch',
+        );
+        await expect(
+          page.getByTestId('milestone-tasks').locator('li'),
+        ).toHaveCount(2);
+
+        // Filtered member navigation uses the existing task workflow hash.
+        const member = page.getByTestId(`milestone-task-${open.id}`);
+        await assertMinimumTarget(member);
+        await member.focus();
+        await page.keyboard.press('Enter');
+        // The existing openTask helper returns to the root project hash and then
+        // opens the selected task through the normal draft selection.
+        await expect(page).toHaveURL(new RegExp(`#projects/${project.id}$`));
+        assert.equal(
+          await page.evaluate(() => globalThis.location.hash),
+          `#projects/${project.id}`,
+        );
+        await expect(page.getByTestId('task-edit-form')).toBeVisible();
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        await noOverflow();
+        await assertMinimumTarget(page.getByTestId('project-milestones-open'));
+        await scanCurrent('WP13 milestones');
+        await screenshot('wp13-milestones-phone-en-dark.png');
+      } finally {
+        await page.setViewportSize(previousViewport);
+        if (previousHash !== '') await navigate(previousHash);
+        await display(previousLocale, previousTheme);
+      }
+    },
+    { responsive: true },
+  );
+
+  await check(
     'browser execution has no unhandled errors, broken assets or external asset requests',
     async () => {
       assert.equal(runtime.pageErrors, 0);

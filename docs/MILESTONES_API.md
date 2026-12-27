@@ -157,6 +157,37 @@ change advances the task `ETag`; an identical request or a replayed key returns
 the stored identical result. The task lifecycle, claims, dependencies, reviews
 and readiness are unchanged.
 
+## Project view
+
+The project navigation gains a **Milestones** tab that is the current page for
+`#projects/{project_id}/milestones` and is reachable by keyboard and touch. It
+opens on the active groups only; an **Include archived** selector switches the
+same list to `archived=true`, which returns both states. The view shows a loading
+state, an explicit empty state (distinct from a complete group), a bounded list
+with a load-more continuation and an inline error with retry.
+
+Selecting a row opens that group's detail: authored name, description, the
+date-only target rendered as a day and never through an instant conversion, the
+archived badge, derived progress and the paged member tasks. Progress reports
+`done` of the `open + in_progress + done` denominator, plus `open`,
+`in_progress` and `cancelled` counts, and never reports an empty group as
+complete. Member rows navigate to the existing task detail hash
+(`#projects/{project_id}/tasks/{task_id}`) through the ordinary task workflow;
+load more repeats the same bounded `project_id` + `milestone_id` query.
+
+Create, edit, archive and restore appear only where the current human has project
+write authority and the project is not archived. Create sends an idempotency key;
+edit and archive send the current record's `If-Match`; a stale version shows the
+conflict with a reload action instead of overwriting.
+
+Task membership is optional and lives in the task detail planning area as a
+lazily opened **Milestone** section, so reading a task never fetches it. It shows
+the current assignment, including an archived group by name and state, offers the
+assignable active groups, and can assign or clear when the server authorizes it.
+The write sends the current task `If-Match` and an idempotency key, and the
+returned `task_version` becomes the task's ETag. Opening, reading or a no-op
+changes nothing and never starts or finishes work.
+
 ## Authorization and precedence
 
 Every write runs the canonical project/actor/session fence before any effect and
