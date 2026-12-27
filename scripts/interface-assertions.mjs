@@ -6220,6 +6220,9 @@ try {
         );
         assert.equal(switched.state, 'active');
         await page.reload({ waitUntil: 'domcontentloaded' });
+        // The reload restores the persisted preference (German/light in this
+        // run), so re-assert English before reading the translated state.
+        await display('en', undefined);
         await expect(page.getByTestId('project-recurrence-open')).toBeVisible();
         await page.getByTestId(`recurrence-open-${series.id}`).click();
         await expect(page.getByTestId('recurrence-detail-title')).toHaveText(
