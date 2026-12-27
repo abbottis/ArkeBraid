@@ -40,6 +40,9 @@ interface State {
   handoffFound: boolean;
   artifacts: Record<string, unknown>[];
   evidence: Record<string, unknown>[];
+  policy: Record<string, unknown> | null;
+  used: Record<string, unknown>[];
+  textRow: Record<string, unknown> | null;
   insertRowCount: number;
   queries: RecordedQuery[];
 }
@@ -53,6 +56,9 @@ function makeState(overrides: Partial<State> = {}): State {
     handoffFound: false,
     artifacts: [],
     evidence: [],
+    policy: null,
+    used: [{ copies: 0, bytes: '0' }],
+    textRow: null,
     insertRowCount: 1,
     queries: [],
     ...overrides,
@@ -87,7 +93,19 @@ function route(state: State, sql: string): QueryResult {
     return { rows: state.artifacts, rowCount: state.artifacts.length };
   if (sql.startsWith('SELECT id FROM public.task_evidence'))
     return { rows: state.evidence, rowCount: state.evidence.length };
+  if (sql.startsWith('SELECT id,mode,revision_version,actor_id,created_at'))
+    return state.policy === null
+      ? empty
+      : { rows: [state.policy], rowCount: 1 };
+  if (sql.startsWith('SELECT count(*)::int AS copies,'))
+    return { rows: state.used, rowCount: state.used.length };
+  if (sql.startsWith('SELECT state, working_rules, acceptance_criteria'))
+    return state.textRow === null
+      ? empty
+      : { rows: [state.textRow], rowCount: 1 };
   if (sql.startsWith('INSERT INTO public.context_snapshots'))
+    return { rows: [], rowCount: state.insertRowCount };
+  if (sql.startsWith('INSERT INTO public.context_snapshot_texts'))
     return { rows: [], rowCount: state.insertRowCount };
   throw new Error(`Unrouted context-snapshot SQL: ${sql}`);
 }
@@ -109,12 +127,20 @@ function scope() {
     taskId,
     taskVersion: 7,
     generation,
+    workingRules: 'Ship it.',
+    acceptanceCriteria: 'Tests pass.',
   };
 }
 
 function appended(state: State): RecordedQuery | undefined {
   return state.queries.find((query) =>
     query.sql.startsWith('INSERT INTO public.context_snapshots'),
+  );
+}
+
+function appendedText(state: State): RecordedQuery | undefined {
+  return state.queries.find((query) =>
+    query.sql.startsWith('INSERT INTO public.context_snapshot_texts'),
   );
 }
 
@@ -241,5 +267,65 @@ describe('captureContextSnapshot', () => {
       truncated_sections: [],
       missing_sections: [],
     });
+  });
+
+  it('never retains text while the policy is disabled', async () => {
+    const state = makeState({ policy: null });
+    await captureContextSnapshot(client(state), owner, scope());
+    expect(appended(state)).toBeDefined();
+    expect(appendedText(state)).toBeUndefined();
+    expect(
+      state.queries.some((query) =>
+        query.sql.startsWith('SELECT count(*)::int AS copies,'),
+      ),
+    ).toBe(false);
+  });
+
+  it('retains the exact authored text and its real byte counts when enabled', async () => {
+    const state = makeState({
+      policy: { mode: 'enabled' },
+    });
+    await captureContextSnapshot(client(state), owner, scope());
+    const insert = appendedText(state)!;
+    expect(insert.sql).toContain("'captured', $5, $6, $7, $8, c.acquired_at");
+    expect(insert.params).toEqual([
+      workspaceId,
+      projectId,
+      taskId,
+      generation,
+      'Ship it.',
+      'Tests pass.',
+      8,
+      11,
+      ownerId,
+    ]);
+  });
+
+  it('records an explicit capacity marker instead of a partial copy', async () => {
+    const state = makeState({
+      policy: { mode: 'enabled' },
+      used: [{ copies: 256, bytes: '100' }],
+    });
+    await captureContextSnapshot(client(state), owner, scope());
+    const insert = appendedText(state)!;
+    expect(insert.sql).toContain("'capacity', c.acquired_at");
+    expect(insert.sql).not.toContain('working_rules');
+    expect(insert.params).toEqual([
+      workspaceId,
+      projectId,
+      taskId,
+      generation,
+      ownerId,
+    ]);
+  });
+
+  it('marks capacity when the single pair would exceed its byte bound', async () => {
+    const state = makeState({ policy: { mode: 'enabled' } });
+    await captureContextSnapshot(client(state), owner, {
+      ...scope(),
+      workingRules: 'x'.repeat(160_001),
+      acceptanceCriteria: '',
+    });
+    expect(appendedText(state)!.sql).toContain("'capacity', c.acquired_at");
   });
 });

@@ -260,6 +260,13 @@
       "when": 1798404286650,
       "tag": "0036_context_snapshots",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1798406092598,
+      "tag": "0037_context_policy",
+      "breakpoints": true
     }
   ]
 }

@@ -1,11 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  contextPolicyCommandSchema,
+  contextPolicySchema,
   contextSnapshotDecisionRefSchema,
   contextSnapshotDependencyRefSchema,
   contextSnapshotMetadataByteLimit,
   contextSnapshotMetadataSchema,
+  contextSnapshotReadSchema,
   contextSnapshotSchemaVersion,
   contextSnapshotSectionLimit,
+  contextSnapshotTextPairByteLimit,
+  contextSnapshotTextProjectByteLimit,
+  contextSnapshotTextProjectLimit,
   type ContextSnapshotMetadata,
 } from './context-snapshots.js';
 
@@ -146,6 +152,117 @@ describe('context snapshot reference schemas', () => {
         prerequisite_task_id: taskId,
         satisfied: true,
         title: 'peer title',
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('context policy', () => {
+  it('rejects an unknown mode and accepts the two stored modes', () => {
+    expect(
+      contextPolicyCommandSchema.safeParse({ mode: 'enabled' }).success,
+    ).toBe(true);
+    expect(
+      contextPolicyCommandSchema.safeParse({ mode: 'disabled' }).success,
+    ).toBe(true);
+    expect(
+      contextPolicyCommandSchema.safeParse({ mode: 'review' }).success,
+    ).toBe(false);
+    expect(
+      contextPolicyCommandSchema.safeParse({ mode: 'enabled', extra: true })
+        .success,
+    ).toBe(false);
+  });
+
+  it('defaults an absent revision to disabled with null fields', () => {
+    const policy = contextPolicySchema.parse({
+      project_id: taskId,
+      mode: 'disabled',
+      revision_id: null,
+      revision_version: null,
+      actor_id: null,
+      changed_at: null,
+    });
+    expect(policy.mode).toBe('disabled');
+    expect(policy.revision_version).toBeNull();
+    expect(
+      contextPolicySchema.safeParse({
+        project_id: taskId,
+        mode: 'enabled',
+        revision_id: taskId,
+        revision_version: 0,
+        actor_id: taskId,
+        changed_at: null,
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe('claim context read', () => {
+  it('exposes the fixed bounds', () => {
+    expect(contextSnapshotTextProjectLimit).toBe(256);
+    expect(contextSnapshotTextProjectByteLimit).toBe(8 * 1024 * 1024);
+    expect(contextSnapshotTextPairByteLimit).toBe(160_000);
+  });
+
+  it('reports a legacy claim without any snapshot fields', () => {
+    const read = contextSnapshotReadSchema.parse({
+      state: 'legacy',
+      task_id: taskId,
+      generation: taskId,
+    });
+    expect(read.state).toBe('legacy');
+    expect(
+      contextSnapshotReadSchema.safeParse({
+        state: 'legacy',
+        task_id: taskId,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts a captured record with restricted, disabled or capacity text', () => {
+    const base = {
+      state: 'captured' as const,
+      task_id: taskId,
+      generation: taskId,
+      schema_version: 1,
+      captured_at: '2026-12-16T00:00:00.000Z',
+      author_id: taskId,
+      project_version: 4,
+      task_version: 7,
+      metadata: {
+        decisions: [],
+        dependencies: [],
+        handoffs: [],
+        artifacts: [],
+        evidence: [],
+        redacted_cross_project: false,
+        truncated_sections: [],
+        missing_sections: [],
+      },
+    };
+    for (const text of [
+      { state: 'restricted' },
+      { state: 'disabled' },
+      { state: 'capacity' },
+      { state: 'captured', working_rules: '', acceptance_criteria: '' },
+    ]) {
+      expect(
+        contextSnapshotReadSchema.safeParse({ ...base, text }).success,
+      ).toBe(true);
+    }
+    // A restricted reader never sees content or a size.
+    expect(
+      contextSnapshotReadSchema.safeParse({
+        ...base,
+        text: { state: 'restricted', working_rules: 'leak' },
+      }).success,
+    ).toBe(false);
+    // A captured text must carry both authored fields.
+    expect(
+      contextSnapshotReadSchema.safeParse({
+        ...base,
+        text: { state: 'captured', working_rules: 'only' },
       }).success,
     ).toBe(false);
   });

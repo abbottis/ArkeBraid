@@ -237,6 +237,7 @@ describe('loadMigrationManifest', () => {
       '0034_task_templates',
       '0035_milestone_planning',
       '0036_context_snapshots',
+      '0037_context_policy',
     ]);
   });
 

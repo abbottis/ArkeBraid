@@ -303,6 +303,9 @@ function route(
     return empty;
   if (sql.startsWith('SELECT id FROM public.task_external_links')) return empty;
   if (sql.startsWith('SELECT id FROM public.task_evidence')) return empty;
+  // The default-off context policy means no text is retained.
+  if (sql.startsWith('SELECT id,mode,revision_version,actor_id,created_at'))
+    return empty;
   if (sql.startsWith('INSERT INTO public.context_snapshots'))
     return { rows: [], rowCount: 1 };
 

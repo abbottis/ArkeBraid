@@ -6,11 +6,14 @@ import {
   acceptTaskReview,
   claimTask,
   completeTask,
+  currentContextPolicy,
+  getClaimContext,
   getTaskReviewHistory,
   getTaskReviewStatus,
   recoverTask,
   reopenTask,
   requestReviewChanges,
+  setContextPolicy,
   setProjectReviewPolicy,
   setTaskManualBlocker,
   submitTaskForReview,
@@ -110,6 +113,10 @@ interface ReviewState {
     review_required: boolean;
     state: string;
   } | null;
+  contextPolicy: Record<string, unknown> | null;
+  contextSnapshot: Record<string, unknown> | null;
+  contextSnapshotText: Record<string, unknown> | null;
+  claimRow: { principal_id: string } | null;
   decisions: Record<string, unknown>[];
   idempotency: Map<string, Record<string, unknown>>;
   queries: RecordedQuery[];
@@ -261,6 +268,10 @@ function seedState(): ReviewState {
     pending: null,
     claimPin: null,
     claim: null,
+    contextPolicy: null,
+    contextSnapshot: null,
+    contextSnapshotText: null,
+    claimRow: null,
     decisions: [],
     idempotency: new Map(),
     queries: [],
@@ -337,6 +348,56 @@ function route(
     return state.projectAccess === null
       ? empty
       : { rows: [state.projectAccess], rowCount: 1 };
+
+  if (sql.includes('INSERT INTO public.project_context_policies')) {
+    const row = {
+      id: policyId,
+      mode: params[2],
+      revision_version: params[3],
+      actor_id: params[4],
+      created_at: instant,
+    };
+    state.contextPolicy = row;
+    return { rows: [row], rowCount: 1 };
+  }
+
+  if (sql.includes('FROM public.project_context_policies'))
+    return state.contextPolicy === null
+      ? empty
+      : { rows: [state.contextPolicy], rowCount: 1 };
+
+  if (sql.includes('LEFT JOIN public.context_snapshots s')) {
+    if (state.claimRow === null) return empty;
+    return {
+      rows: [
+        {
+          snapshot_id: state.contextSnapshot?.id ?? null,
+          schema_version: 1,
+          captured_at: new Date(instant),
+          author_id: ownerId,
+          project_version: 4,
+          task_version: 7,
+          metadata: {
+            decisions: [],
+            dependencies: [],
+            handoffs: [],
+            artifacts: [],
+            evidence: [],
+            redacted_cross_project: false,
+            truncated_sections: [],
+            missing_sections: [],
+          },
+          claim_principal_id: state.claimRow.principal_id,
+        },
+      ],
+      rowCount: 1,
+    };
+  }
+
+  if (sql.includes('FROM public.context_snapshot_texts'))
+    return state.contextSnapshotText === null
+      ? empty
+      : { rows: [state.contextSnapshotText], rowCount: 1 };
 
   if (sql.includes('DELETE FROM public.task_review_pending')) {
     state.pending = null;
@@ -1186,6 +1247,179 @@ describe('decision immutability and ETag churn', () => {
       { request_id: requestId },
     );
     expect(accepted.value.status).toBe('accepted');
+  });
+});
+
+describe('project context policy', () => {
+  it('refuses a non-owner activation and a stale revision', async () => {
+    const state = seedState();
+    await expect(
+      setContextPolicy(
+        reviewPool(state),
+        reviewer,
+        projectId,
+        null,
+        'context-forbidden-1',
+        { mode: 'enabled' },
+      ),
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    state.memberRole = 'owner';
+    state.contextPolicy = {
+      id: policyId,
+      mode: 'enabled',
+      revision_version: 1,
+      actor_id: ownerId,
+      created_at: instant,
+    };
+    await expect(
+      setContextPolicy(
+        reviewPool(state),
+        owner,
+        projectId,
+        null,
+        'context-stale-1',
+        { mode: 'disabled' },
+      ),
+    ).rejects.toMatchObject({ code: 'conflict_stale_version' });
+  });
+
+  it('defaults to disabled and appends one revision, then replays', async () => {
+    const state = seedState();
+    state.memberRole = 'owner';
+    const initial = await currentContextPolicy(
+      reviewPool(state),
+      owner,
+      projectId,
+    );
+    expect(initial.mode).toBe('disabled');
+    expect(initial.revision_version).toBeNull();
+
+    const first = await setContextPolicy(
+      reviewPool(state),
+      owner,
+      projectId,
+      null,
+      'context-1',
+      { mode: 'enabled' },
+    );
+    expect(first.replayed).toBe(false);
+    expect(first.value.mode).toBe('enabled');
+    expect(first.value.revision_version).toBe(1);
+    const audit = state.queries.find((query) =>
+      query.sql.includes('INSERT INTO public.activity_log'),
+    );
+    expect(audit?.params[2]).toBe('project_context_policy_changed');
+    expect(JSON.parse(String(audit?.params[4])).mode).toBe('enabled');
+
+    const replayed = await setContextPolicy(
+      reviewPool(state),
+      owner,
+      projectId,
+      null,
+      'context-1',
+      { mode: 'enabled' },
+    );
+    expect(replayed.replayed).toBe(true);
+  });
+});
+
+describe('claim context read', () => {
+  it('reports a real claim without a snapshot as legacy', async () => {
+    const state = seedState();
+    state.claimRow = { principal_id: ownerId };
+    const read = await getClaimContext(
+      reviewPool(state),
+      owner,
+      taskId,
+      generation,
+    );
+    expect(read.state).toBe('legacy');
+    if (read.state === 'legacy') expect(read.generation).toBe(generation);
+  });
+
+  it('returns captured metadata with text to the claimant', async () => {
+    const state = seedState();
+    state.claimRow = { principal_id: ownerId };
+    state.contextSnapshot = { id: policyId };
+    state.contextSnapshotText = {
+      state: 'captured',
+      working_rules: 'Ship it.',
+      acceptance_criteria: 'Tests pass.',
+    };
+    const read = await getClaimContext(
+      reviewPool(state),
+      owner,
+      taskId,
+      generation,
+    );
+    expect(read.state).toBe('captured');
+    if (read.state === 'captured') {
+      expect(read.text.state).toBe('captured');
+      if (read.text.state === 'captured') {
+        expect(read.text.working_rules).toBe('Ship it.');
+        expect(read.text.acceptance_criteria).toBe('Tests pass.');
+      }
+      expect(read.project_version).toBe(4);
+      expect(read.task_version).toBe(7);
+    }
+    // The claimant is entitled, so the text columns are selected.
+    expect(
+      state.queries.some((query) =>
+        query.sql.includes('FROM public.context_snapshot_texts'),
+      ),
+    ).toBe(true);
+  });
+
+  it('withholds text from a different reader without selecting it', async () => {
+    const state = seedState();
+    state.memberRole = 'member';
+    state.principalKind = 'agent';
+    state.claimRow = { principal_id: ownerId };
+    state.contextSnapshot = { id: policyId };
+    state.contextSnapshotText = {
+      state: 'captured',
+      working_rules: 'Ship it.',
+      acceptance_criteria: 'Tests pass.',
+    };
+    const read = await getClaimContext(
+      reviewPool(state),
+      agent,
+      taskId,
+      generation,
+    );
+    expect(read.state).toBe('captured');
+    if (read.state === 'captured')
+      expect(read.text).toEqual({ state: 'restricted' });
+    expect(
+      state.queries.some((query) =>
+        query.sql.includes('FROM public.context_snapshot_texts'),
+      ),
+    ).toBe(false);
+  });
+
+  it('reports capacity when the marker row is present', async () => {
+    const state = seedState();
+    state.claimRow = { principal_id: ownerId };
+    state.contextSnapshot = { id: policyId };
+    state.contextSnapshotText = { state: 'capacity' };
+    const read = await getClaimContext(
+      reviewPool(state),
+      owner,
+      taskId,
+      generation,
+    );
+    expect(read.state).toBe('captured');
+    if (read.state === 'captured')
+      expect(read.text).toEqual({ state: 'capacity' });
+  });
+
+  it('treats a generation that is not a claim as not found', async () => {
+    const state = seedState();
+    state.claimRow = null;
+    await expect(
+      getClaimContext(reviewPool(state), owner, taskId, generation),
+    ).rejects.toMatchObject({ code: 'not_found' });
   });
 });
 

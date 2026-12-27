@@ -67,6 +67,7 @@ const addedMigrationTags = [
   '0034_task_templates',
   '0035_milestone_planning',
   '0036_context_snapshots',
+  '0037_context_policy',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -324,6 +325,10 @@ const businessTables = [
   'task_milestone_links',
   // 0036 adds the immutable, bounded context-snapshot record for a real claim.
   'context_snapshots',
+  // 0037 adds the opt-in per-project context policy and the retained text for
+  // one claim when that policy was enabled at capture time.
+  'project_context_policies',
+  'context_snapshot_texts',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -1721,6 +1726,10 @@ try {
         // 0036 adds the immutable context-snapshot record with no rows: an
         // upgrade never invents a snapshot or backfills historical claims.
         'context_snapshots',
+        // 0037 adds the opt-in policy and its retained text with no rows: an
+        // upgrade never invents a policy revision, a copy or a backfill.
+        'project_context_policies',
+        'context_snapshot_texts',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

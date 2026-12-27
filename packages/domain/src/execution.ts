@@ -143,6 +143,8 @@ export async function claimTask(
         taskId: previous.id,
         taskVersion: previous.version,
         generation,
+        workingRules: project.working_rules,
+        acceptanceCriteria: previous.acceptance_criteria,
       });
       await applyTaskLifecycle(
         client,

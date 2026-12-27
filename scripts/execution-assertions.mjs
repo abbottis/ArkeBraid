@@ -2997,7 +2997,7 @@ try {
   );
 
   await check(
-    'authenticated OpenAPI inventories exactly 184 implemented operations and all execution contracts',
+    'authenticated OpenAPI inventories exactly 187 implemented operations and all execution contracts',
     async () => {
       error(
         await request(null, 'GET', '/openapi.json'),

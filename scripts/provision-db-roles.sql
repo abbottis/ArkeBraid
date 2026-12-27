@@ -61,6 +61,11 @@ GRANT SELECT, INSERT ON TABLE public.project_review_policies TO "arkebraid_runti
 -- selectors. The runtime may read it and insert exactly one per claim; UPDATE,
 -- DELETE and TRUNCATE are rejected by an append-only trigger.
 GRANT SELECT, INSERT ON TABLE public.context_snapshots TO "arkebraid_runtime";
+-- The opt-in context policy and its retained text are append-only as well:
+-- a policy change appends a revision and a capture appends exactly one text
+-- row per claim, so the runtime needs only SELECT and INSERT.
+GRANT SELECT, INSERT ON TABLE public.project_context_policies TO "arkebraid_runtime";
+GRANT SELECT, INSERT ON TABLE public.context_snapshot_texts TO "arkebraid_runtime";
 
 -- Operational tables: normal application DML without TRUNCATE or DDL.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_accounts TO "arkebraid_runtime";

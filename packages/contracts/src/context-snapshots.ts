@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { authoredTextSchema } from './core.js';
 
 /**
  * WP14: bounded, immutable context-snapshot metadata captured at a real claim.
@@ -106,3 +107,107 @@ export const contextSnapshotMetadataSchema = z.strictObject({
 export type ContextSnapshotMetadata = z.infer<
   typeof contextSnapshotMetadataSchema
 >;
+
+/**
+ * Opt-in, per-project policy that decides whether a fresh normal claim also
+ * retains the exact authored `working_rules` and `acceptance_criteria` text.
+ * The policy is off by default, including for existing and imported projects.
+ * Only the current active human workspace-owner session may change it; it is
+ * fenced by a strong revision and appended-only, exactly like the review
+ * policy it mirrors.
+ */
+export const contextPolicyModeSchema = z.enum(['disabled', 'enabled']);
+
+export type ContextPolicyMode = z.infer<typeof contextPolicyModeSchema>;
+
+export const contextPolicySchema = z.strictObject({
+  project_id: z.uuid(),
+  mode: contextPolicyModeSchema,
+  revision_id: z.uuid().nullable(),
+  revision_version: z.number().int().min(1).nullable(),
+  actor_id: z.uuid().nullable(),
+  changed_at: z.iso.datetime().nullable(),
+});
+
+export type ContextPolicy = z.infer<typeof contextPolicySchema>;
+
+export const contextPolicyCommandSchema = z.strictObject({
+  mode: contextPolicyModeSchema,
+});
+
+export type ContextPolicyCommand = z.infer<typeof contextPolicyCommandSchema>;
+
+/**
+ * Conservative engineering bounds for retained text. At most 256 captured
+ * copies and 8 MiB of text may exist per project, and a single claim pair may
+ * not exceed 160,000 bytes. The two 20,000-code-point authored contracts admit
+ * any valid pair within that per-pair bound.
+ */
+export const contextSnapshotTextProjectLimit = 256;
+
+export const contextSnapshotTextProjectByteLimit = 8 * 1024 * 1024;
+
+export const contextSnapshotTextPairByteLimit = 160_000;
+
+/**
+ * Explicit per-snapshot capture state. `disabled` means the policy was off at
+ * capture time, `capacity` means it was on but a bound would have been
+ * exceeded, `captured` means both texts were retained, and `restricted` means
+ * a reader is authorized for the metadata but not for the copied text. No
+ * state implies content when none was retained.
+ */
+export const contextSnapshotTextStateSchema = z.enum([
+  'captured',
+  'disabled',
+  'capacity',
+  'restricted',
+]);
+
+export type ContextSnapshotTextState = z.infer<
+  typeof contextSnapshotTextStateSchema
+>;
+
+export const contextSnapshotTextSchema = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('captured'),
+    working_rules: authoredTextSchema(20_000),
+    acceptance_criteria: authoredTextSchema(20_000),
+  }),
+  z.strictObject({ state: z.literal('disabled') }),
+  z.strictObject({ state: z.literal('capacity') }),
+  z.strictObject({ state: z.literal('restricted') }),
+]);
+
+export type ContextSnapshotText = z.infer<typeof contextSnapshotTextSchema>;
+
+/**
+ * Read model for one exact claim generation. `legacy` is a real claim of the
+ * task that predates or bypasses snapshot capture, so no metadata or text can
+ * be reconstructed; `captured` carries the fixed metadata and, for an
+ * entitled reader, the retained text. A generation that is not a claim of the
+ * task is a normal 404, not a state.
+ */
+export const contextSnapshotReadSchema = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('legacy'),
+    task_id: z.uuid(),
+    generation: z.uuid(),
+  }),
+  z.strictObject({
+    state: z.literal('captured'),
+    task_id: z.uuid(),
+    generation: z.uuid(),
+    // The stored observation identity: the client can tell a historical
+    // observation from the current task/project versions. Legacy carries none
+    // of these and is never filled with substituted values.
+    schema_version: z.number().int().min(1),
+    captured_at: z.iso.datetime(),
+    author_id: z.uuid(),
+    project_version: z.number().int().min(1),
+    task_version: z.number().int().min(1),
+    metadata: contextSnapshotMetadataSchema,
+    text: contextSnapshotTextSchema,
+  }),
+]);
+
+export type ContextSnapshotRead = z.infer<typeof contextSnapshotReadSchema>;

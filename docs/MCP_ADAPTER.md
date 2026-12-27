@@ -133,6 +133,9 @@ are absent from discovery rather than denied at call time.
 | `GET /api/v1/projects/:project_id/context`                                   | `get_project_context`                                                                                                |
 | `GET /api/v1/projects/:project_id/review-policy`                             | `get_project_review_policy`                                                                                          |
 | `PUT /api/v1/projects/:project_id/review-policy`                             | Excluded: owner-only review-policy administration                                                                    |
+| `GET /api/v1/projects/:project_id/context-policy`                            | Excluded: project context-retention policy; S3 decides the surface.                                                  |
+| `PUT /api/v1/projects/:project_id/context-policy`                            | Excluded: owner-only context-retention policy administration.                                                        |
+| `GET /api/v1/tasks/:task_id/claim-context/:generation`                       | Excluded: claim-context read; S3 decides the surface.                                                                |
 | `GET /api/v1/review-queue`                                                   | Excluded: human reviewer queue; agent identities never receive entries                                               |
 | `PATCH /api/v1/projects/:project_id`                                         | `update_project`                                                                                                     |
 | `POST /api/v1/projects/:project_id/pause`                                    | `transition_project` (`action: "pause"`)                                                                             |

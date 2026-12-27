@@ -265,6 +265,8 @@ export {
   listProjectReviewsForContext,
   listReviewQueue,
 } from './reviews.js';
+export { currentContextPolicy, setContextPolicy } from './context-policy.js';
+export { getClaimContext } from './context-snapshots.js';
 export {
   listIdeas,
   restoreIdea,
