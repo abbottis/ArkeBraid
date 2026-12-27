@@ -1807,6 +1807,107 @@ describe('exportProject artifact reference projection', () => {
   });
 });
 
+describe('exportProject version selection', () => {
+  it('returns the exact V5 envelope and a nonempty V6 recurrence graph', async () => {
+    const state = seedState();
+    // The default seed label/task/question are bare keys; export needs the
+    // full projected columns.
+    state.labels = [];
+    state.tasks = [];
+    state.questions = [];
+    state.series = [
+      {
+        id: recurrenceSeriesId,
+        state: 'active',
+        current_revision: 1,
+        next_local_date: null,
+        skipped_through_local_date: null,
+        created_at_iso: instantMicro,
+        restored: false,
+        source_state: null,
+        source_created_at_iso: null,
+      },
+    ];
+    state.seriesRevisions = [
+      {
+        series_id: recurrenceSeriesId,
+        template_revision: 1,
+        cadence: 'daily',
+        interval: 1,
+        weekday: null,
+        month_day: null,
+        start_local_date: recurrenceStart,
+        end_local_date: null,
+        timezone: 'UTC',
+        due_date_offset_days: 0,
+        planned: {
+          title: 'Daily standup',
+          description: '',
+          acceptance_criteria: '',
+          priority: 'normal',
+          assignee_id: participantId,
+          pull_enabled: false,
+        },
+        created_by_id: ownerId,
+        created_at_iso: '2026-12-27T09:00:00.000000Z',
+        restored: true,
+        source_created_by_id: participantId,
+        source_created_at_iso: instantMicro,
+      },
+    ];
+    state.occurrences = [
+      {
+        series_id: recurrenceSeriesId,
+        local_date: '2026-11-20',
+        series_revision: 1,
+        task_id: rootTaskId,
+        created_at_iso: instantMicro,
+      },
+    ];
+
+    const v5 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v5',
+    )) as ProjectExportV5;
+    expect(v5.schema_version).toBe(5);
+    expect('recurrence_series' in v5).toBe(false);
+    expect('recurrence_occurrences' in v5).toBe(false);
+
+    const v6 = (await exportProject(
+      fakePool(state),
+      owner,
+      projectId,
+      'v6',
+    )) as ProjectExportV6;
+    expect(v6.schema_version).toBe(6);
+    expect(v6.recurrence_series.map((series) => series.id)).toEqual([
+      recurrenceSeriesId,
+    ]);
+    expect(v6.recurrence_series[0]).toMatchObject({
+      state: 'active',
+      current_revision: 1,
+      restored: false,
+    });
+    expect(v6.recurrence_series_revisions[0]).toMatchObject({
+      series_id: recurrenceSeriesId,
+      template_revision: 1,
+      cadence: 'daily',
+      start_local_date: recurrenceStart,
+      restored: true,
+      created_by_id: participantId,
+      created_at: instantMicro,
+    });
+    expect(v6.recurrence_occurrences[0]).toMatchObject({
+      series_id: recurrenceSeriesId,
+      local_date: '2026-11-20',
+      series_revision: 1,
+      task_id: rootTaskId,
+    });
+  });
+});
+
 describe('V4 evidence graph', () => {
   it('requires explicit decision consent and previews a V4 create without writes', async () => {
     const state = seedState();

@@ -1215,20 +1215,6 @@ export async function exportProject(
       });
     }
 
-    if (isV5) {
-      return projectExportV5Schema.parse({
-        ...base,
-        schema_version: 5 as const,
-        artifact_references: artifactReferences.map(exportArtifactReference),
-        ...decisionArrays,
-        task_submissions: taskSubmissions.map(exportTaskSubmission),
-        task_evidence: taskEvidence.map(exportTaskEvidence),
-        review_policies: reviewPolicies.map(exportReviewPolicy),
-        review_requests: reviewRequests.map(exportTaskReviewRequest),
-        review_decisions: reviewDecisions.map(exportTaskReviewDecision),
-      });
-    }
-
     if (isV6) {
       return projectExportV6Schema.parse({
         ...base,
@@ -1247,6 +1233,20 @@ export async function exportProject(
         recurrence_occurrences: recurrenceOccurrences.map(
           exportRecurrenceOccurrence,
         ),
+      });
+    }
+
+    if (isV5) {
+      return projectExportV5Schema.parse({
+        ...base,
+        schema_version: 5 as const,
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+        task_submissions: taskSubmissions.map(exportTaskSubmission),
+        task_evidence: taskEvidence.map(exportTaskEvidence),
+        review_policies: reviewPolicies.map(exportReviewPolicy),
+        review_requests: reviewRequests.map(exportTaskReviewRequest),
+        review_decisions: reviewDecisions.map(exportTaskReviewDecision),
       });
     }
 
