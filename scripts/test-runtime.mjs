@@ -66,6 +66,7 @@ const addedMigrationTags = [
   '0033_v6_recurrence_provenance',
   '0034_task_templates',
   '0035_milestone_planning',
+  '0036_context_snapshots',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -321,6 +322,8 @@ const businessTables = [
   // 0035 adds the optional project-scoped milestone and its scoped task link.
   'project_milestones',
   'task_milestone_links',
+  // 0036 adds the immutable, bounded context-snapshot record for a real claim.
+  'context_snapshots',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -1715,6 +1718,9 @@ try {
         // rows: an upgrade never invents a milestone or an assignment.
         'project_milestones',
         'task_milestone_links',
+        // 0036 adds the immutable context-snapshot record with no rows: an
+        // upgrade never invents a snapshot or backfills historical claims.
+        'context_snapshots',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

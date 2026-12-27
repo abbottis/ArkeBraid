@@ -57,6 +57,10 @@ GRANT SELECT, INSERT ON TABLE public.decision_events TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.decision_revision_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.decision_revisions TO "arkebraid_runtime";
 GRANT SELECT, INSERT ON TABLE public.project_review_policies TO "arkebraid_runtime";
+-- A context snapshot is an immutable, bounded record of one claim's scoped
+-- selectors. The runtime may read it and insert exactly one per claim; UPDATE,
+-- DELETE and TRUNCATE are rejected by an append-only trigger.
+GRANT SELECT, INSERT ON TABLE public.context_snapshots TO "arkebraid_runtime";
 
 -- Operational tables: normal application DML without TRUNCATE or DDL.
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.auth_accounts TO "arkebraid_runtime";

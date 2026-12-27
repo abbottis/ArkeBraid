@@ -13,6 +13,7 @@ const auditTables = [
   'activity_log',
   'answer_revisions',
   'comments',
+  'context_snapshots',
   'decision_events',
   'decision_revision_links',
   'decision_revisions',

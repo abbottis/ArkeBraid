@@ -574,6 +574,21 @@ function route(
     return empty;
   }
 
+  // WP14 context-snapshot capture reads the exact claim this fixture acquired
+  // and observes empty bounded sections with no cross-project edge.
+  if (sql.includes('SELECT acknowledged_handoff_id FROM public.claims'))
+    return {
+      rows: [{ acknowledged_handoff_id: null }],
+      rowCount: 1,
+    };
+  if (sql.startsWith('SELECT EXISTS ('))
+    return { rows: [{ present: false }], rowCount: 1 };
+  if (sql.startsWith('SELECT id, revision FROM public.decisions')) return empty;
+  if (sql.startsWith('SELECT id FROM public.task_external_links')) return empty;
+  if (sql.startsWith('SELECT id FROM public.task_evidence')) return empty;
+  if (sql.startsWith('INSERT INTO public.context_snapshots'))
+    return { rows: [], rowCount: 1 };
+
   throw new Error(`Unrouted review SQL: ${sql}`);
 }
 

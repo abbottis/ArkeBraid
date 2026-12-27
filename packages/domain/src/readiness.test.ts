@@ -283,6 +283,29 @@ function route(
   if (sql.includes('INSERT INTO public.activity_log'))
     return { rows: [], rowCount: 1 };
 
+  // WP14 context-snapshot capture reads the exact claim this fixture acquired
+  // and observes empty bounded sections with no cross-project edge.
+  if (sql.includes('SELECT acknowledged_handoff_id FROM public.claims'))
+    return {
+      rows: [
+        {
+          principal_id: ownerId,
+          acquired_at: instant,
+          acknowledged_handoff_id: null,
+        },
+      ],
+      rowCount: 1,
+    };
+  if (sql.startsWith('SELECT EXISTS ('))
+    return { rows: [{ present: false }], rowCount: 1 };
+  if (sql.startsWith('SELECT id, revision FROM public.decisions')) return empty;
+  if (sql.startsWith('SELECT d.prerequisite_task_id AS prerequisite_task_id'))
+    return empty;
+  if (sql.startsWith('SELECT id FROM public.task_external_links')) return empty;
+  if (sql.startsWith('SELECT id FROM public.task_evidence')) return empty;
+  if (sql.startsWith('INSERT INTO public.context_snapshots'))
+    return { rows: [], rowCount: 1 };
+
   throw new Error(`Unrouted readiness SQL: ${sql}`);
 }
 

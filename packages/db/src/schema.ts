@@ -1088,6 +1088,85 @@ export const claims = pgTable(
   ],
 );
 
+export const contextSnapshots = pgTable(
+  'context_snapshots',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    generation: uuid('generation').notNull(),
+    schemaVersion: integer('schema_version').default(1).notNull(),
+    authorId: uuid('author_id').notNull(),
+    capturedAt: timestamp('captured_at', { withTimezone: true }).notNull(),
+    projectVersion: integer('project_version').notNull(),
+    taskVersion: integer('task_version').notNull(),
+    metadata: jsonb('metadata').notNull(),
+  },
+  (table) => [
+    // The generation link is the identity of the claim this snapshot belongs
+    // to. It is also the idempotency guard: one immutable record per claim.
+    foreignKey({
+      columns: [
+        table.workspaceId,
+        table.projectId,
+        table.taskId,
+        table.generation,
+      ],
+      foreignColumns: [
+        claims.workspaceId,
+        claims.projectId,
+        claims.taskId,
+        claims.generation,
+      ],
+      name: 'context_snapshots_workspace_project_task_generation_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'context_snapshots_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'context_snapshots_workspace_project_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.authorId],
+      foreignColumns: [principals.workspaceId, principals.id],
+      name: 'context_snapshots_workspace_author_fk',
+    }),
+    uniqueIndex('context_snapshots_generation_unique').on(table.generation),
+    index('context_snapshots_project_order_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.capturedAt,
+      table.id,
+    ),
+    check(
+      'context_snapshots_schema_version_positive',
+      sql`${table.schemaVersion} > 0`,
+    ),
+    check(
+      'context_snapshots_project_version_positive',
+      sql`${table.projectVersion} > 0`,
+    ),
+    check(
+      'context_snapshots_task_version_positive',
+      sql`${table.taskVersion} > 0`,
+    ),
+    check(
+      'context_snapshots_metadata_object',
+      sql`jsonb_typeof(${table.metadata}) = 'object'`,
+    ),
+    // A fixed snapshot cannot grow: the serialized metadata is byte-bounded.
+    check(
+      'context_snapshots_metadata_bounded',
+      sql`octet_length(${table.metadata}::text) <= 16384`,
+    ),
+  ],
+);
+
 export const taskCompletions = pgTable(
   'task_completions',
   {
