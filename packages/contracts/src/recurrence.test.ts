@@ -1,15 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import {
   recurrenceCadenceSchema,
+  recurrenceCreateInputSchema,
   recurrenceCreateSchema,
+  recurrenceEditInputSchema,
   recurrenceEditSchema,
+  recurrenceListQuerySchema,
   recurrenceListSchema,
   recurrenceLocalDateSchema,
   recurrenceOccurrenceSchema,
   recurrencePlannedSchema,
+  recurrencePreviewQuerySchema,
+  recurrencePreviewResultSchema,
   recurrencePreviewSchema,
   recurrenceRevisionSchema,
   recurrenceSeriesCommandSchema,
+  recurrenceSeriesDetailSchema,
+  recurrenceSeriesListResponseSchema,
+  recurrenceSeriesRefSchema,
   recurrenceSeriesSchema,
   recurrenceStateSchema,
 } from './index.js';
@@ -382,5 +390,140 @@ describe('WP12 recurrence command contracts', () => {
         limit: 33,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe('WP12 recurrence HTTP wire contracts', () => {
+  it('accepts a project-less create body and shares the schedule refinement', () => {
+    const body: Record<string, unknown> = { ...daily };
+    delete body.project_id;
+    expect(recurrenceCreateInputSchema.parse(body)).toMatchObject({
+      cadence: 'daily',
+      interval: 1,
+      due_date_offset_days: 0,
+    });
+    expect(
+      recurrenceCreateInputSchema.safeParse({ ...body, weekday: 1 }).success,
+    ).toBe(false);
+    expect(
+      recurrenceCreateInputSchema.safeParse({
+        ...body,
+        cadence: 'weekly',
+        interval: 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      recurrenceCreateInputSchema.safeParse({
+        ...body,
+        project_id: uuid,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('accepts a project-less partial edit body and refuses selector keys', () => {
+    expect(
+      recurrenceEditInputSchema.parse({ planned: { title: 'Revised' } }),
+    ).toMatchObject({ planned: { title: 'Revised' } });
+    expect(recurrenceEditInputSchema.parse({ weekday: null })).toMatchObject({
+      weekday: null,
+    });
+    for (const key of ['project_id', 'series_id', 'version']) {
+      expect(recurrenceEditInputSchema.safeParse({ [key]: uuid }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it('parses a project-pinned series reference', () => {
+    expect(
+      recurrenceSeriesRefSchema.parse({ project_id: uuid, series_id: uuid }),
+    ).toMatchObject({ project_id: uuid, series_id: uuid });
+    expect(
+      recurrenceSeriesRefSchema.safeParse({ project_id: uuid }).success,
+    ).toBe(false);
+  });
+
+  it('coerces a bounded query limit from its wire string and keeps a cursor', () => {
+    expect(recurrenceListQuerySchema.parse({}).limit).toBe(50);
+    expect(recurrenceListQuerySchema.parse({ limit: '100' }).limit).toBe(100);
+    expect(recurrenceListQuerySchema.parse({ limit: '7' }).limit).toBe(7);
+    expect(recurrenceListQuerySchema.parse({}).cursor).toBeUndefined();
+    expect(
+      recurrenceListQuerySchema.parse({ cursor: 'Zm9vLWJhcl8xMg' }).cursor,
+    ).toBe('Zm9vLWJhcl8xMg');
+    for (const limit of ['0', '101', '1000', '1.5', ' 7', 'x']) {
+      expect(recurrenceListQuerySchema.safeParse({ limit }).success).toBe(
+        false,
+      );
+    }
+    for (const cursor of ['', 'has space', 'line\nbreak', 'not+base64']) {
+      expect(recurrenceListQuerySchema.safeParse({ cursor }).success).toBe(
+        false,
+      );
+    }
+    expect(recurrencePreviewQuerySchema.parse({}).limit).toBe(10);
+    expect(recurrencePreviewQuerySchema.parse({ limit: '32' }).limit).toBe(32);
+    expect(
+      recurrencePreviewQuerySchema.safeParse({ limit: '33' }).success,
+    ).toBe(false);
+  });
+
+  it('shapes a list, a detail and a preview response', () => {
+    const series = recurrenceSeriesSchema.parse({
+      id: uuid,
+      workspace_id: uuid,
+      project_id: uuid,
+      state: 'active',
+      version: 2,
+      current_revision: 3,
+      next_local_date: '2024-02-01',
+      skipped_through_local_date: null,
+    });
+    expect(
+      recurrenceSeriesListResponseSchema.parse({
+        series: [series],
+        returned: 1,
+        next_cursor: 'Zm9vLWJhcl8xMg',
+      }),
+    ).toMatchObject({ returned: 1, next_cursor: 'Zm9vLWJhcl8xMg' });
+    expect(
+      recurrenceSeriesListResponseSchema.safeParse({
+        series: [series],
+        returned: 1,
+        next_cursor: null,
+      }).success,
+    ).toBe(true);
+    expect(
+      recurrenceSeriesListResponseSchema.safeParse({
+        series: [series],
+        returned: 1,
+      }).success,
+    ).toBe(false);
+    const revision = recurrenceRevisionSchema.parse({
+      workspace_id: uuid,
+      project_id: uuid,
+      series_id: uuid,
+      template_revision: 3,
+      cadence: 'monthly',
+      interval: 1,
+      weekday: null,
+      month_day: 31,
+      start_local_date: '2024-01-31',
+      end_local_date: null,
+      timezone: 'UTC',
+      due_date_offset_days: 0,
+      planned,
+      created_by_id: uuid,
+    });
+    expect(
+      recurrenceSeriesDetailSchema.parse({ series, revision }),
+    ).toMatchObject({ revision: { template_revision: 3 } });
+    expect(
+      recurrencePreviewResultSchema.parse({
+        series_id: uuid,
+        project_id: uuid,
+        local_dates: ['2024-02-01', '2024-03-01'],
+      }),
+    ).toMatchObject({ local_dates: ['2024-02-01', '2024-03-01'] });
   });
 });

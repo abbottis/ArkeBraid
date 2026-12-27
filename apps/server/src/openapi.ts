@@ -201,6 +201,15 @@ import {
   taskReviewSchema,
   taskReviewStatusViewSchema,
   taskReviewSubmitSchema,
+  recurrenceCreateInputSchema,
+  recurrenceEditInputSchema,
+  recurrenceListQuerySchema,
+  recurrencePreviewQuerySchema,
+  recurrencePreviewResultSchema,
+  recurrenceRevisionSchema,
+  recurrenceSeriesDetailSchema,
+  recurrenceSeriesListResponseSchema,
+  recurrenceSeriesSchema,
   webhookDeliveryListQuerySchema,
   webhookDeliveryListResponseSchema,
   webhookDeliveryRetryResponseSchema,
@@ -382,6 +391,19 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     projectViewPreferencesPatchSchema,
     'input',
   );
+  // A recurring schedule stores an already canonicalized time zone; a transform
+  // has no JSON Schema output type, so the documented revision shape uses a
+  // plain string while the wire contract keeps the validating schema.
+  const recurrenceTimezone = z
+    .string()
+    .max(128)
+    .describe('Canonical IANA time zone of the recurring schedule.');
+  const recurrenceRevisionJson = recurrenceRevisionSchema.extend({
+    timezone: recurrenceTimezone,
+  });
+  const recurrenceDetailJson = recurrenceSeriesDetailSchema.extend({
+    revision: recurrenceRevisionJson,
+  });
   const projectViewFields = projectViewPatch.properties as Record<string, Json>;
   const schemas: Record<string, Json> = {
     Principal: jsonSchema(identityResponseSchema.shape.principal),
@@ -557,6 +579,15 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       decisionActivityListResponseSchema,
     ),
     SearchDecisionResponse: jsonSchema(searchDecisionResponseSchema),
+    RecurrenceSeries: jsonSchema(recurrenceSeriesSchema),
+    RecurrenceRevision: jsonSchema(recurrenceRevisionJson),
+    RecurrenceSeriesDetail: jsonSchema(recurrenceDetailJson),
+    RecurrenceSeriesListResponse: jsonSchema(
+      recurrenceSeriesListResponseSchema,
+    ),
+    RecurrencePreviewResult: jsonSchema(recurrencePreviewResultSchema),
+    RecurrenceCreate: jsonSchema(recurrenceCreateInputSchema, 'input'),
+    RecurrenceEdit: jsonSchema(recurrenceEditInputSchema, 'input'),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -812,6 +843,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const ideaId = parameter('IdeaId');
   const taskId = parameter('TaskId');
   const decisionId = parameter('DecisionId');
+  const seriesId = parameter('SeriesId');
   const questionId = parameter('QuestionId');
   const notificationChannel = {
     name: 'channel',
@@ -946,6 +978,29 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       true,
     );
 
+  const seriesWrite = response(
+    'RecurrenceSeries',
+    'Current recurring series with its strong version, or the stored successful result on replay.',
+    { ...etag, 'Idempotency-Replayed': replayHeader },
+  );
+  const seriesCommand = (
+    operationId: string,
+    summary: string,
+    description: string,
+  ) =>
+    operation(
+      operationId,
+      summary,
+      { 200: seriesWrite },
+      {
+        parameters: [projectId, seriesId, parameter('IfMatch'), ...keyed],
+        ...mutation,
+        description: `${idempotency} ${description}`,
+      },
+      true,
+      false,
+    );
+
   return {
     openapi: '3.1.0',
     info: {
@@ -994,6 +1049,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(decisionIdSchema),
           description:
             'Selector only; foreign or inaccessible decisions are indistinguishable from missing records.',
+        },
+        SeriesId: {
+          name: 'series_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(taskIdSchema),
+          description:
+            'Selector only; foreign or inaccessible series are indistinguishable from missing records.',
         },
         IdeaId: {
           name: 'idea_id',
@@ -3754,6 +3817,120 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           },
         ),
       },
+      '/api/v1/projects/{project_id}/recurrence-series': {
+        get: operation(
+          'listRecurrenceSeries',
+          'List recurring series in one accessible project',
+          {
+            200: response(
+              'RecurrenceSeriesListResponse',
+              'Scoped recurring series page ordered by creation; the continuation is project- and principal-scoped.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(recurrenceListQuerySchema),
+            ],
+            description:
+              'Project read access required. Current project and caller access are decided before ordering and limit; the project-pinned bounded cursor carries the exact continuation and never hides valid older series. A named agent read credential may list. A cursor minted for another project or principal is refused as validation_failed.',
+          },
+        ),
+        post: operation(
+          'createRecurrenceSeries',
+          'Create a recurring series in one accessible project',
+          { 201: creation('RecurrenceSeries') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('RecurrenceCreate'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required; a named agent or an owner API token is refused. The project comes from the route, never the body. The response carries the current series version and the created revision. Paused planning is permitted; archived new writes are rejected. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/recurrence-series/{series_id}': {
+        get: operation(
+          'getRecurrenceSeries',
+          'Read one recurring series with its current revision',
+          {
+            200: response(
+              'RecurrenceSeriesDetail',
+              'Current series state plus its immutable current revision.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, seriesId],
+            description:
+              'Project read access required. Returns the exact current revision and state; the calendar preview is a separate projection. The strong ETag is the exact current series version so an ordinary conditional edit can send If-Match with the value just read.',
+          },
+        ),
+        patch: operation(
+          'editRecurrenceSeries',
+          'Edit a recurring series and append a new revision',
+          { 200: seriesWrite },
+          {
+            parameters: [projectId, seriesId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('RecurrenceEdit'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required. The current series version is required via If-Match. Revisions are immutable, so the edit appends a new revision; a paused series stays paused. A combined invalid prospective state is refused as validation_failed, never a generic failure. Body limit: 262144 bytes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/recurrence-series/{series_id}/preview': {
+        get: operation(
+          'previewRecurrenceSeries',
+          'Preview upcoming recurrence dates for one series',
+          {
+            200: response(
+              'RecurrencePreviewResult',
+              'Upcoming local dates derived from the current revision.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              seriesId,
+              ...queryParameters(recurrencePreviewQuerySchema),
+            ],
+            description:
+              'Project read access required. The preview is a pure calendar projection of the current revision and creates no tasks.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/recurrence-series/{series_id}/pause': {
+        post: seriesCommand(
+          'pauseRecurrenceSeries',
+          'Pause an active recurring series',
+          'Pauses an active series so the pass ignores it; the state and current revision are preserved.',
+        ),
+      },
+      '/api/v1/projects/{project_id}/recurrence-series/{series_id}/resume': {
+        post: seriesCommand(
+          'resumeRecurrenceSeries',
+          'Resume a paused recurring series',
+          'Requires the current revision authoriser to still hold in-project write; a series parked by an authority loss stays parked until an explicit reauthorisation.',
+        ),
+      },
+      '/api/v1/projects/{project_id}/recurrence-series/{series_id}/end': {
+        post: seriesCommand(
+          'endRecurrenceSeries',
+          'End a recurring series permanently',
+          'Ends an active or paused series; it never reactivates implicitly and its cursor is cleared.',
+        ),
+      },
+      '/api/v1/projects/{project_id}/recurrence-series/{series_id}/reauthorize':
+        {
+          post: seriesCommand(
+            'reauthorizeRecurrenceSeries',
+            'Re-stake authority on a recurring series',
+            'Appends an identical revision authored by the current permitted human so a series can recover after its authoriser lost in-project write.',
+          ),
+        },
       '/api/v1/tasks/{task_id}/questions': {
         get: operation(
           'listTaskQuestions',

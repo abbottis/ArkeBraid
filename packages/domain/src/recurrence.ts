@@ -8,6 +8,7 @@ import {
   recurrencePreviewSchema,
   recurrenceRevisionSchema,
   recurrenceSeriesCommandSchema,
+  recurrenceSeriesRefSchema,
   recurrenceSeriesSchema,
   type RecurrenceCadence,
   type RecurrenceCreate,
@@ -19,6 +20,9 @@ import {
   type RecurrenceRevision,
   type RecurrenceSeries,
   type RecurrenceSeriesCommand,
+  type RecurrenceSeriesDetail,
+  type RecurrenceSeriesListResponse,
+  type RecurrenceSeriesRef,
   type TaskCreate,
 } from '@arkebraid/contracts';
 import {
@@ -52,6 +56,7 @@ import {
   type RecurrenceSchedule,
 } from './recurrence-calendar.js';
 import { reminderLocalDate } from './reminders.js';
+import { cursor as decodeCursor, encode, fingerprint } from './pagination.js';
 
 /**
  * WP12 slice 2: scoped recurring series commands and the bounded
@@ -136,6 +141,10 @@ interface SeriesRow {
   skipped_through_local_date: string | null;
 }
 
+interface SeriesPageRow extends SeriesRow {
+  cursor_created_at: string;
+}
+
 interface RevisionRow {
   workspace_id: string;
   project_id: string;
@@ -172,6 +181,8 @@ interface RevisionDraft {
 
 const SERIES_COLUMNS =
   'id, workspace_id, project_id, state, version, current_revision, next_local_date::text AS next_local_date, skipped_through_local_date::text AS skipped_through_local_date';
+
+const SERIES_PAGE_COLUMNS = `${SERIES_COLUMNS}, to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_created_at`;
 
 const REVISION_COLUMNS =
   'workspace_id, project_id, series_id, template_revision, cadence, interval, weekday, month_day, start_local_date::text AS start_local_date, end_local_date::text AS end_local_date, timezone, due_date_offset_days, planned, created_by_id';
@@ -368,7 +379,7 @@ function mergedCreate(
     patch.end_local_date !== undefined
       ? patch.end_local_date
       : current.end_local_date;
-  return recurrenceCreateSchema.parse({
+  return parsed(recurrenceCreateSchema, {
     project_id: current.project_id,
     cadence: patch.cadence ?? current.cadence,
     interval: patch.interval ?? current.interval,
@@ -498,14 +509,13 @@ export async function createRecurrenceSeries(
   );
 }
 
-/** A bounded project series listing. */
+/** A bounded project series listing with its exact keyset continuation. */
 export async function listRecurrenceSeries(
   pool: Pool,
   supplied: Actor,
   suppliedInput: RecurrenceList,
-): Promise<RecurrenceSeries[]> {
+): Promise<RecurrenceSeriesListResponse> {
   const actor = actorInput(supplied);
-  requireSession(actor);
   const input = parsed(recurrenceListSchema, suppliedInput);
   input.project_id = uuid(input.project_id);
   return asActor(
@@ -514,29 +524,55 @@ export async function listRecurrenceSeries(
     input.project_id,
     async (client, current, owner) => {
       await authorizedProject(client, current, owner, input.project_id, 'read');
-      const found = await client.query<SeriesRow>(
-        `SELECT ${SERIES_COLUMNS} FROM public.task_series
-      WHERE workspace_id=$1 AND project_id=$2
-      ORDER BY id
-      LIMIT $3`,
-        [current.workspaceId, input.project_id, input.limit],
+      // The project and principal are part of the page scope, so a cursor
+      // minted for another project or principal is a typed validation failure
+      // rather than a different page.
+      const bound = fingerprint(
+        current,
+        input.project_id,
+        'recurrence.series',
+        null,
       );
-      return found.rows.map(seriesView);
+      const selected = decodeCursor(input.cursor, bound, 'time');
+      if (selected !== null && !('at' in selected))
+        throw new DomainError('validation_failed');
+      const found = await client.query<SeriesPageRow>(
+        `SELECT ${SERIES_PAGE_COLUMNS} FROM public.task_series
+      WHERE workspace_id=$1 AND project_id=$2
+        AND ($3::timestamptz IS NULL OR (created_at,id)<($3,$4::uuid))
+      ORDER BY created_at DESC,id DESC LIMIT $5`,
+        [
+          current.workspaceId,
+          input.project_id,
+          selected?.at ?? null,
+          selected?.id ?? null,
+          input.limit + 1,
+        ],
+      );
+      const page = found.rows.slice(0, input.limit);
+      const last = page.at(-1);
+      return {
+        series: page.map(seriesView),
+        returned: page.length,
+        next_cursor:
+          found.rows.length > input.limit && last !== undefined
+            ? encode({ f: bound, at: last.cursor_created_at, id: last.id })
+            : null,
+      };
     },
   );
 }
 
-/** One exact series, pinned to the project. */
+/** One exact series with its actual current immutable revision. */
 export async function getRecurrenceSeries(
   pool: Pool,
   supplied: Actor,
-  suppliedInput: RecurrenceSeriesCommand,
-): Promise<RecurrenceSeries> {
+  suppliedInput: RecurrenceSeriesRef,
+): Promise<RecurrenceSeriesDetail> {
   const actor = actorInput(supplied);
-  requireSession(actor);
-  const input = normalizeCommand(
-    parsed(recurrenceSeriesCommandSchema, suppliedInput),
-  );
+  const input = parsed(recurrenceSeriesRefSchema, suppliedInput);
+  input.project_id = uuid(input.project_id);
+  input.series_id = uuid(input.series_id);
   return asActor(
     pool,
     actor,
@@ -550,7 +586,17 @@ export async function getRecurrenceSeries(
       );
       const row = found.rows[0];
       if (row === undefined) throw new DomainError('not_found');
-      return seriesView(row);
+      if (row.current_revision === null)
+        throw new DomainError('service_unavailable');
+      const revision = await loadRevision(
+        client,
+        current.workspaceId,
+        input.project_id,
+        input.series_id,
+        row.current_revision,
+      );
+      if (revision === null) throw new DomainError('not_found');
+      return { series: seriesView(row), revision };
     },
   );
 }
@@ -562,7 +608,6 @@ export async function previewRecurrence(
   suppliedInput: RecurrencePreview,
 ): Promise<RecurrencePreviewResult> {
   const actor = actorInput(supplied);
-  requireSession(actor);
   const input = parsed(recurrencePreviewSchema, suppliedInput);
   input.project_id = uuid(input.project_id);
   input.series_id = uuid(input.series_id);

@@ -50,6 +50,10 @@ import {
   questionWriteResponseSchema,
   readyTaskQuerySchema,
   readyTaskResponseSchema,
+  recurrencePreviewResultSchema,
+  recurrenceSeriesDetailSchema,
+  recurrenceSeriesListResponseSchema,
+  recurrenceSeriesRefSchema,
   reviewHistoryQuerySchema,
   searchResponseSchema,
   taskClaimSchema,
@@ -112,6 +116,7 @@ import { ApiClientError, type ApiClient } from './client.js';
 import { MCP_PROFILE_TOOLS, type McpProfile } from './profiles.js';
 
 const limit = z.number().int().min(1).max(25).default(10);
+const recurrencePreviewLimit = z.number().int().min(1).max(32).default(10);
 const contextLimit = z.number().int().min(1).max(10).default(5);
 const expectedVersion = z.number().int().min(1).max(2_147_483_647);
 const taskSelector = z.strictObject({ task_id: taskIdSchema });
@@ -1930,6 +1935,51 @@ export function registerArkeBraidTools(
       );
       return { data: result.data.decision, replayed: result.replayed };
     },
+  );
+
+  register(
+    'list_recurrence_series',
+    'List recurring series in a project with bounded pagination. Follow next_cursor for the next page.',
+    projectSelector.extend({
+      limit,
+      cursor: z.string().min(1).max(1024).optional(),
+    }),
+    'read',
+    (query) =>
+      client.request(
+        queryPath(`/projects/${query.project_id}/recurrence-series`, {
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        recurrenceSeriesListResponseSchema,
+      ),
+  );
+
+  register(
+    'get_recurrence_series',
+    'Read one recurring series with its current revision, state and strong version.',
+    recurrenceSeriesRefSchema,
+    'read',
+    ({ project_id, series_id }) =>
+      client.request(
+        `/projects/${project_id}/recurrence-series/${series_id}`,
+        recurrenceSeriesDetailSchema,
+      ),
+  );
+
+  register(
+    'preview_recurrence_series',
+    'Preview upcoming recurrence dates for one series without creating tasks.',
+    recurrenceSeriesRefSchema.extend({ limit: recurrencePreviewLimit }),
+    'read',
+    ({ project_id, series_id, limit }) =>
+      client.request(
+        queryPath(
+          `/projects/${project_id}/recurrence-series/${series_id}/preview`,
+          { limit },
+        ),
+        recurrencePreviewResultSchema,
+      ),
   );
 }
 

@@ -11,6 +11,7 @@ import { installRoutePolicies } from './authorization/policies.js';
 import helmet from '@fastify/helmet';
 import { webRoutes } from './web.js';
 import { reminderRunner } from './notifications/reminder-runner.js';
+import { recurrenceRunner } from './recurrence/runner.js';
 
 export interface BuildAppOptions {
   readonly config?: ServerConfig;
@@ -84,6 +85,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     // Bounded inbox-only scheduler under the existing DB runtime. No listener,
     // provider, subscription or extra environment flag is introduced here.
     app.register(reminderRunner, { pool: options.auth.pool });
+    // Bounded recurring-series scheduler under the same authenticated runtime.
+    app.register(recurrenceRunner, { pool: options.auth.pool });
   }
 
   app.get('/health/live', { config: { accessPolicy: 'public' } }, async () => ({

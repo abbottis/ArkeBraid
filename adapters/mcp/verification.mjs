@@ -145,6 +145,9 @@ const expectedTools = [
   'list_project_tasks',
   'list_task_progress',
   'list_question_answers',
+  'list_recurrence_series',
+  'get_recurrence_series',
+  'preview_recurrence_series',
 ];
 let passed = 0;
 function pass(message) {

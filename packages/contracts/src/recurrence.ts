@@ -46,49 +46,75 @@ export const recurrencePlannedSchema = z.strictObject({
 export type RecurrencePlanned = z.infer<typeof recurrencePlannedSchema>;
 
 /**
- * A new series. Exactly the cadence's own parameters may be present, the end
- * date (when supplied) is inclusive and cannot precede the start, and the zone
- * is canonicalised to a supported IANA name at creation.
+ * The authored schedule fields shared by a project-scoped create command and
+ * the project-less HTTP body. Exactly the cadence's own parameters may be
+ * present, the end date (when supplied) is inclusive and cannot precede the
+ * start, and the zone is canonicalised to a supported IANA name at creation.
  */
+const recurrenceCreateFields = {
+  cadence: recurrenceCadenceSchema,
+  interval: recurrenceIntervalSchema,
+  weekday: recurrenceWeekdaySchema.optional(),
+  month_day: recurrenceMonthDaySchema.optional(),
+  start_local_date: recurrenceLocalDateSchema,
+  end_local_date: recurrenceLocalDateSchema.optional(),
+  timezone: timezoneSchema,
+  due_date_offset_days: recurrenceDueOffsetSchema.default(0),
+  planned: recurrencePlannedSchema,
+};
+
+interface RecurrenceCreateShape {
+  cadence: RecurrenceCadence;
+  interval: number;
+  weekday?: number | undefined;
+  month_day?: number | undefined;
+  start_local_date: RecurrenceLocalDate;
+  end_local_date?: string | undefined;
+}
+
+function recurrenceCreateRefine(
+  value: RecurrenceCreateShape,
+  context: z.RefinementCtx,
+): void {
+  const carriesOwnParameters =
+    value.cadence === 'daily'
+      ? value.weekday === undefined && value.month_day === undefined
+      : value.cadence === 'weekly'
+        ? value.weekday !== undefined && value.month_day === undefined
+        : value.month_day !== undefined && value.weekday === undefined;
+  if (!carriesOwnParameters) {
+    context.addIssue({
+      code: 'custom',
+      path: [value.cadence === 'weekly' ? 'weekday' : 'month_day'],
+      message: 'A cadence must carry exactly its own parameters.',
+    });
+  }
+  if (
+    value.end_local_date !== undefined &&
+    value.end_local_date < value.start_local_date
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['end_local_date'],
+      message: 'The end date must not precede the start date.',
+    });
+  }
+}
+
+/** The project-scoped create command carried inside one domain transaction. */
 export const recurrenceCreateSchema = z
-  .strictObject({
-    project_id: z.uuid(),
-    cadence: recurrenceCadenceSchema,
-    interval: recurrenceIntervalSchema,
-    weekday: recurrenceWeekdaySchema.optional(),
-    month_day: recurrenceMonthDaySchema.optional(),
-    start_local_date: recurrenceLocalDateSchema,
-    end_local_date: recurrenceLocalDateSchema.optional(),
-    timezone: timezoneSchema,
-    due_date_offset_days: recurrenceDueOffsetSchema.default(0),
-    planned: recurrencePlannedSchema,
-  })
-  .superRefine((value, context) => {
-    const carriesOwnParameters =
-      value.cadence === 'daily'
-        ? value.weekday === undefined && value.month_day === undefined
-        : value.cadence === 'weekly'
-          ? value.weekday !== undefined && value.month_day === undefined
-          : value.month_day !== undefined && value.weekday === undefined;
-    if (!carriesOwnParameters) {
-      context.addIssue({
-        code: 'custom',
-        path: [value.cadence === 'weekly' ? 'weekday' : 'month_day'],
-        message: 'A cadence must carry exactly its own parameters.',
-      });
-    }
-    if (
-      value.end_local_date !== undefined &&
-      value.end_local_date < value.start_local_date
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['end_local_date'],
-        message: 'The end date must not precede the start date.',
-      });
-    }
-  });
+  .strictObject({ project_id: z.uuid(), ...recurrenceCreateFields })
+  .superRefine(recurrenceCreateRefine);
 export type RecurrenceCreate = z.infer<typeof recurrenceCreateSchema>;
+
+/**
+ * The HTTP create body. The project is the authenticated route selector, so it
+ * is not repeated in the body; every schedule field is otherwise identical.
+ */
+export const recurrenceCreateInputSchema = z
+  .strictObject(recurrenceCreateFields)
+  .superRefine(recurrenceCreateRefine);
+export type RecurrenceCreateInput = z.infer<typeof recurrenceCreateInputSchema>;
 
 /**
  * A mutable series row: only the operational cursor and state live here. All
@@ -183,14 +209,107 @@ export const recurrenceEditSchema = recurrenceSeriesCommandSchema.extend({
 });
 export type RecurrenceEdit = z.infer<typeof recurrenceEditSchema>;
 
-/** A bounded project series listing. */
+/**
+ * The HTTP edit body. The project, series and pinned version are the
+ * authenticated route selector and If-Match precondition, so they are not
+ * repeated in the body; every editable field is otherwise identical.
+ */
+export const recurrenceEditInputSchema = recurrenceEditSchema.omit({
+  project_id: true,
+  series_id: true,
+  version: true,
+});
+export type RecurrenceEditInput = z.infer<typeof recurrenceEditInputSchema>;
+
+/** The project-pinned selector for one series detail or preview. */
+export const recurrenceSeriesRefSchema = z.strictObject({
+  project_id: z.uuid(),
+  series_id: z.uuid(),
+});
+export type RecurrenceSeriesRef = z.infer<typeof recurrenceSeriesRefSchema>;
+
+/**
+ * A query limit as it arrives on the wire: an optional decimal string bounded
+ * by the schema's maximum, with a fixed default when omitted. Whitespace is
+ * refused so a padded value can never be silently accepted.
+ */
+const recurrenceQueryLimit = (max: number, fallback: number) =>
+  z
+    .string()
+    .regex(/^[1-9][0-9]{0,2}$/)
+    .refine((value) => !/\s/u.test(value))
+    .transform(Number)
+    .pipe(z.number().int().min(1).max(max))
+    .default(fallback);
+
+/**
+ * An opaque keyset continuation. It is a bounded selector, never authority: a
+ * foreign-project or foreign-principal cursor is a typed validation failure.
+ */
+const recurrenceCursorSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .refine((value) => !value.includes('\n') && !value.includes('\r'));
+
+/** A bounded project series listing query. */
+export const recurrenceListQuerySchema = z.strictObject({
+  limit: recurrenceQueryLimit(100, 50),
+  cursor: recurrenceCursorSchema.optional(),
+});
+export type RecurrenceListQuery = z.infer<typeof recurrenceListQuerySchema>;
+
+/** A bounded preview query of the next occurrence local dates of one series. */
+export const recurrencePreviewQuerySchema = z.strictObject({
+  limit: recurrenceQueryLimit(32, 10),
+});
+export type RecurrencePreviewQuery = z.infer<
+  typeof recurrencePreviewQuerySchema
+>;
+
+/** A bounded project series listing response with its exact continuation. */
+export const recurrenceSeriesListResponseSchema = z.strictObject({
+  series: z.array(recurrenceSeriesSchema).max(100),
+  returned: z.number().int().min(0).max(100),
+  next_cursor: recurrenceCursorSchema.nullable(),
+});
+export type RecurrenceSeriesListResponse = z.infer<
+  typeof recurrenceSeriesListResponseSchema
+>;
+
+/**
+ * One series with its actual current immutable revision. The revision is the
+ * configuration a later materialisation is proven against; a paused or
+ * authority-parked series still reports its stored revision.
+ */
+export const recurrenceSeriesDetailSchema = z.strictObject({
+  series: recurrenceSeriesSchema,
+  revision: recurrenceRevisionSchema,
+});
+export type RecurrenceSeriesDetail = z.infer<
+  typeof recurrenceSeriesDetailSchema
+>;
+
+/** A bounded calendar preview of the next occurrence local dates. */
+export const recurrencePreviewResultSchema = z.strictObject({
+  series_id: z.uuid(),
+  project_id: z.uuid(),
+  local_dates: z.array(recurrenceLocalDateSchema).max(32),
+});
+export type RecurrencePreviewResult = z.infer<
+  typeof recurrencePreviewResultSchema
+>;
+
+/** A bounded project series listing domain input. */
 export const recurrenceListSchema = z.strictObject({
   project_id: z.uuid(),
   limit: z.number().int().min(1).max(100).default(50),
+  cursor: recurrenceCursorSchema.optional(),
 });
 export type RecurrenceList = z.infer<typeof recurrenceListSchema>;
 
-/** A bounded preview of the next occurrence local dates of one series. */
+/** A bounded preview domain input. */
 export const recurrencePreviewSchema = z.strictObject({
   project_id: z.uuid(),
   series_id: z.uuid(),

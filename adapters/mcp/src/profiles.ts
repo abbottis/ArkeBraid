@@ -76,6 +76,9 @@ export const PLANNING_ONLY_MCP_TOOLS = [
   'set_task_labels',
   'propose_decision',
   'manage_task_reference',
+  'list_recurrence_series',
+  'get_recurrence_series',
+  'preview_recurrence_series',
 ] as const;
 
 export const FULL_ONLY_MCP_TOOLS = [
