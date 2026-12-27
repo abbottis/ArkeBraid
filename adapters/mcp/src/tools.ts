@@ -23,6 +23,9 @@ import {
   idempotencyKeySchema,
   identityResponseSchema,
   labelIdSchema,
+  milestoneListResponseSchema,
+  milestoneMembershipSchema,
+  milestoneRecordSchema,
   preferencePatchSchema,
   preferencesResponseSchema,
   projectIdSchema,
@@ -1999,6 +2002,66 @@ export function registerArkeBraidTools(
       client.request(
         `/projects/${project_id}/templates/${template_id}`,
         templateRecordSchema,
+      ),
+  );
+
+  register(
+    'list_project_milestones',
+    'List active (or explicitly archived) project milestones with bounded pagination; each summary carries its identity, state and target but not derived progress, which the detail read returns. Follow next_cursor for the next page.',
+    projectSelector.extend({
+      limit,
+      cursor: z.string().min(1).max(1024).optional(),
+      archived: z.union([z.boolean(), z.enum(['true', 'false'])]).optional(),
+    }),
+    'read',
+    (query) =>
+      client.request(
+        queryPath(`/projects/${query.project_id}/milestones`, {
+          limit: query.limit,
+          cursor: query.cursor,
+          archived:
+            query.archived === undefined ? undefined : String(query.archived),
+        }),
+        milestoneListResponseSchema,
+      ),
+  );
+  register(
+    'get_project_milestone',
+    'Read one project milestone with its current revision, target and derived progress.',
+    projectSelector.extend({ milestone_id: z.uuid() }),
+    'read',
+    ({ project_id, milestone_id }) =>
+      client.request(
+        `/projects/${project_id}/milestones/${milestone_id}`,
+        milestoneRecordSchema,
+      ),
+  );
+  register(
+    'get_task_milestone',
+    'Read the optional milestone membership of one task as an envelope whose milestone_id is null when the task is unassigned.',
+    taskSelector,
+    'read',
+    ({ task_id }) =>
+      client.request(`/tasks/${task_id}/milestone`, milestoneMembershipSchema),
+  );
+  register(
+    'list_milestone_tasks',
+    'List non-trashed tasks assigned to one required project milestone with bounded pagination; done and cancelled tasks remain normal planning members. The milestone selector is scoped to the same project.',
+    projectSelector.extend({
+      milestone_id: z.uuid(),
+      limit,
+      cursor: z.string().min(1).max(1024).optional(),
+    }),
+    'read',
+    (query) =>
+      client.request(
+        queryPath('/tasks', {
+          project_id: query.project_id,
+          milestone_id: query.milestone_id,
+          limit: query.limit,
+          cursor: query.cursor,
+        }),
+        taskListResponseSchema,
       ),
   );
 

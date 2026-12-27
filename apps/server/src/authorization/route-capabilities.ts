@@ -128,6 +128,16 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
     'POST /api/v1/projects/:project_id/templates/:template_id/apply':
       'human-only',
 
+    // Milestones are a human-session project write, and task membership is a
+    // human-session task write. The domain kernel re-checks the live session
+    // before any mutation or replay, and the task ETag only advances when the
+    // membership actually changes.
+    'POST /api/v1/projects/:project_id/milestones': 'human-only',
+    'PATCH /api/v1/projects/:project_id/milestones/:milestone_id': 'human-only',
+    'POST /api/v1/projects/:project_id/milestones/:milestone_id/archive':
+      'human-only',
+    'PUT /api/v1/tasks/:task_id/milestone': 'human-only',
+
     // project:write.
     'POST /api/v1/projects/:project_id/ideas': 'idea.create',
     // The coarse project:write policy is only a precheck; the import command

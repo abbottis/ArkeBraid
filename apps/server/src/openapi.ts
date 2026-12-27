@@ -90,6 +90,7 @@ import {
   projectExportV4Schema,
   projectExportV5Schema,
   projectExportV6Schema,
+  projectExportV7Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
@@ -98,6 +99,7 @@ import {
   projectImportV4ResponseSchema,
   projectImportV5ResponseSchema,
   projectImportV6ResponseSchema,
+  projectImportV7ResponseSchema,
   portabilityExportRequestSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
@@ -214,6 +216,16 @@ import {
   recurrenceSeriesDetailSchema,
   recurrenceSeriesListResponseSchema,
   recurrenceSeriesSchema,
+  milestoneCreateInputSchema,
+  milestoneDescriptionSchema,
+  milestoneListQuerySchema,
+  milestoneListResponseSchema,
+  milestoneMembershipInputSchema,
+  milestoneMembershipSchema,
+  milestoneNameSchema,
+  milestoneRecordSchema,
+  milestoneSummarySchema,
+  milestoneTargetDateSchema,
   templateApplyResultSchema,
   templateArchiveInputSchema,
   templateDocumentSchema,
@@ -485,6 +497,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectExportV4: jsonSchema(projectExportV4Schema),
     ProjectExportV5: jsonSchema(projectExportV5Schema),
     ProjectExportV6: jsonSchema(projectExportV6Schema),
+    ProjectExportV7: jsonSchema(projectExportV7Schema),
     ProjectExportVersioned: {
       anyOf: [
         ref('ProjectExport'),
@@ -493,6 +506,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ref('ProjectExportV4'),
         ref('ProjectExportV5'),
         ref('ProjectExportV6'),
+        ref('ProjectExportV7'),
       ],
     },
     ProjectImportCreateRequest: jsonSchema(
@@ -509,6 +523,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectImportResponseV4: jsonSchema(projectImportV4ResponseSchema),
     ProjectImportResponseV5: jsonSchema(projectImportV5ResponseSchema),
     ProjectImportResponseV6: jsonSchema(projectImportV6ResponseSchema),
+    ProjectImportResponseV7: jsonSchema(projectImportV7ResponseSchema),
     ProjectImportResponseVersioned: {
       anyOf: [
         ref('ProjectImportResponse'),
@@ -517,6 +532,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ref('ProjectImportResponseV4'),
         ref('ProjectImportResponseV5'),
         ref('ProjectImportResponseV6'),
+        ref('ProjectImportResponseV7'),
       ],
     },
     ProjectLabel: jsonSchema(projectLabelSchema),
@@ -641,6 +657,39 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       minProperties: 1,
     },
     TemplateArchive: jsonSchema(templateArchiveInputSchema, 'input'),
+    MilestoneSummary: jsonSchema(milestoneSummarySchema),
+    MilestoneRecord: jsonSchema(milestoneRecordSchema),
+    MilestoneListResponse: jsonSchema(milestoneListResponseSchema),
+    MilestoneCreate: jsonSchema(milestoneCreateInputSchema, 'input'),
+    // The route owns the optimistic version through If-Match; the body carries
+    // only the authored fields, and `target_date: null` clears a target.
+    MilestonePatch: {
+      ...jsonSchema(
+        z
+          .strictObject({
+            name: milestoneNameSchema.optional(),
+            description: milestoneDescriptionSchema.optional(),
+            target_date: milestoneTargetDateSchema.nullable().optional(),
+          })
+          .refine(
+            (patch) =>
+              patch.name !== undefined ||
+              patch.description !== undefined ||
+              patch.target_date !== undefined,
+          ),
+        'input',
+      ),
+      minProperties: 1,
+    },
+    MilestoneArchive: jsonSchema(
+      z.strictObject({ archived: z.boolean() }),
+      'input',
+    ),
+    MilestoneMembership: jsonSchema(milestoneMembershipSchema),
+    MilestoneMembershipWrite: jsonSchema(
+      milestoneMembershipInputSchema,
+      'input',
+    ),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -898,6 +947,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
   const decisionId = parameter('DecisionId');
   const seriesId = parameter('SeriesId');
   const templateId = parameter('TemplateId');
+  const milestoneId = parameter('MilestoneId');
   const questionId = parameter('QuestionId');
   const notificationChannel = {
     name: 'channel',
@@ -1119,6 +1169,14 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           schema: jsonSchema(z.uuid()),
           description:
             'Selector only; foreign or inaccessible templates are indistinguishable from missing records.',
+        },
+        MilestoneId: {
+          name: 'milestone_id',
+          in: 'path',
+          required: true,
+          schema: jsonSchema(z.uuid()),
+          description:
+            'Selector only; foreign or inaccessible milestones are indistinguishable from missing records.',
         },
         IdeaId: {
           name: 'idea_id',
@@ -2401,7 +2459,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectExportVersioned',
-              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, V5 with format=v5, or V6 with format=v6.',
+              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, V5 with format=v5, V6 with format=v6, or V7 with format=v7.',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',
@@ -2416,7 +2474,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               ...queryParameters(portabilityExportRequestSchema, '1'),
             ],
             description:
-              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row; `format=v6` additionally carries the bounded recurrence graph (every series with its source lifecycle and creation instant, every immutable revision with its source author and source instant, and every materialised occurrence with its addressed revision and resolved task). Export never writes or acknowledges anything.',
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row; `format=v6` additionally carries the bounded recurrence graph (every series with its source lifecycle and creation instant, every immutable revision with its source author and source instant, and every materialised occurrence with its addressed revision and resolved task); `format=v7` additionally carries the bounded project milestones with their authored name, description, date-only target and archived state, and the optional one-per-task memberships. Export never writes or acknowledges anything.',
           },
         ),
       },
@@ -2427,7 +2485,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V6).',
+              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V7).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2452,7 +2510,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V6).',
+              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V7).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -4163,6 +4221,145 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             requestBody: commandBody,
             ...mutation,
             description: `${idempotency} A live human project writer session is required, and the current template version is required via If-Match; the body must be absent or an empty object. The route dispatches by the stored, immutable template kind. A task template applies only into its owning project and creates ordinary open, unassigned tasks with copied authored pull intent, date-only due dates, sibling order, mapped same-project labels, internal dependency refs, and warning-only external markers. A project template creates one wholly new project under the existing workspace-owner session fence with ordinary defaults, recreates bounded project-local labels, and never copies grants, settings, bindings or history. Readiness delivery is deferred until the final graph so no parent or blocked dependent is advertised early. An archived, stale or foreign template is refused before any effect, and replay rechecks current access.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/milestones': {
+        get: operation(
+          'listProjectMilestones',
+          'List project milestones with bounded pagination and derived progress',
+          {
+            200: response(
+              'MilestoneListResponse',
+              'Active (or explicitly archived) milestones with one page of derived progress.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(milestoneListQuerySchema, '20').map((item) =>
+                item.name === 'limit'
+                  ? {
+                      ...item,
+                      schema: {
+                        type: 'string',
+                        pattern: '^(?:[1-9]|[1-4][0-9]|50)$',
+                        default: '20',
+                      },
+                    }
+                  : item,
+              ),
+            ],
+            description:
+              'Project read access required. Archived milestones are strictly opt-in via archived=true; the default list is active only. Progress counts assigned non-trashed tasks, reports cancelled separately, and never reports a group complete for an empty denominator.',
+          },
+        ),
+        post: operation(
+          'createProjectMilestone',
+          'Create an optional project milestone',
+          { 201: creation('MilestoneRecord') },
+          {
+            parameters: [projectId, ...keyed],
+            requestBody: jsonBody('MilestoneCreate'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required. Name and description are authored Unicode text; the target is an optional date-only day. A new milestone starts active with version 1 and no assigned tasks.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/milestones/{milestone_id}': {
+        get: operation(
+          'getProjectMilestone',
+          'Read one project milestone with its current revision and derived progress',
+          {
+            200: response(
+              'MilestoneRecord',
+              'Milestone record with derived progress and its strong version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, milestoneId],
+            description:
+              'Project read access required. Archived milestones remain readable with their retained history.',
+          },
+        ),
+        patch: operation(
+          'updateProjectMilestone',
+          'Edit an optional milestone’s authored metadata or target',
+          {
+            200: response(
+              'MilestoneRecord',
+              'Updated milestone with its incremented version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, milestoneId, parameter('IfMatch')],
+            requestBody: jsonBody('MilestonePatch'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required, and the current milestone version is required via If-Match. Omitted fields are unchanged; target_date null clears a target. Archived milestones keep their history but reject new authored changes.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/projects/{project_id}/milestones/{milestone_id}/archive': {
+        post: operation(
+          'archiveProjectMilestone',
+          'Archive or restore a milestone without changing task state',
+          {
+            200: response(
+              'MilestoneRecord',
+              'Milestone with its new state and incremented version.',
+              etag,
+            ),
+          },
+          {
+            parameters: [projectId, milestoneId, parameter('IfMatch')],
+            requestBody: jsonBody('MilestoneArchive'),
+            ...mutation,
+            description: `${idempotency} A live human project writer session is required, and the current milestone version is required via If-Match. Archiving keeps milestone identity and history and refuses new task additions; it never changes task lifecycle, claims, dependencies or reviews. Restoring is the inverse. An already-matching state is a version-preserving no-op.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/milestone': {
+        get: operation(
+          'getTaskMilestone',
+          'Read the optional milestone membership of one accessible task',
+          {
+            200: response(
+              'MilestoneMembership',
+              'Membership with the task version from the same locked snapshot.',
+              etag,
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read access required. Returns milestone_id null when the task is unassigned.',
+          },
+        ),
+        put: operation(
+          'setTaskMilestone',
+          'Assign a task to one project milestone, or clear the membership',
+          {
+            200: response(
+              'MilestoneMembership',
+              'Membership with the task version, or the stored identical result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('MilestoneMembershipWrite'),
+            ...mutation,
+            description: `${idempotency} A live human session with current task write access is required, and the current task version is required via If-Match. milestone_id null clears the membership. A foreign, archived or missing milestone is refused before any effect. Only a genuine change advances the task ETag; task lifecycle, claims, dependencies, reviews and readiness are unchanged.`,
           },
           true,
           true,

@@ -235,6 +235,7 @@ describe('loadMigrationManifest', () => {
       '0032_recurring_work',
       '0033_v6_recurrence_provenance',
       '0034_task_templates',
+      '0035_milestone_planning',
     ]);
   });
 
@@ -299,6 +300,37 @@ describe('loadMigrationManifest', () => {
       (match) => match[1],
     );
     expect(new Set(altered)).toEqual(new Set(['task_templates']));
+  });
+
+  it('keeps the new milestone snapshot forward-only with scoped links', async () => {
+    const sql = await readFile(
+      new URL('../migrations/0035_milestone_planning.sql', import.meta.url),
+      'utf8',
+    );
+    expect(sql).toContain('CREATE TABLE "project_milestones"');
+    expect(sql).toContain('CREATE TABLE "task_milestone_links"');
+    expect(sql).toContain('project_milestones_workspace_project_keyset_idx');
+    expect(sql).toContain('task_milestone_links_project_milestone_idx');
+    // A milestone target is an authored calendar day with no year zero and
+    // no value beyond 9999-12-31.
+    expect(sql).toContain("date '0001-01-01'");
+    expect(sql).toContain("date '9999-12-31'");
+    // Code-point limits are backstopped with encoding-independent byte bounds.
+    expect(sql).toContain('octet_length(');
+    expect(sql).not.toContain('char_length(');
+    expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN|CONSTRAINT)/i);
+    const created = [...sql.matchAll(/CREATE TABLE "([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(new Set(created)).toEqual(
+      new Set(['project_milestones', 'task_milestone_links']),
+    );
+    const altered = [...sql.matchAll(/ALTER TABLE "([^"]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(new Set(altered)).toEqual(
+      new Set(['project_milestones', 'task_milestone_links']),
+    );
   });
 
   it('preserves all nine released journal entries before appending a migration', async () => {

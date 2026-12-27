@@ -31,6 +31,7 @@ import { IdeasView } from './Ideas.js';
 import { ActivityView } from './Activity.js';
 import { RecurrenceSection } from './Recurrence.js';
 import { TemplatesSection } from './Templates.js';
+import { MilestonesSection } from './Milestones.js';
 import { ProjectSettings } from './ProjectSettings.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
@@ -46,6 +47,7 @@ export type ProjectView =
         | 'activity'
         | 'recurrence'
         | 'templates'
+        | 'milestones'
         | 'manage';
     }
   | { kind: 'question'; questionId: string }
@@ -338,6 +340,12 @@ export function ProjectDetail({
       label: t('projectTemplates'),
       testId: 'project-templates-open',
     },
+    {
+      kind: 'milestones',
+      href: `${projectPath}/milestones`,
+      label: t('projectMilestones'),
+      testId: 'project-milestones-open',
+    },
     ...(canMaintain
       ? [
           {
@@ -574,6 +582,17 @@ export function ProjectDetail({
           onOpenProject={(projectId) => {
             location.hash = `#projects/${projectId}`;
           }}
+        />
+      )}
+      {item && view.kind === 'milestones' && (
+        <MilestonesSection
+          key={item.id}
+          api={api}
+          projectId={item.id}
+          projectStatus={item.status}
+          canWrite={canWrite && actorKind === 'human'}
+          draft={draft}
+          onOpenTask={openTask}
         />
       )}
       {item && view.kind === 'manage' && (

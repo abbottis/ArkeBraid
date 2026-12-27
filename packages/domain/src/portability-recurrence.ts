@@ -49,7 +49,9 @@ export interface RecurrenceGraphArgs {
   client: PoolClient;
   workspaceId: string;
   projectId: string;
-  bundle: Extract<ProjectExportBundle, { schema_version: 6 }>;
+  bundle:
+    | Extract<ProjectExportBundle, { schema_version: 6 }>
+    | Extract<ProjectExportBundle, { schema_version: 7 }>;
   write: boolean;
   map: {
     required(id: string): string;

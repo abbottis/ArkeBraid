@@ -198,6 +198,17 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
     'project:write',
   'POST /api/v1/projects/:project_id/templates/:template_id/apply':
     'project:write',
+  // Milestones: project-scoped reads, human-session writes, one optional
+  // membership per task.
+  'GET /api/v1/projects/:project_id/milestones': 'project:read',
+  'POST /api/v1/projects/:project_id/milestones': 'project:write',
+  'GET /api/v1/projects/:project_id/milestones/:milestone_id': 'project:read',
+  'PATCH /api/v1/projects/:project_id/milestones/:milestone_id':
+    'project:write',
+  'POST /api/v1/projects/:project_id/milestones/:milestone_id/archive':
+    'project:write',
+  'GET /api/v1/tasks/:task_id/milestone': 'task:read',
+  'PUT /api/v1/tasks/:task_id/milestone': 'task:write',
   'GET /api/v1/tasks/:task_id/questions': 'task:read',
   'POST /api/v1/tasks/:task_id/questions': 'task:write',
   'GET /api/v1/questions/:question_id': 'question:read',

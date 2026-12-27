@@ -65,6 +65,7 @@ const addedMigrationTags = [
   '0032_recurring_work',
   '0033_v6_recurrence_provenance',
   '0034_task_templates',
+  '0035_milestone_planning',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -317,6 +318,9 @@ const businessTables = [
   'recurrence_occurrences',
   // 0034 adds the project-scoped immutable portable template snapshot.
   'task_templates',
+  // 0035 adds the optional project-scoped milestone and its scoped task link.
+  'project_milestones',
+  'task_milestone_links',
 ];
 // Columns added by later migrations did not exist in the schema-fifteen
 // baseline. Strip them from previous-release snapshots so a real upgrade does
@@ -1707,6 +1711,10 @@ try {
         // 0034 adds the project-scoped immutable template snapshot with no
         // rows: an upgrade never invents a template.
         'task_templates',
+        // 0035 adds the optional milestone and its scoped task link with no
+        // rows: an upgrade never invents a milestone or an assignment.
+        'project_milestones',
+        'task_milestone_links',
       ]) {
         assert.equal(
           Number(sql(`SELECT count(*) FROM public.${table};`)),

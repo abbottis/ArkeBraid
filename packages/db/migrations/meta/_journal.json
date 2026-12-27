@@ -246,6 +246,13 @@
       "when": 1798368991912,
       "tag": "0034_task_templates",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798380390258,
+      "tag": "0035_milestone_planning",
+      "breakpoints": true
     }
   ]
 }

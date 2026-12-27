@@ -80,6 +80,7 @@ export const fr = {
     projectDecisions: 'Décisions',
     projectTemplates: 'Modèles réutilisables',
     projectRecurrence: 'Travail récurrent',
+    projectMilestones: 'Jalons',
     assignedToMe: 'Mes attributions',
     inboxPreview: 'Aperçu de la boîte de réception',
     assignedTasks: 'Tâches attribuées',

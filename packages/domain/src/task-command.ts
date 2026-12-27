@@ -35,6 +35,7 @@ type Command =
   | 'blocker.set'
   | 'blocker.clear'
   | 'labels.set'
+  | 'milestone.set'
   | 'links.add'
   | 'links.remove';
 
@@ -57,6 +58,12 @@ const COMMAND_ACTION: Record<Command, AgentAction> = {
   'blocker.set': 'dependency.add',
   'blocker.clear': 'dependency.remove',
   'labels.set': 'task.label.set',
+  // The membership command is human-only (`permission: 'human'`). This
+  // existing action is still consulted as a coarse agent-token precheck by
+  // `authorizedProject` before the callback, but the decisive gate is the
+  // explicit human denial in `taskCommand`, which runs before replay and
+  // rejects every agent credential. It grants no new agent capability.
+  'milestone.set': 'task.update',
   'links.add': 'link.create',
   'links.remove': 'link.delete',
 };

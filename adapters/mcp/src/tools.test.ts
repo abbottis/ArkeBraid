@@ -859,7 +859,7 @@ describe('P2.5 MCP tool mapping', () => {
     const { client } = await testPair();
     const { tools } = await client.listTools();
     const byName = new Map(tools.map((tool) => [tool.name, tool]));
-    expect(tools).toHaveLength(79);
+    expect(tools).toHaveLength(83);
     expect(byName.get('list_task_references')?.annotations).toEqual({
       readOnlyHint: true,
       destructiveHint: false,

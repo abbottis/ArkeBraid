@@ -67,6 +67,20 @@ project template additionally requires the workspace owner. An agent token can
 therefore read a template but can never create or apply one. The MCP route
 matrix in [MCP_ADAPTER.md](MCP_ADAPTER.md) records each exclusion.
 
+## Milestone reads
+
+The `planning` and `full` MCP profiles expose four bounded read-only milestone
+tools: `list_project_milestones` (project-scoped summaries with cursor and
+explicit archived opt-in), `get_project_milestone` (detail with derived
+progress and strong version), `get_task_milestone` (the optional membership
+envelope, `milestone_id` null when unassigned) and `list_milestone_tasks`
+(non-trashed tasks for one required milestone selector, including done and
+cancelled planning members). `core` is unchanged. Every milestone write
+remains HTTP-only and human-session: create, metadata edits, archive/restore
+and membership assignment are ordinary project/task writes, and an agent token
+can therefore read a milestone but never create, edit or assign one. The MCP
+route matrix in [MCP_ADAPTER.md](MCP_ADAPTER.md) records each exclusion.
+
 ## Cooperative outcome notes (WP09B)
 
 A cooperative outcome can be recorded today only as an ordinary attributed task

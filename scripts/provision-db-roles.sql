@@ -113,6 +113,15 @@ GRANT SELECT, INSERT ON TABLE public.task_submissions TO "arkebraid_runtime";
 -- The payload, identity, kind and project scope are never updatable.
 GRANT SELECT, INSERT ON TABLE public.task_templates TO "arkebraid_runtime";
 GRANT UPDATE (name, description, state, version, updated_at, archived_at, archived_by_id) ON TABLE public.task_templates TO "arkebraid_runtime";
+-- A milestone is a mutable planning group but is never deleted: archiving is a
+-- state, so the runtime may read and insert, and may update only the authored
+-- metadata, target, version, timestamp and archive columns. Identity and scope
+-- are never updatable.
+GRANT SELECT, INSERT ON TABLE public.project_milestones TO "arkebraid_runtime";
+GRANT UPDATE (name, description, target_date, state, version, updated_at, archived_at, archived_by_id) ON TABLE public.project_milestones TO "arkebraid_runtime";
+-- A task-to-milestone link is an immutable scoped association: membership may
+-- be added or cleared, never rewritten.
+GRANT SELECT, INSERT, DELETE ON TABLE public.task_milestone_links TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.tasks TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_invitations TO "arkebraid_runtime";
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.webhook_deliveries TO "arkebraid_runtime";

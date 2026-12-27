@@ -4057,3 +4057,151 @@ export const taskTemplates = pgTable(
     ),
   ],
 );
+
+// WP13: an optional project-scoped authored planning group with a nullable
+// date-only target. It is pure grouping: it has no lifecycle, claim,
+// readiness, dependency or review role, and it never changes task state.
+// Identity and scope are immutable; only the authored metadata, target and
+// archive pair advance the optimistic version.
+export const projectMilestones = pgTable(
+  'project_milestones',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    name: text('name').notNull(),
+    description: text('description').default('').notNull(),
+    targetDate: date('target_date', { mode: 'string' }),
+    state: text('state', { enum: ['active', 'archived'] })
+      .default('active')
+      .notNull(),
+    // Optimistic concurrency for the mutable metadata/target/archive row only.
+    version: integer('version').default(1).notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
+    archivedById: uuid('archived_by_id'),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.workspaceId],
+      foreignColumns: [workspaces.id],
+      name: 'project_milestones_workspace_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId],
+      foreignColumns: [projects.workspaceId, projects.id],
+      name: 'project_milestones_workspace_project_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'project_milestones_creator_membership_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.archivedById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'project_milestones_archiver_membership_fk',
+    }),
+    unique('project_milestones_workspace_project_id_unique').on(
+      table.workspaceId,
+      table.projectId,
+      table.id,
+    ),
+    // Keyset pagination for an ordered project milestone list.
+    index('project_milestones_workspace_project_keyset_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.state,
+      table.createdAt.desc(),
+      table.id.desc(),
+    ),
+    check(
+      'project_milestones_state_valid',
+      sql`${table.state} in ('active', 'archived')`,
+    ),
+    check('project_milestones_version_positive', sql`${table.version} > 0`),
+    // Authored limits are code-point counts in the application contract; the
+    // database only backstops them with encoding-independent byte bounds
+    // (4 UTF-8 bytes per code point) so a SQL_ASCII database still accepts
+    // every valid Unicode name.
+    check(
+      'project_milestones_name_bounded',
+      sql`octet_length(${table.name}) between 1 and 800`,
+    ),
+    check(
+      'project_milestones_description_bounded',
+      sql`octet_length(${table.description}) between 0 and 8000`,
+    ),
+    // A target is an authored calendar day: no year zero, no BC, no
+    // infinity, and never beyond 9999-12-31. PostgreSQL DATE has no year
+    // zero, so the lower bound also rejects proleptic/BC values.
+    check(
+      'project_milestones_target_date_range',
+      sql`${table.targetDate} is null or (${table.targetDate} >= date '0001-01-01' and ${table.targetDate} <= date '9999-12-31')`,
+    ),
+    check(
+      'project_milestones_archived_shape',
+      sql`(${table.state} = 'active' and ${table.archivedAt} is null and ${table.archivedById} is null)
+        or (${table.state} = 'archived' and ${table.archivedAt} is not null and ${table.archivedById} is not null)`,
+    ),
+  ],
+);
+
+// WP13: one optional task-to-milestone link in a separate table. The
+// composite scope foreign keys tie the link to a task and a milestone in the
+// same workspace and project, so a link can never span projects or
+// workspaces. The primary key is the task, which enforces at most one
+// assignment; clearing membership deletes this row while the milestone's own
+// identity and archive history are retained. Existing tasks keep their shape:
+// no milestone column or wire field is added to tasks.
+export const taskMilestoneLinks = pgTable(
+  'task_milestone_links',
+  {
+    workspaceId: uuid('workspace_id').notNull(),
+    projectId: uuid('project_id').notNull(),
+    taskId: uuid('task_id').notNull(),
+    milestoneId: uuid('milestone_id').notNull(),
+    createdById: uuid('created_by_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      name: 'task_milestone_links_task_pk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.milestoneId],
+      foreignColumns: [
+        projectMilestones.workspaceId,
+        projectMilestones.projectId,
+        projectMilestones.id,
+      ],
+      name: 'task_milestone_links_milestone_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.projectId, table.taskId],
+      foreignColumns: [tasks.workspaceId, tasks.projectId, tasks.id],
+      name: 'task_milestone_links_task_fk',
+    }),
+    foreignKey({
+      columns: [table.workspaceId, table.createdById],
+      foreignColumns: [memberships.workspaceId, memberships.principalId],
+      name: 'task_milestone_links_creator_membership_fk',
+    }),
+    // Reverse lookup for a milestone's assigned tasks.
+    index('task_milestone_links_project_milestone_idx').on(
+      table.workspaceId,
+      table.projectId,
+      table.milestoneId,
+      table.taskId,
+    ),
+  ],
+);
