@@ -4,8 +4,13 @@ import {
   projectExportV3Schema,
   projectExportV4Schema,
   projectExportV5Schema,
+  projectExportV6Schema,
+  type ExportRecurrenceOccurrence,
+  type ExportRecurrenceSeries,
+  type ExportRecurrenceSeriesRevision,
   type HandoffReceipt,
   type ProjectExportBundle,
+  type RecurrencePlanned,
 } from '@arkebraid/contracts';
 import {
   EVIDENCE_SELECT_COLUMNS,
@@ -85,6 +90,45 @@ interface ExportTaskReviewDecisionRow {
   restored: boolean;
   source_reviewer_id: string | null;
   source_created_at_iso: string | null;
+}
+
+export interface ExportRecurrenceSeriesRow {
+  id: string;
+  state: 'active' | 'paused' | 'ended';
+  current_revision: number;
+  next_local_date: string | null;
+  skipped_through_local_date: string | null;
+  created_at_iso: string;
+  restored: boolean;
+  source_state: 'active' | 'paused' | 'ended' | null;
+  source_created_at_iso: string | null;
+}
+
+export interface ExportRecurrenceSeriesRevisionRow {
+  series_id: string;
+  template_revision: number;
+  cadence: 'daily' | 'weekly' | 'monthly';
+  interval: number;
+  weekday: number | null;
+  month_day: number | null;
+  start_local_date: string;
+  end_local_date: string | null;
+  timezone: string;
+  due_date_offset_days: number;
+  planned: RecurrencePlanned;
+  created_by_id: string;
+  created_at_iso: string;
+  restored: boolean;
+  source_created_by_id: string | null;
+  source_created_at_iso: string | null;
+}
+
+export interface ExportRecurrenceOccurrenceRow {
+  series_id: string;
+  local_date: string;
+  series_revision: number;
+  task_id: string;
+  created_at_iso: string;
 }
 
 interface ExportTaskSubmissionRow {
@@ -579,6 +623,55 @@ export function exportTaskReviewDecision(row: ExportTaskReviewDecisionRow) {
   };
 }
 
+export function exportRecurrenceSeries(
+  row: ExportRecurrenceSeriesRow,
+): ExportRecurrenceSeries {
+  return {
+    id: row.id,
+    state: row.state,
+    current_revision: row.current_revision,
+    next_local_date: row.next_local_date,
+    skipped_through_local_date: row.skipped_through_local_date,
+    created_at: row.source_created_at_iso ?? row.created_at_iso,
+    restored: row.restored,
+    source_state: row.source_state,
+    source_created_at: row.source_created_at_iso,
+  };
+}
+
+export function exportRecurrenceSeriesRevision(
+  row: ExportRecurrenceSeriesRevisionRow,
+): ExportRecurrenceSeriesRevision {
+  return {
+    series_id: row.series_id,
+    template_revision: row.template_revision,
+    cadence: row.cadence,
+    interval: row.interval,
+    weekday: row.weekday,
+    month_day: row.month_day,
+    start_local_date: row.start_local_date,
+    end_local_date: row.end_local_date,
+    timezone: row.timezone,
+    due_date_offset_days: row.due_date_offset_days,
+    planned: row.planned,
+    created_by_id: row.source_created_by_id ?? row.created_by_id,
+    created_at: row.source_created_at_iso ?? row.created_at_iso,
+    restored: row.restored,
+  };
+}
+
+export function exportRecurrenceOccurrence(
+  row: ExportRecurrenceOccurrenceRow,
+): ExportRecurrenceOccurrence {
+  return {
+    series_id: row.series_id,
+    local_date: row.local_date,
+    series_revision: row.series_revision,
+    task_id: row.task_id,
+    created_at: row.created_at_iso,
+  };
+}
+
 export function exportTaskSubmission(row: ExportTaskSubmissionRow) {
   return {
     id: row.id,
@@ -655,7 +748,7 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-  format: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' = 'v1',
+  format: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' | 'v6' = 'v1',
 ): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
@@ -787,9 +880,11 @@ export async function exportProject(
 
     // V1 and V2 export the frozen GitHub-only link projection; HTTPS
     // references exist only in V3 and later.
-    const isV3 = format === 'v3' || format === 'v4' || format === 'v5';
-    const isV4 = format === 'v4' || format === 'v5';
-    const isV5 = format === 'v5';
+    const isV3 =
+      format === 'v3' || format === 'v4' || format === 'v5' || format === 'v6';
+    const isV4 = format === 'v4' || format === 'v5' || format === 'v6';
+    const isV5 = format === 'v5' || format === 'v6';
+    const isV6 = format === 'v6';
     const externalLinks = await client.query<ExportExternalLinkRow>(
       `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
           external_ref, url, title, cached_state, cached_synced_at, created_by_id,
@@ -905,6 +1000,60 @@ export async function exportProject(
         ).rows
       : [];
 
+    /**
+     * V6 recurrence graph. Every series, immutable revision and materialised
+     * occurrence is exported with its origin attribution, so a second hop
+     * still names the true source rather than the latest bundle actor.
+     */
+    const recurrenceSeries = isV6
+      ? (
+          await client.query<ExportRecurrenceSeriesRow>(
+            `SELECT id, state, current_revision,
+                    next_local_date::text AS next_local_date,
+                    skipped_through_local_date::text AS skipped_through_local_date,
+                    created_at, restored, source_state, source_created_at,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+             FROM public.task_series
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY created_at ASC, id ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
+    const recurrenceRevisions = isV6
+      ? (
+          await client.query<ExportRecurrenceSeriesRevisionRow>(
+            `SELECT series_id, template_revision, cadence, interval, weekday,
+                    month_day, start_local_date::text AS start_local_date,
+                    end_local_date::text AS end_local_date, timezone,
+                    due_date_offset_days, planned, created_by_id, created_at,
+                    restored, source_created_by_id, source_created_at,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso,
+                    to_char(source_created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS source_created_at_iso
+             FROM public.task_series_revisions
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY series_id ASC, template_revision ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
+    const recurrenceOccurrences = isV6
+      ? (
+          await client.query<ExportRecurrenceOccurrenceRow>(
+            `SELECT series_id, local_date::text AS local_date, series_revision,
+                    task_id, created_at,
+                    to_char(created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_iso
+             FROM public.recurrence_occurrences
+             WHERE workspace_id=$1 AND project_id=$2
+             ORDER BY series_id ASC, local_date ASC`,
+            [actor.workspaceId, projectId],
+          )
+        ).rows
+      : [];
+
     const principalIds = new Set<string>();
     const reference = (value: string | null): void => {
       if (value !== null) principalIds.add(value);
@@ -957,6 +1106,11 @@ export async function exportProject(
       }
       for (const row of reviewDecisions) {
         reference(row.source_reviewer_id ?? row.reviewer_id);
+      }
+    }
+    if (isV6) {
+      for (const row of recurrenceRevisions) {
+        reference(row.source_created_by_id ?? row.created_by_id);
       }
     }
     if (decisionBundle !== null) {
@@ -1072,6 +1226,27 @@ export async function exportProject(
         review_policies: reviewPolicies.map(exportReviewPolicy),
         review_requests: reviewRequests.map(exportTaskReviewRequest),
         review_decisions: reviewDecisions.map(exportTaskReviewDecision),
+      });
+    }
+
+    if (isV6) {
+      return projectExportV6Schema.parse({
+        ...base,
+        schema_version: 6 as const,
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+        task_submissions: taskSubmissions.map(exportTaskSubmission),
+        task_evidence: taskEvidence.map(exportTaskEvidence),
+        review_policies: reviewPolicies.map(exportReviewPolicy),
+        review_requests: reviewRequests.map(exportTaskReviewRequest),
+        review_decisions: reviewDecisions.map(exportTaskReviewDecision),
+        recurrence_series: recurrenceSeries.map(exportRecurrenceSeries),
+        recurrence_series_revisions: recurrenceRevisions.map(
+          exportRecurrenceSeriesRevision,
+        ),
+        recurrence_occurrences: recurrenceOccurrences.map(
+          exportRecurrenceOccurrence,
+        ),
       });
     }
 

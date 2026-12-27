@@ -13,6 +13,7 @@ import {
   projectExportSchema,
   projectExportV4Schema,
   projectExportV5Schema,
+  projectExportV6Schema,
   projectImportResponseSchema,
   projectImportV4ResponseSchema,
 } from '@arkebraid/contracts';
@@ -185,6 +186,13 @@ const v5Bundle = projectExportV5Schema.parse({
   review_requests: [],
   review_decisions: [],
 });
+const v6Bundle = projectExportV6Schema.parse({
+  ...v5Bundle,
+  schema_version: 6,
+  recurrence_series: [],
+  recurrence_series_revisions: [],
+  recurrence_occurrences: [],
+});
 const v4Counts = {
   labels: 0,
   ideas: 0,
@@ -314,10 +322,21 @@ describe('portability HTTP integration', () => {
     expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId, 'v5');
   });
 
-  it('rejects an unsupported export format', async () => {
+  it('exports an explicitly requested V6 bundle', async () => {
+    vi.mocked(exportProject).mockResolvedValueOnce(v6Bundle);
     const result = await request({
       method: 'GET',
       url: `${exportUrl}?format=v6`,
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({ schema_version: 6 });
+    expect(exportProject).toHaveBeenCalledWith(pool, actor, projectId, 'v6');
+  });
+
+  it('rejects an unsupported export format', async () => {
+    const result = await request({
+      method: 'GET',
+      url: `${exportUrl}?format=v7`,
     });
     expect(result.statusCode).toBe(400);
     expect(result.json().error.code).toBe('validation_failed');

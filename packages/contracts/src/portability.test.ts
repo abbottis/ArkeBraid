@@ -6,6 +6,7 @@ import {
   projectExportV3Schema,
   projectExportV4Schema,
   projectExportV5Schema,
+  projectExportV6Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
@@ -14,6 +15,10 @@ import {
   type ProjectExportV3,
   type ProjectExportV4,
   type ProjectExportV5,
+  type ProjectExportV6,
+  type ExportRecurrenceSeries,
+  type ExportRecurrenceSeriesRevision,
+  type ExportRecurrenceOccurrence,
 } from './index.js';
 
 const instant = '2026-11-16T17:00:00.000Z';
@@ -899,6 +904,88 @@ function makeV5Bundle(
   } as unknown as ProjectExportV5;
 }
 
+const recurrenceSeriesId = '00000000-0000-4000-8000-0000000000d0';
+const recurrenceStart = '2026-11-16';
+
+function makeRecurrenceSeries(
+  overrides: Record<string, unknown> = {},
+): ExportRecurrenceSeries {
+  return {
+    id: recurrenceSeriesId,
+    state: 'active',
+    current_revision: 1,
+    next_local_date: null,
+    skipped_through_local_date: null,
+    created_at: instant,
+    restored: false,
+    source_state: null,
+    source_created_at: null,
+    ...overrides,
+  } as ExportRecurrenceSeries;
+}
+
+function makeRecurrenceRevision(
+  overrides: Record<string, unknown> = {},
+  seriesId = recurrenceSeriesId,
+): ExportRecurrenceSeriesRevision {
+  return {
+    series_id: seriesId,
+    template_revision: 1,
+    cadence: 'daily',
+    interval: 1,
+    weekday: null,
+    month_day: null,
+    start_local_date: recurrenceStart,
+    end_local_date: null,
+    timezone: 'UTC',
+    due_date_offset_days: 0,
+    planned: {
+      title: 'Daily standup',
+      description: '',
+      acceptance_criteria: '',
+      priority: 'normal',
+      assignee_id: participantId,
+      pull_enabled: false,
+    },
+    created_by_id: participantId,
+    created_at: instant,
+    restored: false,
+    ...overrides,
+  } as unknown as ExportRecurrenceSeriesRevision;
+}
+
+function makeRecurrenceOccurrence(
+  localDate: string,
+  overrides: Record<string, unknown> = {},
+  taskId = parentTaskId,
+): ExportRecurrenceOccurrence {
+  return {
+    series_id: recurrenceSeriesId,
+    local_date: localDate,
+    series_revision: 1,
+    task_id: taskId,
+    created_at: instant,
+    ...overrides,
+  };
+}
+
+function makeV6Bundle(
+  series: ExportRecurrenceSeries[] = [makeRecurrenceSeries()],
+  revisions: ExportRecurrenceSeriesRevision[] = [makeRecurrenceRevision()],
+  occurrences: ExportRecurrenceOccurrence[] = [
+    makeRecurrenceOccurrence('2026-11-20'),
+  ],
+): ProjectExportV6 {
+  const base = makeV5Bundle() as unknown as Record<string, unknown>;
+  return {
+    ...base,
+    schema_version: 6,
+    recurrence_series: series,
+    recurrence_series_revisions: revisions,
+    recurrence_occurrences: occurrences,
+  } as unknown as ProjectExportV6;
+}
+
 describe('V5 review history validation', () => {
   it('accepts a well-formed V5 bundle with immutable review history', () => {
     expect(projectExportV5Schema.parse(makeV5Bundle()).schema_version).toBe(5);
@@ -1133,6 +1220,100 @@ describe('V5 review history validation', () => {
     expect(parsed.review_policies[0]?.restored).toBe(true);
     expect(parsed.review_requests[0]?.restored).toBe(true);
     expect(parsed.review_decisions[0]?.restored).toBe(true);
+  });
+});
+
+describe('V6 recurrence graph validation', () => {
+  it('accepts a well-formed V6 bundle and the recurrence restore scope', () => {
+    const bundle = makeV6Bundle();
+    expect(projectExportV6Schema.parse(bundle).schema_version).toBe(6);
+    expect(validateProjectExportBundle(bundle)).toEqual({ ok: true });
+    expect(
+      projectImportCreateRequestSchema.parse({
+        strategy: 'create_new',
+        restore_decisions: true,
+        restore_reviews: true,
+        restore_recurrence: true,
+        bundle,
+      }).restore_recurrence,
+    ).toBe(true);
+    expect(
+      projectImportMergeRequestSchema.parse({
+        strategy: 'merge_append_only',
+        restore_recurrence: true,
+        bundle,
+      }).restore_recurrence,
+    ).toBe(true);
+  });
+
+  it('rejects an occurrence whose series, revision or task is unknown', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV6Bundle(undefined, undefined, [
+          makeRecurrenceOccurrence('2026-11-20', { series_id: unknownId }),
+        ]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown series'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV6Bundle(undefined, undefined, [
+          makeRecurrenceOccurrence('2026-11-20', { series_revision: 2 }),
+        ]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown revision'),
+    });
+    expect(
+      validateProjectExportBundle(
+        makeV6Bundle(undefined, undefined, [
+          makeRecurrenceOccurrence('2026-11-20', { task_id: unknownId }),
+        ]),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('references unknown task'),
+    });
+  });
+
+  it('rejects a series whose current revision is not carried', () => {
+    expect(
+      validateProjectExportBundle(
+        makeV6Bundle(
+          [makeRecurrenceSeries({ current_revision: 2 })],
+          [makeRecurrenceRevision()],
+        ),
+      ),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('current revision 2 is missing'),
+    });
+    expect(
+      validateProjectExportBundle(makeV6Bundle([makeRecurrenceSeries()], [])),
+    ).toEqual({
+      ok: false,
+      reason: expect.stringContaining('has no immutable revision'),
+    });
+  });
+
+  it('keeps restored provenance verbatim on the recurrence rows', () => {
+    const parsed = projectExportV6Schema.parse(
+      makeV6Bundle(
+        [
+          makeRecurrenceSeries({
+            restored: true,
+            source_state: 'active',
+            source_created_at: instant,
+          }),
+        ],
+        [makeRecurrenceRevision({ restored: true })],
+      ),
+    );
+    expect(parsed.recurrence_series[0]?.restored).toBe(true);
+    expect(parsed.recurrence_series_revisions[0]?.restored).toBe(true);
   });
 });
 
@@ -1445,8 +1626,11 @@ describe('V4 evidence export schema', () => {
     expect(portabilityExportRequestSchema.parse({ format: 'v5' }).format).toBe(
       'v5',
     );
+    expect(portabilityExportRequestSchema.parse({ format: 'v6' }).format).toBe(
+      'v6',
+    );
     expect(() =>
-      portabilityExportRequestSchema.parse({ format: 'v6' }),
+      portabilityExportRequestSchema.parse({ format: 'v7' }),
     ).toThrow();
   });
 

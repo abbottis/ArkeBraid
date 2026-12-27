@@ -233,3 +233,49 @@ later regrant of the same role cannot implicitly resume materialisation. Only an
 explicit `reauthorize` (a new revision) followed by `resume` reactivates it. This
 parking is a schedule-authority decision; it is not a notification, recovery or
 claim event.
+
+## Project export and import
+
+Recurring work is portable only through an explicit `format=v6` project export,
+which keeps every V5 collection and adds three bounded arrays:
+`recurrence_series` (each series with its lifecycle and creation instant),
+`recurrence_series_revisions` (every immutable revision with its cadence,
+bounds, planned snapshot and source author) and `recurrence_occurrences` (each
+materialised occurrence with the exact revision that produced it and the scoped
+task it became). The default `format=v1` and every V1–V5 body are unchanged, and
+the `format` selector, the strict JSON envelopes, the query and count/replay
+semantics and the V1 owner-token paths are untouched.
+
+Import restores the recurrence graph only when the request adds an explicit
+`restore_recurrence: true` on top of `restore_decisions: true` and
+`restore_reviews: true`; the flag is rejected as an unknown scope on a bundle
+that cannot carry it. A restored non-ended series lands **paused** with a NULL
+`next_local_date` and a private, revision-bound `recurrence_authority_lost`
+marker written in the same import transaction, so bundle data alone can never
+create a schedulable series. Resuming a restored series is not enough even when
+the importer already holds the current project write action: an explicit local
+`reauthorize` (a new revision authored by a permitted local human) is required
+first, and only a separate `resume` then makes the series schedulable again. A
+restored ended series stays ended and is not parked.
+
+Source author, source time, source lifecycle and provenance are preserved
+distinctly from each local importer and survive export/restore/re-export/
+restore across hops; bundled author credentials are never used and no local
+running mandate is inferred from them. The planned snapshot keeps its original
+assignee only when that principal exists in the target workspace; an unknown one
+is cleared and reported as a warning. Occurrences are matched by resolved series
+and local date and always reference the exact imported revision and the scoped,
+already-resolved task, so importing never creates, mutates or re-executes a task
+and never advances the scheduler. An occurrence link under an existing (matched)
+series is compared only against an exact existing link: one the target does not
+already hold is refused with `validation_failed` rather than appended, so an
+asserted future occurrence can never occupy a live local schedule's unique date
+or task point without a trusted local materialisation. Only a new parked series
+appends its occurrences, and a new occurrence may still resolve to a native
+existing target task. A repeated unchanged import, including a project's own
+self-merge, is idempotent and audit/counter-accurate, and an
+internally inconsistent graph (a current revision that is not the highest
+immutable revision, a cursor pair violating `skipped_through < next`, an
+occurrence off its revision's schedule, or an unresolved task) is refused with
+`validation_failed` in both the dry run and the apply, with no partial row. See
+[project portability](PROJECT_PORTABILITY.md).

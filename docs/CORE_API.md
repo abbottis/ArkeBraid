@@ -437,7 +437,12 @@ The default export is this frozen V1 shape. `GET …/export` also accepts
 `format: "v2"`, which keeps every V1 field and adds `schema_version: 2` plus
 `decisions`, `decision_revisions`, `decision_revision_links` and
 `decision_events`; only a V2 export adds decision-derived participants. A V1
-export never changes shape when new collections are added. See
+export never changes shape when new collections are added. Later explicit
+formats are additive and opt-in: `v3` swaps the legacy link collection for
+`artifact_references`, `v4` adds the evidence graph, `v5` adds the immutable
+review graph and `v6` adds the bounded recurrence graph
+(`recurrence_series`, `recurrence_series_revisions`,
+`recurrence_occurrences`). See
 [project portability](PROJECT_PORTABILITY.md).
 
 `POST /api/v1/projects/import` is owner-only (a current human workspace-owner
@@ -468,9 +473,12 @@ only; it is recorded on qualifying writes, and an unchanged V2 merge makes no
 project or audit change (V1 merges keep their historical update and audit
 behaviour). A V2 bundle also requires `restore_decisions: true`, with owner
 authority re-checked inside the import transaction before preview, write and
-replay. The V2 report adds `schema_version: 2` and decision counters; the V1
-report shape is preserved. `external_dependencies` cannot be linked during a
-project-scoped import and are surfaced as warnings rather than imported.
+replay; a V5 bundle additionally requires `restore_reviews: true` and a V6
+bundle additionally requires `restore_recurrence: true`, each rejected as an
+unknown scope on a bundle that cannot carry it. The report `schema_version`
+matches the bundle and the V1–V5 report shapes are frozen, so an older request
+never sees the newer counters. `external_dependencies` cannot be linked during
+a project-scoped import and are surfaced as warnings rather than imported.
 
 ## Task evidence
 

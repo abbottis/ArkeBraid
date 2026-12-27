@@ -13,6 +13,7 @@ import {
   projectImportV3ResponseSchema,
   projectImportV4ResponseSchema,
   projectImportV5ResponseSchema,
+  projectImportV6ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportBundle,
@@ -25,6 +26,7 @@ import {
   type ProjectImportV3Counts,
   type ProjectImportV4Counts,
   type ProjectImportV5Counts,
+  type ProjectImportV6Counts,
   type ExportReviewPolicy,
   type ExportTaskEvidence,
   type ExportTaskReviewDecision,
@@ -62,6 +64,7 @@ import {
   exportTaskReviewRequest,
   exportTaskSubmission,
 } from './portability-export.js';
+import { importRecurrenceGraph } from './portability-recurrence.js';
 import {
   canonicalInstant,
   loadExistingDecisions,
@@ -176,12 +179,31 @@ function emptyImportV5Counts(): ProjectImportV5Counts {
   };
 }
 
+function emptyImportV6Counts(): ProjectImportV6Counts {
+  return {
+    ...emptyImportV5Counts(),
+    recurrence_series: 0,
+    recurrence_series_revisions: 0,
+    recurrence_occurrences: 0,
+  };
+}
+
 /** The V4 report shape is frozen: review counters are V5-only. */
 function v4Counts(counts: ProjectImportV5Counts): ProjectImportV4Counts {
   return {
     ...v3Counts(counts),
     task_submissions: counts.task_submissions,
     task_evidence: counts.task_evidence,
+  };
+}
+
+/** The V5 report shape is frozen: recurrence counters are V6-only. */
+function v5Counts(counts: ProjectImportV6Counts): ProjectImportV5Counts {
+  return {
+    ...v4Counts(counts),
+    review_policies: counts.review_policies,
+    review_requests: counts.review_requests,
+    review_decisions: counts.review_decisions,
   };
 }
 
@@ -278,12 +300,15 @@ const exactId = (map: Map<string, string>) => {
   };
 };
 
-function bundleCounts(bundle: ProjectExportBundle): ProjectImportV5Counts {
-  const counts: ProjectImportV5Counts = {
+function bundleCounts(bundle: ProjectExportBundle): ProjectImportV6Counts {
+  const counts: ProjectImportV6Counts = {
     ...emptyImportV4Counts(),
     review_policies: 0,
     review_requests: 0,
     review_decisions: 0,
+    recurrence_series: 0,
+    recurrence_series_revisions: 0,
+    recurrence_occurrences: 0,
     labels: bundle.labels.length,
     ideas: bundle.ideas.length,
     tasks: bundle.tasks.length,
@@ -305,39 +330,58 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV5Counts {
   } else {
     counts.artifact_references = bundle.artifact_references.length;
   }
-  if (bundle.schema_version === 4 || bundle.schema_version === 5) {
+  if (
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6
+  ) {
     counts.task_submissions = bundle.task_submissions.length;
     counts.task_evidence = bundle.task_evidence.length;
   }
-  if (bundle.schema_version === 5) {
+  if (bundle.schema_version === 5 || bundle.schema_version === 6) {
     counts.review_policies = bundle.review_policies.length;
     counts.review_requests = bundle.review_requests.length;
     counts.review_decisions = bundle.review_decisions.length;
+  }
+  if (bundle.schema_version === 6) {
+    counts.recurrence_series = bundle.recurrence_series.length;
+    counts.recurrence_series_revisions =
+      bundle.recurrence_series_revisions.length;
+    counts.recurrence_occurrences = bundle.recurrence_occurrences.length;
   }
   return counts;
 }
 
 /**
  * Restore consent is explicit and scoped. Every graph from V2 on needs
- * `restore_decisions`; a V5 graph additionally needs `restore_reviews`. A
- * `restore_reviews` flag on an older bundle names a scope that bundle cannot
- * carry, so it is rejected instead of silently ignored.
+ * `restore_decisions`; a V5 graph additionally needs `restore_reviews`, and a
+ * V6 graph additionally needs `restore_recurrence`. A restore flag on a bundle
+ * that cannot carry that scope is rejected instead of silently ignored.
  */
 function assertRestoreConsent(
   bundle: ProjectExportBundle,
   restoreDecisions: boolean | undefined,
   restoreReviews: boolean | undefined,
+  restoreRecurrence: boolean | undefined,
 ): void {
   if (bundle.schema_version === 1) {
     if (restoreReviews === true) throw new DomainError('validation_failed');
+    if (restoreRecurrence === true) throw new DomainError('validation_failed');
     return;
   }
   if (!restoreDecisions) throw new DomainError('validation_failed');
-  if (bundle.schema_version === 5) {
-    if (!restoreReviews) throw new DomainError('validation_failed');
+  if (bundle.schema_version === 6) {
+    if (!restoreReviews || !restoreRecurrence)
+      throw new DomainError('validation_failed');
     return;
   }
-  if (restoreReviews === true) throw new DomainError('validation_failed');
+  if (bundle.schema_version === 5) {
+    if (!restoreReviews) throw new DomainError('validation_failed');
+    if (restoreRecurrence === true) throw new DomainError('validation_failed');
+    return;
+  }
+  if (restoreReviews === true || restoreRecurrence === true)
+    throw new DomainError('validation_failed');
 }
 
 /**
@@ -694,7 +738,8 @@ function previewPrincipalWarnings(
   if (
     bundle.schema_version === 3 ||
     bundle.schema_version === 4 ||
-    bundle.schema_version === 5
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6
   ) {
     for (const reference of bundle.artifact_references) {
       map.required(reference.created_by_id);
@@ -711,12 +756,22 @@ function previewPrincipalWarnings(
       map.required(revision.author_id);
     for (const event of bundle.decision_events) map.required(event.actor_id);
   }
-  if (bundle.schema_version === 5) {
+  if (bundle.schema_version === 5 || bundle.schema_version === 6) {
     for (const policy of bundle.review_policies) map.required(policy.actor_id);
     for (const request of bundle.review_requests)
       map.required(request.requested_by_id);
     for (const decision of bundle.review_decisions)
       map.required(decision.reviewer_id);
+  }
+  if (bundle.schema_version === 6) {
+    /**
+     * The source revision author is carried verbatim as provenance and is
+     * never resolved locally, so it is not warned about here. A planned
+     * assignee, however, follows the normal target participant resolution and
+     * an unknown one is cleared and warned about.
+     */
+    for (const revision of bundle.recurrence_series_revisions)
+      map.optional(revision.planned.assignee_id);
   }
   for (const dependency of bundle.external_dependencies) {
     warn(
@@ -945,7 +1000,8 @@ interface EvidenceGraphArgs {
   projectId: string;
   bundle:
     | Extract<ProjectExportBundle, { schema_version: 4 }>
-    | Extract<ProjectExportBundle, { schema_version: 5 }>;
+    | Extract<ProjectExportBundle, { schema_version: 5 }>
+    | Extract<ProjectExportBundle, { schema_version: 6 }>;
   write: boolean;
   map: PrincipalMap;
   taskIdOf: Map<string, string>;
@@ -1453,7 +1509,9 @@ interface ReviewGraphArgs {
   client: PoolClient;
   workspaceId: string;
   projectId: string;
-  bundle: Extract<ProjectExportBundle, { schema_version: 5 }>;
+  bundle:
+    | Extract<ProjectExportBundle, { schema_version: 5 }>
+    | Extract<ProjectExportBundle, { schema_version: 6 }>;
   write: boolean;
   map: PrincipalMap;
   taskIdOf: Map<string, string>;
@@ -1847,7 +1905,14 @@ async function createImport(
   created.review_policies = 0;
   created.review_requests = 0;
   created.review_decisions = 0;
-  const skipped = emptyImportV5Counts();
+  /**
+   * Recurrence counts start at zero for the same reason: the V6 recurrence
+   * graph increments them per created row.
+   */
+  created.recurrence_series = 0;
+  created.recurrence_series_revisions = 0;
+  created.recurrence_occurrences = 0;
+  const skipped = emptyImportV6Counts();
   /** Source artifact id -> resolved live target id, for V4 evidence linkage. */
   const referenceIdBySourceId = new Map<string, string>();
   /**
@@ -1858,8 +1923,12 @@ async function createImport(
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
-  const isV4 = bundle.schema_version === 4 || bundle.schema_version === 5;
-  const isV5 = bundle.schema_version === 5;
+  const isV4 =
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6;
+  const isV5 = bundle.schema_version === 5 || bundle.schema_version === 6;
+  const isV6 = bundle.schema_version === 6;
 
   if (write) {
     const nextTaskNumber =
@@ -2224,7 +2293,8 @@ async function createImport(
   if (
     bundle.schema_version === 3 ||
     bundle.schema_version === 4 ||
-    bundle.schema_version === 5
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6
   ) {
     const plannedMeanings = new Map<string, string>();
     /** Storage identity -> planned target id, so collapsed duplicates agree. */
@@ -2379,6 +2449,23 @@ async function createImport(
     });
   }
 
+  if (isV6) {
+    await importRecurrenceGraph({
+      client,
+      workspaceId: current.workspaceId,
+      projectId: newProjectId,
+      bundle,
+      write,
+      map,
+      detId: idOf,
+      taskIdOf,
+      numberMappedTaskIds: new Set(),
+      authorizerId: current.principalId,
+      created,
+      skipped,
+    });
+  }
+
   if (write) await currentProof(client, current);
 
   const decisionTargets: DecisionImportTargets = {
@@ -2420,36 +2507,44 @@ async function createImport(
       current,
       'project_imported',
       newProjectId,
-      isV5 || isV4
+      isV5 || isV6
         ? {
             strategy: 'create_new',
-            created,
-            skipped,
+            created: isV6 ? created : v5Counts(created),
+            skipped: isV6 ? skipped : v5Counts(skipped),
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : isV3
+        : isV4
           ? {
               strategy: 'create_new',
-              created: v3Counts(created),
-              skipped: v3Counts(skipped),
+              created: v4Counts(created),
+              skipped: v4Counts(skipped),
               appended_history: appended,
               warning_count: warnings.size,
             }
-          : isV2
+          : isV3
             ? {
                 strategy: 'create_new',
-                created: v2Counts(created),
-                skipped: v2Counts(skipped),
+                created: v3Counts(created),
+                skipped: v3Counts(skipped),
                 appended_history: appended,
                 warning_count: warnings.size,
               }
-            : {
-                strategy: 'create_new',
-                created: v1Counts(created),
-                skipped: v1Counts(skipped),
-                warning_count: warnings.size,
-              },
+            : isV2
+              ? {
+                  strategy: 'create_new',
+                  created: v2Counts(created),
+                  skipped: v2Counts(skipped),
+                  appended_history: appended,
+                  warning_count: warnings.size,
+                }
+              : {
+                  strategy: 'create_new',
+                  created: v1Counts(created),
+                  skipped: v1Counts(skipped),
+                  warning_count: warnings.size,
+                },
     );
   }
 
@@ -2462,12 +2557,25 @@ async function createImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV6) {
+    return projectImportV6ResponseSchema.parse({
+      ...report,
+      schema_version: 6 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   if (isV5) {
     return projectImportV5ResponseSchema.parse({
       ...report,
       schema_version: 5 as const,
-      created,
-      skipped,
+      created: v5Counts(created),
+      skipped: v5Counts(skipped),
       appended_history: {
         ...appended,
         decision_revisions: appended.decision_revisions,
@@ -2534,13 +2642,17 @@ async function mergeImport(
   const map = await principalMap(client, current, warnings);
   previewPrincipalWarnings(bundle, map, warnings);
 
-  const created = emptyImportV5Counts();
-  const skipped = emptyImportV5Counts();
+  const created = emptyImportV6Counts();
+  const skipped = emptyImportV6Counts();
   const appended = emptyAppendedHistory();
   const isV2 = bundle.schema_version === 2;
   const isV3 = bundle.schema_version === 3;
-  const isV4 = bundle.schema_version === 4 || bundle.schema_version === 5;
-  const isV5 = bundle.schema_version === 5;
+  const isV4 =
+    bundle.schema_version === 4 ||
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6;
+  const isV5 = bundle.schema_version === 5 || bundle.schema_version === 6;
+  const isV6 = bundle.schema_version === 6;
   /** Source submission id -> resolved target id, for the V5 review graph. */
   const submissionIdOf = new Map<string, string>();
   const existingDecisions =
@@ -3345,7 +3457,8 @@ async function mergeImport(
   if (
     bundle.schema_version === 3 ||
     bundle.schema_version === 4 ||
-    bundle.schema_version === 5
+    bundle.schema_version === 5 ||
+    bundle.schema_version === 6
   ) {
     for (const reference of bundle.artifact_references) {
       if (numberMappedTaskIds.has(reference.task_id)) {
@@ -3530,6 +3643,23 @@ async function mergeImport(
     });
   }
 
+  if (isV6) {
+    await importRecurrenceGraph({
+      client,
+      workspaceId,
+      projectId,
+      bundle,
+      write,
+      map,
+      detId,
+      taskIdOf,
+      numberMappedTaskIds,
+      authorizerId: current.principalId,
+      created,
+      skipped,
+    });
+  }
+
   /**
    * A V2 operation with no actual effect must not touch the project or append
    * a `project_imported` audit event. Skipped duplicates are not effects; only
@@ -3554,37 +3684,45 @@ async function mergeImport(
       current,
       'project_imported',
       projectId,
-      isV5 || isV4
+      isV5 || isV6
         ? {
             strategy: 'merge_append_only',
-            created,
-            skipped,
+            created: isV6 ? created : v5Counts(created),
+            skipped: isV6 ? skipped : v5Counts(skipped),
             appended_history: appended,
             warning_count: warnings.size,
           }
-        : isV3
+        : isV4
           ? {
               strategy: 'merge_append_only',
-              created: v3Counts(created),
-              skipped: v3Counts(skipped),
+              created: v4Counts(created),
+              skipped: v4Counts(skipped),
               appended_history: appended,
               warning_count: warnings.size,
             }
-          : isV2
+          : isV3
             ? {
                 strategy: 'merge_append_only',
-                created: v2Counts(created),
-                skipped: v2Counts(skipped),
+                created: v3Counts(created),
+                skipped: v3Counts(skipped),
                 appended_history: appended,
                 warning_count: warnings.size,
               }
-            : {
-                strategy: 'merge_append_only',
-                created: v1Counts(created),
-                skipped: v1Counts(skipped),
-                appended_history: v1Appended(appended),
-                warning_count: warnings.size,
-              },
+            : isV2
+              ? {
+                  strategy: 'merge_append_only',
+                  created: v2Counts(created),
+                  skipped: v2Counts(skipped),
+                  appended_history: appended,
+                  warning_count: warnings.size,
+                }
+              : {
+                  strategy: 'merge_append_only',
+                  created: v1Counts(created),
+                  skipped: v1Counts(skipped),
+                  appended_history: v1Appended(appended),
+                  warning_count: warnings.size,
+                },
     );
   }
 
@@ -3597,12 +3735,25 @@ async function mergeImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV6) {
+    return projectImportV6ResponseSchema.parse({
+      ...report,
+      schema_version: 6 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+    });
+  }
   if (isV5) {
     return projectImportV5ResponseSchema.parse({
       ...report,
       schema_version: 5 as const,
-      created,
-      skipped,
+      created: v5Counts(created),
+      skipped: v5Counts(skipped),
       appended_history: {
         ...appended,
         decision_revisions: appended.decision_revisions,
@@ -3671,25 +3822,32 @@ export async function importProjectCreate(
   const isV3 = input.bundle.schema_version === 3;
   const isV4 = input.bundle.schema_version === 4;
   const isV5 = input.bundle.schema_version === 5;
+  const isV6 = input.bundle.schema_version === 6;
   assertRestoreConsent(
     input.bundle,
     input.restore_decisions,
     input.restore_reviews,
+    input.restore_recurrence,
   );
-  const responseSchema = isV5
-    ? projectImportV5ResponseSchema
-    : isV4
-      ? projectImportV4ResponseSchema
-      : isV3
-        ? projectImportV3ResponseSchema
-        : isV2
-          ? projectImportV2ResponseSchema
-          : projectImportResponseSchema;
+  const responseSchema = isV6
+    ? projectImportV6ResponseSchema
+    : isV5
+      ? projectImportV5ResponseSchema
+      : isV4
+        ? projectImportV4ResponseSchema
+        : isV3
+          ? projectImportV3ResponseSchema
+          : isV2
+            ? projectImportV2ResponseSchema
+            : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
-      if ((isV2 || isV3 || isV4 || isV5) && current.proof.kind !== 'session')
+      if (
+        (isV2 || isV3 || isV4 || isV5 || isV6) &&
+        current.proof.kind !== 'session'
+      )
         throw new DomainError('forbidden');
       const value = await createImport(client, current, input, false);
       return { value, replayed: false };
@@ -3699,7 +3857,10 @@ export async function importProjectCreate(
   await purgeExpired(pool);
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if ((isV2 || isV3 || isV4 || isV5) && current.proof.kind !== 'session')
+    if (
+      (isV2 || isV3 || isV4 || isV5 || isV6) &&
+      current.proof.kind !== 'session'
+    )
       throw new DomainError('forbidden');
     return idempotent(
       client,
@@ -3732,26 +3893,33 @@ export async function importProjectMerge(
   const isV3 = input.bundle.schema_version === 3;
   const isV4 = input.bundle.schema_version === 4;
   const isV5 = input.bundle.schema_version === 5;
+  const isV6 = input.bundle.schema_version === 6;
   assertRestoreConsent(
     input.bundle,
     input.restore_decisions,
     input.restore_reviews,
+    input.restore_recurrence,
   );
-  const responseSchema = isV5
-    ? projectImportV5ResponseSchema
-    : isV4
-      ? projectImportV4ResponseSchema
-      : isV3
-        ? projectImportV3ResponseSchema
-        : isV2
-          ? projectImportV2ResponseSchema
-          : projectImportResponseSchema;
+  const responseSchema = isV6
+    ? projectImportV6ResponseSchema
+    : isV5
+      ? projectImportV5ResponseSchema
+      : isV4
+        ? projectImportV4ResponseSchema
+        : isV3
+          ? projectImportV3ResponseSchema
+          : isV2
+            ? projectImportV2ResponseSchema
+            : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
-    if ((isV2 || isV3 || isV4 || isV5) && current.proof.kind !== 'session')
+    if (
+      (isV2 || isV3 || isV4 || isV5 || isV6) &&
+      current.proof.kind !== 'session'
+    )
       throw new DomainError('forbidden');
     const targetProject = await authorizedProject(
       client,

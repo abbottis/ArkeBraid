@@ -233,6 +233,7 @@ describe('loadMigrationManifest', () => {
       '0030_review_notifications',
       '0031_task_reminders',
       '0032_recurring_work',
+      '0033_v6_recurrence_provenance',
     ]);
   });
 

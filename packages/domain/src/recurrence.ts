@@ -1284,6 +1284,50 @@ async function parkSeries(
   return true;
 }
 
+/**
+ * Park a series that arrived through a project restore. The import inserts it
+ * already paused (never active), so this only records the private
+ * revision-bound marker: a bare resume can never reactivate imported history,
+ * and only an explicit local reauthorisation (a fresh revision) followed by a
+ * separate resume can. Idempotent, and never derived from bundle data alone —
+ * the caller supplies the importing principal as the local authorizer.
+ */
+export async function parkImportedRecurrenceSeries(
+  client: PoolClient,
+  args: {
+    workspaceId: string;
+    projectId: string;
+    seriesId: string;
+    revision: number;
+    authorizerId: string;
+  },
+): Promise<void> {
+  if (
+    await authorityParked(
+      client,
+      args.workspaceId,
+      args.projectId,
+      args.seriesId,
+      args.revision,
+    )
+  )
+    return;
+  await client.query(
+    `INSERT INTO public.activity_log(workspace_id,actor_id,event,subject_id,metadata)
+    VALUES ($1,NULL,$2,$3,$4::jsonb)`,
+    [
+      args.workspaceId,
+      AUTHORITY_LOST_EVENT,
+      args.seriesId,
+      JSON.stringify({
+        project_id: args.projectId,
+        series_revision: args.revision,
+        authorizer_id: args.authorizerId,
+      }),
+    ],
+  );
+}
+
 async function serverNow(pool: Pool): Promise<Date> {
   const found = await pool.query<{ now: string }>(
     'SELECT clock_timestamp() AS now',

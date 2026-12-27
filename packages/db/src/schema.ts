@@ -3678,6 +3678,13 @@ export const taskSeriesRevisions = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
+    // True when this revision arrived through a V6 project restore. The local
+    // importer is recorded in `created_by_id`; the original source author and
+    // instant stay in the `source_*` pair so a second-hop export names the
+    // true origin rather than the latest bundle.
+    restored: boolean('restored').default(false).notNull(),
+    sourceCreatedById: uuid('source_created_by_id'),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
   },
   (table) => [
     primaryKey({
@@ -3749,6 +3756,10 @@ export const taskSeriesRevisions = pgTable(
         and (${table.endLocalDate} is null or ${table.endLocalDate} between '0001-01-01' and '9999-12-31')
       )`,
     ),
+    check(
+      'task_series_revisions_restored_shape',
+      sql`${table.restored} = false or (${table.sourceCreatedById} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
   ],
 );
 
@@ -3780,6 +3791,12 @@ export const taskSeries = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
+    // True when this series arrived through a V6 project restore. The source
+    // lifecycle and creation instant stay in the `source_*` pair, distinct
+    // from the parked local state and the local import transaction.
+    restored: boolean('restored').default(false).notNull(),
+    sourceState: text('source_state', { enum: ['active', 'paused', 'ended'] }),
+    sourceCreatedAt: timestamp('source_created_at', { withTimezone: true }),
   },
   (table) => [
     foreignKey({
@@ -3837,6 +3854,14 @@ export const taskSeries = pgTable(
     check(
       'task_series_skipped_through_before_next',
       sql`${table.skippedThroughLocalDate} is null or ${table.nextLocalDate} is null or ${table.skippedThroughLocalDate} < ${table.nextLocalDate}`,
+    ),
+    check(
+      'task_series_restored_shape',
+      sql`${table.restored} = false or (${table.sourceState} is not null and ${table.sourceCreatedAt} is not null)`,
+    ),
+    check(
+      'task_series_source_state_valid',
+      sql`${table.sourceState} is null or ${table.sourceState} in ('active', 'paused', 'ended')`,
     ),
   ],
 );
