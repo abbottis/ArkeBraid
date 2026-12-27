@@ -14,6 +14,7 @@ import {
   type RecurrenceSeries,
   type RecurrenceSeriesDetail,
   type RecurrenceSeriesListItem,
+  type RecurrenceState,
 } from '@arkebraid/contracts';
 import { ApiFailure, aborted, type ApiClient } from './api.js';
 import { ErrorNotice, Spinner, errorCode } from './components.js';
@@ -519,6 +520,51 @@ function scheduleFacts(
   return facts;
 }
 
+export type RecurrenceCommandAction =
+  'pause' | 'resume' | 'end' | 'reauthorize';
+
+/**
+ * Which series a command was issued against. A pending response is only allowed
+ * to touch the view while the reader is still on that exact project and series.
+ */
+export function selectionScope(
+  projectId: string,
+  seriesId: string | null,
+): string {
+  return `${projectId}/${seriesId ?? ''}`;
+}
+
+/**
+ * Whether a human writer is offered the explicit reauthorise control. A series
+ * another writer authored can be taken over, and a paused series can always be
+ * reauthorised so its own author can re-establish authority after a role
+ * regrant and then resume or edit it. The domain still decides; this only
+ * decides which control is offered.
+ */
+export function reauthorizeEligible(
+  revisionCreatedBy: string,
+  actorId: string,
+  state: RecurrenceState,
+): boolean {
+  if (state === 'ended') return false;
+  return revisionCreatedBy !== actorId || state === 'paused';
+}
+
+/**
+ * The detail to show after a command. Pause, resume and end leave the revision
+ * alone, so the current revision still describes the returned series row.
+ * Reauthorise appends a new revision, so the previous revision must not be
+ * paired with it: `null` asks the caller to reload the authoritative detail.
+ */
+export function detailAfterCommand(
+  action: RecurrenceCommandAction,
+  detail: RecurrenceSeriesDetail,
+  series: RecurrenceSeries,
+): RecurrenceSeriesDetail | null {
+  if (action === 'reauthorize') return null;
+  return { series, revision: detail.revision };
+}
+
 export function RecurrenceSection({
   api,
   projectId,
@@ -530,7 +576,9 @@ export function RecurrenceSection({
 }: RecurrenceScope) {
   const { t } = useTranslation('recurrence');
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [detail, setDetail] = useState<RecurrenceSeriesDetail | null>(null);
+  const [detailState, setDetailState] = useState<RecurrenceSeriesDetail | null>(
+    null,
+  );
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailFailure, setDetailFailure] = useState<string | null>(null);
   const [preview, setPreview] = useState<string[]>([]);
@@ -538,7 +586,21 @@ export function RecurrenceSection({
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState<'create' | 'edit' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const commandIntents = useRef<SubmittedIntent | null>(null);
+  // Command intents are kept per series and action, so a lost response for one
+  // series never rotates the key a retry of another series would resend.
+  const commandIntents = useRef(new Map<string, SubmittedIntent>());
+  // The latest selection, read by pending responses before they touch the view.
+  const activeScope = useRef(selectionScope(projectId, null));
+  activeScope.current = selectionScope(projectId, selectedId);
+
+  // A rendered detail is only ever the one the reader currently has open, so a
+  // transient previous detail can neither be shown nor acted on after a switch.
+  const detail =
+    detailState !== null &&
+    detailState.series.id === selectedId &&
+    detailState.series.project_id === projectId
+      ? detailState
+      : null;
 
   const collection = useCollection<RecurrenceSeriesListItem>(
     api,
@@ -557,14 +619,14 @@ export function RecurrenceSection({
   // A stale project switch must never show another project's series.
   useEffect(() => {
     setSelectedId(null);
-    setDetail(null);
+    setDetailState(null);
     setPreview([]);
     setForm(null);
     setNotice(null);
   }, [projectId]);
 
   useEffect(() => {
-    setDetail(null);
+    setDetailState(null);
     setDetailFailure(null);
     setPreview([]);
   }, [selectedId]);
@@ -586,7 +648,7 @@ export function RecurrenceSection({
         { signal: controller.signal },
       )
       .then((response) => {
-        if (!controller.signal.aborted) setDetail(response);
+        if (!controller.signal.aborted) setDetailState(response);
       })
       .catch((error: unknown) => {
         if (!aborted(error) && !controller.signal.aborted)
@@ -629,20 +691,27 @@ export function RecurrenceSection({
     return () => controller.abort();
   }, [api, projectId, detailSeries]);
 
-  const runCommand = async (
-    action: 'pause' | 'resume' | 'end' | 'reauthorize',
-  ) => {
+  const runCommand = async (action: RecurrenceCommandAction) => {
+    // The rendered detail is already selection-scoped, so a stale card can
+    // never issue a command against a series the reader has left.
     if (detail === null) return;
+    const scope = selectionScope(projectId, detail.series.id);
     setNotice(null);
     // The expected version is part of the intent, so an ambiguous response and
     // a retry resend the same command instead of a second, conflicting one.
-    const commandIntent = intentFor(commandIntents.current, {
-      project_id: projectId,
-      series_id: detail.series.id,
-      version: detail.series.version,
-      action,
-    });
-    commandIntents.current = commandIntent;
+    const intentKey = `${scope}/${action}`;
+    const commandIntent = intentFor(
+      commandIntents.current.get(intentKey) ?? null,
+      {
+        project_id: projectId,
+        series_id: detail.series.id,
+        version: detail.series.version,
+        action,
+      },
+    );
+    // A new version or body supersedes the previous key for this exact
+    // series and action; other series keep their own unresolved key.
+    commandIntents.current.set(intentKey, commandIntent);
     try {
       const series = await api.request(
         `/projects/${projectId}/recurrence-series/${encodeURIComponent(detail.series.id)}/${action}`,
@@ -654,19 +723,45 @@ export function RecurrenceSection({
           idempotencyKey: commandIntent.key,
         },
       );
-      setDetail({ series, revision: detail.revision });
+      // The reader may have opened another series while this was in flight; a
+      // late response must not overwrite that selection's detail or notice.
+      if (activeScope.current !== scope) return;
+      const next = detailAfterCommand(action, detail, series);
+      if (next === null) {
+        // The command appended a new revision: drop the stale pairing and read
+        // the authoritative detail, so the authoriser and controls are exact.
+        setDetailState(null);
+        setReload((value) => value + 1);
+      } else {
+        setDetailState(next);
+      }
       void collection.refresh();
+      // The command is known to have been applied, so its key is no longer
+      // needed; an ambiguous failure below keeps it for the retry.
+      commandIntents.current.delete(intentKey);
       if (action === 'reauthorize') setNotice(t('reauthorizeDone'));
     } catch (error) {
       if (aborted(error)) return;
+      if (activeScope.current !== scope) return;
       if (
         error instanceof ApiFailure &&
         error.code === 'conflict_stale_version'
       ) {
         setNotice(t('staleVersionNotice'));
         setReload((value) => value + 1);
+        commandIntents.current.delete(intentKey);
         return;
       }
+      if (
+        error instanceof ApiFailure &&
+        (error.status === 400 ||
+          error.status === 403 ||
+          error.status === 404 ||
+          error.status === 409)
+      )
+        // A definitive rejection: the command did not take effect, so the key
+        // is spent. Anything ambiguous keeps it for the retry.
+        commandIntents.current.delete(intentKey);
       setNotice(
         error instanceof ApiFailure ? errorCode(error) : 'network_error',
       );
@@ -884,7 +979,11 @@ export function RecurrenceSection({
                   {t('edit')}
                 </button>
               )}
-              {detail.revision.created_by_id !== actorId && (
+              {reauthorizeEligible(
+                detail.revision.created_by_id,
+                actorId,
+                detail.series.state,
+              ) && (
                 <button
                   className="button button-secondary"
                   type="button"

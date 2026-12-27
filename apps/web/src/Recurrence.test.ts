@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest';
 import type { RecurrenceSeriesDetail } from '@arkebraid/contracts';
 import {
   dateOnlyLabel,
+  detailAfterCommand,
   initialSeriesDraft,
   preferredTimezone,
+  reauthorizeEligible,
+  selectionScope,
   seriesCreatePayload,
   seriesEditPayload,
   todayInZone,
@@ -72,6 +75,77 @@ function detail(): RecurrenceSeriesDetail {
     },
   };
 }
+
+describe('reauthorizeEligible', () => {
+  const actor = '55555555-5555-4555-8555-555555555555';
+  const other = '66666666-6666-4666-8666-666666666666';
+
+  it('offers reauthorisation to the same author on a paused series', () => {
+    expect(reauthorizeEligible(actor, actor, 'paused')).toBe(true);
+  });
+
+  it('lets another writer take over a series it did not authorise', () => {
+    expect(reauthorizeEligible(other, actor, 'active')).toBe(true);
+    expect(reauthorizeEligible(other, actor, 'paused')).toBe(true);
+  });
+
+  it('keeps the same author on an active series to edit and pause instead', () => {
+    expect(reauthorizeEligible(actor, actor, 'active')).toBe(false);
+  });
+
+  it('never offers reauthorisation for an ended series', () => {
+    expect(reauthorizeEligible(other, actor, 'ended')).toBe(false);
+    expect(reauthorizeEligible(actor, actor, 'ended')).toBe(false);
+  });
+});
+
+describe('detailAfterCommand', () => {
+  const current = detail();
+  const paused = {
+    ...current.series,
+    state: 'paused' as const,
+    version: current.series.version + 1,
+  };
+
+  it('pairs a pause with the revision the command did not change', () => {
+    expect(detailAfterCommand('pause', current, paused)).toEqual({
+      series: paused,
+      revision: current.revision,
+    });
+  });
+
+  it('requires an authoritative reload after a reauthorise appends a revision', () => {
+    // Pairing the new series row with the previous revision would keep showing
+    // the old authoriser and revision number, so the caller must refetch.
+    expect(detailAfterCommand('reauthorize', current, paused)).toBeNull();
+  });
+
+  it('pairs resume and end the same way as pause', () => {
+    const resumed = { ...paused, state: 'active' as const, version: 6 };
+    const ended = { ...paused, state: 'ended' as const, version: 7 };
+    expect(detailAfterCommand('resume', current, resumed)?.series).toEqual(
+      resumed,
+    );
+    expect(detailAfterCommand('end', current, ended)?.series).toEqual(ended);
+  });
+});
+
+describe('selectionScope', () => {
+  const project = '33333333-3333-4333-8333-333333333333';
+  const series = '11111111-1111-4111-8111-111111111111';
+
+  it('separates projects and series so a late response cannot cross over', () => {
+    expect(selectionScope(project, series)).not.toBe(
+      selectionScope(project, null),
+    );
+    expect(selectionScope(project, series)).not.toBe(
+      selectionScope('99999999-9999-4999-8999-999999999999', series),
+    );
+    expect(selectionScope(project, series)).toBe(
+      selectionScope(project, series),
+    );
+  });
+});
 
 describe('seriesCreatePayload', () => {
   it('keeps exactly the daily cadence parameters', () => {
