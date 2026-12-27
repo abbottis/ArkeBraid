@@ -1340,6 +1340,15 @@ export async function taskListIn(
         : [selectorLifecycle];
   const labelId =
     !ready && list.label_id !== undefined ? uuid(list.label_id) : null;
+  const milestoneId =
+    !ready && list.milestone_id !== undefined ? uuid(list.milestone_id) : null;
+  // Only the optional planning selector adds the scoped association fragment and
+  // its bound parameter, so every default (including Ready/startup) keeps the
+  // exact prior query shape and parameter list.
+  const milestoneFilter =
+    milestoneId === null
+      ? ''
+      : 'AND EXISTS (SELECT 1 FROM public.task_milestone_links tml WHERE tml.workspace_id=t.workspace_id AND tml.project_id=t.project_id AND tml.task_id=t.id AND tml.milestone_id=$20::uuid)';
   const triage = !ready ? (list.triage ?? null) : null;
   const selector = {
     workspace_id: actor.workspaceId,
@@ -1357,6 +1366,7 @@ export async function taskListIn(
     ready: ready ? 'eligible_flat_leaf' : false,
     ...(parentId === undefined ? {} : { parent_id: parentId }),
     ...(labelId === null ? {} : { label_id: labelId }),
+    ...(milestoneId === null ? {} : { milestone_id: milestoneId }),
     ...(triage === null ? {} : { triage }),
     ...(manual ? { sort: 'manual' } : {}),
   };
@@ -1383,6 +1393,7 @@ export async function taskListIn(
     AND ($5::text IS NULL OR ($5='unassigned' AND t.assignee_id IS NULL) OR t.assignee_id::text=$5)
     AND ($15::text IS NULL OR ($15='root' AND t.parent_id IS NULL) OR t.parent_id=NULLIF($15,'root')::uuid)
     AND ($17::uuid IS NULL OR EXISTS (SELECT 1 FROM public.task_labels tl WHERE tl.workspace_id=t.workspace_id AND tl.project_id=t.project_id AND tl.task_id=t.id AND tl.label_id=$17::uuid))
+    ${milestoneFilter}
     AND ($18::text IS NULL OR ($18='ready_for_handoff' AND t.lifecycle='open' AND t.trashed_at IS NULL AND c.generation IS NULL AND children.child_count=0 AND mb.id IS NULL AND deps.blocking_prerequisite_count=0 AND NOT EXISTS (SELECT 1 FROM public.questions AS b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.task_id=t.id AND b.blocking AND b.state='open')) OR ($18='waiting_clarification' AND t.trashed_at IS NULL AND t.lifecycle IN ('open','in_progress') AND EXISTS (SELECT 1 FROM public.questions AS q WHERE q.workspace_id=t.workspace_id AND q.project_id=t.project_id AND q.task_id=t.id AND q.state='open')) OR ($18='blocked' AND t.trashed_at IS NULL AND t.lifecycle IN ('open','in_progress') AND (mb.id IS NOT NULL OR deps.blocking_prerequisite_count>0 OR EXISTS (SELECT 1 FROM public.questions AS b WHERE b.workspace_id=t.workspace_id AND b.project_id=t.project_id AND b.task_id=t.id AND b.blocking AND b.state='open'))))
     AND (NOT $11::boolean OR (t.version<$16::integer AND c.generation IS NULL AND children.child_count=0
     AND mb.id IS NULL AND deps.blocking_prerequisite_count=0 AND NOT EXISTS (
@@ -1425,6 +1436,7 @@ export async function taskListIn(
       labelId,
       triage,
       ECMASCRIPT_WHITESPACE_PATTERN,
+      ...(milestoneId === null ? [] : [milestoneId]),
     ],
   );
   const rows = result.rows.slice(0, options.limit);

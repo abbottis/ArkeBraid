@@ -497,6 +497,7 @@ const PARAMS = {
   decision_id: null,
   series_id: null,
   template_id: null,
+  milestone_id: null,
   channel: 'email',
 };
 
@@ -801,6 +802,7 @@ async function main() {
     PARAMS.reference_id = uuid();
     PARAMS.series_id = uuid();
     PARAMS.template_id = uuid();
+    PARAMS.milestone_id = uuid();
 
     server = await startServer(databaseUrl);
     const base = server.baseUrl;
@@ -976,6 +978,7 @@ async function main() {
     PARAMS.reference_id = uuid();
     PARAMS.series_id = uuid();
     PARAMS.template_id = uuid();
+    PARAMS.milestone_id = uuid();
     PARAMS.decision_id = scopeDecisionResponse.body.decision.id;
 
     const isDomainResourceScope = (operation) =>

@@ -323,6 +323,9 @@ export const taskListQuerySchema = z.strictObject({
   assignee_id: z.union([z.uuid(), z.literal('unassigned')]).optional(),
   parent_id: z.union([taskIdSchema, z.literal('root')]).optional(),
   label_id: labelIdSchema.optional(),
+  // Optional planning selector. Omitted means the exact prior unfiltered list;
+  // the scoped milestone association is checked in SQL before the keyset limit.
+  milestone_id: z.uuid().optional(),
   triage: taskTriageBucketSchema.optional(),
   sort: z.enum(['priority', 'manual']).optional(),
   trashed: z

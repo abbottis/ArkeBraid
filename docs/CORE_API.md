@@ -257,7 +257,10 @@ Access and filters precede limits. The default orders urgent/high/normal/low,
 then position, creation time and ID. Manual order uses position, creation
 time and ID. Continuation preserves database timestamp microseconds and is
 bound to caller, workspace, project, filters and manual sort. Reusing a
-cursor for another scope is 400.
+cursor for another scope is 400. An optional `milestone_id` (UUID) restricts
+results to tasks assigned to that project-scoped milestone; it is evaluated in
+SQL before pagination and, when omitted, leaves the default query shape and
+cursor fingerprint exactly as before.
 
 `GET /tasks/ready` accepts project_id, limit and cursor, requires write access
 and adds `scope: eligible_flat_leaf` and a `selection_reason` per item. It excludes
@@ -448,6 +451,44 @@ The standalone document and transport are documented in
 [TEMPLATES.md](TEMPLATES.md). MCP exposes bounded planning/full reads only:
 `list_project_templates` and `get_project_template`; standalone export and all
 writes remain HTTP-only.
+
+## Milestones
+
+A milestone is an optional, project-scoped authored group with a nullable
+date-only target. The REST surface is `/projects/{project_id}/milestones` for
+the milestone itself and `/tasks/{task_id}/milestone` for the one optional
+membership of an ordinary task. A task has at most one milestone; the
+association lives in its own table, so no existing task column, response field
+or patch shape changes.
+
+Reads are the ordinary project read surface and task read surface. Every write
+is the ordinary project or task write surface, and the domain kernel
+additionally requires a **live human session**; a named agent or owner API
+token can read but can never create, edit, archive, restore or assign. Create
+returns `201` with `Location`, `ETag` and `Idempotency-Replayed`. Metadata
+edits and archive/restore take the current version from `If-Match`; an
+already-matching archive state is a version-preserving no-op. Archiving keeps
+milestone identity and history, refuses new task additions and never changes
+task lifecycle, claims, dependencies, reviews or readiness.
+
+`PUT /tasks/{task_id}/milestone` takes the current task version from `If-Match`
+and an `Idempotency-Key`, accepts `{milestone_id}` or `{milestone_id: null}` to
+clear, and refuses a foreign, archived or missing milestone before any effect.
+Only a genuine change advances the task `ETag`; the response carries the task
+version from the same locked snapshot, so the read never re-locks. A
+no-op/replay returns the stored identical result.
+
+Listing accepts a project-pinned `limit` and `cursor` and returns summaries with
+a stable keyset cursor; archived milestones are strictly opt-in. Each record
+carries derived progress computed in SQL over assigned non-trashed tasks:
+`total` counts open/in-progress/done, `cancelled` is reported separately and
+never enters the denominator, and a group is `complete` only when it has at
+least one member and all are done, so an empty group is never complete.
+
+Full request/response shapes, cursor semantics and the progression rules are in
+[MILESTONES_API.md](MILESTONES_API.md). MCP exposes bounded planning/full reads
+only: `list_project_milestones`, `get_project_milestone`, `get_task_milestone`
+and `list_milestone_tasks`; all writes remain HTTP-only.
 
 ## Verification and recovery
 
