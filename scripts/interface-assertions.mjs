@@ -7258,6 +7258,22 @@ try {
           throw new Error(`timeline month ${monthStart} was never current`);
         };
 
+        // The WP13 fixture milestone was archived by the archive flow above, and
+        // this projection is correctly active-only, so it must not reappear.
+        // Create a separate active synthetic milestone on the identical authored
+        // day before the view mounts, instead of weakening the product to match
+        // the old fixture.
+        const activeMilestone = await coreApi(
+          'POST',
+          `/projects/${project.id}/milestones`,
+          {
+            name: 'WP15 active timeline milestone',
+            description: '',
+            target_date: '2027-03-05',
+          },
+        );
+        assert.equal(activeMilestone.state, 'active');
+        assert.equal(activeMilestone.target_date, '2027-03-05');
         await openTimelineMonth('2027-03-01');
         // An authored DATE keeps its day whatever the timezone is.
         await expect(page.getByTestId('timeline-range')).toContainText(
@@ -7269,11 +7285,16 @@ try {
         const timelineDay = page.getByTestId('timeline-day-2027-03-05');
         await expect(timelineDay).toBeVisible();
         await expect(
-          timelineDay.getByTestId(`timeline-milestone-${milestone.id}`),
+          timelineDay.getByTestId(`timeline-milestone-${activeMilestone.id}`),
         ).toHaveAttribute(
           'href',
-          `#projects/${project.id}/milestones/${milestone.id}`,
+          `#projects/${project.id}/milestones/${activeMilestone.id}`,
         );
+        // The archived milestone keeps its authored target but stays out of the
+        // active-only projection, and no other day group carries it either.
+        await expect(
+          page.getByTestId(`timeline-milestone-${milestone.id}`),
+        ).toHaveCount(0);
         const timelineTask = timelineDay.getByTestId(
           `timeline-task-${open.id}`,
         );
@@ -7297,7 +7318,7 @@ try {
           0,
         );
         await expect(
-          page.getByTestId(`timeline-milestone-${milestone.id}`),
+          page.getByTestId(`timeline-milestone-${activeMilestone.id}`),
         ).toBeVisible();
         await page.getByTestId('timeline-lifecycle').selectOption('open');
         await expect(timelineTask).toBeVisible();
