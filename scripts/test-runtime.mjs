@@ -343,20 +343,27 @@ function snapshotQuery({
       for (const column of additivePreviousColumns[table] ?? [])
         projection += `-'${column}'`;
     return (
-      "'" +
+      "('" +
       table +
       "',(SELECT COALESCE(jsonb_agg(payload ORDER BY payload::text),'[]'::jsonb) FROM (SELECT " +
       projection +
       ' AS payload FROM public.' +
       table +
-      ' t) stable)'
+      ' t) stable))'
     );
   });
   if (ledger)
     entries.push(
-      "'migrations',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY idx),'[]'::jsonb) FROM public.arkebraid_migrations t)",
+      "('migrations',(SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY idx),'[]'::jsonb) FROM public.arkebraid_migrations t))",
     );
-  return 'SELECT jsonb_build_object(' + entries.join(',') + ');';
+  // jsonb_object_agg over one VALUES row per table avoids jsonb_build_object's
+  // fixed argument arity, which PostgreSQL rejects with SQLSTATE 54023 once the
+  // business tables plus the migration ledger exceed 100 arguments.
+  return (
+    "SELECT COALESCE(jsonb_object_agg(name,payload),'{}'::jsonb) FROM (VALUES " +
+    entries.join(',') +
+    ') AS snapshot(name,payload);'
+  );
 }
 const previousSnapshot = (database = sourceDatabase, { raw = false } = {}) =>
   sql(
