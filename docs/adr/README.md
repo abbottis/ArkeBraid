@@ -7,6 +7,7 @@ alternative should be remembered. They are not a running log of every choice.
 
 - [0001 — Work record boundary](0001-work-record-boundary.md)
 - [0002 — Optional human review boundary](0002-task-review-boundary.md)
+- [0003 — Harness outcome trust boundary](0003-harness-outcome-trust.md)
 
 ## Decision template
 

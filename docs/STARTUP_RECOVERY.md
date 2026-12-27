@@ -291,6 +291,51 @@ completion, owner recovery and every sibling transition return
 returns to `open` on a change request. Pause and resume remain usable and only
 bump the task ETag, so a decision made after them uses the fresh version.
 
+### Cooperative outcome note (WP09B)
+
+A child or external run can leave an observation without a new event type. If
+you have existing scoped collaboration write authority, record one short,
+attributed ordinary comment on the actual task. Project write alone can be
+narrowed by capability, so authority over the task does not by itself guarantee
+authority to comment. This is cooperation, not verification and not a structured
+harness event.
+
+1. Re-read `get_task {task_id}` and compare the project scope and current
+   `active_claim.generation` with what you observed. If the generation changed, a
+   permitted historical note may identify the earlier observation on its
+   original task, clearly labeled as historical; it must not imply it describes
+   the new claim. Do not post after losing task scope, and do not act on a stale
+   generation.
+2. Post the note with `add_comment` or the owner UI. The MCP tool is available
+   in the `planning` and `full` profiles only. A worker without that authority
+   asks the owner to post it; do not broaden grants or profiles to make the note
+   possible.
+3. Retry the same intent and key within the existing 24-hour idempotency
+   window. Keep the note short and free of raw output, tokens, transcripts,
+   stack traces or unrelated identifiers.
+
+Keep three things separate in the note: the child or run outcome you observed,
+the parent's current claim status, and any human approval or decision. A missing
+report, an unreachable host or an uncertain outcome is not proof that a process
+died. A comment is not a structured event and has no generation precondition: it
+leaves the task version, claim, lifecycle and `last_progress_at` unchanged. It
+never releases a claim or completes a task, and this path adds no heartbeat,
+automatic release or callback.
+
+Real saved progress (`save_result`) and an explicit `handoff` keep their existing
+meanings. For a stuck claim, use the [manual owner recovery](EXECUTION_API.md)
+above; the owner releases and reassigns, or takes over. If a review request is
+pending, the task is deliberately `in_progress` with no claim and must not be
+treated as abandoned or re-claimed (see
+[review mode](#5-claim-execute-hand-off)). This note does not replace ordinary
+direct completion or `submit_task_review`.
+
+Worked example (placeholders only; no raw output):
+
+> Task `<task-id>`, claim generation `<generation>`: child session ended with a
+> reported failure at `<observed-at>`. Parent claim is still active; no human
+> decision recorded. Source: parent observation, not a verified harness callback.
+
 ## 7. Wrong generation, version or role
 
 - **Stale task version** → `409 conflict_stale_version`. Reload the task and

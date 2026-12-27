@@ -70,6 +70,30 @@ worktree and session names alone are not portable.
 current `expected_version`, and an `idempotency_key`; `result` is optional.
 After completion the task lifecycle is `done` and the generation is invalid.
 
+## Cooperative outcome note
+
+When a child or external run ends and the caller has existing scoped
+collaboration write authority, record one short attributed comment on the actual
+task rather than inventing a new event. Project write alone can be narrowed by
+capability, so authority over the task does not by itself guarantee authority to
+comment. If the caller cannot write a note, ask the owner to post it without
+broadening grants or profiles. Re-read `get_task` and compare the project scope
+and current `active_claim.generation` before posting about a claim. If the
+generation changed, a permitted historical note may identify the earlier
+observation on its original task, clearly labeled as historical; it must not
+imply it describes the new claim. Do not post after losing task scope.
+
+A comment has no generation fence and is neither verification nor a structured
+event. It leaves the task version, claim, lifecycle and progress timing
+unchanged, and it never releases a claim. Keep the child outcome, parent claim
+status and human approval separate; uncertainty is not proof of death. Real work
+still uses `save_result` or `handoff`; a stuck claim uses manual owner recovery,
+and a pending review is not abandoned. This note does not replace ordinary
+completion or `submit_task_review`.
+
+See the operational sequence in the public repository:
+https://github.com/abbottis/ArkeBraid/blob/main/docs/STARTUP_RECOVERY.md#cooperative-outcome-note-wp09b
+
 ## Questions
 
 `get_question` reports `state`, `version`, `answer_revision` and the current
