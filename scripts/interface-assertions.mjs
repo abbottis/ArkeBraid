@@ -5998,8 +5998,11 @@ try {
         .getAttribute('data-theme-preference');
       const previousViewport = page.viewportSize();
       const previousHash = await page.evaluate(() => window.location.hash);
+      // The settings UI saves a complete draft, so a later write can persist a
+      // transient locale/theme. Capture the durable profile before any change.
+      const durablePreferences = await apiPreferences();
       let previousTimezone = '';
-      let timezoneChanged = false;
+      let settingsWriteMayHaveRun = false;
       try {
         await settings();
         previousTimezone = await page
@@ -6009,8 +6012,8 @@ try {
         // series' zone really has to move.
         if (previousTimezone !== 'Europe/Berlin') {
           await page.getByTestId('timezone-input').fill('Europe/Berlin');
+          settingsWriteMayHaveRun = true;
           await save();
-          timezoneChanged = true;
         }
         await display('en', undefined);
         // The proposed first date follows the selected IANA preference, not the
@@ -6328,14 +6331,19 @@ try {
         await scanCurrent('WP12 recurring series');
         await screenshot('recurring-series-paused-phone-en-dark.png');
       } finally {
+        if (settingsWriteMayHaveRun) {
+          // A settings write persists the whole draft, so restore the durable
+          // locale, theme and timezone directly, then reload to resync the app.
+          await apiChange({
+            locale: durablePreferences.locale,
+            theme: durablePreferences.theme,
+            timezone: durablePreferences.timezone,
+          });
+          await page.reload({ waitUntil: 'domcontentloaded' });
+        }
         await page.setViewportSize(
           previousViewport ?? { width: 1440, height: 960 },
         );
-        await settings();
-        if (timezoneChanged) {
-          await page.getByTestId('timezone-input').fill(previousTimezone);
-          await save();
-        }
         if (previousHash !== '') await navigate(previousHash);
         await display(previousLocale, previousTheme);
       }
