@@ -232,11 +232,15 @@ async function reportFailure(caught) {
   }
 }
 
-async function check(name, operation, { responsive = false } = {}) {
+async function check(
+  name,
+  operation,
+  { responsive = false, networkFree = false } = {},
+) {
   if (focused && !responsive) return;
   currentCheck = name;
   currentScenario = '';
-  await paceApiTraffic();
+  if (!networkFree) await paceApiTraffic();
   await operation();
   passed += 1;
   console.log(`PASS ${name}`);
@@ -6829,7 +6833,7 @@ try {
       assert.equal(runtime.failedAssets, 0);
       assert.equal(runtime.externalRequests, 0);
     },
-    { responsive: true },
+    { responsive: true, networkFree: true },
   );
   await writeFile(
     join(fixture.screenshotDir, 'accessibility-summary.json'),
