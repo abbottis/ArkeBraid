@@ -1,12 +1,9 @@
 # Project portability
 
 Project export and import move a project's planning state between instances.
-The wire format is versioned. The **default export is the frozen V1 shape**, so
-a consumer written against V1 keeps its exact bytes, and a newer instance reads
-and imports that V1 bundle. A newer bundle uses an explicit opt-in schema with
-separate collections; an older strict reader is allowed to reject it, so a
-newer export is not promised to be readable by an older client. An older V1
-export is imported by a newer client.
+The wire format is versioned: the default export is the frozen V1 floor, and
+newer collections are reachable only through an explicit `format` selector, as
+described below.
 
 Project export/import moves **one project's versioned projections**, including
 identifiers and history, and intentionally omits active runtime state; it is not
@@ -27,9 +24,9 @@ bundle.
 | `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
 `GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`, `v5`, `v6`, `v7`, `v8`). The **default
-export is the frozen V1 shape** — adding a new collection never changes a V1
-response, so existing consumers and recorded fixtures keep their exact bytes.
-Only an explicit `format=v2` adds the newer collections (currently decisions,
+export is the frozen V1 shape**: adding a new collection never changes the V1
+shape, so a consumer written against V1 keeps the same fields. Only an explicit
+`format=v2` adds the newer collections (currently decisions,
 decision revisions, revision links and decision events). Explicit `format=v3`
 adds one full-fidelity `artifact_references` collection instead of the legacy
 `external_links` collection; there is no duplicate legacy link collection in a

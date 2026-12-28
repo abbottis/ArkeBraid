@@ -11,13 +11,13 @@ workflows. The compatible public shapes are documented separately in
 
 ## Trust boundaries
 
-| Boundary     | Principal                        | Authority that applies                                                                    |
-| ------------ | -------------------------------- | ----------------------------------------------------------------------------------------- |
-| Browser      | authenticated human owner/member | cookie session, CSRF on writes, workspace role, project ACL                               |
-| Named agent  | project-scoped Bearer credential | project `read`/`write` grant plus optional capability preset, enforced in the domain gate |
-| Worker       | server process                   | notification and webhook outbox, bounded retries and leases                               |
-| Database     | runtime role and migration role  | scoped grants, append-only triggers, no application bypass                                |
-| Supply chain | CI and release workflow          | SHA-pinned actions, immutable image digest                                                |
+| Boundary     | Principal                        | Authority that applies                                                                               |
+| ------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Browser      | authenticated human owner/member | cookie session, CSRF on writes, workspace role or project maintainer; owner for agent administration |
+| Named agent  | project-scoped Bearer credential | project `read`/`write` grant plus optional capability preset, enforced in the domain gate            |
+| Worker       | server process                   | notification and webhook outbox, bounded retries and leases                                          |
+| Database     | runtime role and migration role  | scoped grants, append-only triggers, no application bypass                                           |
+| Supply chain | CI and release workflow          | SHA-pinned actions, immutable image digest                                                           |
 
 ## Browser sessions and human authority
 
@@ -45,23 +45,29 @@ command; a new agent receives no project access automatically. See
 
 ## Membership and project access changes
 
-Project membership and explicit project grants are changed only by a human
-owner session (or the trusted local `access:admin` commands) under the same
-CSRF and Origin enforcement as other owner mutations. Composite foreign keys
-keep projects, people and memberships inside one workspace, and deletes are
-restrictive rather than cascading. Agent principals cannot administer members
-or grants. See [authorisation](AUTHORIZATION.md).
+Ordinary project-member administration — listing members, setting a human
+member's project role and removing a human member — is performed by an active
+human workspace owner **or** that project's active human maintainer, under the
+`project:maintain` policy and a live human session. The target is limited to
+human workspace members; an agent principal cannot be granted or removed this
+way. Agent credential and grant administration (creating a named agent, issuing
+or revoking its token, changing its project grant or capability preset) is
+owner-only and separate. Composite foreign keys keep projects, people and
+memberships inside one workspace, and deletes are restrictive rather than
+cascading. See [authorisation](AUTHORIZATION.md) and
+[agent administration](AGENT_ADMINISTRATION.md).
 
 ## Direct completion versus binding review, evidence and decisions
 
 A task completion recorded by a worker is a **direct completion**: one durable
-result per claim generation, kept out of audit metadata. It does not bind
-review, create evidence or change project policy. Human binding review, the
-evidence graph and decisions are separate, opt-in surfaces with their own
-append-only history and their own authority checks; a direct completion is
-never promoted into one of them. A cooperative outcome note is an ordinary
-attributed task comment and is not verification, not a structured event and not
-a release of the claim. See [execution](EXECUTION_API.md),
+result per claim generation, kept out of audit metadata, and that is its whole
+effect. It does not bind review, create evidence or change project policy. A
+binding review, an evidence record and a decision are separate record types,
+each with its own authority check and its own trigger-protected append-only
+table; they are not global feature flags that govern every change, and a direct
+completion is never promoted into one of them. A cooperative outcome note is an
+ordinary attributed task comment and is not verification, not a structured event
+and not a release of the claim. See [execution](EXECUTION_API.md),
 [review](REVIEW_API.md), [evidence](EVIDENCE_API.md),
 [decisions](DECISIONS_API.md), [ADR 0003](adr/0003-harness-outcome-trust.md) and
 [startup recovery](STARTUP_RECOVERY.md#cooperative-outcome-note-wp09b).
@@ -81,9 +87,10 @@ valid owner session. See [execution](EXECUTION_API.md).
 
 ## Export, import and restore provenance
 
-Project export is a credential-free projection. Import and restore require a
-current human workspace-owner cookie session, validate the whole bundle before
-any write, remap identities deterministically and never create users, memberships
+Project export is a credential-free projection. Project import — the portability
+project-bundle restore, not the operational database restore — requires a current
+human workspace-owner cookie session, validates the whole bundle before any
+write, remaps identities deterministically and never creates users, memberships
 or authority. Restored rows keep their source attribution separate from the
 local restore attribution, and a restored review or recurrence row is history
 only — it never becomes a live pending pointer or a schedulable series. Import
@@ -103,11 +110,22 @@ re-authoring readiness under a pending decision. See
 
 ## Optional captured context
 
-A claim may capture bounded context-snapshot metadata and, under an explicit
-owner opt-in, retained working rules and acceptance criteria. Context snapshots,
-their retained text and the per-project context policy are deliberately absent
-from every transfer format, project clone and template flow, so an export never
-reads those tables and an import never creates or changes them. See
+Every genuine fresh normal claim captures bounded context-snapshot metadata
+inside the claim transaction; the optional copy of working rules and acceptance
+criteria is captured only while the project's context policy is enabled, which
+is off by default. Context snapshots, their retained text and the per-project
+context policy are deliberately absent from every transfer format, project clone
+and template flow, so an export never reads those tables and an import never
+creates or changes them.
+
+Retained text is returned only to the original claimant with current task
+access, or to a current active human workspace owner or a current human
+maintainer of that exact project; the owner and maintainer shortcuts require a
+live human session, and every other reader gets a restricted state with no
+content or sizes. Cross-project upstream status is a boolean redaction marker,
+not a scoped read. Retention is bounded (256 captured claims and 8 MiB of
+retained text per project, 160,000 bytes per claim pair) with no pruning, and
+existing local copies and backups can persist after the policy is disabled. See
 [context snapshots](CONTEXT_SNAPSHOTS.md).
 
 ## Untrusted authored records and references
@@ -136,12 +154,18 @@ bindings are private. Delivery tests use local transport doubles. See
 
 ## Secret minimisation
 
-Secrets live in protected configuration, not in the database archive or the
-bundle. The session-signing secret is supplied by configuration and is not part
-of a backup. Token and session secrets are stored hashed, raw agent tokens are
-disclosed exactly once, and webhook secrets are encrypted. Startup diagnostics
-never print an original secret, a server body or a stack. See
-[authentication](AUTHENTICATION.md).
+The session-signing secret, application keys and other master keys live in
+protected configuration and are not part of a database archive or a project
+bundle. That is a different statement from "the database holds no secrets": the
+database archive contains hashed password and token credentials, hashed session
+lookup keys and CSRF/session state, encrypted webhook endpoint secrets (with a
+rotating previous secret) and encrypted MFA TOTP secrets, plus any opted-in
+retained context text. A backup must therefore be handled as sensitive data with
+the same care as the source database, and a restore can reinstate old credential
+and session state. Raw agent tokens are disclosed exactly once and stored only
+as hashes. The MCP adapter's invalid-configuration startup has been verified not
+to echo a credential; this is not a blanket claim about every runtime service's
+startup or request logging. See [authentication](AUTHENTICATION.md).
 
 ## Database roles and backup responsibility
 
@@ -156,10 +180,12 @@ application writes, **not** a privileged database attacker; a trusted
 administrator can disable or replace triggers for controlled maintenance.
 Backup uses the pinned PostgreSQL client's custom-format `pg_dump`; restore
 creates a new empty database and uses one transaction with error-stop, no owner
-restoration and no ACL restoration. Archives contain credential hashes, session
-and CSRF state and activity metadata, and a restore can reinstate old
-credential and revocation state, so restored sessions must be invalidated
-before real use. See [database privileges](DATABASE_PRIVILEGES.md),
+restoration and no ACL restoration. Archives contain credential hashes,
+session and CSRF state, encrypted webhook endpoint secrets (with a rotating
+previous secret), encrypted MFA TOTP secrets,
+activity metadata and any opted-in retained context text, and a restore can
+reinstate old credential and revocation state, so restored sessions must be
+invalidated before real use. See [database privileges](DATABASE_PRIVILEGES.md),
 [database](DATABASE.md) and the [operations runbook](operations-runbook.md).
 
 ## Supply chain: a digest is not provenance

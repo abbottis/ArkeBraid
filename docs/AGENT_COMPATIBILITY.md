@@ -17,29 +17,34 @@ skill directory without changing its instruction files.
 ## Compatibility and deprecation policy
 
 The public surface is the documented HTTP API, the MCP tool profiles and the
-portable export formats. Within one major version ArkeBraid keeps existing
-request and response shapes, enum values, error codes and target authorization
-unchanged, and additive fields are the only permitted growth: a new field is
-optional or nullable so a consumer that ignores it keeps working, and a removal
-or a breaking change requires a new major version.
+portable export formats. This policy records the compatibility that is actually
+implemented today; it does not promise a future rule, a sunset date or an
+immutable authorization boundary. A material compatibility change — removing a
+documented field, enum value, error code or target authorization check — is a
+separate decision requiring its own proposal and owner approval.
 
 - **Stable defaults.** `GET …/export` with no `format` is the frozen V1 shape,
   and the default request/response envelope, the legacy `external_links`
   collection, legacy claim behavior and server-side defaults are unchanged. V1
   is never re-versioned to carry a newer collection.
-- **Versioned opt-ins.** Newer collections are reachable only through an explicit
-  `format` selector (`v2`–`v8`) or a documented response opt-in. V8 task
-  estimates are a separate nullable planning projection and never enter an old
-  core task payload. Context-snapshot text is out of interchange and never enters
-  a project export; it may exist only in a local database backup.
-- **Human-owner restores.** Every import and restore requires a current human
-  workspace-owner session and the version-specific consent flags
+- **Explicit versioned opt-ins.** Newer collections are reachable only through
+  an explicit `format` selector (`v2`–`v8`) or a documented response opt-in, so
+  a strict reader that does not ask for them is unaffected. An optional field a
+  consumer ignores does not by itself make a newer shape compatible with an
+  older strict reader; V8 task estimates are a separate nullable planning
+  projection and never enter an old core task payload, and context-snapshot text
+  is out of interchange and never enters a project export.
+- **Project import, not operational restore.** Every project import requires a
+  current human workspace-owner session and the version-specific consent flags
   (`restore_decisions` for V2–V4, plus `restore_reviews`, `restore_recurrence`,
-  `restore_milestones` and `restore_estimates` for V8). No selector or token can
-  restore authority.
-- **Versioning is not a removal date.** This policy states the current guarantee;
-  it does not schedule a future removal, promise a sunset date or grant any
-  permission. No timeline is approved here.
+  `restore_milestones` and `restore_estimates` for V8). This is the portability
+  project-bundle restore; the operational database restore is separate and is
+  described in [DATABASE.md](DATABASE.md). No selector or token can restore
+  authority.
+- **Confirmed additivity.** The published v0.3.0 tool names remain in each
+  profile and the default profile behavior is unchanged; additions are additive
+  within the current line. This records what is observed, not a rule about
+  future versions.
 
 The published v0.3.0 default V1 export shape is frozen as a fixture and
 re-parsed by the current contract schemas in
