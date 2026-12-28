@@ -281,13 +281,17 @@ jobs:
           node scripts/qualification-guards.mjs signature \
             --file "$RUNNER_TEMP/signature.json" --digest "$CANDIDATE_DIGEST"
 
+      # Both attestations are stored in the GitHub attestation store, not in the
+      # registry: the two attest steps above set push-to-registry: false. The
+      # verification therefore scopes the lookup to the repository instead of
+      # asking the registry for a bundle.
       - name: Verify the provenance and SPDX attestations separately
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh attestation verify "oci://$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
-            --bundle-from-oci \
+            --repo abbottis/ArkeBraid \
             --predicate-type https://slsa.dev/provenance/v1 \
             --signer-workflow abbottis/ArkeBraid/.github/workflows/qualify-oci.yml \
             --source-ref refs/heads/main \
@@ -296,7 +300,7 @@ jobs:
             --deny-self-hosted-runners \
             --format json >"$RUNNER_TEMP/provenance.json"
           gh attestation verify "oci://$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
-            --bundle-from-oci \
+            --repo abbottis/ArkeBraid \
             --predicate-type https://spdx.dev/Document \
             --signer-workflow abbottis/ArkeBraid/.github/workflows/qualify-oci.yml \
             --source-ref refs/heads/main \
