@@ -331,19 +331,23 @@ and optional; final release and publication remain owner-approved.
   ADR and owner approval; that fixture alone does not reopen or approve them.
   See [ADR 0003](adr/0003-harness-outcome-trust.md) and
   [agent compatibility](AGENT_COMPATIBILITY.md#cooperative-outcome-notes-wp09b).
-- **Extended client interoperability and simplified onboarding (WP16).**
-  Proposed. The documented onboarding builds only the pinned adapter and its
-  contracts dependency from a clean frozen install and verifies the connection
-  with the existing read-only check before any write; the `core`, `planning` and
-  `full` profiles, the nine skills and the existing tool and response contracts
-  are unchanged. Additional client runtimes remain proposed and are recorded
-  with their own evidence in the
-  [compatibility matrix](AGENT_COMPATIBILITY.md); no runtime is claimed without
-  a matching client-specific record. An ARM64 onboarding path is not evaluated:
-  the release workflow publishes a Linux x86-64 image and no ARM64 base image,
-  runner or digest has been tested.
+- **Simplified local stdio onboarding (WP16).** Implemented; publication
+  pending. The [Quickstart](QUICKSTART.md) builds only the pinned adapter and
+  its contracts dependency from a clean frozen install, registers the `planning`
+  profile for the read-only example, and verifies identity, project access and
+  the narrower Read grant on the ready queue before any write. The `core`,
+  `planning` and `full` profiles, the nine skills and the existing tool and
+  response contracts are unchanged. The
+  [compatibility matrix](AGENT_COMPATIBILITY.md) separates the protocol-level
+  SDK verification from the native client records.
+- **Additional client interoperability (WP16).** Proposed. Verify the remaining
+  native clients with the same read-only procedure and record each with its own
+  version and evidence; no runtime is claimed without a matching record.
 - **Remote MCP evaluation (WP16).** Proposed, evaluation only. Assess remote MCP
   transport before committing to it.
+- **ARM64 onboarding evaluation (WP16).** Proposed, evaluation only. The release
+  workflow publishes a Linux x86-64 image; no ARM64 base image, runner or digest
+  has been tested.
 - **API and MCP compatibility policy (WP16, WP17).** Proposed. A documented
   policy for keeping the HTTP API and the MCP surface aligned as both evolve.
 

@@ -17,11 +17,11 @@ The trusted local [credential CLI](AUTHENTICATION.md) and
 
 Supply these variables to the client from its protected local configuration.
 
-| Variable                | Value                                                                                                                                                            |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ARKEBRAID_API_URL`     | API origin, for example `https://planner.example.com`. Use HTTP only on loopback for local development.                                                          |
-| `ARKEBRAID_API_TOKEN`   | The token issued to the named agent.                                                                                                                             |
-| `ARKEBRAID_MCP_PROFILE` | Optional profile: core (32 worker tools, recommended default in client setups), planning (77 tools), or full (all 83 tools; fallback default in 0.x when unset). |
+| Variable                | Value                                                                                                                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ARKEBRAID_API_URL`     | API origin, for example `https://planner.example.com`. Use HTTP only on loopback for local development.                                                                                             |
+| `ARKEBRAID_API_TOKEN`   | The token issued to the named agent.                                                                                                                                                                |
+| `ARKEBRAID_MCP_PROFILE` | Optional: `core` (32 worker tools, recommended default in client setups), `planning` (77 tools) or `full` (all 83 tools). Omitted or blank selects `full`; any other non-empty value stops startup. |
 
 ## Run from Pi
 
@@ -68,27 +68,37 @@ permission.
   registration convenience only: the API authorizes every call for the
   authenticated principal, so a registered tool never grants a right.
 - **Identity.** `get_me {}` returns the caller principal. `401 unauthenticated`
-  means the token or registration is wrong.
-- **Project access.** `get_project_context {project_id}` reports the caller's
-  ready queue; `ready_tasks.status: "forbidden"` means the connection works but
-  the grant does not reach that project. `get_project {project_id}` returning
-  `403 forbidden` or `404 not_found` is a denied scope, not a setup failure.
-- **Installation versus permission.** A missing or invalid `ARKEBRAID_API_URL`,
-  `ARKEBRAID_API_TOKEN` or `ARKEBRAID_MCP_PROFILE` stops the adapter at startup
-  with a short message on stderr and no MCP stdout, so the client reports a
-  server that could not start. A reachable adapter that returns a tool error
-  with a shared `code` and HTTP `status` is an access or contract result.
+  means the credential was rejected or revoked, or the registration points at
+  another workspace.
+- **Project access.** A Read grant reaches its own project: `get_project` for
+  that id returns it, and `get_project_context` returns the same project with
+  `ready_tasks.status: "forbidden"`, because the executable ready queue needs
+  project Write. That forbidden section is a narrower grant, not a denied
+  project. A project the caller cannot see at all returns `404 not_found` for
+  both calls, and a write tool on a Read grant returns `403 forbidden`.
+- **Installation versus permission.** Startup reads the required
+  `ARKEBRAID_API_URL` and `ARKEBRAID_API_TOKEN` and the optional
+  `ARKEBRAID_MCP_PROFILE`. A missing or syntactically invalid origin or token, or
+  a non-empty profile that is not `core`, `planning` or `full`, stops the adapter
+  at startup with a short message on stderr and no MCP stdout, so the client
+  reports a server that could not start. An omitted or blank profile is valid
+  and selects `full`.
+- **Three different failures.** Keep them apart. A rejected or revoked token is
+  `401 unauthenticated`. A reachable adapter that returns a tool error with a
+  shared `code` and HTTP `status` is an access or contract result. A client that
+  cannot reach the origin at all gets `network_error` or `request_timeout` with
+  no status.
 - **Restart.** Each client start launches a fresh adapter process, so a changed
   environment or profile is picked up by restarting or reloading the client, and
   the new process re-registers the selected profile's tool set.
 
 ## Tools and resources
 
-The adapter registers the tools selected by `ARKEBRAID_MCP_PROFILE` and
-available to the authenticated principal; the group table below shows the full
-surface. Commands that require the human
-workspace owner are documented as source-backed exclusions below rather than
-exposed as tools that would always be denied.
+Tool registration follows `ARKEBRAID_MCP_PROFILE` alone and does not depend on
+the principal: the API checks live access for the authenticated token on every
+call. The group table below shows the full surface. Commands that require the
+human workspace owner are documented as source-backed exclusions below rather
+than exposed as tools that would always be denied.
 
 | Group                          | Tools                                                                                                                                                                                                                                                        |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
