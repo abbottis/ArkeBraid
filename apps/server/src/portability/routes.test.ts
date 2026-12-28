@@ -390,7 +390,7 @@ describe('portability HTTP integration', () => {
   it('rejects an unsupported export format', async () => {
     const result = await request({
       method: 'GET',
-      url: `${exportUrl}?format=v8`,
+      url: `${exportUrl}?format=v9`,
     });
     expect(result.statusCode).toBe(400);
     expect(result.json().error.code).toBe('validation_failed');
