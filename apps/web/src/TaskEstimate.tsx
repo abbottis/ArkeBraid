@@ -64,6 +64,22 @@ export function estimateIntent(
 }
 
 /**
+ * Only a server answer settles a write. The API client reports a transport
+ * failure as `ApiFailure('network_error', 0)`, and a request that never
+ * completed may still have been committed, so status 0 keeps the intent (and
+ * its replay key) instead of clearing it. A real 4xx settles the write; 429
+ * and 5xx stay uncertain so the same command can be retried.
+ */
+export function settledWriteFailure(failure: unknown): boolean {
+  return (
+    failure instanceof ApiFailure &&
+    failure.status >= 400 &&
+    failure.status < 500 &&
+    failure.status !== 429
+  );
+}
+
+/**
  * One place decides which controls are usable, so an uncertain write freezes
  * editing and clearing while leaving exactly one retry available once no
  * request is in flight. `pending` is a retained intent; `inFlight` is a live
@@ -412,16 +428,14 @@ export function TaskEstimate({
       onChanged();
     } catch (failure) {
       if (aborted(failure) || request.signal.aborted) return;
-      const definitive =
-        failure instanceof ApiFailure &&
-        failure.status < 500 &&
-        failure.status !== 429;
+      const definitive = settledWriteFailure(failure);
       draftStore.updateEstimate(projectId, taskId, {
         error: errorCode(failure),
         ...(definitive ? { pending: null } : {}),
       });
       if (
         definitive &&
+        failure instanceof ApiFailure &&
         (failure.code === 'conflict_stale_version' ||
           failure.status === 401 ||
           failure.status === 403 ||

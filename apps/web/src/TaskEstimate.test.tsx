@@ -9,8 +9,10 @@ import {
   estimateIntent,
   formatEstimateMinutes,
   parseEstimateInput,
+  settledWriteFailure,
 } from './TaskEstimate.js';
 import { DraftStore, emptyEstimate, type EstimateDraft } from './drafts.js';
+import { ApiFailure } from './api.js';
 
 const en = await createI18n('en');
 const de = await createI18n('de');
@@ -131,6 +133,41 @@ describe('estimate command intent', () => {
     expect(
       estimateIntent({ estimate_minutes: 15 }, retained, freshKey, 3),
     ).toEqual({ key: 'fresh-key', version: 3, body: { estimate_minutes: 15 } });
+  });
+});
+
+describe('estimate write outcome settlement', () => {
+  it('keeps the intent when the transport never answered', () => {
+    // ApiClient maps a fetch failure to this exact failure: the request may
+    // still have been committed, so the intent and its replay key stay.
+    expect(settledWriteFailure(new ApiFailure('network_error', 0))).toBe(false);
+  });
+
+  it('keeps the intent for a rate limit and a server failure', () => {
+    expect(settledWriteFailure(new ApiFailure('rate_limited', 429))).toBe(
+      false,
+    );
+    expect(settledWriteFailure(new ApiFailure('internal_error', 500))).toBe(
+      false,
+    );
+    expect(settledWriteFailure(new ApiFailure('unavailable', 503))).toBe(false);
+  });
+
+  it('settles an ordinary definitive denial or stale version', () => {
+    expect(settledWriteFailure(new ApiFailure('unauthorized', 401))).toBe(true);
+    expect(settledWriteFailure(new ApiFailure('forbidden', 403))).toBe(true);
+    expect(settledWriteFailure(new ApiFailure('not_found', 404))).toBe(true);
+    expect(
+      settledWriteFailure(new ApiFailure('conflict_stale_version', 409)),
+    ).toBe(true);
+    expect(settledWriteFailure(new ApiFailure('validation_failed', 400))).toBe(
+      true,
+    );
+  });
+
+  it('never settles a failure that is not an API answer', () => {
+    expect(settledWriteFailure(new TypeError('fetch failed'))).toBe(false);
+    expect(settledWriteFailure(undefined)).toBe(false);
   });
 });
 
