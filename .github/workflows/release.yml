@@ -13,10 +13,22 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  # The one image this workflow publishes. The beta path is closed to this
+  # repository and to the single authorised beta tag in
+  # scripts/check-release-version.mjs.
+  BETA_IMAGE: ghcr.io/abbottis/arkebraid
+  SYFT_VERSION: '1.58.0'
+  SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+  COSIGN_VERSION: '3.1.7'
+  COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+
 jobs:
   publish:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,16 +52,21 @@ jobs:
           gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" \
             -f check_name=baseline --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion' \
             | grep -Fx success
-      # A beta prerelease must be traceable to the exact successful protected
-      # `main` push of ci.yml, and the live tag must still peel to the commit
-      # being built. Stable tags keep the existing checks above.
-      - name: Verify the beta tag and the protected main push run
+      # A beta prerelease is published only under the exact authorised beta tag
+      # of this repository, and only while the live tag still peels to the
+      # commit that already passed the protected `main` push of ci.yml. Stable
+      # tags keep the checks above and never enter this step.
+      - name: Verify the authorised beta tag and the protected main push run
         if: contains(github.ref_name, '-')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          node scripts/check-release-version.mjs tag-commit "$GITHUB_REF_NAME"
-          node scripts/check-release-version.mjs beta-ci
+        run: node scripts/check-release-version.mjs beta-authority
+      # Refuse to overwrite a published beta image. Only a missing tag permits
+      # publication; an existing image is never replaced and any other registry
+      # answer fails closed instead of being treated as absent.
+      - name: Refuse an existing beta image
+        if: contains(github.ref_name, '-')
+        run: node scripts/check-release-version.mjs beta-image --tag "$GITHUB_REF_NAME"
       - name: Build and verify the runtime image
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
@@ -59,11 +76,14 @@ jobs:
             --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
             --tag "$image" .
           ARKEBRAID_IMAGE="$image" node scripts/smoke-compose.mjs
-      # A beta prerelease tag (vX.Y.Z-beta.N) is published as a pre-release that
-      # is never marked Latest. Stable tags keep the existing Latest behaviour.
-      # The image is only ever pushed under the distinct versioned tag, never a
-      # mutable stable alias such as latest or vMAJOR.MINOR.
-      - name: Publish the image and GitHub release
+      # A beta prerelease tag (vX.Y.Z-beta.N) is pushed under its distinct
+      # versioned tag only, never a mutable stable alias such as latest or
+      # vMAJOR.MINOR, and its validated registry digest is handed to the signing
+      # job. The GitHub prerelease is created later by the release job, after
+      # independent verification. Stable tags keep the existing push and Latest
+      # behaviour.
+      - name: Publish the image and the release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ contains(github.ref_name, '-') }}
@@ -75,9 +95,313 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
-          args=(--verify-tag --generate-notes)
+          digest="${digest##*@}"
           if [ "$PRERELEASE" = "true" ]; then
-            args+=(--prerelease --latest=false)
+            node scripts/check-release-version.mjs beta-digest \
+              --tag "$GITHUB_REF_NAME" --digest "$digest"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+              --notes "Container image: \`$image\` (immutable reference: \`$digest\`)."
           fi
-          gh release create "$GITHUB_REF_NAME" "${args[@]}" \
-            --notes "Container image: \`$image\` (immutable reference: \`$digest\`)."
+          printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
+
+  # Beta only. This job holds the OIDC and attestation authority but builds
+  # nothing: it signs the immutable digest that the publish job handed off and
+  # stores the SLSA provenance and the image-derived SPDX document as GitHub
+  # attestations. Verification and release finalisation are separate jobs, so
+  # no signing step can also verify or publish a release.
+  sign:
+    name: Sign and attest the beta image
+    needs: publish
+    if: contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      BETA_DIGEST: ${{ needs.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Guard the authorised beta tag, digest and protected source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/check-release-version.mjs beta-authority
+          node scripts/check-release-version.mjs beta-digest \
+            --tag "$GITHUB_REF_NAME" --digest "$BETA_DIGEST"
+      - name: Install pinned Syft and Cosign
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/release-bin"
+          mkdir -p "$bin"
+          curl -fsSLO \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$SYFT_SHA256" "syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+            | sha256sum --check --strict
+          tar -xzf "syft_${SYFT_VERSION}_linux_amd64.tar.gz" -C "$bin" syft
+          curl -fsSLo "$bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          printf '%s  %s\n' "$COSIGN_SHA256" "$bin/cosign" | sha256sum --check --strict
+          chmod 0755 "$bin/cosign"
+          printf '%s\n' "$bin" >>"$GITHUB_PATH"
+          "$bin/syft" version
+          "$bin/cosign" version
+      - name: Pull, describe and sign the beta image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$BETA_IMAGE@$BETA_DIGEST"
+          syft "docker:$BETA_IMAGE@$BETA_DIGEST" \
+            --output "spdx-json=$RUNNER_TEMP/beta.spdx.json"
+          node scripts/check-release-version.mjs beta-spdx \
+            --file "$RUNNER_TEMP/beta.spdx.json" --digest "$BETA_DIGEST"
+          cosign sign --yes "$BETA_IMAGE@$BETA_DIGEST"
+      - name: Attest the SLSA build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-digest: ${{ env.BETA_DIGEST }}
+          subject-name: ${{ env.BETA_IMAGE }}
+          push-to-registry: false
+      - name: Attest the image-derived SPDX document
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-digest: ${{ env.BETA_DIGEST }}
+          subject-name: ${{ env.BETA_IMAGE }}
+          sbom-path: ${{ runner.temp }}/beta.spdx.json
+          push-to-registry: false
+
+  # Beta only. This job holds no OIDC and no write permission at all, so no
+  # verification step can mint an identity or write anything. It re-checks the
+  # published boundary, verifies the keyless signature against the exact
+  # tag-workflow identity, issuer, ref, commit and trigger, verifies the
+  # provenance and SPDX attestations separately, and runs negative controls
+  # against the same real evidence before the release job may finalise.
+  verify:
+    name: Verify the beta image and its attestations
+    needs: [publish, sign]
+    if: contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      attestations: read
+      checks: read
+      contents: read
+      packages: read
+    outputs:
+      verified: ${{ steps.result.outputs.verified }}
+    env:
+      BETA_DIGEST: ${{ needs.publish.outputs.digest }}
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Install pinned Cosign
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/release-bin"
+          mkdir -p "$bin"
+          curl -fsSLo "$bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          printf '%s  %s\n' "$COSIGN_SHA256" "$bin/cosign" | sha256sum --check --strict
+          chmod 0755 "$bin/cosign"
+          printf '%s\n' "$bin" >>"$GITHUB_PATH"
+          "$bin/cosign" version
+      - name: Re-check the published beta boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node scripts/check-release-version.mjs beta-authority
+          node scripts/check-release-version.mjs beta-digest \
+            --tag "$GITHUB_REF_NAME" --digest "$BETA_DIGEST"
+      - name: Verify the keyless signature and its identity
+        run: |
+          set -euo pipefail
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+          cosign verify \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-ref "$GITHUB_REF" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "push" \
+            --output json "$BETA_IMAGE@$BETA_DIGEST" >"$RUNNER_TEMP/signature.json"
+          node scripts/check-release-version.mjs beta-signature \
+            --file "$RUNNER_TEMP/signature.json" \
+            --digest "$BETA_DIGEST" --image "$BETA_IMAGE"
+      # Both attestations are stored in the GitHub attestation store, not in the
+      # registry: the two attest steps above set push-to-registry: false. The
+      # verification therefore scopes the lookup to the repository instead of
+      # asking the registry for a bundle.
+      - name: Verify the provenance and SPDX attestations separately
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$BETA_IMAGE@$BETA_DIGEST" \
+            --repo "$GITHUB_REPOSITORY" \
+            --predicate-type https://slsa.dev/provenance/v1 \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "$GITHUB_REF" \
+            --source-digest "$GITHUB_SHA" \
+            --cert-oidc-issuer "$OIDC_ISSUER" \
+            --deny-self-hosted-runners \
+            --format json >"$RUNNER_TEMP/provenance.json"
+          gh attestation verify "oci://$BETA_IMAGE@$BETA_DIGEST" \
+            --repo "$GITHUB_REPOSITORY" \
+            --predicate-type https://spdx.dev/Document \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "$GITHUB_REF" \
+            --source-digest "$GITHUB_SHA" \
+            --cert-oidc-issuer "$OIDC_ISSUER" \
+            --deny-self-hosted-runners \
+            --format json >"$RUNNER_TEMP/spdx-attestation.json"
+          node scripts/check-release-version.mjs beta-provenance \
+            --file "$RUNNER_TEMP/provenance.json" \
+            --out "$RUNNER_TEMP/attestation-bundle.json" \
+            --digest "$BETA_DIGEST"
+          printf 'SLSA provenance and SPDX attestations verified separately.\n' \
+            >>"$GITHUB_STEP_SUMMARY"
+      # Negative controls against the same real evidence. Each must fail for the
+      # intended policy reason, never for a transport, argument or bundle-format
+      # reason.
+      - name: Reject a wrong identity and a wrong subject
+        run: |
+          set -euo pipefail
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+
+          if cosign verify \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-ref "refs/heads/main" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "push" \
+            "$BETA_IMAGE@$BETA_DIGEST" >"$RUNNER_TEMP/wrong-identity.log" 2>&1; then
+            printf 'cosign accepted a wrong expected identity.\n' >&2
+            exit 1
+          fi
+          grep -Fq "none of the expected identities matched what was in the certificate" \
+            "$RUNNER_TEMP/wrong-identity.log"
+
+          # The bundle is taken only from the trusted positive provenance verify
+          # result above, never from the raw attestation listing, which answers
+          # with a temporary signed bundle pointer instead of a bundle object.
+          # Reusing one real bundle makes the subject negative below
+          # attributable to the digest claim alone.
+          cosign verify-blob-attestation \
+            --bundle "$RUNNER_TEMP/attestation-bundle.json" \
+            --type slsaprovenance1 \
+            --digest "${BETA_DIGEST#sha256:}" \
+            --digestAlg sha256 \
+            --check-claims \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-ref "$GITHUB_REF" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "push" \
+            >"$RUNNER_TEMP/claim-positive.log" 2>&1
+
+          if cosign verify-blob-attestation \
+            --bundle "$RUNNER_TEMP/attestation-bundle.json" \
+            --type slsaprovenance1 \
+            --digest "$(printf '%064d' 0)" \
+            --digestAlg sha256 \
+            --check-claims \
+            --certificate-identity "$identity" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
+            --certificate-github-workflow-ref "$GITHUB_REF" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "push" \
+            >"$RUNNER_TEMP/claim-negative.log" 2>&1; then
+            printf 'cosign accepted a wrong digest claim for the real bundle.\n' >&2
+            exit 1
+          fi
+          if grep -Eqi "timeout|no such host|connection refused|i/o timeout" \
+            "$RUNNER_TEMP/claim-negative.log"; then
+            printf 'The subject-claim check failed for a transport reason.\n' >&2
+            exit 1
+          fi
+          grep -Fq "provided artifact digest does not match any digest in statement" \
+            "$RUNNER_TEMP/claim-negative.log"
+
+          printf 'Wrong identity and wrong subject were rejected.\n' \
+            >>"$GITHUB_STEP_SUMMARY"
+      - name: Record the verification result
+        id: result
+        run: printf 'verified=true\n' >>"$GITHUB_OUTPUT"
+
+  # Beta only. Finalisation is separate from signing authority: this job holds
+  # `contents: write` only, no OIDC and no package write, and it runs only after
+  # the read-only verification job reported success. It creates the GitHub
+  # prerelease for the same verified tag, never as Latest, and never moves a tag
+  # or an alias.
+  release:
+    name: Create the beta prerelease
+    needs: [publish, verify]
+    if: contains(github.ref_name, '-') && needs.verify.outputs.verified == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      BETA_DIGEST: ${{ needs.publish.outputs.digest }}
+      VERIFIED: ${{ needs.verify.outputs.verified }}
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Re-check the verified beta boundary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/check-release-version.mjs beta-authority
+          node scripts/check-release-version.mjs beta-finalisation \
+            --digest "$BETA_DIGEST" --verified "$VERIFIED"
+      - name: Create the beta prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+          notes="Beta prerelease of ArkeBraid ${GITHUB_REF_NAME}.
+
+          - Container image: \`${BETA_IMAGE}:${GITHUB_REF_NAME}\`
+          - Immutable digest: \`${BETA_DIGEST}\`
+          - Signer identity: \`${identity}\`
+          - OIDC issuer: \`${OIDC_ISSUER}\`
+          - Attestations: SLSA build provenance and image-derived SPDX, verified separately.
+          - Verified by a read-only job with no signing authority.
+
+          Pin consumers to the digest above. A digest from the private candidate
+          qualification workflow is a different artifact and is not evidence for
+          this release."
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag --generate-notes --prerelease --latest=false \
+            --notes "$notes"

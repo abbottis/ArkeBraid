@@ -14,12 +14,26 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import {
+  assertAuthorisedBetaTag,
+  assertBetaFinalisation,
+  assertBetaImageAbsent,
   assertProtectedMainCheck,
   assertProtectedMainRun,
+  assertReleaseProvenanceStatement,
+  assertReleaseSignatureBundle,
+  assertReleaseSpdxDocument,
   assertReleaseTag,
   assertReleaseVersion,
+  assertResolvedDigest,
   assertTagPeelsToCommit,
+  classifyReleaseTag,
   classifyReleaseVersion,
+  digestHex,
+  requireDigest,
+  CANONICAL_IMAGE,
+  CANONICAL_REPOSITORY,
+  OIDC_ISSUER,
+  PROVENANCE_PREDICATE,
 } from './check-release-version.mjs';
 
 const rootVersion = JSON.parse(
@@ -288,4 +302,519 @@ test('the CLI enforces an aligned beta manifest and rejects drift and mismatch',
   const stableMismatch = runIn(fixture, ['v0.0.1']);
   assert.notEqual(stableMismatch.status, 0);
   assert.match(stableMismatch.stderr, /must match v0\.3\.0/);
+});
+
+// --- Offline matrix: beta routing, digest binding and sequencing ----------
+
+const DIGEST = `sha256:${'c'.repeat(64)}`;
+const OTHER_DIGEST = `sha256:${'d'.repeat(64)}`;
+
+const spdxDocument = (overrides = {}) => ({
+  spdxVersion: 'SPDX-2.3',
+  relationships: [
+    { relationshipType: 'DESCRIBES', relatedSpdxElement: 'SPDXRef-Container' },
+  ],
+  packages: [
+    {
+      SPDXID: 'SPDXRef-Container',
+      primaryPackagePurpose: 'CONTAINER',
+      checksums: [{ algorithm: 'SHA256', checksumValue: 'c'.repeat(64) }],
+      externalRefs: [
+        {
+          referenceType: 'purl',
+          referenceLocator: `pkg:oci/arkebraid@${DIGEST}`,
+        },
+      ],
+    },
+    {
+      SPDXID: 'SPDXRef-Application',
+      externalRefs: [
+        { referenceType: 'purl', referenceLocator: 'pkg:npm/example@1.0.0' },
+      ],
+    },
+    {
+      SPDXID: 'SPDXRef-OperatingSystem',
+      externalRefs: [
+        { referenceType: 'purl', referenceLocator: 'pkg:deb/debian@12' },
+      ],
+    },
+  ],
+  ...overrides,
+});
+
+const signaturePayload = (overrides = {}) => [
+  {
+    critical: {
+      type: 'https://sigstore.dev/cosign/sign/v1',
+      image: { 'docker-manifest-digest': DIGEST },
+      identity: { 'docker-reference': `${CANONICAL_IMAGE}@${DIGEST}` },
+    },
+    optional: { Issuer: OIDC_ISSUER },
+    ...overrides,
+  },
+];
+
+const provenanceResult = (statementOverrides = {}) => {
+  const statement = {
+    predicateType: PROVENANCE_PREDICATE,
+    subject: [{ name: CANONICAL_IMAGE, digest: { sha256: 'c'.repeat(64) } }],
+    ...statementOverrides,
+  };
+  return [
+    {
+      attestation: {
+        bundle: {
+          dsseEnvelope: {
+            payload: Buffer.from(JSON.stringify(statement)).toString('base64'),
+          },
+        },
+      },
+    },
+  ];
+};
+
+test('routes a release tag to stable, beta or undefined', () => {
+  assert.equal(classifyReleaseTag('v0.3.0'), 'stable');
+  assert.equal(classifyReleaseTag('v1.0.0-beta.1'), 'beta');
+  assert.equal(classifyReleaseTag('v1.0.0-beta.10'), 'beta');
+  assert.equal(classifyReleaseTag('v1.0.0-alpha.1'), undefined);
+  assert.equal(classifyReleaseTag('1.0.0-beta.1'), undefined);
+  assert.equal(classifyReleaseTag('v1.0.0-beta.01'), undefined);
+  assert.equal(classifyReleaseTag(undefined), undefined);
+});
+
+test('scopes beta authority to the exact authorised tag and repository', () => {
+  assert.doesNotThrow(() =>
+    assertAuthorisedBetaTag({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0-beta.1',
+    }),
+  );
+  for (const [repository, tag, pattern] of [
+    ['example/other', 'v1.0.0-beta.1', /must be abbottis\/ArkeBraid/],
+    [CANONICAL_REPOSITORY, 'v1.0.0-beta.2', /not authorised/],
+    [CANONICAL_REPOSITORY, 'v2.0.0-beta.1', /not authorised/],
+    [CANONICAL_REPOSITORY, 'v1.0.0', /X\.Y\.Z-beta\.N/],
+    [CANONICAL_REPOSITORY, 'v1.0.0-alpha.1', /X\.Y\.Z-beta\.N/],
+    [CANONICAL_REPOSITORY, 'v1.0.0-beta.01', /X\.Y\.Z-beta\.N/],
+    [CANONICAL_REPOSITORY, undefined, /tag argument is required/],
+  ]) {
+    assert.throws(
+      () => assertAuthorisedBetaTag({ repository, tag }),
+      pattern,
+      `${String(repository)} ${String(tag)}`,
+    );
+  }
+});
+
+test('requires the registry to resolve the tag to exactly the published digest', () => {
+  assert.doesNotThrow(() =>
+    assertResolvedDigest({
+      tag: 'v1.0.0-beta.1',
+      expected: DIGEST,
+      resolved: [DIGEST],
+    }),
+  );
+  for (const [resolved, pattern] of [
+    [[], /Exactly one registry digest/],
+    [[DIGEST, OTHER_DIGEST], /Exactly one registry digest/],
+    [[OTHER_DIGEST], /differs from the published digest/],
+    [['not-a-digest'], /sha256 digest/],
+    ['not-an-array', /Exactly one registry digest/],
+  ]) {
+    assert.throws(
+      () =>
+        assertResolvedDigest({
+          tag: 'v1.0.0-beta.1',
+          expected: DIGEST,
+          resolved,
+        }),
+      pattern,
+      JSON.stringify(resolved),
+    );
+  }
+  assert.throws(
+    () =>
+      assertResolvedDigest({
+        tag: 'v1.0.0-beta.1',
+        expected: 'sha256:zz',
+        resolved: [DIGEST],
+      }),
+    /sha256 digest/,
+  );
+});
+
+test('refuses to overwrite an existing beta image and fails closed otherwise', () => {
+  assert.doesNotThrow(() =>
+    assertBetaImageAbsent({ tag: 'v1.0.0-beta.1', status: 404 }),
+  );
+  assert.throws(
+    () =>
+      assertBetaImageAbsent({
+        tag: 'v1.0.0-beta.1',
+        status: 200,
+        digest: OTHER_DIGEST,
+      }),
+    /already exists at sha256:ddd/,
+  );
+  for (const status of [401, 403, 500, 503]) {
+    assert.throws(
+      () => assertBetaImageAbsent({ tag: 'v1.0.0-beta.1', status }),
+      /failing closed instead of treating it as absent/,
+      String(status),
+    );
+  }
+});
+
+test('requires verification before the beta prerelease is finalised', () => {
+  assert.doesNotThrow(() =>
+    assertBetaFinalisation({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0-beta.1',
+      digest: DIGEST,
+      verified: true,
+    }),
+  );
+  for (const verified of [false, undefined, 'true']) {
+    assert.throws(
+      () =>
+        assertBetaFinalisation({
+          repository: CANONICAL_REPOSITORY,
+          tag: 'v1.0.0-beta.1',
+          digest: DIGEST,
+          verified,
+        }),
+      /must be verified before the prerelease/,
+      String(verified),
+    );
+  }
+  assert.throws(
+    () =>
+      assertBetaFinalisation({
+        repository: CANONICAL_REPOSITORY,
+        tag: 'v2.0.0-beta.1',
+        digest: DIGEST,
+        verified: true,
+      }),
+    /not authorised/,
+  );
+});
+
+test('binds the SPDX document, the signature and the provenance to the digest', () => {
+  assert.doesNotThrow(() => assertReleaseSpdxDocument(spdxDocument(), DIGEST));
+  assert.throws(
+    () => assertReleaseSpdxDocument(spdxDocument(), OTHER_DIGEST),
+    /checksum does not equal/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxDocument(spdxDocument({ relationships: [] }), DIGEST),
+    /DESCRIBES relationships, not one/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxDocument(
+        spdxDocument({
+          packages: [
+            {
+              SPDXID: 'SPDXRef-Container',
+              primaryPackagePurpose: 'FILE',
+              checksums: [
+                { algorithm: 'SHA256', checksumValue: 'c'.repeat(64) },
+              ],
+            },
+          ],
+        }),
+        DIGEST,
+      ),
+    /not a container package/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxDocument(
+        spdxDocument({
+          packages: [
+            {
+              SPDXID: 'SPDXRef-Container',
+              primaryPackagePurpose: 'CONTAINER',
+              checksums: [
+                { algorithm: 'SHA256', checksumValue: 'c'.repeat(64) },
+              ],
+              externalRefs: [
+                {
+                  referenceType: 'purl',
+                  referenceLocator: 'pkg:oci/arkebraid@sha256:x',
+                },
+              ],
+            },
+          ],
+        }),
+        DIGEST,
+      ),
+    /real image inventory/,
+  );
+
+  assert.doesNotThrow(() =>
+    assertReleaseSignatureBundle(signaturePayload(), DIGEST, CANONICAL_IMAGE),
+  );
+  assert.throws(
+    () =>
+      assertReleaseSignatureBundle(
+        signaturePayload(),
+        OTHER_DIGEST,
+        CANONICAL_IMAGE,
+      ),
+    /does not bind the published digest and image/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSignatureBundle(
+        signaturePayload(),
+        DIGEST,
+        'ghcr.io/example/other',
+      ),
+    /does not bind the published digest and image/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSignatureBundle(
+        signaturePayload({ optional: { Issuer: 'https://example.invalid' } }),
+        DIGEST,
+        CANONICAL_IMAGE,
+      ),
+    /different OIDC issuer/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSignatureBundle(
+        [
+          {
+            critical: {
+              type: 'https://sigstore.dev/cosign/sign/v1',
+              image: { 'docker-manifest-digest': DIGEST },
+              identity: {
+                'docker-reference': 'ghcr.io/example/other@sha256:x',
+              },
+            },
+          },
+        ],
+        DIGEST,
+        CANONICAL_IMAGE,
+      ),
+    /does not bind the published digest and image/,
+  );
+
+  assert.doesNotThrow(() =>
+    assertReleaseProvenanceStatement(provenanceResult(), DIGEST),
+  );
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement(
+        provenanceResult({ predicateType: 'https://spdx.dev/Document' }),
+        DIGEST,
+      ),
+    /unexpected predicate/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement(
+        provenanceResult({
+          subject: [
+            { name: CANONICAL_IMAGE, digest: { sha256: 'd'.repeat(64) } },
+          ],
+        }),
+        DIGEST,
+      ),
+    /subject does not bind the published digest/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement(
+        provenanceResult({ subject: [] }),
+        DIGEST,
+      ),
+    /exactly one subject/,
+  );
+  assert.throws(
+    () => assertReleaseProvenanceStatement([{ attestation: {} }], DIGEST),
+    /no hydrated bundle/,
+  );
+});
+
+test('validates digest shape and hex extraction', () => {
+  assert.equal(digestHex(DIGEST), 'c'.repeat(64));
+  assert.doesNotThrow(() => requireDigest(DIGEST, 'digest'));
+  for (const value of [
+    'sha256:abc',
+    `sha256:${'C'.repeat(64)}`,
+    'sha512:' + 'c'.repeat(128),
+    undefined,
+    42,
+  ]) {
+    assert.throws(
+      () => requireDigest(value, 'digest'),
+      /sha256 digest/,
+      String(value),
+    );
+  }
+});
+
+test('the CLI fails closed for unauthorised, unverified or malformed beta modes', () => {
+  const runWith = (args, env) =>
+    spawnSync(process.execPath, [script, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+
+  const unauthorised = runWith(['beta-authority'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_REF_NAME: 'v2.0.0-beta.1',
+    GITHUB_SHA: 'a'.repeat(40),
+  });
+  assert.notEqual(unauthorised.status, 0);
+  assert.match(unauthorised.stderr, /not authorised/);
+
+  const foreign = runWith(['beta-authority'], {
+    GITHUB_REPOSITORY: 'example/other',
+    GITHUB_REF_NAME: 'v1.0.0-beta.1',
+    GITHUB_SHA: 'a'.repeat(40),
+  });
+  assert.notEqual(foreign.status, 0);
+  assert.match(foreign.stderr, /must be abbottis\/ArkeBraid/);
+
+  const unverified = runWith(
+    ['beta-finalisation', '--digest', DIGEST, '--verified', 'false'],
+    {
+      GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+      GITHUB_REF_NAME: 'v1.0.0-beta.1',
+    },
+  );
+  assert.notEqual(unverified.status, 0);
+  assert.match(unverified.stderr, /must be verified before the prerelease/);
+
+  const missingFlag = runWith(['beta-image'], {});
+  assert.notEqual(missingFlag.status, 0);
+  assert.match(missingFlag.stderr, /--tag flag is required/);
+
+  const malformed = runWith(
+    ['beta-finalisation', '--digest', 'sha256:zz', '--verified', 'true'],
+    {
+      GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+      GITHUB_REF_NAME: 'v1.0.0-beta.1',
+    },
+  );
+  assert.notEqual(malformed.status, 0);
+  assert.match(malformed.stderr, /sha256 digest/);
+});
+
+const workflow = readFileSync(
+  new URL('../.github/workflows/release.yml', import.meta.url),
+  'utf8',
+);
+
+const jobBlock = (name) => {
+  const lines = workflow.split('\n');
+  const start = lines.findIndex((line) => line === `  ${name}:`);
+  assert.notEqual(start, -1, `the release workflow must define a ${name} job`);
+  const block = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^ {2}\S/.test(line)) break;
+    block.push(line);
+  }
+  return block.join('\n');
+};
+
+test('routes the beta-only jobs behind the prerelease tag and the verified gate', () => {
+  for (const name of ['sign', 'verify', 'release']) {
+    assert.match(
+      jobBlock(name),
+      /if: contains\(github\.ref_name, '-'\)/,
+      `${name} must be beta-only`,
+    );
+  }
+  assert.match(jobBlock('verify'), /needs: \[publish, sign\]/);
+  assert.match(
+    jobBlock('verify'),
+    /verified: \$\{\{ steps\.result\.outputs\.verified \}\}/,
+  );
+  assert.match(jobBlock('release'), /needs: \[publish, verify\]/);
+  assert.match(
+    jobBlock('release'),
+    /needs\.verify\.outputs\.verified == 'true'/,
+  );
+});
+
+test('separates signing, verification and finalisation authority', () => {
+  const sign = jobBlock('sign');
+  assert.match(sign, /id-token: write/);
+  assert.match(sign, /attestations: write/);
+  assert.doesNotMatch(sign, /gh release create/);
+  assert.doesNotMatch(sign, /cosign verify/);
+
+  const verify = jobBlock('verify');
+  for (const forbidden of [
+    'id-token: write',
+    'attestations: write',
+    'packages: write',
+    'contents: write',
+  ]) {
+    assert.ok(!verify.includes(forbidden), `verify must not hold ${forbidden}`);
+  }
+  assert.doesNotMatch(verify, /gh release create/);
+  assert.doesNotMatch(verify, /cosign sign/);
+  assert.doesNotMatch(verify, /actions\/attest@/);
+
+  const release = jobBlock('release');
+  const permissions = release.slice(release.indexOf('permissions:'));
+  assert.match(permissions, /contents: write/);
+  for (const forbidden of [
+    'id-token: write',
+    'packages: write',
+    'attestations: write',
+  ]) {
+    assert.ok(
+      !permissions.includes(forbidden),
+      `release must not hold ${forbidden}`,
+    );
+  }
+
+  const publish = jobBlock('publish');
+  assert.match(publish, /outputs:/);
+  assert.match(publish, /digest: \$\{\{ steps\.publish\.outputs\.digest \}\}/);
+  assert.doesNotMatch(publish, /cosign sign/);
+  assert.doesNotMatch(publish, /actions\/attest@/);
+});
+
+test('marks only the beta prerelease and never as Latest', () => {
+  const release = jobBlock('release');
+  const create = release.slice(release.indexOf('gh release create'));
+  assert.match(create, /--verify-tag/);
+  assert.match(create, /--prerelease/);
+  assert.match(create, /--latest=false/);
+
+  const stable = jobBlock('publish').split('else')[1] ?? '';
+  assert.match(
+    stable,
+    /gh release create "\$GITHUB_REF_NAME" --verify-tag --generate-notes/,
+  );
+  assert.ok(!stable.includes('--prerelease'));
+  assert.ok(!stable.includes('--latest'));
+});
+
+test('pushes only the versioned beta tag and never a mutable alias', () => {
+  assert.ok(!workflow.includes('--bundle-from-oci'));
+  const publish = jobBlock('publish');
+  assert.equal((publish.match(/docker push/g) ?? []).length, 1);
+  assert.match(
+    publish,
+    /image="ghcr\.io\/\$\{GITHUB_REPOSITORY,,\}:\$GITHUB_REF_NAME"/,
+  );
+  assert.ok(!publish.includes(':latest'));
+});
+
+test('keeps the workflow-wide permissions unchanged', () => {
+  assert.match(
+    workflow,
+    /^permissions:\n {2}checks: read\n {2}contents: write\n {2}packages: write\n/m,
+  );
 });

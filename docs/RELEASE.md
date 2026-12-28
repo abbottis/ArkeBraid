@@ -75,7 +75,34 @@ release with `gh release create <tag> --verify-tag --generate-notes --prerelease
 --latest=false`. The release is therefore marked as a pre-release and never as
 Latest, and the workflow pushes no mutable stable alias such as `latest`,
 `vMAJOR.MINOR` or `vMAJOR`. Stable tags are unaffected: a stable
-`vMAJOR.MINOR.PATCH` release keeps the existing Latest behaviour and image tags.
+`vMAJOR.MINOR.PATCH` release keeps the existing Latest behaviour and image tags,
+and no stable run enters a beta signing, verification or release job.
+
+Publication authority is deliberately narrower than the validator. The validator
+accepts any well-formed `X.Y.Z-beta.N` so a future beta can be prepared, but the
+workflow publishes only the exact authorised tag `v1.0.0-beta.1` of this
+repository; any other beta tag fails closed before the image is built until a
+reviewed policy changes that list. Before the build the workflow also refuses to
+continue when the versioned beta tag already resolves in the registry, so a
+published beta tag and its image can never be replaced or moved; any other
+registry answer fails closed rather than being treated as absent.
+
+The beta path runs as three separate jobs. The `publish` job keeps the existing
+stable commands, permissions and Latest behaviour, and adds the beta authority,
+image refusal, digest readback and hand-off. The `sign` job holds the existing
+GHCR keyless signing and the GitHub SLSA provenance and SPDX attestation
+authority (`id-token: write`, `attestations: write`, `packages: write`) but
+builds nothing: it signs the exact digest the publish job handed off. The
+read-only `verify` job holds no OIDC and no write permission and re-checks the
+boundary, verifies the keyless signature against the exact tag-workflow
+identity, issuer, source ref, source commit and trigger, verifies the SLSA
+provenance and the image-derived SPDX document separately, and runs negative
+controls that must reject a wrong identity and a wrong subject. The `release`
+job holds `contents: write` only and runs only after the verification job
+reported success, so signing, verification and finalisation authority are
+separated and a partial failure cannot create a prerelease. Both attestations
+are stored in the GitHub attestation store, so verification scopes the lookup to
+the repository rather than asking the registry for a bundle.
 
 Record the exact digest of the published beta image in its release notes, as for
 a stable release, and pin consumers to that digest. A digest from the private
@@ -87,7 +114,10 @@ beta image, and never copy one into a beta release. Only the digest recorded by
 the release workflow for the beta tag is authoritative for that release.
 
 This path is prepared but not exercised: no beta tag has been pushed, and
-nothing here authorizes a public release by itself.
+nothing here authorizes a public release by itself. Its routing and authority
+separation are covered by the offline assertions in
+`scripts/check-release-version.test.mjs`; the registry, signature, attestation
+and release steps have not been run against a real beta tag.
 
 ## Image digests and provenance
 
