@@ -95,8 +95,10 @@ See [startup and recovery](STARTUP_RECOVERY.md) for the complete execution loop.
 The execution skill's scoped reads and claim-to-handoff workflow were
 verified in Pi. The five originally shipped optional skills were discovered in Codex and
 exercised in Pi with fictional scenarios. The simulation did not write to
-ArkeBraid or change a GitHub run. Client-specific limitations are recorded in
-the [compatibility matrix](AGENT_COMPATIBILITY.md).
+ArkeBraid or change a GitHub run. The read-only connection check in the
+execution skill is the shared procedure for each client, and a runtime with no
+matching record in the [compatibility matrix](AGENT_COMPATIBILITY.md) is not a
+verified runtime.
 
 ## Evidence and provenance
 

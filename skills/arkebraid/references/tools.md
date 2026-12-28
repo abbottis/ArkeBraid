@@ -7,13 +7,13 @@ workflow. Parameter names and error codes are the API's actual contracts.
 
 ## Tool profiles
 
-`ARKEBRAID_MCP_PROFILE` selects the registered tool surface. `core` exposes 19
+`ARKEBRAID_MCP_PROFILE` selects the registered tool surface. `core` exposes 32
 execution, clarification and PR-link tools and is the recommended worker
-default. `planning` exposes 53 tools, adding workspace and project discovery,
-task planning, triage, comments, ideas and labels. `full` exposes all 59 tools,
-adding project settings, lifecycle and preferences; it is the fallback default
-in `0.x` when the variable is unset. Tools outside the selected profile are
-absent from discovery rather than denied at call time.
+default. `planning` exposes 77 tools, adding workspace and project discovery,
+whole-project task listing, task planning, triage, comments, ideas and labels.
+`full` exposes all 83 tools, adding project settings, lifecycle and preferences;
+it is the fallback default in `0.x` when the variable is unset. Tools outside
+the selected profile are absent from discovery rather than denied at call time.
 
 ## Envelope
 

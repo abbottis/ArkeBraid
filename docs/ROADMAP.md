@@ -332,7 +332,16 @@ and optional; final release and publication remain owner-approved.
   See [ADR 0003](adr/0003-harness-outcome-trust.md) and
   [agent compatibility](AGENT_COMPATIBILITY.md#cooperative-outcome-notes-wp09b).
 - **Extended client interoperability and simplified onboarding (WP16).**
-  Proposed. Support more clients and reduce setup effort.
+  Proposed. The documented onboarding builds only the pinned adapter and its
+  contracts dependency from a clean frozen install and verifies the connection
+  with the existing read-only check before any write; the `core`, `planning` and
+  `full` profiles, the nine skills and the existing tool and response contracts
+  are unchanged. Additional client runtimes remain proposed and are recorded
+  with their own evidence in the
+  [compatibility matrix](AGENT_COMPATIBILITY.md); no runtime is claimed without
+  a matching client-specific record. An ARM64 onboarding path is not evaluated:
+  the release workflow publishes a Linux x86-64 image and no ARM64 base image,
+  runner or digest has been tested.
 - **Remote MCP evaluation (WP16).** Proposed, evaluation only. Assess remote MCP
   transport before committing to it.
 - **API and MCP compatibility policy (WP16, WP17).** Proposed. A documented
@@ -356,7 +365,9 @@ and optional; final release and publication remain owner-approved.
   unmeasured benefit or exclusivity claim is made.
 - **CSV and GitHub Issues interchange evaluation.** Proposed, evaluation only.
   The historical evaluation at `17952aae` was lost when `b18f340` narrowed
-  portability. It remains an evaluation, not a feature commitment.
+  portability. Any evaluation starts from the synthetic WP06 trials and their
+  stated limitations and commits no ownership mapping, sync design or
+  publication. It remains an evaluation, not a feature commitment.
 - **Reliability and 1.0 release candidate (WP17).** Proposed. Regression,
   security, migration, portability and compatibility evidence before a 1.0
   release, subject to owner readiness.

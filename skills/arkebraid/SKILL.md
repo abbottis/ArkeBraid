@@ -43,7 +43,7 @@ the ArkeBraid API enforces permissions for the authenticated principal.
 
 ## Read-only connection check
 
-Worker setups set `ARKEBRAID_MCP_PROFILE=core` (19 execution, clarification and
+Worker setups set `ARKEBRAID_MCP_PROFILE=core` (32 execution, clarification and
 PR-link tools); `planning` and `full` are optional for triage and project
 administration.
 

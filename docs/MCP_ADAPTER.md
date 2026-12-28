@@ -43,17 +43,50 @@ pi mcp add -l arkebraid \
 pi mcp list --json
 ```
 
+The filtered build compiles only `@arkebraid/mcp` and its workspace
+`@arkebraid/contracts` dependency. It does not build the web app or the server
+and needs no Docker, so a clean frozen install plus this one build is the whole
+adapter setup. The install resolves the same lockfile as the full workspace.
+
 The single quotes store references to environment variables in the MCP config.
 Keep the literal token in your secret configuration. Start or reload Pi in the
-trusted project. Call `get_me` to verify the authenticated identity. Call
-`list_project_tasks` for a project to verify the read grant. The
-[Quickstart](QUICKSTART.md) walks through a read-only example. See the
-[compatibility matrix](AGENT_COMPATIBILITY.md) for other clients.
+trusted project. Call `get_me` to verify the authenticated identity, then
+`get_project_context` for a project to verify the read grant. With `core`,
+`list_project_tasks` is not registered; select `planning` for whole-project
+listing, as the [Quickstart](QUICKSTART.md) does for its read-only planning
+example. See the [compatibility matrix](AGENT_COMPATIBILITY.md) for other
+clients.
+
+### Verify the local connection
+
+This check changes no task, question, inbox or claim state and needs no write
+permission.
+
+- **Protected configuration.** The client configuration references the
+  variables above and the literal token stays in the operator's secret store,
+  never on a command line or in the repository. Profile visibility is a
+  registration convenience only: the API authorizes every call for the
+  authenticated principal, so a registered tool never grants a right.
+- **Identity.** `get_me {}` returns the caller principal. `401 unauthenticated`
+  means the token or registration is wrong.
+- **Project access.** `get_project_context {project_id}` reports the caller's
+  ready queue; `ready_tasks.status: "forbidden"` means the connection works but
+  the grant does not reach that project. `get_project {project_id}` returning
+  `403 forbidden` or `404 not_found` is a denied scope, not a setup failure.
+- **Installation versus permission.** A missing or invalid `ARKEBRAID_API_URL`,
+  `ARKEBRAID_API_TOKEN` or `ARKEBRAID_MCP_PROFILE` stops the adapter at startup
+  with a short message on stderr and no MCP stdout, so the client reports a
+  server that could not start. A reachable adapter that returns a tool error
+  with a shared `code` and HTTP `status` is an access or contract result.
+- **Restart.** Each client start launches a fresh adapter process, so a changed
+  environment or profile is picked up by restarting or reloading the client, and
+  the new process re-registers the selected profile's tool set.
 
 ## Tools and resources
 
 The adapter registers the tools selected by `ARKEBRAID_MCP_PROFILE` and
-available to the authenticated principal. Commands that require the human
+available to the authenticated principal; the group table below shows the full
+surface. Commands that require the human
 workspace owner are documented as source-backed exclusions below rather than
 exposed as tools that would always be denied.
 

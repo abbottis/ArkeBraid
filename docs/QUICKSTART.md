@@ -28,13 +28,17 @@ the local adapter. The example uses a separate test project and a read grant.
    issue a short-lived token and give the agent **Read** access to **Checkout demo**.
    Store the token in the agent runtime's secret configuration. See
    [Connect a named agent](AGENT_ADMINISTRATION.md) for the controls.
-2. Build the adapter and register it in your client. Use the same API origin
-   as the browser for a client running on the same host. Follow the
-   [Pi example](MCP_ADAPTER.md#run-from-pi) or the
+2. Build the adapter and register it in your client with
+   `ARKEBRAID_MCP_PROFILE=planning`. This walkthrough reads the whole project,
+   and `list_project_tasks` is registered only with `planning` or `full`; the
+   smaller `core` profile used for workers does not include it. Use the same API
+   origin as the browser for a client running on the same host. Follow the
+   [Pi example](MCP_ADAPTER.md#run-from-pi) and raise the profile, or the
    [client compatibility matrix](AGENT_COMPATIBILITY.md) for another client.
 3. [Install the `arkebraid-task-order` skill](AGENT_SKILL.md#install). Restart
    or reload the client, then call `get_me` to confirm the agent identity and
-   `list_project_tasks` for **Checkout demo** to confirm project access.
+   `list_project_tasks` for **Checkout demo** to confirm the read grant. A
+   missing tool is a profile or registration gap, not an access result.
 
 ## Ask for a plan
 

@@ -19,8 +19,10 @@ can stay behind a firewall.
   high-entropy `ab_...` value. Keep it in a protected environment file and
   never in the repository, a command line or a committed configuration.
 - The repository's MCP adapter built at `adapters/mcp/dist/index.js`. From a
-  clean checkout, run `pnpm install --frozen-lockfile` and `pnpm build` once. The adapter is a
-  thin client; it holds no business rules of its own.
+  clean checkout, run `pnpm install --frozen-lockfile` and then
+  `pnpm --filter @arkebraid/mcp... build` once; this builds only the adapter and
+  its contracts dependency, not the web app or server, and needs no Docker. The
+  adapter is a thin client; it holds no business rules of its own.
 - A runtime that supports Agent Skills and MCP. Pi and Codex are the verified
   runtimes for skill loading and scoped reads. Write tools follow the
   runtime's approval policy.
@@ -71,11 +73,13 @@ env_vars = ["ARKEBRAID_API_URL", "ARKEBRAID_API_TOKEN", "ARKEBRAID_MCP_PROFILE"]
 ```
 
 `ARKEBRAID_MCP_PROFILE` selects the registered tool surface. Use `core` for
-worker setups: 19 execution, clarification and PR-link tools, the recommended
-default in client setups. `planning` (53 tools) adds workspace and project
-discovery, task planning, triage, comments, ideas and labels. `full` (all 59
-tools) adds project settings, lifecycle and preferences and is the fallback
-default in `0.x` when the variable is unset.
+worker setups: 32 execution, clarification and PR-link tools, the recommended
+default in client setups. `planning` (77 tools) adds workspace and project
+discovery, whole-project task listing, planning, triage, comments, ideas and
+labels. `full` (all 83 tools) adds project settings, lifecycle and preferences
+and is the fallback default in `0.x` when the variable is unset. Select
+`planning` when the workflow lists the whole project, because
+`list_project_tasks` is registered only with `planning` or `full`.
 
 Check the environment and tool discovery with the read-only connection check in
 `SKILL.md`. A runtime can allow reads while requiring approval for writes.
