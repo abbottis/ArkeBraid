@@ -333,7 +333,7 @@ jobs:
             printf 'cosign accepted a wrong expected identity.\n' >&2
             exit 1
           fi
-          grep -Fq "none of the expected identities matched what was in the certificate" \
+          grep -Fq "failed to verify certificate identity: no matching CertificateIdentity found, last error: expected SAN value" \
             "$RUNNER_TEMP/wrong-identity.log"
 
           # The bundle is taken only from the trusted positive provenance verify
