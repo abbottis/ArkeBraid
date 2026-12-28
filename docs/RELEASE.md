@@ -45,6 +45,39 @@ Before upgrading a live workspace, back up PostgreSQL and read the release
 notes. Keep the prior image reference and the matching database backup
 available for recovery.
 
+## Opt-in beta prereleases
+
+The owner may opt into an early `v1.0.0-beta.1` prerelease instead of an
+immediate stable `1.0.0` release. A beta is published only from a prerelease
+tag of the exact shape `vMAJOR.MINOR.PATCH-beta.N`, where `N` is an integer
+without a leading zero, for example `v1.0.0-beta.1`. The tag must equal the
+shared version in the root and every workspace manifest, the Node.js version
+lockstep must hold, and the commit must already carry a successful `baseline`
+check on `main`. `scripts/check-release-version.mjs` rejects a leading zero, any
+other prerelease identifier, build metadata, an invalid OCI tag and any tag that
+does not match the manifest, so an invalid beta tag fails before the image is
+built.
+
+A beta tag publishes exactly one image under its distinct versioned tag
+(`ghcr.io/<owner>/<repo>:vMAJOR.MINOR.PATCH-beta.N`) and creates a GitHub
+release with `gh release create <tag> --verify-tag --generate-notes --prerelease
+--latest=false`. The release is therefore marked as a pre-release and never as
+Latest, and the workflow pushes no mutable stable alias such as `latest`,
+`vMAJOR.MINOR` or `vMAJOR`. Stable tags are unaffected: a stable
+`vMAJOR.MINOR.PATCH` release keeps the existing Latest behaviour and image tags.
+
+Record the exact digest of the published beta image in its release notes, as for
+a stable release, and pin consumers to that digest. A digest from the private
+candidate qualification workflow is not the digest of the eventual published
+beta image: the qualification image lives in a separate private namespace and is
+built, signed and attested under different conditions. Never treat a
+qualification digest, signature or attestation as evidence about the published
+beta image, and never copy one into a beta release. Only the digest recorded by
+the release workflow for the beta tag is authoritative for that release.
+
+This path is prepared but not exercised: no beta tag has been pushed, and
+nothing here authorizes a public release by itself.
+
 ## Image digests and provenance
 
 A release records the immutable image digest. Pinning `ARKEBRAID_IMAGE` to that

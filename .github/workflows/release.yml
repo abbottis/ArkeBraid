@@ -49,13 +49,22 @@ jobs:
             --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
             --tag "$image" .
           ARKEBRAID_IMAGE="$image" node scripts/smoke-compose.mjs
+      # A beta prerelease tag (vX.Y.Z-beta.N) is published as a pre-release that
+      # is never marked Latest. Stable tags keep the existing Latest behaviour.
+      # The image is only ever pushed under the distinct versioned tag, never a
+      # mutable stable alias such as latest or vMAJOR.MINOR.
       - name: Publish the image and GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
-          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+          args=(--verify-tag --generate-notes)
+          if [ "$PRERELEASE" = "true" ]; then
+            args+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${args[@]}" \
             --notes "Container image: \`$image\` (immutable reference: \`$digest\`)."
