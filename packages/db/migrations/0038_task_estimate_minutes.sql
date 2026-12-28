@@ -1,0 +1,2 @@
+ALTER TABLE "tasks" ADD COLUMN "estimate_minutes" integer;--> statement-breakpoint
+ALTER TABLE "tasks" ADD CONSTRAINT "tasks_estimate_minutes_bounded" CHECK ("tasks"."estimate_minutes" is null or ("tasks"."estimate_minutes" >= 0 and "tasks"."estimate_minutes" <= 1000000));

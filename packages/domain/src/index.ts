@@ -205,6 +205,7 @@ export {
 } from './templates.js';
 export { listCalendar } from './calendar.js';
 export { listTimeline } from './timeline.js';
+export { getTaskPlanning, updateTaskPlanning } from './task-planning.js';
 export {
   createMilestone,
   getMilestone,

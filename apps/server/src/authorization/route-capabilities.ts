@@ -138,6 +138,12 @@ export const ROUTE_CLASS_OVERRIDES: Readonly<Record<string, AgentRouteClass>> =
       'human-only',
     'PUT /api/v1/tasks/:task_id/milestone': 'human-only',
 
+    // WP15 task estimate planning is an ordinary task edit, not a human-only
+    // decision: the domain reuses `task.update` with the canonical task lock
+    // and a current proof, so a named agent with the corresponding grant may
+    // write. The task ETag advances only when the estimate actually changes.
+    'PATCH /api/v1/tasks/:task_id/planning': 'task.update',
+
     // project:write.
     'POST /api/v1/projects/:project_id/ideas': 'idea.create',
     // The coarse project:write policy is only a precheck; the import command

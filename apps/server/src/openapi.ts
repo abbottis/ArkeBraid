@@ -229,6 +229,8 @@ import {
   milestoneRecordSchema,
   milestoneSummarySchema,
   milestoneTargetDateSchema,
+  taskPlanningSchema,
+  taskPlanningPatchSchema,
   calendarListQuerySchema,
   calendarListResponseSchema,
   calendarTaskEntrySchema,
@@ -714,6 +716,8 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       milestoneMembershipInputSchema,
       'input',
     ),
+    TaskPlanning: jsonSchema(taskPlanningSchema),
+    TaskPlanningPatch: jsonSchema(taskPlanningPatchSchema, 'input'),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -4498,6 +4502,43 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             requestBody: jsonBody('MilestoneMembershipWrite'),
             ...mutation,
             description: `${idempotency} A live human session with current task write access is required, and the current task version is required via If-Match. milestone_id null clears the membership. A foreign, archived or missing milestone is refused before any effect. Only a genuine change advances the task ETag; task lifecycle, claims, dependencies, reviews and readiness are unchanged.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/planning': {
+        get: operation(
+          'getTaskPlanning',
+          'Read the optional authored effort estimate of one accessible task',
+          {
+            200: response(
+              'TaskPlanning',
+              'Strict planning projection with the task version from the same locked snapshot.',
+              etag,
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read access required. estimate_minutes null means unknown; an authored zero is a distinct value. The projection carries no scheduling, readiness, priority or elapsed-time semantics and changes nothing.',
+          },
+        ),
+        patch: operation(
+          'updateTaskPlanning',
+          'Set or clear the authored effort estimate of one task',
+          {
+            200: response(
+              'TaskPlanning',
+              'Planning projection with the task version, or the stored identical result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskPlanningPatch'),
+            ...mutation,
+            description: `${idempotency} Ordinary current task write access is required, and the current task version is required via If-Match. estimate_minutes is a whole number of minutes from 0 to 1000000, or null to clear; an absent field is refused. Only a genuine change advances the task ETag and records one audit row naming the changed field. Task lifecycle, claims, reviews and readiness are unchanged, and a pending review or a held claim does not block the write.`,
           },
           true,
           true,
