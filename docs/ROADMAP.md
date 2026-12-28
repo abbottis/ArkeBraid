@@ -381,12 +381,14 @@ and optional; final release and publication remain owner-approved.
   model and its known limits are documented in [THREAT_MODEL.md](THREAT_MODEL.md),
   and the first frozen-client compatibility regression is committed. Already
   executed evidence: hosted worker crash/restart and lease reclaim, a private
-  two-cluster PostgreSQL backup/restore, and bounded controlled performance
-  reads. Still required before a 1.0 decision: a final published-image restore
-  rehearsal into an independent disposable instance, source/build provenance,
-  the current accepted/deferred findings, and the external pilot. The pilot
-  remains unverified evidence, not an approved release. Subject to owner
-  readiness; no release, digest, tag or production deployment is approved here.
+  two-cluster PostgreSQL backup/restore from the published v0.3.0 baseline to
+  the current runtime, and bounded controlled performance reads. Still open
+  before any 1.0 decision: a prospective candidate-image restore rehearsal into
+  an independent disposable instance, the current accepted/deferred findings,
+  and the external pilot. Whether to add source/build provenance is an open
+  owner decision, not an already decided mandate. The pilot remains unverified
+  evidence, not an approved release, and no publication, signing, digest, tag or
+  production deployment is approved here.
 
 ## Rejected and deferred approaches
 

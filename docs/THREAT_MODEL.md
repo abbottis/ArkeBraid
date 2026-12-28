@@ -59,15 +59,18 @@ cascading. See [authorisation](AUTHORIZATION.md) and
 
 ## Direct completion versus binding review, evidence and decisions
 
-A task completion recorded by a worker is a **direct completion**: one durable
-result per claim generation, kept out of audit metadata, and that is its whole
-effect. It does not bind review, create evidence or change project policy. A
-binding review, an evidence record and a decision are separate record types,
-each with its own authority check and its own trigger-protected append-only
-table; they are not global feature flags that govern every change, and a direct
-completion is never promoted into one of them. A cooperative outcome note is an
-ordinary attributed task comment and is not verification, not a structured event
-and not a release of the claim. See [execution](EXECUTION_API.md),
+A task completion recorded by a worker is a **direct completion**. In direct
+mode — the default — an ordinary claimed completion closes the claim and sets
+the done state with the immutable result. Work under a review-required policy
+instead uses the separate review fence, where the submission is frozen as an
+immutable request that only a human owner or maintainer of that project may
+accept. A direct completion does not bind review, create evidence or change
+project policy. A binding review, an evidence record and a decision are separate
+record types, each with its own authority check and its own trigger-protected
+append-only table; they are not global feature flags that govern every change,
+and a direct completion is never promoted into one of them. A cooperative
+outcome note is an ordinary attributed task comment and is not verification, not
+a structured event and not a release of the claim. See [execution](EXECUTION_API.md),
 [review](REVIEW_API.md), [evidence](EVIDENCE_API.md),
 [decisions](DECISIONS_API.md), [ADR 0003](adr/0003-harness-outcome-trust.md) and
 [startup recovery](STARTUP_RECOVERY.md#cooperative-outcome-note-wp09b).
@@ -79,11 +82,12 @@ process identity and not proof of process liveness. A partial unique index
 (`claims_one_active_per_task`) keeps at most one active generation per task. Writes carry the generation and the
 expected version, and an atomic compare-and-set rejects a stale holder. An
 idempotency record binds a principal, operation and hashed key to a canonical
-request hash and a recorded response with a bounded expiry, so a retry after an
-uncertain response returns the recorded result instead of repeating the effect.
-A replayed import re-checks owner authority inside the transaction, so a stale
-key cannot restore decisions, evidence or review history without a currently
-valid owner session. See [execution](EXECUTION_API.md).
+request hash and a recorded response with a bounded replay window (24 hours), so
+a retry with an equivalent request inside that window returns the recorded
+result instead of repeating the effect, and a request that is not equivalent is
+not treated as a replay. A replayed write re-checks current authority inside the
+transaction, so a stale key cannot restore decisions, evidence or review history
+without a currently valid owner session. See [execution](EXECUTION_API.md).
 
 ## Export, import and restore provenance
 
@@ -148,7 +152,11 @@ transaction before dispatch, and a fenced completion checks the lease token. A
 crash after provider acceptance can therefore replay a delivery — the outbox is
 at-least-once, not exactly-once, and no real provider trial is claimed. Webhook
 secrets are stored encrypted with a rotating previous secret, and recipient
-bindings are private. Delivery tests use local transport doubles. See
+bindings are private. Webhook delivery targets opt-in HTTPS destinations only:
+each send validates an absolute URL, resolves and pins the address once, blocks
+private and reserved ranges, and never follows a redirect, so a stored reference
+never causes an automatic arbitrary fetch. Delivery tests use local transport
+doubles. See
 [notifications](NOTIFICATIONS_API.md), [webhooks](WEBHOOKS_API.md),
 [runtime](RUNTIME.md) and the `test:outbox` suite.
 
