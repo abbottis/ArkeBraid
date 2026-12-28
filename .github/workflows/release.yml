@@ -53,36 +53,55 @@ jobs:
             -f check_name=baseline --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion' \
             | grep -Fx success
       # A beta prerelease is published only under the exact authorised beta tag
-      # of this repository, and only while the live tag still peels to the
-      # commit that already passed the protected `main` push of ci.yml. Stable
-      # tags keep the checks above and never enter this step.
-      - name: Verify the authorised beta tag and the protected main push run
+      # of this repository, only while the trusted push event, the checked-out
+      # revision, the live peeled tag and the protected `main` push of the same
+      # revision all agree, and only once the reviewed release notes packet for
+      # that exact tag exists in this checkout. Stable tags keep the checks above
+      # and never enter this step.
+      - name: Verify the authorised beta tag, source and release notes
         if: contains(github.ref_name, '-')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/check-release-version.mjs beta-authority
-      # Refuse to overwrite a published beta image. Only a missing tag permits
-      # publication; an existing image is never replaced and any other registry
-      # answer fails closed instead of being treated as absent.
-      - name: Refuse an existing beta image
-        if: contains(github.ref_name, '-')
-        run: node scripts/check-release-version.mjs beta-image --tag "$GITHUB_REF_NAME"
+        run: node scripts/check-release-version.mjs beta-prepare
       - name: Build and verify the runtime image
+        env:
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          if [ "$PRERELEASE" = "true" ]; then
+            # The beta image is built exactly like the qualification candidate:
+            # one explicit platform, no registry-side provenance or SBOM, and
+            # loaded locally so the smoke test exercises the very image that is
+            # pushed. The published manifest is therefore a single-platform
+            # image manifest, never an index, and never a child manifest.
+            docker buildx build \
+              --platform "linux/amd64" \
+              --provenance=false \
+              --sbom=false \
+              --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+              --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
+              --tag "$image" \
+              --load \
+              .
+          else
           docker build \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             --label "org.opencontainers.image.version=${GITHUB_REF_NAME#v}" \
             --tag "$image" .
+          fi
           ARKEBRAID_IMAGE="$image" node scripts/smoke-compose.mjs
       # A beta prerelease tag (vX.Y.Z-beta.N) is pushed under its distinct
       # versioned tag only, never a mutable stable alias such as latest or
       # vMAJOR.MINOR, and its validated registry digest is handed to the signing
-      # job. The GitHub prerelease is created later by the release job, after
+      # job. The tag and the absence of a published beta image are re-checked
+      # immediately before the first push, so a build that ran while the same
+      # tag was published elsewhere cannot overwrite a published beta image.
+      # The GitHub prerelease is created later by the release job, after
       # independent verification. Stable tags keep the existing push and Latest
       # behaviour.
-      - name: Publish the image and the release
+      - name: Publish the image and hand off the validated digest
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -90,26 +109,29 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
           if [ "$PRERELEASE" = "true" ]; then
-            node scripts/check-release-version.mjs tag-commit "$GITHUB_REF_NAME"
+            node scripts/check-release-version.mjs beta-push
           fi
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
-          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
-          digest="${digest##*@}"
+          reference=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
+          digest="${reference##*@}"
           if [ "$PRERELEASE" = "true" ]; then
-            node scripts/check-release-version.mjs beta-digest \
+            # Resolve the published tag, require the single-platform manifest
+            # for the exact immutable digest, and read the platform, revision
+            # and version back from the published image configuration.
+            node scripts/check-release-version.mjs beta-manifest \
               --tag "$GITHUB_REF_NAME" --digest "$digest"
           else
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
-              --notes "Container image: \`$image\` (immutable reference: \`$digest\`)."
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --notes "Container image: \`$image\` (immutable reference: \`$reference\`)."
           fi
           printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
 
   # Beta only. This job holds the OIDC and attestation authority but builds
   # nothing: it signs the immutable digest that the publish job handed off and
-  # stores the SLSA provenance and the image-derived SPDX document as GitHub
-  # attestations. Verification and release finalisation are separate jobs, so
-  # no signing step can also verify or publish a release.
+  # stores the SLSA build provenance and the image-derived SPDX document as
+  # GitHub attestations. Verification and release finalisation are separate
+  # jobs, so no signing step can also verify or publish a release.
   sign:
     name: Sign and attest the beta image
     needs: publish
@@ -185,9 +207,10 @@ jobs:
   # Beta only. This job holds no OIDC and no write permission at all, so no
   # verification step can mint an identity or write anything. It re-checks the
   # published boundary, verifies the keyless signature against the exact
-  # tag-workflow identity, issuer, ref, commit and trigger, verifies the
-  # provenance and SPDX attestations separately, and runs negative controls
-  # against the same real evidence before the release job may finalise.
+  # tag-workflow identity, issuer, ref, commit and trigger, independently
+  # validates both hydrated DSSE bodies (the SLSA provenance and the SPDX SBOM),
+  # and runs negative controls against the same real evidence before the release
+  # job may finalise.
   verify:
     name: Verify the beta image and its attestations
     needs: [publish, sign]
@@ -232,6 +255,8 @@ jobs:
           node scripts/check-release-version.mjs beta-authority
           node scripts/check-release-version.mjs beta-digest \
             --tag "$GITHUB_REF_NAME" --digest "$BETA_DIGEST"
+          node scripts/check-release-version.mjs beta-manifest \
+            --tag "$GITHUB_REF_NAME" --digest "$BETA_DIGEST"
       - name: Verify the keyless signature and its identity
         run: |
           set -euo pipefail
@@ -250,7 +275,9 @@ jobs:
       # Both attestations are stored in the GitHub attestation store, not in the
       # registry: the two attest steps above set push-to-registry: false. The
       # verification therefore scopes the lookup to the repository instead of
-      # asking the registry for a bundle.
+      # asking the registry for a bundle. The SPDX SBOM predicate is the exact
+      # versioned URI the pinned attest action emits for an SPDX-2.3 document,
+      # because `gh attestation verify --predicate-type` compares it exactly.
       - name: Verify the provenance and SPDX attestations separately
         env:
           GH_TOKEN: ${{ github.token }}
@@ -267,7 +294,7 @@ jobs:
             --format json >"$RUNNER_TEMP/provenance.json"
           gh attestation verify "oci://$BETA_IMAGE@$BETA_DIGEST" \
             --repo "$GITHUB_REPOSITORY" \
-            --predicate-type https://spdx.dev/Document \
+            --predicate-type https://spdx.dev/Document/v2.3 \
             --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
             --source-ref "$GITHUB_REF" \
             --source-digest "$GITHUB_SHA" \
@@ -277,6 +304,9 @@ jobs:
           node scripts/check-release-version.mjs beta-provenance \
             --file "$RUNNER_TEMP/provenance.json" \
             --out "$RUNNER_TEMP/attestation-bundle.json" \
+            --digest "$BETA_DIGEST"
+          node scripts/check-release-version.mjs beta-spdx-attestation \
+            --file "$RUNNER_TEMP/spdx-attestation.json" \
             --digest "$BETA_DIGEST"
           printf 'SLSA provenance and SPDX attestations verified separately.\n' \
             >>"$GITHUB_STEP_SUMMARY"
@@ -353,9 +383,11 @@ jobs:
 
   # Beta only. Finalisation is separate from signing authority: this job holds
   # `contents: write` only, no OIDC and no package write, and it runs only after
-  # the read-only verification job reported success. It creates the GitHub
-  # prerelease for the same verified tag, never as Latest, and never moves a tag
-  # or an alias.
+  # the read-only verification job reported success. It re-resolves the public
+  # version tag to the same immutable beta digest immediately before creating
+  # the prerelease, and it composes the notes from the reviewed packet in this
+  # checkout plus runtime digest and run metadata. It never moves a tag or an
+  # alias and never marks the prerelease as Latest.
   release:
     name: Create the beta prerelease
     needs: [publish, verify]
@@ -382,26 +414,39 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/check-release-version.mjs beta-authority
+          node scripts/check-release-version.mjs beta-digest \
+            --tag "$GITHUB_REF_NAME" --digest "$BETA_DIGEST"
           node scripts/check-release-version.mjs beta-finalisation \
             --digest "$BETA_DIGEST" --verified "$VERIFIED"
+      - name: Compose the beta prerelease notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/check-release-version.mjs beta-notes
+          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+          {
+            cat "docs/releases/${GITHUB_REF_NAME}.md"
+            printf '\n---\n\n'
+            printf 'Verified release metadata (generated by the release workflow):\n\n'
+            printf -- '- Container image: `%s:%s`\n' "$BETA_IMAGE" "$GITHUB_REF_NAME"
+            printf -- '- Immutable digest: `%s`\n' "$BETA_DIGEST"
+            printf -- '- Signer identity: `%s`\n' "$identity"
+            printf -- '- OIDC issuer: `%s`\n' "$OIDC_ISSUER"
+            printf -- '- Release workflow: `%s` at `%s`\n' ".github/workflows/release.yml" "$GITHUB_REF"
+            printf -- '- Verified source commit: `%s`\n' "$GITHUB_SHA"
+            printf -- '- Attestations: SLSA build provenance and image-derived SPDX, verified separately.\n'
+            printf -- '- Verified by a read-only job with no signing authority.\n'
+            printf -- '- Run: %s/actions/runs/%s\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            printf '\nPin consumers to the digest above. A digest from the private\n'
+            printf 'candidate qualification workflow is a different artifact and is\n'
+            printf 'not evidence for this release.\n'
+          } >"$RUNNER_TEMP/notes.md"
       - name: Create the beta prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
-          notes="Beta prerelease of ArkeBraid ${GITHUB_REF_NAME}.
-
-          - Container image: \`${BETA_IMAGE}:${GITHUB_REF_NAME}\`
-          - Immutable digest: \`${BETA_DIGEST}\`
-          - Signer identity: \`${identity}\`
-          - OIDC issuer: \`${OIDC_ISSUER}\`
-          - Attestations: SLSA build provenance and image-derived SPDX, verified separately.
-          - Verified by a read-only job with no signing authority.
-
-          Pin consumers to the digest above. A digest from the private candidate
-          qualification workflow is a different artifact and is not evidence for
-          this release."
           gh release create "$GITHUB_REF_NAME" \
             --verify-tag --generate-notes --prerelease --latest=false \
-            --notes "$notes"
+            --notes-file "$RUNNER_TEMP/notes.md"

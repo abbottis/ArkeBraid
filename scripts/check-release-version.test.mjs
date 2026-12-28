@@ -17,23 +17,38 @@ import {
   assertAuthorisedBetaTag,
   assertBetaFinalisation,
   assertBetaImageAbsent,
+  assertBetaNotes,
+  assertBetaPushContext,
+  assertPlatform,
   assertProtectedMainCheck,
   assertProtectedMainRun,
+  assertPublishedBetaManifest,
+  assertReleaseImage,
   assertReleaseProvenanceStatement,
   assertReleaseSignatureBundle,
+  assertReleaseSpdxAttestation,
   assertReleaseSpdxDocument,
   assertReleaseTag,
   assertReleaseVersion,
   assertResolvedDigest,
+  assertSingleManifest,
   assertTagPeelsToCommit,
+  betaNotesPath,
   classifyReleaseTag,
   classifyReleaseVersion,
   digestHex,
   requireDigest,
+  requireHexSha,
   CANONICAL_IMAGE,
   CANONICAL_REPOSITORY,
+  INTOTO_PAYLOAD_TYPE,
+  INTOTO_STATEMENT_TYPE,
   OIDC_ISSUER,
   PROVENANCE_PREDICATE,
+  RELEASE_NOTES_DIRECTORY,
+  RELEASE_WORKFLOW_PATH,
+  SPDX_PREDICATE,
+  WORKFLOW_BUILD_TYPE,
 } from './check-release-version.mjs';
 
 const rootVersion = JSON.parse(
@@ -259,6 +274,10 @@ const writeFixture = (root, version) => {
   );
   mkdirSync(join(root, 'scripts'), { recursive: true });
   copyFileSync(script, join(root, 'scripts', 'check-release-version.mjs'));
+  copyFileSync(
+    new URL('./qualification-guards.mjs', import.meta.url),
+    join(root, 'scripts', 'qualification-guards.mjs'),
+  );
   writeManifest(join(root, 'adapters', 'mcp'), version);
   writeManifest(join(root, 'apps', 'server'), version);
   writeManifest(join(root, 'packages', 'contracts'), version);
@@ -309,6 +328,13 @@ test('the CLI enforces an aligned beta manifest and rejects drift and mismatch',
 const DIGEST = `sha256:${'c'.repeat(64)}`;
 const OTHER_DIGEST = `sha256:${'d'.repeat(64)}`;
 
+const OWNER = CANONICAL_REPOSITORY.split('/')[0].toLowerCase();
+const TAG = 'v1.0.0-beta.1';
+const REF = `refs/tags/${TAG}`;
+const REVISION = 'e'.repeat(40);
+
+// The syft image inventory this repository actually produces: a CONTAINER root
+// package carrying the image digest, plus the workspace, npm and deb packages.
 const spdxDocument = (overrides = {}) => ({
   spdxVersion: 'SPDX-2.3',
   relationships: [
@@ -329,7 +355,10 @@ const spdxDocument = (overrides = {}) => ({
     {
       SPDXID: 'SPDXRef-Application',
       externalRefs: [
-        { referenceType: 'purl', referenceLocator: 'pkg:npm/example@1.0.0' },
+        {
+          referenceType: 'purl',
+          referenceLocator: `pkg:npm/%40${OWNER}/server@1.0.0-beta.1`,
+        },
       ],
     },
     {
@@ -354,24 +383,71 @@ const signaturePayload = (overrides = {}) => [
   },
 ];
 
-const provenanceResult = (statementOverrides = {}) => {
-  const statement = {
-    predicateType: PROVENANCE_PREDICATE,
-    subject: [{ name: CANONICAL_IMAGE, digest: { sha256: 'c'.repeat(64) } }],
-    ...statementOverrides,
-  };
-  return [
-    {
-      attestation: {
-        bundle: {
-          dsseEnvelope: {
-            payload: Buffer.from(JSON.stringify(statement)).toString('base64'),
-          },
+// The hydrated GitHub Actions SLSA v1 provenance predicate shape, as emitted by
+// actions/attest@v4.2.2 for a tag push of the release workflow.
+const provenancePredicate = (buildOverrides = {}) => ({
+  buildDefinition: {
+    buildType: WORKFLOW_BUILD_TYPE,
+    externalParameters: {
+      workflow: {
+        path: RELEASE_WORKFLOW_PATH,
+        ref: REF,
+        repository: `https://github.com/${CANONICAL_REPOSITORY}`,
+      },
+    },
+    internalParameters: {
+      github: { event_name: 'push', runner_environment: 'github-hosted' },
+    },
+    resolvedDependencies: [
+      {
+        uri: `git+https://github.com/${CANONICAL_REPOSITORY}@${REF}`,
+        digest: { gitCommit: REVISION },
+      },
+    ],
+    ...buildOverrides,
+  },
+  runDetails: {
+    builder: {
+      id: `https://github.com/${CANONICAL_REPOSITORY}/${RELEASE_WORKFLOW_PATH}@${REF}`,
+    },
+  },
+});
+
+const statement = (overrides = {}) => ({
+  _type: INTOTO_STATEMENT_TYPE,
+  predicateType: PROVENANCE_PREDICATE,
+  subject: [{ name: CANONICAL_IMAGE, digest: { sha256: 'c'.repeat(64) } }],
+  ...overrides,
+});
+
+const bundleFor = (value, payloadType = INTOTO_PAYLOAD_TYPE) => [
+  {
+    attestation: {
+      bundle: {
+        dsseEnvelope: {
+          payloadType,
+          payload: Buffer.from(JSON.stringify(value)).toString('base64'),
         },
       },
     },
-  ];
-};
+  },
+];
+
+const provenanceResult = (overrides = {}) =>
+  bundleFor(
+    statement({ predicate: provenancePredicate(), ...overrides.statement }),
+    overrides.payloadType,
+  );
+
+const spdxAttestationResult = (overrides = {}) =>
+  bundleFor(
+    statement({
+      predicateType: SPDX_PREDICATE,
+      predicate: spdxDocument(),
+      ...overrides.statement,
+    }),
+    overrides.payloadType,
+  );
 
 test('routes a release tag to stable, beta or undefined', () => {
   assert.equal(classifyReleaseTag('v0.3.0'), 'stable');
@@ -604,46 +680,466 @@ test('binds the SPDX document, the signature and the provenance to the digest', 
     /does not bind the published digest and image/,
   );
 
-  assert.doesNotThrow(() =>
-    assertReleaseProvenanceStatement(provenanceResult(), DIGEST),
-  );
+  const provenance = {
+    result: provenanceResult(),
+    digest: DIGEST,
+    image: CANONICAL_IMAGE,
+    ref: REF,
+    commit: REVISION,
+  };
+  assert.doesNotThrow(() => assertReleaseProvenanceStatement(provenance));
   assert.throws(
     () =>
-      assertReleaseProvenanceStatement(
-        provenanceResult({ predicateType: 'https://spdx.dev/Document' }),
-        DIGEST,
-      ),
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: provenanceResult({
+          statement: { predicateType: SPDX_PREDICATE },
+        }),
+      }),
     /unexpected predicate/,
   );
   assert.throws(
     () =>
-      assertReleaseProvenanceStatement(
-        provenanceResult({
-          subject: [
-            { name: CANONICAL_IMAGE, digest: { sha256: 'd'.repeat(64) } },
-          ],
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: provenanceResult({
+          statement: {
+            subject: [
+              { name: CANONICAL_IMAGE, digest: { sha256: 'd'.repeat(64) } },
+            ],
+          },
         }),
-        DIGEST,
-      ),
+      }),
     /subject does not bind the published digest/,
   );
   assert.throws(
     () =>
-      assertReleaseProvenanceStatement(
-        provenanceResult({ subject: [] }),
-        DIGEST,
-      ),
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: provenanceResult({
+          statement: {
+            subject: [
+              { name: CANONICAL_IMAGE, digest: { sha256: 'c'.repeat(64) } },
+              { name: CANONICAL_IMAGE, digest: { sha256: 'c'.repeat(64) } },
+            ],
+          },
+        }),
+      }),
     /exactly one subject/,
   );
+  // The provenance must name the published image, not merely carry its digest.
   assert.throws(
-    () => assertReleaseProvenanceStatement([{ attestation: {} }], DIGEST),
+    () =>
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: provenanceResult({
+          statement: {
+            subject: [
+              {
+                name: 'ghcr.io/example/other',
+                digest: { sha256: 'c'.repeat(64) },
+              },
+            ],
+          },
+        }),
+      }),
+    /not the published image/,
+  );
+  for (const [override, expected] of [
+    [
+      {
+        externalParameters: {
+          workflow: {
+            path: '.github/workflows/ci.yml',
+            ref: REF,
+            repository: `https://github.com/${CANONICAL_REPOSITORY}`,
+          },
+        },
+      },
+      /not \.github\/workflows\/release\.yml/,
+    ],
+    [
+      {
+        externalParameters: {
+          workflow: {
+            path: RELEASE_WORKFLOW_PATH,
+            ref: 'refs/heads/main',
+            repository: `https://github.com/${CANONICAL_REPOSITORY}`,
+          },
+        },
+      },
+      /was produced for refs\/heads\/main/,
+    ],
+    [
+      {
+        externalParameters: {
+          workflow: {
+            path: RELEASE_WORKFLOW_PATH,
+            ref: REF,
+            repository: 'https://github.com/example/other',
+          },
+        },
+      },
+      /was produced for https:\/\/github\.com\/example\/other/,
+    ],
+    [
+      {
+        internalParameters: {
+          github: {
+            event_name: 'workflow_dispatch',
+            runner_environment: 'github-hosted',
+          },
+        },
+      },
+      /event/,
+    ],
+    [
+      {
+        internalParameters: {
+          github: { event_name: 'push', runner_environment: 'self-hosted' },
+        },
+      },
+      /runner environment/,
+    ],
+    [
+      {
+        resolvedDependencies: [
+          {
+            uri: `git+https://github.com/${CANONICAL_REPOSITORY}@${REF}`,
+            digest: { gitCommit: 'f'.repeat(40) },
+          },
+        ],
+      },
+      /not the published commit/,
+    ],
+    [{ resolvedDependencies: [] }, /no resolved dependency/],
+  ]) {
+    const predicate = provenancePredicate(override);
+    assert.throws(
+      () =>
+        assertReleaseProvenanceStatement({
+          ...provenance,
+          result: bundleFor(statement({ predicate })),
+        }),
+      expected,
+      JSON.stringify(override),
+    );
+  }
+  const noBuilder = provenancePredicate();
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: bundleFor(
+          statement({
+            predicate: {
+              ...noBuilder,
+              runDetails: {
+                builder: { id: 'https://github.com/example/x@refs/heads/main' },
+              },
+            },
+          }),
+        ),
+      }),
+    /provenance builder is/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: bundleFor(
+          statement({ predicate: provenancePredicate() }),
+          'application/json',
+        ),
+      }),
+    /unexpected DSSE payload type/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: bundleFor(
+          statement({
+            _type: 'https://in-toto.io/Statement/v0.1',
+            predicate: provenancePredicate(),
+          }),
+        ),
+      }),
+    /unexpected statement type/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseProvenanceStatement({
+        ...provenance,
+        result: [{ attestation: {} }],
+      }),
     /no hydrated bundle/,
+  );
+
+  // The SPDX SBOM attestation is validated independently of the provenance.
+  assert.doesNotThrow(() =>
+    assertReleaseSpdxAttestation({
+      result: spdxAttestationResult(),
+      digest: DIGEST,
+      image: CANONICAL_IMAGE,
+    }),
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxAttestation({
+        result: spdxAttestationResult(),
+        digest: OTHER_DIGEST,
+        image: CANONICAL_IMAGE,
+      }),
+    /subject does not bind the published digest/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxAttestation({
+        result: spdxAttestationResult(),
+        digest: DIGEST,
+        image: 'ghcr.io/example/other',
+      }),
+    /must be ghcr\.io\/abbottis\/arkebraid/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxAttestation({
+        result: spdxAttestationResult({
+          statement: {
+            subject: [
+              {
+                name: 'ghcr.io/example/other',
+                digest: { sha256: 'c'.repeat(64) },
+              },
+            ],
+          },
+        }),
+        digest: DIGEST,
+        image: CANONICAL_IMAGE,
+      }),
+    /not the published image/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxAttestation({
+        result: spdxAttestationResult({
+          statement: { predicateType: PROVENANCE_PREDICATE },
+        }),
+        digest: DIGEST,
+        image: CANONICAL_IMAGE,
+      }),
+    /unexpected predicate/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseSpdxAttestation({
+        result: spdxAttestationResult({
+          statement: { predicate: spdxDocument({ spdxVersion: 'SPDX-2.2' }) },
+        }),
+        digest: DIGEST,
+        image: CANONICAL_IMAGE,
+      }),
+    /not SPDX-2.3/,
+  );
+});
+
+test('binds the trusted push event to the checked-out revision and live tag', () => {
+  const context = {
+    repository: CANONICAL_REPOSITORY,
+    event: 'push',
+    ref: REF,
+    refName: TAG,
+    sha: REVISION,
+    payload: { ref: REF, after: REVISION, deleted: false },
+    head: REVISION,
+    peeledSha: REVISION,
+  };
+  assert.doesNotThrow(() => assertBetaPushContext(context));
+  for (const [override, expected] of [
+    [{ repository: 'example/other' }, /must be abbottis\/ArkeBraid/],
+    [{ event: 'workflow_dispatch' }, /push event/],
+    [{ ref: 'refs/heads/main' }, /does not name the tag/],
+    [{ refName: 'v2.0.0-beta.1' }, /not authorised/],
+    [{ refName: 'v1.0.0' }, /X\.Y\.Z-beta\.N/],
+    [{ sha: 'f'.repeat(40) }, /does not equal the checked-out revision/],
+    [
+      { head: 'f'.repeat(40), peeledSha: 'f'.repeat(40) },
+      /does not equal the checked-out revision/,
+    ],
+    [{ peeledSha: 'f'.repeat(40) }, /does not peel/],
+    [{ peeledSha: undefined }, /must be 40 lowercase hexadecimal/],
+    [{ payload: null }, /missing or malformed/],
+    [{ payload: [] }, /missing or malformed/],
+    [
+      { payload: { ref: 'refs/tags/other', after: REVISION } },
+      /does not describe the trusted release tag/,
+    ],
+    [
+      { payload: { ref: REF, after: 'f'.repeat(40) } },
+      /does not equal the trusted run commit/,
+    ],
+    [
+      { payload: { ref: REF, after: REVISION, deleted: true } },
+      /deleted the release tag/,
+    ],
+  ]) {
+    assert.throws(
+      () => assertBetaPushContext({ ...context, ...override }),
+      expected,
+      JSON.stringify(override),
+    );
+  }
+});
+
+// The published manifest for an OCI-compatible beta tag: a single-platform
+// image manifest with the source revision and version labels of this run.
+const publishedManifest = (overrides = {}) => ({
+  schemaVersion: 2,
+  mediaType: 'application/vnd.oci.image.manifest.v1+json',
+  config: {
+    mediaType: 'application/vnd.oci.image.config.v1+json',
+    digest: 'sha256:' + 'a'.repeat(64),
+  },
+  layers: [],
+  ...overrides,
+});
+
+const imageConfig = (overrides = {}) => ({
+  os: 'linux',
+  architecture: 'amd64',
+  config: {
+    Labels: {
+      'org.opencontainers.image.revision': REVISION,
+      'org.opencontainers.image.version': '1.0.0-beta.1',
+    },
+  },
+  ...overrides,
+});
+
+test('requires the published beta manifest to be the tested single platform', () => {
+  const manifest = {
+    manifest: publishedManifest(),
+    config: imageConfig(),
+    digest: DIGEST,
+    revision: REVISION,
+    version: '1.0.0-beta.1',
+    tag: TAG,
+  };
+  assert.doesNotThrow(() => assertPublishedBetaManifest(manifest));
+  for (const [override, expected] of [
+    [
+      {
+        manifest: publishedManifest({
+          mediaType: 'application/vnd.oci.image.index.v1+json',
+        }),
+      },
+      /multi-platform index/,
+    ],
+    [
+      {
+        manifest: publishedManifest({
+          mediaType:
+            'application/vnd.docker.distribution.manifest.list.v2+json',
+        }),
+      },
+      /multi-platform index/,
+    ],
+    [
+      {
+        manifest: publishedManifest({
+          mediaType: 'application/vnd.unknown.v1+json',
+        }),
+      },
+      /unexpected manifest media type/,
+    ],
+    [{ manifest: publishedManifest({ config: {} }) }, /no image configuration/],
+    [{ config: '{not json' }, /is not JSON/],
+    [
+      { config: imageConfig({ os: 'linux', architecture: 'arm64' }) },
+      /not linux\/amd64/,
+    ],
+    [
+      {
+        config: imageConfig({
+          config: {
+            Labels: { 'org.opencontainers.image.revision': 'f'.repeat(40) },
+          },
+        }),
+      },
+      /image revision/,
+    ],
+    [
+      {
+        config: imageConfig({
+          config: {
+            Labels: {
+              'org.opencontainers.image.revision': REVISION,
+              'org.opencontainers.image.version': '1.0.0',
+            },
+          },
+        }),
+      },
+      /image version/,
+    ],
+    [{ version: '1.0.0' }, /not a beta prerelease version/],
+    [{ digest: 'sha256:short' }, /sha256 digest/],
+    [{ revision: 'nope' }, /40 lowercase hexadecimal/],
+  ]) {
+    assert.throws(
+      () => assertPublishedBetaManifest({ ...manifest, ...override }),
+      expected,
+      JSON.stringify(override),
+    );
+  }
+  assert.doesNotThrow(() =>
+    assertSingleManifest('application/vnd.oci.image.manifest.v1+json'),
+  );
+  assert.throws(
+    () => assertSingleManifest('application/vnd.oci.image.index.v1+json'),
+    /multi-platform index/,
+  );
+  assert.doesNotThrow(() =>
+    assertPlatform({ os: 'linux', architecture: 'amd64' }),
+  );
+  assert.throws(
+    () => assertPlatform({ os: 'linux', architecture: 'arm64' }),
+    /not linux\/amd64/,
+  );
+  assert.throws(
+    () => assertReleaseImage('ghcr.io/example/other'),
+    /must be ghcr\.io\/abbottis\/arkebraid/,
+  );
+});
+
+test('requires the reviewed release notes packet for the exact beta tag', () => {
+  assert.equal(betaNotesPath(TAG), `${RELEASE_NOTES_DIRECTORY}/${TAG}.md`);
+  assert.throws(() => betaNotesPath('v2.0.0-beta.1'), /not authorised/);
+  assert.throws(() => betaNotesPath('v1.0.0'), /X\.Y\.Z-beta\.N/);
+  assert.doesNotThrow(() =>
+    assertBetaNotes({ tag: TAG, content: '# ArkeBraid v1.0.0-beta.1\n' }),
+  );
+  for (const content of [undefined, '', '   \n', 42]) {
+    assert.throws(
+      () => assertBetaNotes({ tag: TAG, content }),
+      /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this beta release is not prepared/,
+      String(content),
+    );
+  }
+  assert.throws(
+    () => assertBetaNotes({ tag: TAG, content: 'x'.repeat(65537) }),
+    /exceed 64 KiB/,
   );
 });
 
 test('validates digest shape and hex extraction', () => {
   assert.equal(digestHex(DIGEST), 'c'.repeat(64));
   assert.doesNotThrow(() => requireDigest(DIGEST, 'digest'));
+  assert.doesNotThrow(() => requireHexSha(REVISION, 'revision'));
+  assert.throws(
+    () => requireHexSha('nope', 'revision'),
+    /40 lowercase hexadecimal/,
+  );
   for (const value of [
     'sha256:abc',
     `sha256:${'C'.repeat(64)}`,
@@ -705,6 +1201,98 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   );
   assert.notEqual(malformed.status, 0);
   assert.match(malformed.stderr, /sha256 digest/);
+
+  // The prepared beta path fails closed before any build or push when the
+  // trusted push context is absent.
+  const prepare = runWith(['beta-prepare'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_REF_NAME: 'v1.0.0-beta.1',
+    GITHUB_SHA: 'a'.repeat(40),
+  });
+  assert.notEqual(prepare.status, 0);
+  assert.match(prepare.stderr, /must be triggered by a push event/);
+
+  const push = runWith(['beta-push'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_REF_NAME: 'v1.0.0-beta.1',
+    GITHUB_SHA: 'a'.repeat(40),
+  });
+  assert.notEqual(push.status, 0);
+  assert.match(push.stderr, /must be triggered by a push event/);
+
+  // The trusted context is validated before the remote is touched, so each
+  // malformed context reports its own reason.
+  const pushNoTag = runWith(['beta-push'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_SHA: 'a'.repeat(40),
+  });
+  assert.notEqual(pushNoTag.status, 0);
+  assert.match(pushNoTag.stderr, /A beta release tag argument is required/);
+
+  const pushRef = runWith(['beta-push'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_REF_NAME: 'v1.0.0-beta.1',
+    GITHUB_REF: 'refs/heads/main',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_SHA: 'a'.repeat(40),
+  });
+  assert.notEqual(pushRef.status, 0);
+  assert.match(pushRef.stderr, /does not name the tag v1\.0\.0-beta\.1/);
+
+  const noTag = runWith(['beta-manifest', '--digest', DIGEST], {});
+  assert.notEqual(noTag.status, 0);
+  assert.match(noTag.stderr, /--tag flag is required/);
+
+  const badDigest = runWith(
+    ['beta-manifest', '--tag', 'v1.0.0-beta.1', '--digest', 'sha256:zz'],
+    { GITHUB_REPOSITORY: CANONICAL_REPOSITORY },
+  );
+  assert.notEqual(badDigest.status, 0);
+  assert.match(badDigest.stderr, /sha256 digest/);
+
+  // The reviewed notes packet is absent from this checkout, so the prepared
+  // beta release must fail before building or pushing anything.
+  const notes = runWith(['beta-notes'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_REF_NAME: 'v1.0.0-beta.1',
+  });
+  assert.notEqual(notes.status, 0);
+  assert.match(
+    notes.stderr,
+    /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this beta release is not prepared/,
+  );
+
+  const notesUnauthorised = runWith(['beta-notes'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+    GITHUB_REF_NAME: 'v2.0.0-beta.1',
+  });
+  assert.notEqual(notesUnauthorised.status, 0);
+  assert.match(notesUnauthorised.stderr, /not authorised/);
+
+  const directory = mkdtempSync(join(tmpdir(), 'release-spdx-'));
+  try {
+    const file = join(directory, 'attestation.json');
+    writeFileSync(file, '[]');
+    const empty = runWith(
+      ['beta-spdx-attestation', '--file', file, '--digest', DIGEST],
+      { GITHUB_REPOSITORY: CANONICAL_REPOSITORY },
+    );
+    assert.notEqual(empty.status, 0);
+    assert.match(
+      empty.stderr,
+      /The SPDX attestation verification result is not a non-empty array/,
+    );
+
+    writeFileSync(file, 'not json');
+    const malformed = runWith(
+      ['beta-spdx-attestation', '--file', file, '--digest', DIGEST],
+      { GITHUB_REPOSITORY: CANONICAL_REPOSITORY },
+    );
+    assert.notEqual(malformed.status, 0);
+    assert.match(malformed.stderr, /verification result at .* is not JSON/);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
 
 const workflow = readFileSync(
@@ -791,14 +1379,131 @@ test('marks only the beta prerelease and never as Latest', () => {
   assert.match(create, /--verify-tag/);
   assert.match(create, /--prerelease/);
   assert.match(create, /--latest=false/);
+  assert.match(create, /--notes-file "\$RUNNER_TEMP\/notes\.md"/);
 
-  const stable = jobBlock('publish').split('else')[1] ?? '';
+  // Stable Latest keeps the existing command and never gains a beta flag.
+  const publish = jobBlock('publish');
+  const stable = publish.slice(publish.lastIndexOf('gh release create'));
   assert.match(
     stable,
-    /gh release create "\$GITHUB_REF_NAME" --verify-tag --generate-notes/,
+    /gh release create "\$GITHUB_REF_NAME" --verify-tag --generate-notes \\\n/,
   );
   assert.ok(!stable.includes('--prerelease'));
   assert.ok(!stable.includes('--latest'));
+});
+
+test('keeps the stable notes and build byte-for-byte while the beta path uses the qualification build', () => {
+  const publish = jobBlock('publish');
+
+  // The stable GitHub release notes keep the repository-qualified immutable
+  // inspect reference, not the bare sha256 digest used by the beta guards.
+  const stable = publish.slice(publish.lastIndexOf('gh release create'));
+  assert.match(
+    stable,
+    /Container image: \\`\$image\\` \(immutable reference: \\`\$reference\\`\)\./,
+  );
+  assert.ok(!stable.includes('${reference##*@}'));
+  assert.match(
+    publish,
+    /reference=\$\(docker image inspect --format '\{\{index \.RepoDigests 0\}\}' "\$image"\)/,
+  );
+
+  // The stable image is still built with the existing plain docker build.
+  assert.match(publish, /docker build \\\n/);
+  assert.ok(!stable.includes('docker buildx'));
+
+  // The beta image is built exactly like the qualification candidate and
+  // smoke-tested as the loaded image before it is pushed.
+  const betaBuild = publish.slice(
+    publish.indexOf('if [ "$PRERELEASE" = "true" ]; then'),
+    publish.indexOf('ARKEBRAID_IMAGE='),
+  );
+  assert.match(betaBuild, /docker buildx build \\\n/);
+  assert.match(betaBuild, /--platform "linux\/amd64"/);
+  assert.match(betaBuild, /--provenance=false/);
+  assert.match(betaBuild, /--sbom=false/);
+  assert.match(betaBuild, /--load/);
+  assert.match(
+    publish,
+    /ARKEBRAID_IMAGE="\$image" node scripts\/smoke-compose\.mjs/,
+  );
+
+  // The beta digest is re-resolved from the published tag, required to be the
+  // single-platform manifest, and read back for platform and labels.
+  assert.match(
+    publish,
+    /check-release-version\.mjs beta-manifest \\\n\s+--tag "\$GITHUB_REF_NAME" --digest "\$digest"/,
+  );
+});
+
+test('re-checks the beta boundary immediately before the push and the release', () => {
+  const publish = jobBlock('publish');
+  const guard = publish.indexOf('check-release-version.mjs beta-push');
+  const push = publish.indexOf('docker push');
+  assert.ok(
+    guard !== -1 && guard < push,
+    'the push guard must precede the push',
+  );
+
+  const release = jobBlock('release');
+  const digest = release.indexOf('check-release-version.mjs beta-digest');
+  const create = release.indexOf('gh release create');
+  assert.ok(
+    digest !== -1 && digest < create,
+    'the digest re-check must precede the release creation',
+  );
+
+  // Verification and finalisation are separated from signing authority.
+  assert.doesNotMatch(publish, /beta-finalisation/);
+  assert.match(release, /check-release-version\.mjs beta-finalisation/);
+  assert.match(release, /--verified "\$VERIFIED"/);
+});
+
+test('verifies both hydrated DSSE bodies and the real image inventory', () => {
+  const verify = jobBlock('verify');
+  assert.match(verify, /--predicate-type https:\/\/slsa\.dev\/provenance\/v1/);
+  // actions/attest@v4.2.2 emits the exact versioned SPDX predicate URI, and
+  // `gh attestation verify --predicate-type` compares it exactly.
+  assert.match(verify, /--predicate-type https:\/\/spdx\.dev\/Document\/v2\.3/);
+  assert.ok(!verify.includes('--predicate-type https://spdx.dev/Document '));
+  assert.match(verify, /check-release-version\.mjs beta-provenance/);
+  assert.match(verify, /check-release-version\.mjs beta-spdx-attestation/);
+  assert.match(verify, /check-release-version\.mjs beta-manifest/);
+  assert.match(verify, /check-release-version\.mjs beta-signature/);
+
+  // The negative controls must fail for the policy reason, not for transport.
+  assert.match(
+    verify,
+    /none of the expected identities matched what was in the certificate/,
+  );
+  assert.match(
+    verify,
+    /provided artifact digest does not match any digest in statement/,
+  );
+  assert.match(
+    verify,
+    /timeout\|no such host\|connection refused\|i\/o timeout/,
+  );
+
+  // Signing authority holds the OIDC and attestation writes; verification and
+  // finalisation hold neither.
+  assert.match(
+    jobBlock('sign'),
+    /actions\/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4\.2\.2/,
+  );
+  assert.match(jobBlock('sign'), /push-to-registry: false/);
+});
+
+test('composes the beta notes from the reviewed packet in this checkout', () => {
+  const release = jobBlock('release');
+  assert.match(release, /check-release-version\.mjs beta-notes/);
+  assert.match(release, /cat "docs\/releases\/\$\{GITHUB_REF_NAME\}\.md"/);
+  assert.match(release, /--notes-file "\$RUNNER_TEMP\/notes\.md"/);
+  assert.match(release, /Immutable digest: `%s`/);
+  assert.match(
+    release,
+    /candidate qualification workflow is a different artifact/,
+  );
 });
 
 test('pushes only the versioned beta tag and never a mutable alias', () => {

@@ -3,6 +3,34 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+// The release path reuses the candidate-qualification guard utilities that are
+// genuinely generic, wholesale, without editing that separate workstream's file
+// or broadening it to releases: the digest and platform checks, the
+// single-manifest check and the protected-main run/check binding. The checks
+// that hardcode the qualification image or package stay qualification-only, so
+// the release keeps its own image- and workflow-specific variants of those.
+import {
+  assertPlatform,
+  assertProtectedMainCheck,
+  assertProtectedMainRun,
+  assertSingleManifest,
+  digestHex,
+  requireDigest,
+  requireHexSha,
+  REQUIRED_CHECK,
+} from './qualification-guards.mjs';
+
+export {
+  assertPlatform,
+  assertProtectedMainCheck,
+  assertProtectedMainRun,
+  assertSingleManifest,
+  digestHex,
+  requireDigest,
+  requireHexSha,
+  REQUIRED_CHECK,
+};
+
 // Stable release and opt-in beta prerelease shapes. Numeric identifiers must
 // not carry a leading zero, and build metadata is rejected because it is not a
 // valid OCI tag component.
@@ -67,93 +95,10 @@ export function assertReleaseTag(version, tag) {
 // A beta prerelease must be traceable to the exact successful protected `main`
 // push of `ci.yml`. The ancestry check and the loose "baseline succeeded"
 // query are not enough: neither binds the baseline conclusion to the run that
-// actually built that commit on `main`. The guards below mirror the binding
-// already used by the candidate qualification workflow without importing or
-// modifying it (that file belongs to a separate workstream).
-
-export const CI_WORKFLOW_PATH = '.github/workflows/ci.yml';
-export const REQUIRED_CHECK = 'baseline';
-const SHA_PATTERN = /^[0-9a-f]{40}$/;
-
-/**
- * Require a 40-character lowercase hexadecimal Git object name.
- *
- * @param {unknown} value
- * @param {string} label
- */
-export function requireHexSha(value, label) {
-  if (typeof value !== 'string' || !SHA_PATTERN.test(value)) {
-    throw new Error(
-      `${label} must be a 40-character lowercase hexadecimal SHA.`,
-    );
-  }
-}
-
-/**
- * Require exactly one completed successful `ci.yml` push run on `main` for the
- * exact commit and return its check-suite id.
- *
- * @param {{ runs: unknown, sha: string }} input
- * @returns {number}
- */
-export function assertProtectedMainRun({ runs, sha }) {
-  requireHexSha(sha, 'commit');
-  if (!Array.isArray(runs)) {
-    throw new Error('The workflow-run listing is not an array.');
-  }
-  const matches = runs.filter(
-    (run) =>
-      run?.path === CI_WORKFLOW_PATH &&
-      run?.event === 'push' &&
-      run?.head_branch === 'main' &&
-      run?.head_sha === sha,
-  );
-  if (matches.length !== 1) {
-    throw new Error(
-      `Exactly one protected main push run is required, found ${matches.length}.`,
-    );
-  }
-  const [run] = matches;
-  if (run.status !== 'completed' || run.conclusion !== 'success') {
-    throw new Error('The protected main push run did not succeed.');
-  }
-  if (!Number.isInteger(run.check_suite_id) || run.check_suite_id <= 0) {
-    throw new Error('The protected main push run has no usable check suite.');
-  }
-  return run.check_suite_id;
-}
-
-/**
- * Require exactly one successful `baseline` check run by GitHub Actions that
- * belongs to the protected run's check suite.
- *
- * @param {{ runs: unknown, suiteId: number, sha: string }} input
- */
-export function assertProtectedMainCheck({ runs, suiteId, sha }) {
-  requireHexSha(sha, 'check commit');
-  if (!Array.isArray(runs)) {
-    throw new Error('The check-run listing is not an array.');
-  }
-  const baseline = runs.filter(
-    (run) =>
-      run?.name === REQUIRED_CHECK && run?.app?.slug === 'github-actions',
-  );
-  if (baseline.length !== 1) {
-    throw new Error(
-      `Exactly one ${REQUIRED_CHECK} check run is required, found ${baseline.length}.`,
-    );
-  }
-  const [run] = baseline;
-  if (run.status !== 'completed' || run.conclusion !== 'success') {
-    throw new Error(`The ${REQUIRED_CHECK} check did not succeed.`);
-  }
-  if (run.check_suite?.id !== suiteId) {
-    throw new Error(
-      `The ${REQUIRED_CHECK} check does not belong to the protected main push run.`,
-    );
-  }
-}
-
+// actually built that commit on `main`. The binding itself is reused from the
+// candidate-qualification guards above (`assertProtectedMainRun`,
+// `assertProtectedMainCheck`); only the beta-specific trusted-context binding
+// is defined here.
 /**
  * Require the live remote tag to peel to the checked-out commit.
  *
@@ -232,16 +177,29 @@ async function listCheckRuns(repository, commit) {
   return anonymous.check_runs;
 }
 
+function headCommit() {
+  return git(['rev-parse', 'HEAD']).trim();
+}
+
+// The peeled object of a tag: for an annotated tag the commit it points at, for
+// a lightweight tag the commit itself. A missing or ambiguous answer fails
+// closed rather than being treated as a match.
+function peeledTag(tag) {
+  if (typeof tag !== 'string' || tag.length === 0) {
+    throw new Error('A release tag argument is required.');
+  }
+  const peeled = git(['ls-remote', 'origin', `refs/tags/${tag}^{}`]).trim();
+  const plain =
+    peeled || git(['ls-remote', 'origin', `refs/tags/${tag}`]).trim();
+  return plain.split(/\s+/)[0];
+}
+
 function tagCommitGuard(tag) {
   if (typeof tag !== 'string' || tag.length === 0) {
     throw new Error('A release tag argument is required.');
   }
-  const head = git(['rev-parse', 'HEAD']).trim();
-  const peeled = git(['ls-remote', 'origin', `refs/tags/${tag}^{}`]).trim();
-  const plain =
-    peeled || git(['ls-remote', 'origin', `refs/tags/${tag}`]).trim();
-  const sha = plain.split(/\s+/)[0];
-  assertTagPeelsToCommit({ tag, expectedSha: head, peeledSha: sha });
+  const head = headCommit();
+  assertTagPeelsToCommit({ tag, expectedSha: head, peeledSha: peeledTag(tag) });
   console.log(`PASS the live tag ${tag} peels to ${head}`);
 }
 
@@ -267,6 +225,89 @@ async function betaCiGuard() {
   console.log(
     `PASS the protected main push run and the ${REQUIRED_CHECK} check succeeded for ${sha}`,
   );
+  return suiteId;
+}
+
+/**
+ * Bind the trusted push-event context of the release run to the checked-out
+ * revision, the live peeled tag and the protected `main` push of the same
+ * revision. Every value comes from the GitHub Actions environment or from the
+ * event payload GitHub itself wrote; nothing here is derived from the tag name
+ * alone, so a retagged or force-moved release cannot satisfy it.
+ *
+ * @param {{ repository: unknown, event: unknown, ref: unknown, refName: unknown, sha: unknown, payload: unknown, head: unknown, peeledSha: unknown }} input
+ */
+export function assertBetaPushContext({
+  repository,
+  event,
+  ref,
+  refName,
+  sha,
+  payload,
+  head,
+  peeledSha,
+}) {
+  assertAuthorisedBetaTag({ repository, tag: refName });
+  requireHexSha(sha, 'the trusted run commit');
+  requireHexSha(head, 'the checked-out revision');
+  if (event !== 'push') {
+    throw new Error(
+      `A beta release must be triggered by a push event, not ${String(event)}.`,
+    );
+  }
+  if (ref !== `refs/tags/${refName}`) {
+    throw new Error(
+      `The trusted run ref ${String(ref)} does not name the tag ${String(refName)}.`,
+    );
+  }
+  if (sha !== head) {
+    throw new Error(
+      `The trusted run commit ${sha} does not equal the checked-out revision ${head}.`,
+    );
+  }
+  assertTagPeelsToCommit({ tag: refName, expectedSha: head, peeledSha });
+  if (
+    payload === null ||
+    typeof payload !== 'object' ||
+    Array.isArray(payload)
+  ) {
+    throw new Error('The trusted push event payload is missing or malformed.');
+  }
+  if (payload.ref !== ref) {
+    throw new Error(
+      'The push event payload does not describe the trusted release tag.',
+    );
+  }
+  if (payload.after !== sha) {
+    throw new Error(
+      'The push event commit does not equal the trusted run commit.',
+    );
+  }
+  if (payload.deleted === true) {
+    throw new Error('The push event deleted the release tag.');
+  }
+}
+
+/**
+ * Read the trusted push-event context from the GitHub Actions environment. The
+ * event payload is the JSON file GitHub wrote for this run.
+ *
+ * @returns {{ repository: unknown, event: unknown, ref: unknown, refName: unknown, sha: unknown, payload: unknown }}
+ */
+function trustedPushContext() {
+  const eventPath = process.env.GITHUB_EVENT_PATH;
+  let payload;
+  if (typeof eventPath === 'string' && eventPath.length > 0) {
+    payload = JSON.parse(readFileSync(eventPath, 'utf8'));
+  }
+  return {
+    repository: process.env.GITHUB_REPOSITORY,
+    event: process.env.GITHUB_EVENT_NAME,
+    ref: process.env.GITHUB_REF,
+    refName: process.env.GITHUB_REF_NAME,
+    sha: process.env.GITHUB_SHA,
+    payload,
+  };
 }
 
 // --- Beta publication authority and immutable digest binding --------------
@@ -285,36 +326,19 @@ export const CANONICAL_IMAGE = 'ghcr.io/abbottis/arkebraid';
 export const RELEASE_WORKFLOW_PATH = '.github/workflows/release.yml';
 export const OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
 export const PROVENANCE_PREDICATE = 'https://slsa.dev/provenance/v1';
+// The SPDX SBOM attestation predicate produced by actions/attest@v4.2.2 for an
+// SPDX-2.3 document. `gh attestation verify --predicate-type` compares this
+// string exactly, so the unversioned `https://spdx.dev/Document` never matches.
+export const SPDX_PREDICATE = 'https://spdx.dev/Document/v2.3';
+export const INTOTO_PAYLOAD_TYPE = 'application/vnd.in-toto+json';
+export const INTOTO_STATEMENT_TYPE = 'https://in-toto.io/Statement/v1';
+export const WORKFLOW_BUILD_TYPE =
+  'https://actions.github.io/buildtypes/workflow/v1';
+// The reviewed release notes live at a repository path derived from the tag.
+export const RELEASE_NOTES_DIRECTORY = 'docs/releases';
 // The only beta tag the release workflow may publish. A future reviewed policy
 // change is required before any other beta tag can be published.
 export const AUTHORISED_BETA_TAGS = Object.freeze(['v1.0.0-beta.1']);
-
-const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
-
-/**
- * Require a sha256 content digest.
- *
- * @param {unknown} value
- * @param {string} label
- */
-export function requireDigest(value, label) {
-  if (typeof value !== 'string' || !DIGEST_PATTERN.test(value)) {
-    throw new Error(
-      `${label} must be a sha256 digest (sha256: followed by 64 lowercase hexadecimal characters).`,
-    );
-  }
-}
-
-/**
- * Return the hexadecimal part of a sha256 digest.
- *
- * @param {unknown} digest
- * @returns {string}
- */
-export function digestHex(digest) {
-  requireDigest(digest, 'digest');
-  return digest.slice('sha256:'.length);
-}
 
 /**
  * Classify a release tag as 'stable', 'beta' or undefined.
@@ -460,11 +484,13 @@ export function assertReleaseSpdxDocument(document, digest) {
     );
   }
   const purlTypes = new Map();
+  const purls = [];
   for (const entry of packages) {
     for (const reference of entry?.externalRefs ?? []) {
       if (reference?.referenceType !== 'purl') continue;
       const locator = reference.referenceLocator;
       if (typeof locator !== 'string' || !locator.startsWith('pkg:')) continue;
+      purls.push(locator);
       const type = locator.slice('pkg:'.length).split('/')[0];
       purlTypes.set(type, (purlTypes.get(type) ?? 0) + 1);
     }
@@ -475,6 +501,15 @@ export function assertReleaseSpdxDocument(document, digest) {
   if ((purlTypes.get('npm') ?? 0) < 1 || (purlTypes.get('deb') ?? 0) < 1) {
     throw new Error(
       'The SPDX document is not a real image inventory of application and operating-system packages.',
+    );
+  }
+  // The inventory must contain this repository's own workspace packages. A
+  // generic base image, a different project or an empty scan does not prove
+  // that the published image was built from the checked-out revision.
+  const workspace = `pkg:npm/%40${CANONICAL_REPOSITORY.split('/')[0].toLowerCase()}/`;
+  if (!purls.some((locator) => locator.startsWith(workspace))) {
+    throw new Error(
+      `The SPDX document has no ${workspace} workspace package, so it is not an inventory of this repository's own application.`,
     );
   }
   return {
@@ -548,14 +583,15 @@ export function assertReleaseSignatureBundle(payload, digest, image) {
 }
 
 /**
- * Require the verified SLSA provenance attestation to carry a hydrated bundle
- * whose single subject binds the published digest.
+ * Extract and decode the single hydrated Sigstore bundle from a
+ * `gh attestation verify --format json` result. The raw attestation listing is
+ * never used: it answers with a temporary signed bundle pointer instead of a
+ * bundle object.
  *
  * @param {unknown} result
- * @param {unknown} digest
+ * @param {string} label
  */
-export function assertReleaseProvenanceStatement(result, digest) {
-  requireDigest(digest, 'published digest');
+function hydratedStatement(result, label) {
   const entries = Array.isArray(result)
     ? result
     : Array.isArray(result?.verificationResults)
@@ -563,23 +599,56 @@ export function assertReleaseProvenanceStatement(result, digest) {
       : null;
   if (!entries || entries.length === 0) {
     throw new Error(
-      'The provenance verification result is not a non-empty array.',
+      `The ${label} verification result is not a non-empty array.`,
     );
   }
   const entry = entries[0] ?? {};
   const bundle = entry.attestation?.bundle ?? entry.bundle;
   if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
-    throw new Error('The verified provenance carries no hydrated bundle.');
+    throw new Error(`The verified ${label} carries no hydrated bundle.`);
   }
-  const payload = bundle.dsseEnvelope?.payload;
+  const envelope = bundle.dsseEnvelope;
+  const payload = envelope?.payload;
   if (typeof payload !== 'string' || payload.length === 0) {
-    throw new Error('The verified provenance bundle has no DSSE payload.');
+    throw new Error(`The verified ${label} bundle has no DSSE payload.`);
+  }
+  if (envelope?.payloadType !== INTOTO_PAYLOAD_TYPE) {
+    throw new Error(
+      `The verified ${label} bundle has an unexpected DSSE payload type: ${String(envelope?.payloadType)}.`,
+    );
   }
   let statement;
   try {
     statement = JSON.parse(Buffer.from(payload, 'base64').toString('utf8'));
   } catch {
-    throw new Error('The verified provenance payload is not a JSON statement.');
+    throw new Error(`The verified ${label} payload is not a JSON statement.`);
+  }
+  return { statement, bundle };
+}
+
+/**
+ * Require the verified SLSA provenance attestation to carry a hydrated bundle
+ * whose single subject is the published image at the published digest, and
+ * whose build definition proves the exact release workflow, tag ref, commit and
+ * hosted runner that produced it.
+ *
+ * @param {{ result: unknown, digest: unknown, image: unknown, ref: unknown, commit: unknown }} input
+ */
+export function assertReleaseProvenanceStatement({
+  result,
+  digest,
+  image,
+  ref,
+  commit,
+}) {
+  requireDigest(digest, 'published digest');
+  requireHexSha(commit, 'the published commit');
+  assertReleaseImage(image);
+  const { statement, bundle } = hydratedStatement(result, 'provenance');
+  if (statement?._type !== INTOTO_STATEMENT_TYPE) {
+    throw new Error(
+      `The verified provenance has an unexpected statement type: ${String(statement?._type)}.`,
+    );
   }
   if (statement?.predicateType !== PROVENANCE_PREDICATE) {
     throw new Error(
@@ -592,16 +661,229 @@ export function assertReleaseProvenanceStatement(result, digest) {
       'The verified provenance does not have exactly one subject.',
     );
   }
+  if (subjects[0]?.name !== image) {
+    throw new Error(
+      `The verified provenance names ${String(subjects[0]?.name)}, not the published image ${image}.`,
+    );
+  }
   if (subjects[0]?.digest?.sha256 !== digestHex(digest)) {
     throw new Error(
       'The verified provenance subject does not bind the published digest.',
     );
   }
+  const predicate = statement.predicate ?? {};
+  const buildDefinition = predicate.buildDefinition ?? {};
+  if (buildDefinition.buildType !== WORKFLOW_BUILD_TYPE) {
+    throw new Error(
+      `The verified provenance build type is ${String(buildDefinition.buildType)}, not the GitHub Actions workflow build type.`,
+    );
+  }
+  const external = buildDefinition.externalParameters ?? {};
+  const workflow = external.workflow ?? {};
+  if (workflow.path !== RELEASE_WORKFLOW_PATH) {
+    throw new Error(
+      `The verified provenance was produced by ${String(workflow.path)}, not ${RELEASE_WORKFLOW_PATH}.`,
+    );
+  }
+  if (workflow.ref !== ref) {
+    throw new Error(
+      `The verified provenance was produced for ${String(workflow.ref)}, not ${String(ref)}.`,
+    );
+  }
+  if (workflow.repository !== `https://github.com/${CANONICAL_REPOSITORY}`) {
+    throw new Error(
+      `The verified provenance was produced for ${String(workflow.repository)}, not ${CANONICAL_REPOSITORY}.`,
+    );
+  }
+  const internal = buildDefinition.internalParameters ?? {};
+  const github = internal.github ?? {};
+  if (github.event_name !== 'push') {
+    throw new Error(
+      `The verified provenance was produced by a ${String(github.event_name)} event, not a tag push.`,
+    );
+  }
+  if (github.runner_environment !== 'github-hosted') {
+    throw new Error(
+      `The verified provenance used the ${String(github.runner_environment)} runner environment, not the hosted runner.`,
+    );
+  }
+  const runDetails = predicate.runDetails ?? {};
+  const builder = `https://github.com/${CANONICAL_REPOSITORY}/${RELEASE_WORKFLOW_PATH}@${ref}`;
+  if (runDetails.builder?.id !== builder) {
+    throw new Error(
+      `The verified provenance builder is ${String(runDetails.builder?.id)}, not ${builder}.`,
+    );
+  }
+  const dependencies = Array.isArray(buildDefinition.resolvedDependencies)
+    ? buildDefinition.resolvedDependencies
+    : [];
+  const dependency = dependencies.find(
+    (entry) =>
+      entry?.uri === `git+https://github.com/${CANONICAL_REPOSITORY}@${ref}`,
+  );
+  if (!dependency) {
+    throw new Error(
+      `The verified provenance has no resolved dependency on the release tag ${String(ref)}.`,
+    );
+  }
+  if (dependency.digest?.gitCommit !== commit) {
+    throw new Error(
+      `The verified provenance resolved ${String(dependency.digest?.gitCommit)}, not the published commit ${commit}.`,
+    );
+  }
   return {
     predicate: statement.predicateType,
-    subject: typeof subjects[0].name === 'string' ? subjects[0].name : null,
+    subject: subjects[0].name,
     bundle,
   };
+}
+
+/**
+ * Require the verified SPDX SBOM attestation to carry a hydrated bundle whose
+ * single subject is the published image at the published digest and whose
+ * embedded SPDX document is a real inventory of this image. This is checked
+ * independently of the locally generated document the sign job produced.
+ *
+ * @param {{ result: unknown, digest: unknown, image: unknown }} input
+ */
+export function assertReleaseSpdxAttestation({ result, digest, image }) {
+  requireDigest(digest, 'published digest');
+  assertReleaseImage(image);
+  const { statement } = hydratedStatement(result, 'SPDX attestation');
+  if (statement?._type !== INTOTO_STATEMENT_TYPE) {
+    throw new Error(
+      `The verified SPDX attestation has an unexpected statement type: ${String(statement?._type)}.`,
+    );
+  }
+  if (statement?.predicateType !== SPDX_PREDICATE) {
+    throw new Error(
+      `The verified SPDX attestation has an unexpected predicate: ${String(statement?.predicateType)}.`,
+    );
+  }
+  const subjects = Array.isArray(statement.subject) ? statement.subject : [];
+  if (subjects.length !== 1) {
+    throw new Error(
+      'The verified SPDX attestation does not have exactly one subject.',
+    );
+  }
+  if (subjects[0]?.name !== image) {
+    throw new Error(
+      `The verified SPDX attestation names ${String(subjects[0]?.name)}, not the published image ${image}.`,
+    );
+  }
+  if (subjects[0]?.digest?.sha256 !== digestHex(digest)) {
+    throw new Error(
+      'The verified SPDX attestation subject does not bind the published digest.',
+    );
+  }
+  const summary = assertReleaseSpdxDocument(statement.predicate, digest);
+  return {
+    predicate: statement.predicateType,
+    subject: subjects[0].name,
+    packages: summary.packages,
+  };
+}
+
+/**
+ * Require a published image reference to be the one image this workflow may
+ * publish.
+ *
+ * @param {unknown} image
+ */
+export function assertReleaseImage(image) {
+  if (image !== CANONICAL_IMAGE) {
+    throw new Error(
+      `The published image must be ${CANONICAL_IMAGE}, not ${String(image)}.`,
+    );
+  }
+}
+
+/**
+ * Require the published manifest to be a single-platform image manifest (never
+ * an index or a manifest list), to resolve the exact digest, and to carry the
+ * platform, revision and version of the authorised beta release. A child
+ * manifest of an index is not proof of the published subject, and an index is
+ * not proof of a single platform, so both fail closed.
+ *
+ * @param {{ manifest: unknown, config: unknown, digest: unknown, revision: unknown, version: unknown, tag: unknown }} input
+ */
+export function assertPublishedBetaManifest({
+  manifest,
+  config,
+  digest,
+  revision,
+  version,
+  tag,
+}) {
+  requireDigest(digest, 'the published digest');
+  requireHexSha(revision, 'the published revision');
+  if (classifyReleaseVersion(version) !== 'beta') {
+    throw new Error(
+      `The published version ${String(version)} is not a beta prerelease version.`,
+    );
+  }
+  const mediaType = assertSingleManifest(manifest?.mediaType);
+  if (typeof manifest?.config?.digest !== 'string') {
+    throw new Error(
+      `The published manifest for ${String(tag)} has no image configuration.`,
+    );
+  }
+  let actual;
+  try {
+    actual = typeof config === 'string' ? JSON.parse(config) : config;
+  } catch {
+    throw new Error(
+      `The published image configuration for ${String(tag)} is not JSON.`,
+    );
+  }
+  assertPlatform({ os: actual?.os, architecture: actual?.architecture });
+  const labels = actual?.config?.Labels ?? actual?.config?.labels ?? {};
+  if (labels['org.opencontainers.image.revision'] !== revision) {
+    throw new Error(
+      `The published image revision for ${String(tag)} is ${String(labels['org.opencontainers.image.revision'])}, not ${revision}.`,
+    );
+  }
+  if (labels['org.opencontainers.image.version'] !== version) {
+    throw new Error(
+      `The published image version for ${String(tag)} is ${String(labels['org.opencontainers.image.version'])}, not ${version}.`,
+    );
+  }
+  return { mediaType, platform: `${actual.os}/${actual.architecture}` };
+}
+
+/**
+ * The exact repository path of the reviewed release notes for a beta tag. The
+ * path is derived from the authorised tag, never passed in, so the notes cannot
+ * be swapped for a different version's packet.
+ *
+ * @param {unknown} tag
+ * @returns {string}
+ */
+export function betaNotesPath(tag) {
+  assertAuthorisedBetaTag({ repository: CANONICAL_REPOSITORY, tag });
+  return `${RELEASE_NOTES_DIRECTORY}/${tag}.md`;
+}
+
+/**
+ * Require the reviewed release notes for the authorised beta tag to exist in
+ * this checkout. The future version pull request adds the public notes packet;
+ * until it lands the beta release path must fail before it builds or pushes
+ * anything. The notes are composed with runtime digest and run metadata, which
+ * is why the static file itself is not expected to contain them.
+ *
+ * @param {{ tag: unknown, content: unknown }} input
+ */
+export function assertBetaNotes({ tag, content }) {
+  const path = betaNotesPath(tag);
+  if (typeof content !== 'string' || content.trim().length === 0) {
+    throw new Error(
+      `The reviewed release notes for ${String(tag)} are absent at ${path}; this beta release is not prepared.`,
+    );
+  }
+  if (content.length > 65536) {
+    throw new Error(`The release notes at ${path} exceed 64 KiB.`);
+  }
+  return path;
 }
 
 // Every media type the registry may serve the tag as. A single-platform release
@@ -618,7 +900,7 @@ const MANIFEST_ACCEPT = [
 // are hashed, so the digest is proven against what the registry actually serves
 // rather than against a locally recorded reference. The token value is never
 // printed. A non-200 answer is returned as-is so the caller can fail closed.
-async function registryManifest(repository, reference) {
+async function registryToken(repository) {
   const tokenUrl = `https://ghcr.io/token?service=ghcr.io&scope=${encodeURIComponent(`repository:${repository}:pull`)}`;
   let tokenResponse;
   try {
@@ -647,6 +929,11 @@ async function registryManifest(repository, reference) {
       'The anonymous token service returned no usable token; failing closed.',
     );
   }
+  return token;
+}
+
+async function registryManifest(repository, reference) {
+  const token = await registryToken(repository);
   let response;
   try {
     response = await fetch(
@@ -672,7 +959,38 @@ async function registryManifest(repository, reference) {
       'The registry manifest digest header does not match the served bytes; failing closed.',
     );
   }
-  return { status: 200, digest };
+  const body = bytes.toString('utf8');
+  let mediaType;
+  try {
+    mediaType = JSON.parse(body).mediaType;
+  } catch {
+    mediaType = undefined;
+  }
+  mediaType ??= response.headers.get('content-type')?.split(';')[0]?.trim();
+  return { status: 200, digest, mediaType, body };
+}
+
+// Read an image configuration blob by its content digest. Blobs are served
+// directly by the registry, so redirects are followed, but the digest is the
+// content address the registry itself resolved.
+async function registryBlob(repository, digest) {
+  requireDigest(digest, 'the image configuration digest');
+  const token = await registryToken(repository);
+  let response;
+  try {
+    response = await fetch(`https://ghcr.io/v2/${repository}/blobs/${digest}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: 'follow',
+    });
+  } catch {
+    throw new Error('The registry blob could not be reached; failing closed.');
+  }
+  if (response.status !== 200) {
+    throw new Error(
+      `The registry answered HTTP ${response.status} for the image configuration ${digest}; failing closed.`,
+    );
+  }
+  return response.text();
 }
 
 function imageRepository() {
@@ -686,16 +1004,28 @@ function imageRepository() {
   return repository.toLowerCase();
 }
 
-async function betaAuthorityGuard() {
-  const tag = process.env.GITHUB_REF_NAME;
-  assertAuthorisedBetaTag({
-    repository: process.env.GITHUB_REPOSITORY,
-    tag,
+async function betaPushGuard() {
+  const context = trustedPushContext();
+  const head = headCommit();
+  assertBetaPushContext({
+    ...context,
+    head,
+    // Resolve the live peel only once the trusted context is known to be well
+    // formed, so a missing or foreign tag reports its own reason instead of a
+    // missing tag argument.
+    peeledSha:
+      typeof context.refName === 'string' && context.refName.length > 0
+        ? peeledTag(context.refName)
+        : undefined,
   });
-  tagCommitGuard(tag);
   await betaCiGuard();
+  return { ...context, head };
+}
+
+async function betaAuthorityGuard() {
+  await betaPushGuard();
   console.log(
-    `PASS the authorised beta tag ${tag} is bound to the tested protected commit`,
+    `PASS ${process.env.GITHUB_REF_NAME} is the authorised beta tag, peels to the checked-out ${process.env.GITHUB_SHA}, and matches the protected main push run`,
   );
 }
 
@@ -727,6 +1057,94 @@ async function betaDigestGuard(tag, digest) {
   );
 }
 
+// Resolve the published tag, require the single-platform manifest for the exact
+// immutable digest, and read the platform, revision and version back from the
+// published image configuration. An index or a manifest list is not proof of a
+// single platform and a child manifest is not proof of the published subject,
+// so both fail closed.
+async function betaManifestGuard(tag, digest) {
+  assertAuthorisedBetaTag({
+    repository: process.env.GITHUB_REPOSITORY,
+    tag,
+  });
+  requireDigest(digest, 'the published digest');
+  const result = await registryManifest(imageRepository(), tag);
+  if (result.status !== 200 || result.digest === undefined) {
+    throw new Error(
+      `The registry did not serve a manifest for ${tag} (HTTP ${String(result.status)}); failing closed.`,
+    );
+  }
+  assertResolvedDigest({ tag, expected: digest, resolved: [result.digest] });
+  let manifest;
+  try {
+    manifest = JSON.parse(result.body);
+  } catch {
+    throw new Error(
+      `The registry manifest for ${tag} is not JSON; failing closed.`,
+    );
+  }
+  const summary = assertPublishedBetaManifest({
+    manifest,
+    config: await registryBlob(imageRepository(), manifest.config.digest),
+    digest: result.digest,
+    revision: process.env.GITHUB_SHA,
+    version: tag.slice(1),
+    tag,
+  });
+  console.log(
+    `PASS ${tag} is the single-platform ${summary.mediaType} ${digest} (${summary.platform})`,
+  );
+}
+
+// The reviewed release notes packet lives in this checkout at a path derived
+// from the authorised tag. Until the future version pull request adds it, the
+// beta path must stop before it builds or pushes anything.
+function betaNotesGuard() {
+  const tag = process.env.GITHUB_REF_NAME;
+  const path = betaNotesPath(tag);
+  let content;
+  try {
+    content = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  } catch {
+    content = undefined;
+  }
+  assertBetaNotes({ tag, content });
+  console.log(`PASS the reviewed release notes exist at ${path}`);
+}
+
+function readVerificationResult(file, label) {
+  let text;
+  try {
+    text = readFileSync(file, 'utf8');
+  } catch (error) {
+    throw new Error(
+      `The ${label} verification result at ${file} could not be read: ${error?.message ?? error}`,
+      { cause: error },
+    );
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(
+      `The ${label} verification result at ${file} is not JSON.`,
+      {
+        cause: error,
+      },
+    );
+  }
+}
+
+function betaSpdxAttestationGuard(file, digest) {
+  const summary = assertReleaseSpdxAttestation({
+    result: readVerificationResult(file, 'SPDX attestation'),
+    digest,
+    image: process.env.BETA_IMAGE ?? CANONICAL_IMAGE,
+  });
+  console.log(
+    `PASS the verified ${summary.predicate} attestation binds ${digest} as ${summary.subject} with ${summary.packages} packages`,
+  );
+}
+
 function betaSpdxGuard(file, digest) {
   const summary = assertReleaseSpdxDocument(
     JSON.parse(readFileSync(file, 'utf8')),
@@ -749,13 +1167,16 @@ function betaSignatureGuard(file, digest, image) {
 }
 
 function betaProvenanceGuard(file, out, digest) {
-  const summary = assertReleaseProvenanceStatement(
-    JSON.parse(readFileSync(file, 'utf8')),
+  const summary = assertReleaseProvenanceStatement({
+    result: readVerificationResult(file, 'provenance'),
     digest,
-  );
+    image: process.env.BETA_IMAGE ?? CANONICAL_IMAGE,
+    ref: process.env.GITHUB_REF,
+    commit: process.env.GITHUB_SHA,
+  });
   writeFileSync(out, JSON.stringify(summary.bundle), { mode: 0o600 });
   console.log(
-    `PASS the verified ${summary.predicate} bundle binds ${digest}${summary.subject ? ` as ${summary.subject}` : ''}`,
+    `PASS the verified ${summary.predicate} bundle binds ${digest} as ${summary.subject} to the release workflow, tag and commit`,
   );
 }
 
@@ -802,12 +1223,44 @@ function cli() {
       return;
     }
     const flags = parseFlags(args);
+    if (mode === 'beta-notes') {
+      betaNotesGuard();
+      return;
+    }
+    // The pre-build gate fails before anything is built or pushed: the exact
+    // authorised tag, the checked-out revision and the protected main push must
+    // agree, the reviewed release notes must exist in this checkout, and no
+    // image may already be published at that tag.
+    if (mode === 'beta-prepare' || mode === 'beta-push') {
+      const tag = process.env.GITHUB_REF_NAME;
+      const prepare = mode === 'beta-prepare';
+      (async () => {
+        await betaAuthorityGuard();
+        if (prepare) betaNotesGuard();
+        await betaImageGuard(tag);
+      })().catch(fail);
+      return;
+    }
     if (mode === 'beta-authority') {
       betaAuthorityGuard().catch(fail);
       return;
     }
     if (mode === 'beta-image') {
       betaImageGuard(requireFlag(flags, '--tag')).catch(fail);
+      return;
+    }
+    if (mode === 'beta-manifest') {
+      betaManifestGuard(
+        requireFlag(flags, '--tag'),
+        requireFlag(flags, '--digest'),
+      ).catch(fail);
+      return;
+    }
+    if (mode === 'beta-spdx-attestation') {
+      betaSpdxAttestationGuard(
+        requireFlag(flags, '--file'),
+        requireFlag(flags, '--digest'),
+      );
       return;
     }
     if (mode === 'beta-digest') {
