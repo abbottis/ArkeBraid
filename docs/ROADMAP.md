@@ -382,13 +382,18 @@ and optional; final release and publication remain owner-approved.
   and the first frozen-client compatibility regression is committed. Already
   executed evidence: hosted worker crash/restart and lease reclaim, a private
   two-cluster PostgreSQL backup/restore from the published v0.3.0 baseline to
-  the current runtime, and bounded controlled performance reads. Still open
-  before any 1.0 decision: a prospective candidate-image restore rehearsal into
-  an independent disposable instance, the current accepted/deferred findings,
-  and the external pilot. Whether to add source/build provenance is an open
-  owner decision, not an already decided mandate. The pilot remains unverified
-  evidence, not an approved release, and no publication, signing, digest, tag or
-  production deployment is approved here.
+  the current runtime, and bounded controlled performance reads. The first
+  combined disposable image rehearsal also ran in hosted CI linked to PR 62:
+  the published amd64 v0.3.0 image seeded a synthetic source, its operational
+  checkpoint was restored into an independent disposable instance, exactly the
+  twelve current forward migrations were applied there, and the exact candidate
+  image served the preserved state with the 27+12 ledger, scoped reads and
+  denial, leaving no containers, volumes or networks behind. Still open before
+  any 1.0 decision: the current accepted/deferred findings and the external
+  utility evidence from a pilot. Whether to add source/build provenance is an
+  open owner decision, not an already decided mandate. The pilot remains
+  unverified evidence, not an approved release, and no publication, signing,
+  digest, tag or production deployment is approved here.
 
 ## Rejected and deferred approaches
 

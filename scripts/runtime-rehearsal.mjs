@@ -59,6 +59,46 @@ const FIXTURE_SERVICES = new Set([
   MIGRATION_SERVICE,
 ]);
 
+// The only diagnostics that may cross this helper's boundary. Every phase and
+// cleanup token below is a fixed literal: no credential, argument list,
+// subprocess message, response body, arbitrary error text or cause chain is
+// ever copied into a thrown message, a log line or the evidence receipt. The
+// boundary is structural rather than a per-credential redaction list, so a
+// value the fixture did not anticipate cannot leak through it.
+const PHASES = new Set([
+  'preparation',
+  'released image verification',
+  'source start',
+  'credential provisioning',
+  'fixture seeding',
+  'pre-restore read proof',
+  'checkpoint capture',
+  'independent restore',
+  'forward migration',
+  'runtime role provisioning',
+  'restored state proof',
+  'candidate start',
+  'candidate reauthentication',
+  'candidate read proof',
+  'import boundary proof',
+  'source preservation proof',
+]);
+const CLEANUP_PROBLEMS = {
+  composeDown: 'compose down failed',
+  containerListing: 'container listing failed',
+  containerInspection: 'container inspection failed',
+  foreignContainer: 'refused to remove a foreign container',
+  containerRemoval: 'container removal failed',
+  volumeListing: 'volume listing failed',
+  networkListing: 'network listing failed',
+  containersRemain: 'fixture containers remain',
+  volumesRemain: 'fixture volumes remain',
+  networksRemain: 'fixture networks remain',
+  resourceCleanup: 'resource cleanup threw',
+  tempDirectory: 'temp directory removal failed',
+  notRun: 'cleanup did not run',
+};
+
 // Only the representative released rows plus the published ledger. The
 // independent socket proof already covered the decision, question and artifact
 // history graph, so this image rehearsal seeds the smallest project, named
@@ -145,36 +185,20 @@ export async function runCandidateImageRehearsal({
   const restoreVolume = `${project}_restore-data`;
   const defaultNetwork = `${project}_default`;
 
-  // Every generated credential is registered here so each diagnostic path can
-  // redact it, including the compose file body and the one-off token.
-  const secrets = [];
-  function secret(value) {
-    secrets.push(String(value));
-    return value;
-  }
-  function scrub(text) {
-    let result = String(text);
-    for (const value of secrets) {
-      result = result.split(value).join('[redacted]');
-    }
-    return result;
-  }
-
-  const sourcePassword = secret(randomBytes(24).toString('base64url'));
-  const adminPassword = secret(randomBytes(24).toString('base64url'));
-  const runtimePassword = secret(randomBytes(24).toString('base64url'));
-  const sessionSecret = secret(randomBytes(48).toString('base64url'));
+  // The boundary is structural, not redaction: this helper never assembles a
+  // diagnostic from a credential, an argument list, subprocess output, a
+  // response body or an arbitrary error. Only the fixed phase and cleanup
+  // tokens above can be thrown or logged. The outer fixture wrapper keeps its
+  // own credential scrub as a second layer for the legacy checks.
+  const sourcePassword = randomBytes(24).toString('base64url');
+  const adminPassword = randomBytes(24).toString('base64url');
+  const runtimePassword = randomBytes(24).toString('base64url');
+  const sessionSecret = randomBytes(48).toString('base64url');
   const ownerLogin = `rehearsal.${suffix}`;
-  const ownerPassword = secret(randomBytes(36).toString('base64url'));
-  const sourceUrl = secret(
-    `postgresql://arkebraid_runtime:${sourcePassword}@postgres:5432/${SOURCE_DATABASE}`,
-  );
-  const migrationUrl = secret(
-    `postgresql://postgres:${adminPassword}@restore_postgres:5432/${RESTORED_DATABASE}`,
-  );
-  const restoreUrl = secret(
-    `postgresql://arkebraid_runtime:${runtimePassword}@restore_postgres:5432/${RESTORED_DATABASE}`,
-  );
+  const ownerPassword = randomBytes(36).toString('base64url');
+  const sourceUrl = `postgresql://arkebraid_runtime:${sourcePassword}@postgres:5432/${SOURCE_DATABASE}`;
+  const migrationUrl = `postgresql://postgres:${adminPassword}@restore_postgres:5432/${RESTORED_DATABASE}`;
+  const restoreUrl = `postgresql://arkebraid_runtime:${runtimePassword}@restore_postgres:5432/${RESTORED_DATABASE}`;
 
   const workspaceName = 'WP17 release rehearsal';
   const ownerDisplayName = 'WP17 rehearsal owner';
@@ -196,6 +220,7 @@ export async function runCandidateImageRehearsal({
     checks: [],
   };
 
+  let phase = 'preparation';
   let directory;
   let composeFile;
   // Only a file this fixture actually wrote may be handed back to Compose.
@@ -219,13 +244,9 @@ export async function runCandidateImageRehearsal({
       timeout: 600_000,
     });
     if (!allowFailure && (result.error || result.status !== 0)) {
-      throw new Error(
-        scrub(
-          `${name} ${args.join(' ')} failed: ${
-            result.signal ?? result.status
-          } ${result.stderr}`,
-        ),
-      );
+      // Fixed diagnostic: the argument list, exit status and subprocess output
+      // are deliberately dropped so nothing derived from them can escape.
+      throw new Error('A rehearsal command failed.');
     }
     return result;
   }
@@ -324,7 +345,7 @@ export async function runCandidateImageRehearsal({
       }
       await delay(500);
     }
-    throw new Error(`Timed out waiting for ${origin} readiness`);
+    throw new Error('The rehearsal readiness gate timed out.');
   }
 
   async function bearer(origin, path, { method = 'GET', body, headers } = {}) {
@@ -464,8 +485,14 @@ export async function runCandidateImageRehearsal({
     log(name);
   }
 
+  function enter(next) {
+    assert.ok(PHASES.has(next), 'The rehearsal phase is allowlisted');
+    phase = next;
+  }
+
   async function rehearsal() {
     // 1. Prove the pulled released image is the reviewed immutable artifact.
+    enter('released image verification');
     command('docker', ['pull', RELEASED_IMAGE]);
     const released = inspect(RELEASED_IMAGE);
     assert.equal(released.Os, 'linux', 'The released image is a Linux image');
@@ -500,6 +527,7 @@ export async function runCandidateImageRehearsal({
     );
 
     // 2. Start the disposable synthetic source on the released image.
+    enter('source start');
     compose([
       'up',
       '--detach',
@@ -519,8 +547,9 @@ export async function runCandidateImageRehearsal({
     await waitReady(sourceOrigin);
     record('started the disposable synthetic source on the released image');
 
-    // 3. Provision the real owner credential and a named Read identity through
-    //    the released image, then register the issued token for redaction.
+    // 3. Provision the real owner credential and a named Read identity
+    //    through the released image.
+    enter('credential provisioning');
     const seed = JSON.parse(
       compose([
         'exec',
@@ -568,10 +597,10 @@ export async function runCandidateImageRehearsal({
     );
     assert.equal(agent.ok, true, 'The read identity is created');
     const agentPrincipalId = uuid(agent.principalId, 'agent principal id');
-    secret(agent.token);
     record('provisioned a real owner credential and a named Read identity');
 
     // 4. Seed the representative released rows with the released schema.
+    enter('fixture seeding');
     psql(
       sourceContainer,
       SOURCE_DATABASE,
@@ -591,6 +620,7 @@ export async function runCandidateImageRehearsal({
     record('seeded the representative released project, Read grant and task');
 
     // 5. Prove the old named Read identity really reads before the restore.
+    enter('pre-restore read proof');
     const sourceMe = await bearer(sourceOrigin, '/api/v1/me');
     assert.equal(
       sourceMe.status,
@@ -616,6 +646,7 @@ export async function runCandidateImageRehearsal({
     record('proved the old named Read identity against the released runtime');
 
     // 6. Capture the released ledger, preserved state and private checkpoint.
+    enter('checkpoint capture');
     const sourceLedger = ledger(sourceContainer, SOURCE_DATABASE);
     assert.equal(
       sourceLedger.length,
@@ -644,6 +675,7 @@ export async function runCandidateImageRehearsal({
     );
 
     // 7. Restore the checkpoint into a fresh independent PostgreSQL instance.
+    enter('independent restore');
     compose([
       'up',
       '--detach',
@@ -676,6 +708,7 @@ export async function runCandidateImageRehearsal({
 
     // 8. Apply exactly the current forward migrations in the restored
     //    destination using the candidate image migration role.
+    enter('forward migration');
     const migrated = JSON.parse(
       command('docker', [
         'run',
@@ -735,6 +768,7 @@ export async function runCandidateImageRehearsal({
 
     // 9. Provision the standard runtime role on the restored destination.
     //    The documented grant script is reapplied after the upgrade.
+    enter('runtime role provisioning');
     const rolesScript = readFileSync(
       join(root, 'scripts/provision-db-roles.sql'),
       'utf8',
@@ -762,6 +796,7 @@ export async function runCandidateImageRehearsal({
 
     // 10. Prove the preserved released state, the published ledger rows and
     //     the explicit null estimate default on the restored destination.
+    enter('restored state proof');
     const restoredSnapshot = legacySnapshot(
       restoreContainer,
       RESTORED_DATABASE,
@@ -795,6 +830,7 @@ export async function runCandidateImageRehearsal({
     record('preserved the released business state and published ledger rows');
 
     // 11. Serve the preserved state with the exact candidate image.
+    enter('candidate start');
     compose([
       'up',
       '--detach',
@@ -816,6 +852,7 @@ export async function runCandidateImageRehearsal({
 
     // 12. Reauthenticate the owner against the candidate. This is a fresh
     //     credential exchange, not a claim that a browser session survived.
+    enter('candidate reauthentication');
     const candidateClient = new RuntimeClient(candidateOrigin);
     const candidateLogin = await candidateClient.login(
       ownerLogin,
@@ -830,6 +867,7 @@ export async function runCandidateImageRehearsal({
     record('reauthenticated the owner credential against the candidate');
 
     // 13. Prove authorized old reads under the exact candidate image.
+    enter('candidate read proof');
     const me = await bearer(candidateOrigin, '/api/v1/me');
     assert.equal(
       me.status,
@@ -879,6 +917,7 @@ export async function runCandidateImageRehearsal({
     record('proved authorized old reads and the frozen default projection');
 
     // 14. Prove the owner-only project import boundary under the candidate.
+    enter('import boundary proof');
     const exported = await bearer(
       candidateOrigin,
       `/api/v1/projects/${projectId}/export`,
@@ -913,6 +952,7 @@ export async function runCandidateImageRehearsal({
     );
 
     // 15. Prove the released source is untouched and the restore is disposable.
+    enter('source preservation proof');
     assert.equal(
       ledger(sourceContainer, SOURCE_DATABASE).length,
       PUBLISHED_MIGRATIONS,
@@ -932,11 +972,7 @@ export async function runCandidateImageRehearsal({
   function tryList(args) {
     const result = command('docker', args, { allowFailure: true });
     if (result.error || result.status !== 0) {
-      return {
-        problem: `${args.join(' ')} exited ${
-          result.signal ?? result.status
-        } ${scrub(result.stderr ?? '')}`,
-      };
+      return { problem: true };
     }
     return {
       lines: result.stdout
@@ -956,38 +992,36 @@ export async function runCandidateImageRehearsal({
       '{{.ID}}',
     ]);
     if (listed.problem) {
-      problems.push(`container listing failed: ${listed.problem}`);
+      problems.push(CLEANUP_PROBLEMS.containerListing);
       return;
     }
     for (const id of listed.lines) {
       let labels;
       try {
         labels = inspect(id)?.Config?.Labels ?? {};
-      } catch (error) {
-        problems.push(`container inspection failed: ${scrub(error.message)}`);
+      } catch {
+        problems.push(CLEANUP_PROBLEMS.containerInspection);
         continue;
       }
       if (
         labels[PROJECT_LABEL] !== project ||
         !FIXTURE_SERVICES.has(labels[SERVICE_LABEL])
       ) {
-        problems.push(`refused to remove a foreign container ${id}`);
+        problems.push(CLEANUP_PROBLEMS.foreignContainer);
         continue;
       }
       const removed = command('docker', ['rm', '--force', id], {
         allowFailure: true,
       });
       if (removed.error || removed.status !== 0) {
-        problems.push(
-          `removal of ${id} exited ${removed.signal ?? removed.status}`,
-        );
+        problems.push(CLEANUP_PROBLEMS.containerRemoval);
       }
     }
   }
 
-  function matchNames(expected, listing, label, problems) {
+  function matchNames(expected, listing, problem, problems) {
     if (listing.problem) {
-      problems.push(`${label} listing failed: ${listing.problem}`);
+      problems.push(problem);
       return [];
     }
     return listing.lines.filter((name) => expected.includes(name));
@@ -1015,13 +1049,7 @@ export async function runCandidateImageRehearsal({
       );
       downExit = down.signal ?? down.status;
       if (down.error || Boolean(down.signal) || down.status !== 0) {
-        problems.push(
-          scrub(
-            `compose down exited ${downExit}${
-              down.error ? `: ${down.error.message}` : ''
-            }`,
-          ),
-        );
+        problems.push(CLEANUP_PROBLEMS.composeDown);
       }
     }
 
@@ -1039,29 +1067,29 @@ export async function runCandidateImageRehearsal({
     const networks = tryList(['network', 'ls', '--format', '{{.Name}}']);
 
     if (containers.problem) {
-      problems.push(`container listing failed: ${containers.problem}`);
+      problems.push(CLEANUP_PROBLEMS.containerListing);
     }
     const remainingContainers = containers.lines ?? [];
     const remainingVolumes = matchNames(
       [sourceVolume, restoreVolume],
       volumes,
-      'volume',
+      CLEANUP_PROBLEMS.volumeListing,
       problems,
     );
     const remainingNetworks = matchNames(
       [defaultNetwork],
       networks,
-      'network',
+      CLEANUP_PROBLEMS.networkListing,
       problems,
     );
     if (remainingContainers.length > 0) {
-      problems.push(`containers remain: ${remainingContainers.join(', ')}`);
+      problems.push(CLEANUP_PROBLEMS.containersRemain);
     }
     if (remainingVolumes.length > 0) {
-      problems.push(`volumes remain: ${remainingVolumes.join(', ')}`);
+      problems.push(CLEANUP_PROBLEMS.volumesRemain);
     }
     if (remainingNetworks.length > 0) {
-      problems.push(`networks remain: ${remainingNetworks.join(', ')}`);
+      problems.push(CLEANUP_PROBLEMS.networksRemain);
     }
 
     return {
@@ -1074,8 +1102,8 @@ export async function runCandidateImageRehearsal({
     };
   }
 
-  let failure;
-  let cleanup = { project, problems: ['cleanup did not run'] };
+  let failurePhase = null;
+  let cleanup = { project, problems: [CLEANUP_PROBLEMS.notRun] };
   try {
     directory = mkdtempSync(join(tmpdir(), 'arkebraid-wp17-rehearsal-'));
     composeFile = join(directory, 'compose.json');
@@ -1085,15 +1113,21 @@ export async function runCandidateImageRehearsal({
     candidateOrigin = `http://127.0.0.1:${candidatePort}`;
     writeComposeFile();
     await rehearsal();
-  } catch (error) {
-    failure = error;
+  } catch {
+    // The original error object is deliberately discarded: only the fixed
+    // phase and cleanup status may cross this boundary, so no raw error,
+    // argument, subprocess message, response body or cause chain escapes.
+    failurePhase = phase;
   } finally {
     try {
       cleanup = cleanupResources();
-    } catch (error) {
+    } catch {
       cleanup = {
         ...cleanup,
-        problems: [...(cleanup.problems ?? []), scrub(error.message)],
+        problems: [
+          ...(cleanup.problems ?? []),
+          CLEANUP_PROBLEMS.resourceCleanup,
+        ],
       };
     } finally {
       // The protected temp directory is removed even when resource cleanup
@@ -1101,10 +1135,13 @@ export async function runCandidateImageRehearsal({
       if (directory) {
         try {
           rmSync(directory, { recursive: true, force: true });
-        } catch (error) {
+        } catch {
           cleanup = {
             ...cleanup,
-            problems: [...(cleanup.problems ?? []), scrub(error.message)],
+            problems: [
+              ...(cleanup.problems ?? []),
+              CLEANUP_PROBLEMS.tempDirectory,
+            ],
           };
         }
       }
@@ -1112,18 +1149,27 @@ export async function runCandidateImageRehearsal({
   }
   receipt.cleanup = cleanup;
 
-  if (failure) {
-    // Never mask the original failure; report cleanup problems separately.
-    if (cleanup.problems.length > 0) {
-      console.error(
-        scrub(`Rehearsal cleanup problems: ${cleanup.problems.join('; ')}`),
-      );
-    }
-    throw failure;
+  // Fixed, allowlisted diagnostics only: the counts are numbers or the literal
+  // 'unknown' and every problem entry comes from CLEANUP_PROBLEMS.
+  const cleanupStatus =
+    `containers=${cleanup.containersRemaining ?? 'unknown'} ` +
+    `volumes=${cleanup.volumesRemaining ?? 'unknown'} ` +
+    `networks=${cleanup.networksRemaining ?? 'unknown'}`;
+  const distinctProblems = [...new Set(cleanup.problems)];
+  const cleanupProblems =
+    distinctProblems.length > 0
+      ? `Cleanup problems: ${distinctProblems.join(', ')}.`
+      : 'Cleanup reported no problems.';
+  if (failurePhase !== null) {
+    throw new Error(
+      `Candidate image rehearsal failed during ${failurePhase}. ` +
+        `Cleanup status: ${cleanupStatus}. ${cleanupProblems}`,
+    );
   }
   if (cleanup.problems.length > 0) {
     throw new Error(
-      `Rehearsal cleanup failed: ${scrub(cleanup.problems.join('; '))}`,
+      `Candidate image rehearsal cleanup failed. ` +
+        `Cleanup status: ${cleanupStatus}. ${cleanupProblems}`,
     );
   }
   // Exactly one sanitized machine-readable line: the CI default does not pass
