@@ -12,12 +12,24 @@ Everything here is test data. Never fetch the URLs listed in
 
 ## What you need
 
-- A local checkout of this repository and its pinned toolchain.
+- The pinned toolchain (Node.js `26.13.1`, pnpm `10.34.9`) and a local
+  disposable installation built from the pinned lockfile, following
+  [Run locally](../../README.md#run-locally). This is not the
+  [read-only quickstart](../../docs/QUICKSTART.md#connect-a-read-only-agent).
 - A disposable ArkeBraid instance and database. Never use production data.
-- One authenticated synthetic human owner and two independently accountable
-  named project writers, each with distinct protected credentials and a
-  separate client session. A fourth named agent is the outsider.
-- Normal approvals always in force. Nothing here auto-starts an agent.
+- One authenticated synthetic human owner session and two independently
+  accountable named project writers, each with distinct protected credentials,
+  a separate client session and a separate named project **Write** grant. Keep
+  credentials outside the checkout. Follow
+  [Connect a named agent](../../docs/AGENT_ADMINISTRATION.md) for the grant and
+  secret steps.
+- Both writer sessions must use the `planning` or `full` MCP profile;
+  `manage_task_reference` is not registered in `core`. See
+  [tool profiles](../../docs/MCP_ADAPTER.md#tool-profiles).
+- Optional negative controls: one ungranted named agent (the outsider) and one
+  separately read-only target grant. Neither is required for the handoff.
+- Normal approvals always in force. Nothing here auto-starts an agent, and this
+  walkthrough does not imply external adoption or unassisted onboarding.
 
 ## The fixture graph
 
@@ -55,9 +67,40 @@ step names the real UI action or the real tool name and parameters. Replace
 
 ### Setup
 
-- [ ] Create the disposable instance and seed the owner and the two writers
-      with distinct credentials. Keep credentials outside the checkout.
-- [ ] Create the `Handoff demo` project as the owner.
+Order matters: the project must exist before its grants, and each agent must
+exist before its token and grant.
+
+- [ ] Set up and sign in as the owner: start the disposable instance and
+      database on the pinned toolchain, following
+      [Run locally](../../README.md#run-locally), then sign in as the owner.
+- [ ] Create the `Handoff demo` project as the owner with the `objective` and
+      `working_rules` from `fixture.json` when the create form supports them,
+      then read the project back to confirm the stored text.
+- [ ] Create each named agent under **Settings → Agents**, following
+      [Connect a named agent](../../docs/AGENT_ADMINISTRATION.md): issue a
+      scoped token and grant the actual project access. Give writer A and
+      writer B separate named **Write** grants and enable pull on writer A's
+      grant only, so writer A can claim the unassigned task; writer B is
+      reached by reassignment and needs no pull. Keep credentials outside the
+      checkout and out of command lines, logs and repository files.
+- [ ] Build and register a separate stdio MCP client for each writer. In the
+      linked [Pi registration example](../../docs/MCP_ADAPTER.md#run-from-pi)
+      replace the example's explicit `core` profile with `planning` or `full`,
+      because that `core` would override the reader's shell environment and
+      `manage_task_reference` is not registered in `core`, and set
+      `ARKEBRAID_MCP_PROFILE` on each client's adapter. Keep the literal
+      credential in the secret store while the example keeps its quoted
+      `${ARKEBRAID_API_TOKEN}` environment reference; see the
+      [compatibility matrix](../../docs/AGENT_COMPATIBILITY.md) for other
+      clients.
+- [ ] In each writer session call `get_me` and confirm the expected named
+      principal, then call `get_project_context` with the project id and
+      confirm the project is readable. Stop and correct the grant before any
+      write.
+- [ ] Optional negative controls, only if the run records the access checks:
+      create one additional named agent with no project grant (the ungranted
+      outsider) and one additional named agent with a **Read**-only grant on
+      the project (the read-only target grant). Grant neither pull.
 - [ ] Confirm `fixture.json` is unchanged and record its hash in the receipt.
 
 ### Owner creates the work
@@ -132,11 +175,12 @@ step names the real UI action or the real tool name and parameters. Replace
 - [ ] Before reassignment, in writer B's own session call `list_ready_tasks`
       and confirm the foreign assignment is not offered, then call `start_task`
       and confirm `409 conflict_foreign_claim`.
-- [ ] In the outsider's own session call `get_me` and record the principal.
-      Then call `get_task` and record the actual status: an inaccessible
-      project or parent commonly returns `404 not_found` (no project access
-      row), not `403`. Separately confirm that a read-only grant attempting a
-      write returns `403 forbidden`. Do not record `403` for both reads.
+- [ ] When the optional negative controls are in use, call `get_me` in the
+      outsider's own session and record the principal. Then call `get_task`
+      and record the actual status: an inaccessible project or parent
+      commonly returns `404 not_found` (no project access row), not `403`.
+      Separately confirm that a write from the read-only target grant returns
+      `403 forbidden`. Do not record `403` for both reads.
 
 ### Owner reassigns after release
 
@@ -174,9 +218,10 @@ step names the real UI action or the real tool name and parameters. Replace
       returns the reference, not the task.
 - [ ] Call `complete_task` with generation 2, the task `version` from that
       `get_task`, the same final result and an `idempotency_key`.
-- [ ] Read `get_task` and confirm `lifecycle` `done`, `active_claim` `null` and
-      the completion author is writer B. Read `list_task_progress` and confirm
-      the final result and both generations.
+- [ ] Before stopping the test instance, read back the final persisted state:
+      call `get_task` and confirm the completion author is writer B,
+      `lifecycle` `done` and `active_claim` `null`; read `list_task_progress`
+      and confirm the final result and both generations.
 
 ### Legacy path and evidence
 
@@ -202,7 +247,9 @@ step names the real UI action or the real tool name and parameters. Replace
 ## Result receipt template
 
 Copy this template and fill it in. It contains no secrets, tokens or
-credentials.
+credentials. If the source archive carries no Git metadata, record `base_sha` as
+`unknown` and add the archive digest and the `fixture.json` hash to `notes`; do
+not invent a commit.
 
 ```json
 {
