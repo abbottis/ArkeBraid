@@ -12,12 +12,24 @@ Everything here is test data. Never fetch the URLs listed in
 
 ## What you need
 
-- A local checkout of this repository and its pinned toolchain.
+- The pinned toolchain (Node.js `26.13.1`, pnpm `10.34.9`) and a local
+  disposable installation built from the pinned lockfile, following
+  [Run locally](../../README.md#run-locally). This is not the
+  [read-only quickstart](../../docs/QUICKSTART.md#connect-a-read-only-agent).
 - A disposable ArkeBraid instance and database. Never use production data.
-- One authenticated synthetic human owner and two independently accountable
-  named project writers, each with distinct protected credentials and a
-  separate client session. A fourth named agent is the outsider.
-- Normal approvals always in force. Nothing here auto-starts an agent.
+- One authenticated synthetic human owner session and two independently
+  accountable named project writers, each with distinct protected credentials,
+  a separate client session and a separate named project **Write** grant. Keep
+  credentials outside the checkout. Follow
+  [Connect a named agent](../../docs/AGENT_ADMINISTRATION.md) for the grant and
+  secret steps.
+- Both writer sessions must use the `planning` or `full` MCP profile;
+  `manage_task_reference` is not registered in `core`. See
+  [tool profiles](../../docs/MCP_ADAPTER.md#tool-profiles).
+- Optional negative controls: one ungranted named agent (the outsider) and one
+  separately read-only target grant. Neither is required for the handoff.
+- Normal approvals always in force. Nothing here auto-starts an agent, and this
+  walkthrough does not imply external adoption or unassisted onboarding.
 
 ## The fixture graph
 
@@ -55,10 +67,33 @@ step names the real UI action or the real tool name and parameters. Replace
 
 ### Setup
 
-- [ ] Create the disposable instance and seed the owner and the two writers
-      with distinct credentials. Keep credentials outside the checkout.
-- [ ] Create the `Handoff demo` project as the owner.
+- [ ] Start the disposable instance and database on the pinned toolchain,
+      following [Run locally](../../README.md#run-locally).
+- [ ] Seed the owner and the two writers with distinct protected credentials.
+      Keep credentials outside the checkout and out of command lines, logs and
+      repository files.
+- [ ] Create the two writer agents and their project grants under
+      **Settings → Agents**, following
+      [Connect a named agent](../../docs/AGENT_ADMINISTRATION.md): a separate
+      named **Write** grant and a scoped token per writer. Enable pull on
+      writer A's grant only, so writer A can claim the unassigned task; writer
+      B is reached by reassignment and needs no pull.
+- [ ] Select the `planning` or `full` profile in both writer sessions through
+      `ARKEBRAID_MCP_PROFILE`, because `manage_task_reference` is not in
+      `core`. Set the profile in the client environment, not on a command line.
+- [ ] In each writer session call `get_me` first and confirm the expected named
+      principal, then `get_project_context` with the project id and confirm the
+      project is readable. Stop and correct the grant before any write.
+- [ ] Create the `Handoff demo` project as the owner, setting the `objective`
+      and `working_rules` from `fixture.json` when the create form supports
+      them, and read the project back to confirm the stored text.
+- [ ] Optional negative controls, only if the run records the access checks:
+      create one additional named agent with no project grant (the ungranted
+      outsider) and one additional named agent with a **Read**-only grant on
+      the project (the separately read-only target grant). Grant neither pull.
 - [ ] Confirm `fixture.json` is unchanged and record its hash in the receipt.
+- [ ] Read the final persisted task state (lifecycle, active claim and
+      completion author) back from the instance before stopping it.
 
 ### Owner creates the work
 
@@ -202,7 +237,9 @@ step names the real UI action or the real tool name and parameters. Replace
 ## Result receipt template
 
 Copy this template and fill it in. It contains no secrets, tokens or
-credentials.
+credentials. If the source archive carries no Git metadata, record `base_sha` as
+`unknown` and add the archive digest and the `fixture.json` hash to `notes`; do
+not invent a commit.
 
 ```json
 {
