@@ -234,13 +234,16 @@ export function assertCandidateVersion({ versions, tag, digest }) {
   const published = versions.filter(
     (version) => qualificationTags(version).length > 0,
   );
-  if (published.length !== 1) {
+  // Every qualification tag counts, including several on one version: two tags
+  // on the same manifest are still two publications of the candidate.
+  const tags = published.flatMap((version) => qualificationTags(version));
+  if (tags.length !== 1) {
     throw new Error(
-      `The destination carries ${published.length} qualification versions instead of exactly one.`,
+      `The destination carries ${tags.length} qualification tags instead of exactly one.`,
     );
   }
   const version = published[0];
-  if (!qualificationTags(version).includes(tag)) {
+  if (!tags.includes(tag)) {
     throw new Error(
       'The destination qualification version does not carry the expected run tag.',
     );
@@ -630,13 +633,22 @@ function assertTrustedDispatchEvent(event) {
   if (process.env.GITHUB_EVENT_NAME !== CANONICAL_EVENT) {
     throw new Error(`The event is not a ${CANONICAL_EVENT} dispatch.`);
   }
+  if (process.env.GITHUB_REF !== CANONICAL_REF) {
+    throw new Error(`The run is not on the canonical branch ${CANONICAL_REF}.`);
+  }
+  // The payload ref is accepted only as the canonical branch, in either the
+  // short form `main` that workflow_dispatch reports or the full
+  // `refs/heads/main`. A tag, a pull-request ref or any other branch is
+  // rejected before any value is read from the payload.
+  if (event.ref !== CANONICAL_REF && event.ref !== 'main') {
+    throw new Error(
+      'The dispatch payload ref is not the canonical branch refs/heads/main.',
+    );
+  }
   if (event.repository?.full_name !== CANONICAL_REPOSITORY) {
     throw new Error(
       'The dispatch payload is not bound to the canonical repository.',
     );
-  }
-  if (event.ref !== CANONICAL_REF) {
-    throw new Error(`The dispatch payload ref is not ${CANONICAL_REF}.`);
   }
   const inputs = event.inputs ?? event.workflow_dispatch?.inputs;
   if (inputs === null || typeof inputs !== 'object') {
@@ -664,16 +676,20 @@ function assertTrustedDispatchEvent(event) {
 export function approvalFromEvent(mode) {
   const inputs = assertTrustedDispatchEvent(readEventPayload());
   // `require` is the writing path and is authorised only by the `qualify`
-  // dispatch input; `preflight` is the read-only default. Any other guard mode
-  // is refused, so a typo can never widen the authority of a dispatch.
+  // dispatch input. The read-only `preflight` check accepts either valid
+  // dispatch mode, because the preflight job also runs inside an authorised
+  // `qualify` run and must not fail before the candidate job. Any other guard
+  // mode is refused, so a typo can never widen the authority of a dispatch.
   if (mode !== 'require' && mode !== 'preflight') {
     throw new Error(`Unknown destination mode: ${mode}.`);
   }
-  const dispatchMode = mode === 'require' ? 'qualify' : 'preflight';
-  if (inputs.mode !== dispatchMode) {
+  if (mode === 'require' && inputs.mode !== 'qualify') {
     throw new Error(
-      `The dispatch mode does not authorise the ${mode} destination check.`,
+      'The dispatch mode does not authorise the require destination check.',
     );
+  }
+  if (inputs.mode !== 'qualify' && inputs.mode !== 'preflight') {
+    throw new Error('The dispatch mode is not a known destination mode.');
   }
   return {
     expectedPackageId: optionalApproval(
@@ -1467,6 +1483,14 @@ function selfTest() {
     name: `sha256:${'e'.repeat(64)}`,
     metadata: { container: { tags: [`sha256-${'e'.repeat(64)}.sig`] } },
   };
+  // Two qualification tags on one manifest are still two publications.
+  const doubleTagVersion = {
+    id: 10,
+    name: digest,
+    metadata: {
+      container: { tags: ['qualify-12345-1', 'qualify-12346-1'] },
+    },
+  };
   assert.equal(
     assertNoQualificationTag({
       versions: [seedVersion, referrerVersion],
@@ -1513,6 +1537,16 @@ function selfTest() {
         digest,
       }),
     /exactly one/,
+  );
+  expectReject(
+    'two qualification tags on one version',
+    () =>
+      assertCandidateVersion({
+        versions: [seedVersion, doubleTagVersion],
+        tag: 'qualify-12345-1',
+        digest,
+      }),
+    /instead of exactly one/,
   );
   expectReject(
     'candidate run tag renamed',
@@ -1582,6 +1616,7 @@ function selfTest() {
   };
   const dispatchEnv = {
     GITHUB_EVENT_NAME: CANONICAL_EVENT,
+    GITHUB_REF: CANONICAL_REF,
     GITHUB_SHA: sha,
   };
   const publishEvent = (payload) => {
@@ -1592,26 +1627,58 @@ function selfTest() {
     withEnv(publishEvent(trustedEvent()), () => approvalFromEvent('require')),
     { expectedPackageId: 4242, expectedSeedDigest: digest },
   );
-  expectReject(
-    'approval from a preflight dispatch',
-    () =>
-      withEnv(publishEvent(trustedEvent()), () =>
-        approvalFromEvent('preflight'),
-      ),
-    /does not authorise the preflight destination check/,
+  // The actual dispatch matrix: the read-only `preflight` check must accept
+  // either valid dispatch mode, because the preflight job also runs inside an
+  // authorised `qualify` run and must not fail before the candidate job. Only
+  // `require` is restricted to the `qualify` dispatch.
+  const approvalMatrix = [
+    ['preflight dispatch, preflight check', 'preflight', 'preflight', true],
+    ['qualify dispatch, preflight check', 'qualify', 'preflight', true],
+    ['preflight dispatch, require check', 'preflight', 'require', false],
+    ['qualify dispatch, require check', 'qualify', 'require', true],
+  ];
+  for (const [label, dispatchMode, guardMode, allowed] of approvalMatrix) {
+    const payload = trustedEvent({
+      inputs: { ...trustedEvent().inputs, mode: dispatchMode },
+    });
+    if (allowed) {
+      assert.deepEqual(
+        withEnv(publishEvent(payload), () => approvalFromEvent(guardMode)),
+        { expectedPackageId: 4242, expectedSeedDigest: digest },
+        `${label} should be allowed`,
+      );
+    } else {
+      expectReject(
+        label,
+        () =>
+          withEnv(publishEvent(payload), () => approvalFromEvent(guardMode)),
+        /does not authorise the require destination check/,
+      );
+    }
+  }
+  // The short branch form that workflow_dispatch reports is accepted too.
+  assert.deepEqual(
+    withEnv(publishEvent(trustedEvent({ ref: 'main' })), () =>
+      approvalFromEvent('require'),
+    ),
+    { expectedPackageId: 4242, expectedSeedDigest: digest },
   );
   expectReject(
-    'require check on a preflight dispatch',
+    'run outside the canonical branch',
     () =>
       withEnv(
-        publishEvent(
-          trustedEvent({
-            inputs: { ...trustedEvent().inputs, mode: 'preflight' },
-          }),
-        ),
+        { ...publishEvent(trustedEvent()), GITHUB_REF: 'refs/heads/feature' },
         () => approvalFromEvent('require'),
       ),
-    /does not authorise the require destination check/,
+    /not on the canonical branch refs\/heads\/main/,
+  );
+  expectReject(
+    'payload ref is a tag',
+    () =>
+      withEnv(publishEvent(trustedEvent({ ref: 'refs/tags/v1.0.0' })), () =>
+        approvalFromEvent('require'),
+      ),
+    /not the canonical branch refs\/heads\/main/,
   );
   expectReject(
     'unknown destination mode',
@@ -1636,7 +1703,7 @@ function selfTest() {
       withEnv(publishEvent(trustedEvent({ ref: 'refs/heads/feature' })), () =>
         approvalFromEvent('require'),
       ),
-    /ref is not refs\/heads\/main/,
+    /not the canonical branch refs\/heads\/main/,
   );
   expectReject(
     'approval from another commit',

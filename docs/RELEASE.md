@@ -135,10 +135,12 @@ version listing and fails closed if any existing version already carries a
 qualification tag: the seed survives a successful write, so without this check a
 second run could reuse the approved destination. After the push, and again in
 the signing and read-only verification jobs, the guard requires exactly one
-qualification version, carrying this run's `qualify-<run>-<attempt>` tag at the
-announced immutable digest, and rejects a renamed tag, a second qualification
-publication or a digest mismatch. OCI signature and referrer records carry tags
-outside the qualification namespace and are therefore allowed.
+qualification tag across the listing, carrying this run's
+`qualify-<run>-<attempt>` tag at the announced immutable digest, and rejects a
+renamed tag, a second qualification publication — including two qualification
+tags on the same manifest — or a digest mismatch. OCI signature and referrer
+records carry tags outside the qualification namespace and are therefore
+allowed.
 
 The candidate is built once from the checked-out commit with
 `docker buildx build --platform linux/amd64 --provenance=false --sbom=false` and
