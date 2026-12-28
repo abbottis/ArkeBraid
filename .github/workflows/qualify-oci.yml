@@ -11,6 +11,13 @@
 #     runner or the private GHCR package. No artifact is uploaded: anything in
 #     Actions artifacts is readable by repository readers.
 #   * Only the checked immutable digest crosses job boundaries.
+#   * A dispatch defaults to the read-only preflight job, which proves the
+#     approved private destination and the anonymous boundary without building,
+#     pushing, signing or writing a package. Only the separately authorised
+#     `qualify` mode builds and publishes, and it fails closed unless the
+#     expected destination package id and inert seed digest are supplied as
+#     guarded dispatch strings and match the live destination exactly. Neither
+#     value is committed to this repository or printed by the workflow.
 #   * The build job holds `packages: write` but not `id-token: write`, so it
 #     cannot mint a signing identity. The signing job holds the OIDC and
 #     attestation authority but does not build or publish. The verification job
@@ -32,18 +39,43 @@ on:
           refs/heads/main. It is only compared, never checked out or executed.
         required: true
         type: string
+      mode:
+        description: >-
+          preflight proves the dedicated private destination read-only and is
+          the default. qualify is the separately authorised mode that builds,
+          publishes, signs and verifies exactly one candidate.
+        required: true
+        type: choice
+        default: preflight
+        options:
+          - preflight
+          - qualify
+      expected_package_id:
+        description: >-
+          Numeric id of the approved destination package as a guarded decimal
+          string, compared exactly against the trusted dispatch payload. It is
+          read from the event payload by the guard, never mapped into step env.
+          Required by qualify; preflight only compares it when present.
+        required: false
+        type: string
+      expected_seed_digest:
+        description: >-
+          sha256 digest of the inert seed version of the approved destination,
+          compared exactly and never printed. Required by qualify.
+        required: false
+        type: string
 
 permissions: {}
 
 concurrency:
-  # One publication at a time for the single approved namespace. A queued
-  # dispatch then fails closed at the namespace-absence guard instead of
-  # publishing a second candidate.
+  # One publication at a time for the single approved destination. A queued
+  # dispatch then fails closed at the destination guard instead of publishing a
+  # second candidate.
   group: qualify-oci-arkebraid-qualification
   cancel-in-progress: false
 
 env:
-  QUALIFICATION_IMAGE: ghcr.io/abbottis/arkebraid-qualification
+  QUALIFICATION_IMAGE: ghcr.io/abbottis/arkebraid-qualification-private
   QUALIFICATION_REPOSITORY: abbottis/ArkeBraid
   SYFT_VERSION: '1.58.0'
   SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
@@ -51,8 +83,83 @@ env:
   COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
 
 jobs:
+  # Read-only proof of the one approved destination. This is the default mode
+  # and the only one a dispatch can run before the destination is approved.
+  preflight:
+    name: Preflight the approved private destination (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # No OIDC, no attestation write, no package write and no build: this job
+    # can only read the destination and its inert seed.
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      packages: read
+    steps:
+      # This runs before any repository code: the input is compared against the
+      # trusted context and never interpolated into a command.
+      - name: Guard the dispatch against trusted context
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_SHA" in
+            ''|*[!0-9a-f]*)
+              printf 'expected_sha must be 40 lowercase hex characters.\n' >&2
+              exit 1
+              ;;
+          esac
+          test "${#EXPECTED_SHA}" -eq 40
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REPOSITORY" = "abbottis/ArkeBraid"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned Node for the trusted repository scripts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Require the trusted dispatch and the protected main check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs dispatch
+          node scripts/qualification-guards.mjs revision \
+            --head "$(git rev-parse HEAD)"
+          node scripts/qualification-guards.mjs ci-check --sha "$GITHUB_SHA"
+
+      # The destination is proven, never created. The expected package id and
+      # inert seed digest are read from the trusted event payload by the guard:
+      # they are compared exactly, never committed to this repository, never
+      # mapped into step env (Actions prints env values before a step runs) and
+      # never printed. When the dispatch omits them the preflight still runs and
+      # reports only which predicates hold, so the discovery needs no second
+      # guard change. No credential beyond the job token is materialised.
+      - name: Preflight the approved private destination
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The guard echoes predicate names and booleans only: no package id
+          # and no digest, so this log is safe to publish.
+          node scripts/qualification-guards.mjs destination --mode preflight
+
   qualify:
     name: Build, smoke and publish the candidate
+    needs: preflight
+    # The separately authorised mode. preflight has already proven the
+    # destination read-only; this job repeats the same proof immediately
+    # before the build and again immediately before the push.
+    if: ${{ inputs.mode == 'qualify' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -105,10 +212,28 @@ jobs:
             --head "$(git rev-parse HEAD)"
           node scripts/qualification-guards.mjs ci-check --sha "$GITHUB_SHA"
 
-      - name: Require the approved namespace to be absent
+      # The destination already exists and is approved by exact id and seed
+      # digest; there is no creation path here. Both expected values are read
+      # from the trusted event payload: `--mode require` fails closed when
+      # either is blank, when the dispatch is not a `qualify` dispatch, and
+      # after any drift, so a missing approval can never reach a build.
+      - name: Require the approved private destination before building
         env:
           GH_TOKEN: ${{ github.token }}
-        run: node scripts/qualification-guards.mjs namespace-absent
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs destination --mode require
+
+      # One destination, one publication. The seed survives a successful write,
+      # so this fails closed when any existing version already carries a
+      # qualification tag; signature and referrer tags fall outside the
+      # qualification namespace and are allowed.
+      - name: Require that no qualification publication exists yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs no-qualification-tag
 
       - name: Build and smoke the candidate image
         run: |
@@ -116,11 +241,13 @@ jobs:
           tag="qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           node scripts/qualification-guards.mjs tag --tag "$tag"
           printf '%s' "$tag" >"$RUNNER_TEMP/qualification-tag"
+          # No source label: linking this package to the public repository can
+          # make it inherit repository visibility. The exact commit is still
+          # bound by the revision label and the signed provenance.
           docker buildx build \
             --platform linux/amd64 \
             --provenance=false \
             --sbom=false \
-            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --tag "$QUALIFICATION_IMAGE:$tag" \
             --load \
@@ -136,11 +263,23 @@ jobs:
         run: |
           set -euo pipefail
           tag="$(cat "$RUNNER_TEMP/qualification-tag")"
+          # The same proof is repeated immediately before the push: the
+          # destination and its approval are re-read, not cached from preflight.
+          node scripts/qualification-guards.mjs destination --mode require
+          # The one-publication rule is re-checked against the live listing
+          # after the build, so a concurrent or earlier run cannot slip in.
+          node scripts/qualification-guards.mjs no-qualification-tag
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$QUALIFICATION_IMAGE:$tag"
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$QUALIFICATION_IMAGE:$tag")"
           digest="${digest##*@}"
           node scripts/qualification-guards.mjs published --digest "$digest"
+          # Exactly one qualification version exists and it is this run's tag at
+          # this immutable digest: a renamed tag, a second publication or a
+          # digest mismatch stops before any signature is requested.
+          node scripts/qualification-guards.mjs candidate-version \
+            --tag "$tag" \
+            --digest "$digest"
           printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
           printf 'Candidate manifest: %s\n' "$digest" >>"$GITHUB_STEP_SUMMARY"
 
@@ -167,7 +306,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      - name: Guard the candidate digest and namespace
+      - name: Guard the candidate digest and image reference
         run: |
           set -euo pipefail
           node scripts/qualification-guards.mjs candidate --digest "$CANDIDATE_DIGEST"
@@ -190,6 +329,21 @@ jobs:
           "$bin/syft" version
           "$bin/cosign" version
 
+      - name: Bind the approved destination before signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The same guard as the build path: an identity drift after the push
+          # must stop the OIDC signing step, not just the publication.
+          node scripts/qualification-guards.mjs destination --mode require
+          # Sign exactly one publication: the tag must still be the one this
+          # run pushed, at the announced digest. The tag is derived from the
+          # run identity, not carried across jobs through a temp file.
+          node scripts/qualification-guards.mjs candidate-version \
+            --tag "qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --digest "$CANDIDATE_DIGEST"
+
       # This job signs and attests only. Verification is a separate read-only
       # job so that no verification step can mint an identity or write.
       - name: Pull, describe, sign and attest the candidate
@@ -209,14 +363,14 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-digest: ${{ env.CANDIDATE_DIGEST }}
-          subject-name: ghcr.io/abbottis/arkebraid-qualification
+          subject-name: ghcr.io/abbottis/arkebraid-qualification-private
           push-to-registry: false
 
       - name: Attest the image-derived SPDX document
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-digest: ${{ env.CANDIDATE_DIGEST }}
-          subject-name: ghcr.io/abbottis/arkebraid-qualification
+          subject-name: ghcr.io/abbottis/arkebraid-qualification-private
           sbom-path: ${{ runner.temp }}/candidate.spdx.json
           push-to-registry: false
 
@@ -264,6 +418,16 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/qualification-guards.mjs candidate --digest "$CANDIDATE_DIGEST"
+          # Final hosted proof of the same identity, with only read permission:
+          # the private destination, the approval match and the anonymous
+          # denial are re-proven after publication and before verification.
+          node scripts/qualification-guards.mjs destination --mode require
+          # The published version must still be exactly this run's tag at this
+          # digest; a second qualification publication after the push fails
+          # closed here instead of being signed or trusted.
+          node scripts/qualification-guards.mjs candidate-version \
+            --tag "qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --digest "$CANDIDATE_DIGEST"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           node scripts/qualification-guards.mjs published --digest "$CANDIDATE_DIGEST"
 
