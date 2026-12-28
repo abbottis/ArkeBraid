@@ -390,10 +390,15 @@ and optional; final release and publication remain owner-approved.
   image served the preserved state with the 27+12 ledger, scoped reads and
   denial, leaving no containers, volumes or networks behind. Still open before
   any 1.0 decision: the current accepted/deferred findings and the external
-  utility evidence from a pilot. Whether to add source/build provenance is an
-  open owner decision, not an already decided mandate. The pilot remains
-  unverified evidence, not an approved release, and no publication, signing,
-  digest, tag or production deployment is approved here.
+  utility evidence from a pilot. A candidate-only qualification workflow
+  (`.github/workflows/qualify-oci.yml`) is committed to gather signing and
+  provenance evidence for one candidate image without publishing a version, a
+  public package or a release; it has not been dispatched, so no signature,
+  attestation or digest evidence exists yet. Whether to adopt source/build
+  provenance for releases is an open owner decision, not an already decided
+  mandate. The pilot remains unverified evidence, not an approved release, and
+  no publication, signing, digest, tag or production deployment is approved
+  here.
 
 ## Rejected and deferred approaches
 
