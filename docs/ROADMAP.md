@@ -331,13 +331,13 @@ and optional; final release and publication remain owner-approved.
   ADR and owner approval; that fixture alone does not reopen or approve them.
   See [ADR 0003](adr/0003-harness-outcome-trust.md) and
   [agent compatibility](AGENT_COMPATIBILITY.md#cooperative-outcome-notes-wp09b).
-- **Simplified local stdio onboarding (WP16).** Implemented; publication
-  pending. The [Quickstart](QUICKSTART.md) builds only the pinned adapter and
-  its contracts dependency from a clean frozen install, registers the `planning`
-  profile for the read-only example, and verifies identity, project access and
-  the narrower Read grant on the ready queue before any write. The `core`,
-  `planning` and `full` profiles, the nine skills and the existing tool and
-  response contracts are unchanged. The
+- **Simplified local stdio onboarding (WP16).** Implemented on main;
+  publication pending. The [Quickstart](QUICKSTART.md) builds only the pinned
+  adapter and its contracts dependency from a clean frozen install, registers
+  the `planning` profile for the read-only example, and verifies identity and
+  project read access before any write. The executable Ready queue requires
+  Write. The `core`, `planning` and `full` profiles, the nine skills and the
+  existing tool and response contracts are unchanged. The
   [compatibility matrix](AGENT_COMPATIBILITY.md) separates the protocol-level
   SDK verification from the native client records.
 - **Additional client interoperability (WP16).** Proposed. Verify the remaining
