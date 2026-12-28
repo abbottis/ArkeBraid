@@ -56,6 +56,7 @@ import { templatesRoutes } from '../templates/routes.js';
 import { milestoneRoutes } from '../milestones/routes.js';
 import { calendarRoutes } from '../calendar/routes.js';
 import { timelineRoutes } from '../timeline/routes.js';
+import { taskPlanningRoutes } from '../task-planning/routes.js';
 import { reviewRoutes } from '../reviews/routes.js';
 import { contextSnapshotRoutes } from '../context-snapshots/routes.js';
 import { webhookRoutes } from '../webhooks/routes.js';
@@ -570,6 +571,7 @@ export const authRoutes: FastifyPluginAsync<{
   await app.register(milestoneRoutes, { pool });
   await app.register(calendarRoutes, { pool });
   await app.register(timelineRoutes, { pool });
+  await app.register(taskPlanningRoutes, { pool });
   await app.register(reviewRoutes, { pool });
   await app.register(contextSnapshotRoutes, { pool });
   await app.register(webhookRoutes, {

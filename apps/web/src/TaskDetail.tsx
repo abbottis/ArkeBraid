@@ -1252,6 +1252,7 @@ export function TaskDetail({
         draft={draft}
         draftStore={draftStore}
         canWrite={writing && !isTrashed && !terminal}
+        canEditEstimate={canWrite && writing && !isTrashed}
         busy={executionDisabled || conflict}
         onTaskOpen={onTaskOpen}
         onChanged={() => void refreshRelations()}

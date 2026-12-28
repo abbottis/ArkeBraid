@@ -204,6 +204,7 @@ export * from './labels.js';
 export * from './portability.js';
 export * from './templates.js';
 export * from './milestones.js';
+export * from './task-planning.js';
 export * from './calendar.js';
 export * from './timeline.js';
 export * from './evidence.js';

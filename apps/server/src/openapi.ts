@@ -91,6 +91,7 @@ import {
   projectExportV5Schema,
   projectExportV6Schema,
   projectExportV7Schema,
+  projectExportV8Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   projectImportResponseSchema,
@@ -100,6 +101,7 @@ import {
   projectImportV5ResponseSchema,
   projectImportV6ResponseSchema,
   projectImportV7ResponseSchema,
+  projectImportV8ResponseSchema,
   portabilityExportRequestSchema,
   projectLabelCreateSchema,
   projectLabelListResponseSchema,
@@ -229,6 +231,8 @@ import {
   milestoneRecordSchema,
   milestoneSummarySchema,
   milestoneTargetDateSchema,
+  taskPlanningSchema,
+  taskPlanningPatchSchema,
   calendarListQuerySchema,
   calendarListResponseSchema,
   calendarTaskEntrySchema,
@@ -511,6 +515,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectExportV5: jsonSchema(projectExportV5Schema),
     ProjectExportV6: jsonSchema(projectExportV6Schema),
     ProjectExportV7: jsonSchema(projectExportV7Schema),
+    ProjectExportV8: jsonSchema(projectExportV8Schema),
     ProjectExportVersioned: {
       anyOf: [
         ref('ProjectExport'),
@@ -520,6 +525,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ref('ProjectExportV5'),
         ref('ProjectExportV6'),
         ref('ProjectExportV7'),
+        ref('ProjectExportV8'),
       ],
     },
     ProjectImportCreateRequest: jsonSchema(
@@ -537,6 +543,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     ProjectImportResponseV5: jsonSchema(projectImportV5ResponseSchema),
     ProjectImportResponseV6: jsonSchema(projectImportV6ResponseSchema),
     ProjectImportResponseV7: jsonSchema(projectImportV7ResponseSchema),
+    ProjectImportResponseV8: jsonSchema(projectImportV8ResponseSchema),
     ProjectImportResponseVersioned: {
       anyOf: [
         ref('ProjectImportResponse'),
@@ -546,6 +553,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
         ref('ProjectImportResponseV5'),
         ref('ProjectImportResponseV6'),
         ref('ProjectImportResponseV7'),
+        ref('ProjectImportResponseV8'),
       ],
     },
     ProjectLabel: jsonSchema(projectLabelSchema),
@@ -714,6 +722,8 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
       milestoneMembershipInputSchema,
       'input',
     ),
+    TaskPlanning: jsonSchema(taskPlanningSchema),
+    TaskPlanningPatch: jsonSchema(taskPlanningPatchSchema, 'input'),
     TaskManualBlockerWrite: jsonSchema(taskManualBlockerWriteSchema, 'input'),
     TaskQuestionCreate: jsonSchema(taskQuestionCreateSchema, 'input'),
     ProjectQuestionCreate: jsonSchema(projectQuestionCreateSchema, 'input'),
@@ -2492,7 +2502,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectExportVersioned',
-              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, V5 with format=v5, V6 with format=v6, or V7 with format=v7.',
+              'Versioned project export bundle: V1 (default), V2 with format=v2, V3 with format=v3, V4 with format=v4, V5 with format=v5, V6 with format=v6, V7 with format=v7, or V8 with format=v8.',
               {
                 'Content-Disposition': {
                   description: 'Attachment filename for the JSON export.',
@@ -2507,7 +2517,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
               ...queryParameters(portabilityExportRequestSchema, '1'),
             ],
             description:
-              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row; `format=v6` additionally carries the bounded recurrence graph (every series with its source lifecycle and creation instant, every immutable revision with its source author and source instant, and every materialised occurrence with its addressed revision and resolved task); `format=v7` additionally carries the bounded project milestones with their authored name, description, date-only target and archived state, and the optional one-per-task memberships. Export never writes or acknowledges anything.',
+              'Read ACL required. Runs in a repeatable-read snapshot transaction and omits credentials, tokens, sessions and notification bindings. `format=v1` (default) returns the frozen V1 bundle with the original participant projection and legacy GitHub PR/commit links; `format=v2` additionally carries the project decision graph and the participants derived from it; `format=v3` replaces the legacy external link collection with the full-fidelity artifact reference collection (all reference kinds and linked progress) while keeping the V2 decision arrays; `format=v4` adds the immutable submission and evidence graph; `format=v5` adds the immutable review policy, request and decision history with source actor, source time and the original source ordinal preserved per row; `format=v6` additionally carries the bounded recurrence graph (every series with its source lifecycle and creation instant, every immutable revision with its source author and source instant, and every materialised occurrence with its addressed revision and resolved task); `format=v7` additionally carries the bounded project milestones with their authored name, description, date-only target and archived state, and the optional one-per-task memberships; `format=v8` additionally carries every V7 collection plus the optional task estimate in minutes on each task, where null is an explicitly unknown estimate and zero is a known zero; Export never writes or acknowledges anything.',
           },
         ),
       },
@@ -2518,7 +2528,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V7).',
+              'Import result or dry-run preview. The report version matches the bundle schema_version (V1 through V8).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2530,7 +2540,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             requestBody: jsonBody('ProjectImportCreateRequest'),
             ...mutation,
-            description: `${idempotency} Workspace owner session required. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. V2 through V6 bundles require the restore_decisions consent flag, a V5 bundle additionally requires restore_reviews: true, and a V6 bundle additionally requires both restore_reviews: true and restore_recurrence: true; a restore flag naming a scope the bundle cannot carry is rejected as an unknown scope. Malformed reference identity/progress links, a malformed review graph (ambiguous links, a task matched by number only, a submission that was not resolved exactly, an ordinal already held by another row) and a malformed recurrence graph (a series whose current revision is absent, an inconsistent cursor pair, an occurrence addressed to a missing revision or a non-slot date, a task matched by number only, or a conflicting task assignment) are rejected with validation_failed before any effect; an exact or canonical duplicate whose immutable meaning changed is rejected with conflict_link_exists. Restored recurrence series never activate local scheduling: a non-ended series is imported paused and revision-bound parked, and only an explicit local reauthorisation followed by a separate resume can make it schedulable. Body limit: 10485760 bytes.`,
+            description: `${idempotency} Workspace owner required; V2 and later also require a current human owner cookie session, while a V1 bundle keeps the established owner-token semantics. Validates graph integrity before starting a transaction. Supports dry_run preview and deterministic UUID remapping without activating historical claims. Every V2 or later bundle requires the restore_decisions consent flag and each later format adds exactly one more required flag: a V5 bundle additionally requires restore_reviews: true, a V6 bundle additionally requires restore_recurrence: true, a V7 bundle additionally requires restore_milestones: true, and a V8 bundle additionally requires restore_estimates: true, so a V8 bundle requires all five and a V1 bundle accepts none of them. A restore flag naming a scope the bundle cannot carry is rejected as an unknown scope. Malformed reference identity/progress links, a malformed review graph (ambiguous links, a task matched by number only, a submission that was not resolved exactly, an ordinal already held by another row) and a malformed recurrence graph (a series whose current revision is absent, an inconsistent cursor pair, an occurrence addressed to a missing revision or a non-slot date, a task matched by number only, or a conflicting task assignment) are rejected with validation_failed before any effect; an exact or canonical duplicate whose immutable meaning changed is rejected with conflict_link_exists. Restored recurrence series never activate local scheduling: a non-ended series is imported paused and revision-bound parked, and only an explicit local reauthorisation followed by a separate resume can make it schedulable. A V8 estimate is attached only to a task the bundle named by its own id or a deterministic id; a task matched by number alone never receives one and is reported, and a differing value already established on a matched target task is kept and reported rather than overwritten. Body limit: 10485760 bytes.`,
           },
           true,
           true,
@@ -2543,7 +2553,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
           {
             200: response(
               'ProjectImportResponseVersioned',
-              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V7).',
+              'Conservative merge result or dry-run preview. The report version matches the bundle schema_version (V1 through V8).',
               { 'Idempotency-Replayed': replayHeader },
             ),
           },
@@ -2556,7 +2566,7 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             requestBody: jsonBody('ProjectImportMergeRequest'),
             ...mutation,
-            description: `${idempotency} Workspace owner session and writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Restored review rows are appended as history only: they never create a live pending pointer, claim, active policy revision or review authority, and they never promote a local pending task. Restored recurrence series never activate local scheduling: a non-ended series is merged paused and revision-bound parked, and only an explicit local reauthorisation followed by a separate resume can make it schedulable; an ended series stays ended. Existing references are matched by exact id, deterministic id, then canonical key; a matched row with changed immutable meaning (including linked progress) is rejected with validation_failed rather than rewritten. A merge that would attach a new child, prerequisite or active blocker to a local task with a live review request is refused with review_required, exactly like the guarded task and dependency commands, and a dry run refuses it too. Body limit: 10485760 bytes.`,
+            description: `${idempotency} Workspace owner required; V2 and later also require a current human owner cookie session, while a V1 bundle keeps the established owner-token semantics. Writable target project required. Conservative merge_append_only strategy skips existing entities without overwriting fields and appends only missing append-only history records. Restore consent is cumulative and identical to create: every V2 or later bundle requires restore_decisions, a V5 bundle additionally requires restore_reviews, a V6 bundle additionally requires restore_recurrence, a V7 bundle additionally requires restore_milestones, and a V8 bundle additionally requires restore_estimates, so a V8 bundle requires all five and a V1 bundle accepts none of them; a flag naming a scope the bundle cannot carry is rejected as an unknown scope. Restored review rows are appended as history only: they never create a live pending pointer, claim, active policy revision or review authority, and they never promote a local pending task. Restored recurrence series never activate local scheduling: a non-ended series is merged paused and revision-bound parked, and only an explicit local reauthorisation followed by a separate resume can make it schedulable; an ended series stays ended. Existing references are matched by exact id, deterministic id, then canonical key; a matched row with changed immutable meaning (including linked progress) is rejected with validation_failed rather than rewritten. A merge that would attach a new child, prerequisite or active blocker to a local task with a live review request is refused with review_required, exactly like the guarded task and dependency commands, and a dry run refuses it too. A V8 estimate is attached only to a task the bundle named by its own id or a deterministic id; a task matched by number alone never receives one and is reported as unmapped, an equal value on a matched target task is reported as unchanged, and a differing value already established on a matched target task is kept and reported as conflicted rather than overwritten. Body limit: 10485760 bytes.`,
           },
           true,
           true,
@@ -4498,6 +4508,43 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             requestBody: jsonBody('MilestoneMembershipWrite'),
             ...mutation,
             description: `${idempotency} A live human session with current task write access is required, and the current task version is required via If-Match. milestone_id null clears the membership. A foreign, archived or missing milestone is refused before any effect. Only a genuine change advances the task ETag; task lifecycle, claims, dependencies, reviews and readiness are unchanged.`,
+          },
+          true,
+          true,
+        ),
+      },
+      '/api/v1/tasks/{task_id}/planning': {
+        get: operation(
+          'getTaskPlanning',
+          'Read the optional authored effort estimate of one accessible task',
+          {
+            200: response(
+              'TaskPlanning',
+              'Strict planning projection with the task version from the same locked snapshot.',
+              etag,
+            ),
+          },
+          {
+            parameters: [taskId],
+            description:
+              'Task read access required. estimate_minutes null means unknown; an authored zero is a distinct value. The projection carries no scheduling, readiness, priority or elapsed-time semantics and changes nothing.',
+          },
+        ),
+        patch: operation(
+          'updateTaskPlanning',
+          'Set or clear the authored effort estimate of one task',
+          {
+            200: response(
+              'TaskPlanning',
+              'Planning projection with the task version, or the stored identical result on replay.',
+              { ...etag, 'Idempotency-Replayed': replayHeader },
+            ),
+          },
+          {
+            parameters: [taskId, parameter('IfMatch'), ...keyed],
+            requestBody: jsonBody('TaskPlanningPatch'),
+            ...mutation,
+            description: `${idempotency} Ordinary current task write access is required, and the current task version is required via If-Match. estimate_minutes is a whole number of minutes from 0 to 1000000, or null to clear; an absent field is refused. Only a genuine change advances the task ETag and records one audit row naming the changed field. Task lifecycle, claims, reviews and readiness are unchanged, and a pending review or a held claim does not block the write.`,
           },
           true,
           true,

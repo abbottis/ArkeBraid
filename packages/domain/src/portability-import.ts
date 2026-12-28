@@ -15,6 +15,7 @@ import {
   projectImportV5ResponseSchema,
   projectImportV6ResponseSchema,
   projectImportV7ResponseSchema,
+  projectImportV8ResponseSchema,
   validateProjectExportBundle,
   type ProjectExport,
   type ProjectExportBundle,
@@ -357,7 +358,8 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV7Counts {
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     counts.task_submissions = bundle.task_submissions.length;
     counts.task_evidence = bundle.task_evidence.length;
@@ -365,13 +367,18 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV7Counts {
   if (
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     counts.review_policies = bundle.review_policies.length;
     counts.review_requests = bundle.review_requests.length;
     counts.review_decisions = bundle.review_decisions.length;
   }
-  if (bundle.schema_version === 6 || bundle.schema_version === 7) {
+  if (
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
+  ) {
     counts.recurrence_series = bundle.recurrence_series.length;
     counts.recurrence_series_revisions =
       bundle.recurrence_series_revisions.length;
@@ -382,11 +389,43 @@ function bundleCounts(bundle: ProjectExportBundle): ProjectImportV7Counts {
   return counts;
 }
 
+/** V8 estimate transfer counters, reported as `estimates` in a V8 report. */
+interface EstimateCounts {
+  restored: number;
+  unchanged: number;
+  conflicted: number;
+  unmapped: number;
+}
+
+const emptyEstimateCounts = (): EstimateCounts => ({
+  restored: 0,
+  unchanged: 0,
+  conflicted: 0,
+  unmapped: 0,
+});
+
+/**
+ * V8 only: the authored estimate for each source task, keyed by the source
+ * task id. A `null` value is an explicit unknown and is a real transfer
+ * candidate, not an absent field. A bundle that cannot carry estimates yields
+ * `null`, so no older bundle can imply an estimate.
+ */
+function sourceEstimates(
+  bundle: ProjectExportBundle,
+): Map<string, number | null> | null {
+  if (bundle.schema_version !== 8) return null;
+  return new Map(
+    bundle.tasks.map((task) => [task.id, task.estimate_minutes] as const),
+  );
+}
+
 /**
  * Restore consent is explicit and scoped. Every graph from V2 on needs
- * `restore_decisions`; a V5 graph additionally needs `restore_reviews`, and a
- * V6 graph additionally needs `restore_recurrence`. A restore flag on a bundle
- * that cannot carry that scope is rejected instead of silently ignored.
+ * `restore_decisions`; a V5 graph additionally needs `restore_reviews`, a
+ * V6 graph additionally needs `restore_recurrence`, a V7 graph additionally
+ * needs `restore_milestones`, and a V8 graph additionally needs
+ * `restore_estimates`. A restore flag on a bundle that cannot carry that scope
+ * is rejected instead of silently ignored.
  */
 function assertRestoreConsent(
   bundle: ProjectExportBundle,
@@ -394,14 +433,27 @@ function assertRestoreConsent(
   restoreReviews: boolean | undefined,
   restoreRecurrence: boolean | undefined,
   restoreMilestones: boolean | undefined,
+  restoreEstimates: boolean | undefined,
 ): void {
   if (bundle.schema_version === 1) {
     if (restoreReviews === true) throw new DomainError('validation_failed');
     if (restoreRecurrence === true) throw new DomainError('validation_failed');
     if (restoreMilestones === true) throw new DomainError('validation_failed');
+    if (restoreEstimates === true) throw new DomainError('validation_failed');
     return;
   }
   if (!restoreDecisions) throw new DomainError('validation_failed');
+  if (bundle.schema_version === 8) {
+    if (
+      !restoreReviews ||
+      !restoreRecurrence ||
+      !restoreMilestones ||
+      !restoreEstimates
+    )
+      throw new DomainError('validation_failed');
+    return;
+  }
+  if (restoreEstimates === true) throw new DomainError('validation_failed');
   if (bundle.schema_version === 7) {
     if (!restoreReviews || !restoreRecurrence || !restoreMilestones)
       throw new DomainError('validation_failed');
@@ -783,7 +835,8 @@ function previewPrincipalWarnings(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     for (const reference of bundle.artifact_references) {
       map.required(reference.created_by_id);
@@ -803,7 +856,8 @@ function previewPrincipalWarnings(
   if (
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     for (const policy of bundle.review_policies) map.required(policy.actor_id);
     for (const request of bundle.review_requests)
@@ -811,7 +865,11 @@ function previewPrincipalWarnings(
     for (const decision of bundle.review_decisions)
       map.required(decision.reviewer_id);
   }
-  if (bundle.schema_version === 6 || bundle.schema_version === 7) {
+  if (
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
+  ) {
     /**
      * The source revision author is carried verbatim as provenance and is
      * never resolved locally, so it is not warned about here. A planned
@@ -1050,7 +1108,8 @@ interface EvidenceGraphArgs {
     | Extract<ProjectExportBundle, { schema_version: 4 }>
     | Extract<ProjectExportBundle, { schema_version: 5 }>
     | Extract<ProjectExportBundle, { schema_version: 6 }>
-    | Extract<ProjectExportBundle, { schema_version: 7 }>;
+    | Extract<ProjectExportBundle, { schema_version: 7 }>
+    | Extract<ProjectExportBundle, { schema_version: 8 }>;
   write: boolean;
   map: PrincipalMap;
   taskIdOf: Map<string, string>;
@@ -1561,7 +1620,8 @@ interface ReviewGraphArgs {
   bundle:
     | Extract<ProjectExportBundle, { schema_version: 5 }>
     | Extract<ProjectExportBundle, { schema_version: 6 }>
-    | Extract<ProjectExportBundle, { schema_version: 7 }>;
+    | Extract<ProjectExportBundle, { schema_version: 7 }>
+    | Extract<ProjectExportBundle, { schema_version: 8 }>;
   write: boolean;
   map: PrincipalMap;
   taskIdOf: Map<string, string>;
@@ -1977,13 +2037,21 @@ async function createImport(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7;
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8;
   const isV5 =
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7;
-  const isV6 = bundle.schema_version === 6 || bundle.schema_version === 7;
-  const isV7 = bundle.schema_version === 7;
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8;
+  const isV6 =
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8;
+  const isV7 = bundle.schema_version === 7 || bundle.schema_version === 8;
+  const isV8 = bundle.schema_version === 8;
+  const estimates = emptyEstimateCounts();
+  const sourceEstimate = sourceEstimates(bundle);
 
   if (write) {
     const nextTaskNumber =
@@ -2076,14 +2144,18 @@ async function createImport(
   for (const task of sortTasksTopologically(bundle.tasks)) {
     const id = idOf('task', task.id);
     taskIdOf.set(task.id, id);
+    // A create-new import inserts every source task, so a non-null estimate is
+    // always restorable here; the counter is planned even on a dry run.
+    const estimate = sourceEstimate?.get(task.id) ?? null;
+    if (estimate !== null) estimates.restored++;
     if (!write) continue;
     await client.query(
       `INSERT INTO public.tasks
       (id, workspace_id, project_id, parent_id, origin_idea_id, number, title,
        description, acceptance_criteria, lifecycle, assignee_id, pull_enabled,
        priority, position, due_date, created_by_id, trashed_at, trashed_by_id,
-       created_at, updated_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::date,$16,$17,$18,$19,$20)`,
+       created_at, updated_at, estimate_minutes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::date,$16,$17,$18,$19,$20,$21)`,
       [
         id,
         current.workspaceId,
@@ -2107,6 +2179,7 @@ async function createImport(
         task.trashed_at === null ? null : map.required(task.trashed_by_id!),
         task.created_at,
         task.updated_at,
+        estimate,
       ],
     );
     for (const oldLabelId of task.label_ids) {
@@ -2350,7 +2423,8 @@ async function createImport(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     const plannedMeanings = new Map<string, string>();
     /** Storage identity -> planned target id, so collapsed duplicates agree. */
@@ -2582,7 +2656,7 @@ async function createImport(
       current,
       'project_imported',
       newProjectId,
-      isV7
+      isV8
         ? {
             strategy: 'create_new',
             created,
@@ -2590,45 +2664,55 @@ async function createImport(
             appended_history: appended,
             warning_count: warnings.size,
             milestone_provenance: milestoneProvenance,
+            estimates,
           }
-        : isV5 || isV6
+        : isV7
           ? {
               strategy: 'create_new',
-              created: isV6 ? v6Counts(created) : v5Counts(created),
-              skipped: isV6 ? v6Counts(skipped) : v5Counts(skipped),
+              created,
+              skipped,
               appended_history: appended,
               warning_count: warnings.size,
+              milestone_provenance: milestoneProvenance,
             }
-          : isV4
+          : isV5 || isV6
             ? {
                 strategy: 'create_new',
-                created: v4Counts(created),
-                skipped: v4Counts(skipped),
+                created: isV6 ? v6Counts(created) : v5Counts(created),
+                skipped: isV6 ? v6Counts(skipped) : v5Counts(skipped),
                 appended_history: appended,
                 warning_count: warnings.size,
               }
-            : isV3
+            : isV4
               ? {
                   strategy: 'create_new',
-                  created: v3Counts(created),
-                  skipped: v3Counts(skipped),
+                  created: v4Counts(created),
+                  skipped: v4Counts(skipped),
                   appended_history: appended,
                   warning_count: warnings.size,
                 }
-              : isV2
+              : isV3
                 ? {
                     strategy: 'create_new',
-                    created: v2Counts(created),
-                    skipped: v2Counts(skipped),
+                    created: v3Counts(created),
+                    skipped: v3Counts(skipped),
                     appended_history: appended,
                     warning_count: warnings.size,
                   }
-                : {
-                    strategy: 'create_new',
-                    created: v1Counts(created),
-                    skipped: v1Counts(skipped),
-                    warning_count: warnings.size,
-                  },
+                : isV2
+                  ? {
+                      strategy: 'create_new',
+                      created: v2Counts(created),
+                      skipped: v2Counts(skipped),
+                      appended_history: appended,
+                      warning_count: warnings.size,
+                    }
+                  : {
+                      strategy: 'create_new',
+                      created: v1Counts(created),
+                      skipped: v1Counts(skipped),
+                      warning_count: warnings.size,
+                    },
     );
   }
 
@@ -2641,6 +2725,20 @@ async function createImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV8) {
+    return projectImportV8ResponseSchema.parse({
+      ...report,
+      schema_version: 8 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+      estimates,
+    });
+  }
   if (isV7) {
     return projectImportV7ResponseSchema.parse({
       ...report,
@@ -2748,13 +2846,21 @@ async function mergeImport(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7;
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8;
   const isV5 =
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7;
-  const isV6 = bundle.schema_version === 6 || bundle.schema_version === 7;
-  const isV7 = bundle.schema_version === 7;
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8;
+  const isV6 =
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8;
+  const isV7 = bundle.schema_version === 7 || bundle.schema_version === 8;
+  const isV8 = bundle.schema_version === 8;
+  const estimates = emptyEstimateCounts();
+  const sourceEstimate = sourceEstimates(bundle);
   /** Source submission id -> resolved target id, for the V5 review graph. */
   const submissionIdOf = new Map<string, string>();
   const existingDecisions =
@@ -2771,8 +2877,13 @@ async function mergeImport(
     'SELECT id FROM public.ideas WHERE workspace_id=$1 AND project_id=$2',
     [workspaceId, projectId],
   );
-  const existingTasks = await client.query<{ id: string; number: number }>(
-    'SELECT id, number FROM public.tasks WHERE workspace_id=$1 AND project_id=$2',
+  const existingTasks = await client.query<{
+    id: string;
+    number: number;
+    estimate_minutes: number | null;
+  }>(
+    `SELECT id, number, estimate_minutes FROM public.tasks
+     WHERE workspace_id=$1 AND project_id=$2`,
     [workspaceId, projectId],
   );
   const existingDependencies = await client.query<{
@@ -2898,6 +3009,13 @@ async function mergeImport(
   );
   const ideaIds = new Set(existingIdeas.rows.map((row) => row.id));
   const taskIds = new Set(existingTasks.rows.map((row) => row.id));
+  /**
+   * The estimate already established on each target task. A merge never
+   * rewrites it, so it is only read to classify the requested value.
+   */
+  const existingEstimate = new Map(
+    existingTasks.rows.map((row) => [row.id, row.estimate_minutes] as const),
+  );
   const taskNumbers = new Map(
     existingTasks.rows.map((row) => [row.number, row.id]),
   );
@@ -2985,6 +3103,12 @@ async function mergeImport(
    */
   const numberMappedTaskIds = new Set<string>();
   const plannedTaskIds = new Set<string>();
+  /**
+   * Target task id -> the one source task that stated an estimate for it. A
+   * second source task presenting the same target would make the value
+   * ambiguous, so the mapping is rejected instead of applied in loop order.
+   */
+  const estimateTargets = new Map<string, string>();
   const existingAnswerRowIds = new Map(
     existingRevisions.rows.map(
       (row) => [`${row.question_id}:${row.revision}`, row.id] as const,
@@ -3078,6 +3202,7 @@ async function mergeImport(
 
   for (const task of sortTasksTopologically(bundle.tasks)) {
     const candidate = detId('task', task.id);
+    const estimate = sourceEstimate?.get(task.id) ?? null;
     let matched: string | null = null;
     if (taskIds.has(task.id)) matched = task.id;
     else if (taskIds.has(candidate)) matched = candidate;
@@ -3091,6 +3216,38 @@ async function mergeImport(
     if (matched !== null) {
       skipped.tasks++;
       taskIdOf.set(task.id, matched);
+      // Only a V8 bundle states an estimate intent, and it states one for every
+      // task: null is a carried unknown, not an absent intent. V1–V7 never
+      // state one, so their mapping and skip accounting are unchanged.
+      if (sourceEstimate?.has(task.id) === true) {
+        if (numberMappedTaskIds.has(task.id)) {
+          // A task number is not an identity, so a value the bundle never
+          // named cannot be attached; only a non-null value is worth reporting.
+          if (estimate !== null) {
+            estimates.unmapped++;
+            warn(
+              warnings,
+              `Task ${task.number} matched by number only, so its estimate was not restored.`,
+            );
+          }
+        } else {
+          const claimedBy = estimateTargets.get(matched);
+          if (claimedBy !== undefined && claimedBy !== task.id)
+            throw new DomainError('validation_failed');
+          estimateTargets.set(matched, task.id);
+          if ((existingEstimate.get(matched) ?? null) === estimate) {
+            estimates.unchanged++;
+          } else {
+            // The target value stands; the requested one is reported instead of
+            // silently overwriting an established local estimate.
+            estimates.conflicted++;
+            warn(
+              warnings,
+              `Task ${matched} already has a different estimate, so the imported value was not applied.`,
+            );
+          }
+        }
+      }
       continue;
     }
     if (task.parent_id !== null) {
@@ -3108,14 +3265,17 @@ async function mergeImport(
     taskIdOf.set(task.id, candidate);
     plannedTaskIds.add(candidate);
     created.tasks++;
+    // A merge inserts this task, so a non-null estimate is attached with it;
+    // the counter is planned even on a dry run.
+    if (estimate !== null) estimates.restored++;
     if (write) {
       await client.query(
         `INSERT INTO public.tasks
         (id, workspace_id, project_id, parent_id, origin_idea_id, number, title,
          description, acceptance_criteria, lifecycle, assignee_id, pull_enabled,
          priority, position, due_date, created_by_id, trashed_at, trashed_by_id,
-         created_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::date,$16,$17,$18,$19,$20)`,
+         created_at, updated_at, estimate_minutes)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::date,$16,$17,$18,$19,$20,$21)`,
         [
           candidate,
           workspaceId,
@@ -3139,6 +3299,7 @@ async function mergeImport(
           task.trashed_at === null ? null : map.required(task.trashed_by_id!),
           task.created_at,
           task.updated_at,
+          estimate,
         ],
       );
       for (const oldLabelId of task.label_ids) {
@@ -3561,7 +3722,8 @@ async function mergeImport(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     for (const reference of bundle.artifact_references) {
       if (numberMappedTaskIds.has(reference.task_id)) {
@@ -3804,7 +3966,7 @@ async function mergeImport(
       current,
       'project_imported',
       projectId,
-      isV7
+      isV8
         ? {
             strategy: 'merge_append_only',
             created,
@@ -3812,46 +3974,56 @@ async function mergeImport(
             appended_history: appended,
             warning_count: warnings.size,
             milestone_provenance: milestoneProvenance,
+            estimates,
           }
-        : isV5 || isV6
+        : isV7
           ? {
               strategy: 'merge_append_only',
-              created: isV6 ? v6Counts(created) : v5Counts(created),
-              skipped: isV6 ? v6Counts(skipped) : v5Counts(skipped),
+              created,
+              skipped,
               appended_history: appended,
               warning_count: warnings.size,
+              milestone_provenance: milestoneProvenance,
             }
-          : isV4
+          : isV5 || isV6
             ? {
                 strategy: 'merge_append_only',
-                created: v4Counts(created),
-                skipped: v4Counts(skipped),
+                created: isV6 ? v6Counts(created) : v5Counts(created),
+                skipped: isV6 ? v6Counts(skipped) : v5Counts(skipped),
                 appended_history: appended,
                 warning_count: warnings.size,
               }
-            : isV3
+            : isV4
               ? {
                   strategy: 'merge_append_only',
-                  created: v3Counts(created),
-                  skipped: v3Counts(skipped),
+                  created: v4Counts(created),
+                  skipped: v4Counts(skipped),
                   appended_history: appended,
                   warning_count: warnings.size,
                 }
-              : isV2
+              : isV3
                 ? {
                     strategy: 'merge_append_only',
-                    created: v2Counts(created),
-                    skipped: v2Counts(skipped),
+                    created: v3Counts(created),
+                    skipped: v3Counts(skipped),
                     appended_history: appended,
                     warning_count: warnings.size,
                   }
-                : {
-                    strategy: 'merge_append_only',
-                    created: v1Counts(created),
-                    skipped: v1Counts(skipped),
-                    appended_history: v1Appended(appended),
-                    warning_count: warnings.size,
-                  },
+                : isV2
+                  ? {
+                      strategy: 'merge_append_only',
+                      created: v2Counts(created),
+                      skipped: v2Counts(skipped),
+                      appended_history: appended,
+                      warning_count: warnings.size,
+                    }
+                  : {
+                      strategy: 'merge_append_only',
+                      created: v1Counts(created),
+                      skipped: v1Counts(skipped),
+                      appended_history: v1Appended(appended),
+                      warning_count: warnings.size,
+                    },
     );
   }
 
@@ -3864,6 +4036,20 @@ async function mergeImport(
     appended_history: appended,
     warnings: boundedWarnings(warnings),
   };
+  if (isV8) {
+    return projectImportV8ResponseSchema.parse({
+      ...report,
+      schema_version: 8 as const,
+      created,
+      skipped,
+      appended_history: {
+        ...appended,
+        decision_revisions: appended.decision_revisions,
+        decision_events: appended.decision_events,
+      },
+      estimates,
+    });
+  }
   if (isV7) {
     return projectImportV7ResponseSchema.parse({
       ...report,
@@ -3966,32 +4152,36 @@ export async function importProjectCreate(
   const isV5 = input.bundle.schema_version === 5;
   const isV6 = input.bundle.schema_version === 6;
   const isV7 = input.bundle.schema_version === 7;
+  const isV8 = input.bundle.schema_version === 8;
   assertRestoreConsent(
     input.bundle,
     input.restore_decisions,
     input.restore_reviews,
     input.restore_recurrence,
     input.restore_milestones,
+    input.restore_estimates,
   );
-  const responseSchema = isV7
-    ? projectImportV7ResponseSchema
-    : isV6
-      ? projectImportV6ResponseSchema
-      : isV5
-        ? projectImportV5ResponseSchema
-        : isV4
-          ? projectImportV4ResponseSchema
-          : isV3
-            ? projectImportV3ResponseSchema
-            : isV2
-              ? projectImportV2ResponseSchema
-              : projectImportResponseSchema;
+  const responseSchema = isV8
+    ? projectImportV8ResponseSchema
+    : isV7
+      ? projectImportV7ResponseSchema
+      : isV6
+        ? projectImportV6ResponseSchema
+        : isV5
+          ? projectImportV5ResponseSchema
+          : isV4
+            ? projectImportV4ResponseSchema
+            : isV3
+              ? projectImportV3ResponseSchema
+              : isV2
+                ? projectImportV2ResponseSchema
+                : projectImportResponseSchema;
 
   if (input.dry_run) {
     return asActor(pool, actor, undefined, async (client, current, owner) => {
       if (!owner) throw new DomainError('forbidden');
       if (
-        (isV2 || isV3 || isV4 || isV5 || isV6 || isV7) &&
+        (isV2 || isV3 || isV4 || isV5 || isV6 || isV7 || isV8) &&
         current.proof.kind !== 'session'
       )
         throw new DomainError('forbidden');
@@ -4004,7 +4194,7 @@ export async function importProjectCreate(
   return asActor(pool, actor, undefined, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
     if (
-      (isV2 || isV3 || isV4 || isV5 || isV6 || isV7) &&
+      (isV2 || isV3 || isV4 || isV5 || isV6 || isV7 || isV8) &&
       current.proof.kind !== 'session'
     )
       throw new DomainError('forbidden');
@@ -4041,33 +4231,37 @@ export async function importProjectMerge(
   const isV5 = input.bundle.schema_version === 5;
   const isV6 = input.bundle.schema_version === 6;
   const isV7 = input.bundle.schema_version === 7;
+  const isV8 = input.bundle.schema_version === 8;
   assertRestoreConsent(
     input.bundle,
     input.restore_decisions,
     input.restore_reviews,
     input.restore_recurrence,
     input.restore_milestones,
+    input.restore_estimates,
   );
-  const responseSchema = isV7
-    ? projectImportV7ResponseSchema
-    : isV6
-      ? projectImportV6ResponseSchema
-      : isV5
-        ? projectImportV5ResponseSchema
-        : isV4
-          ? projectImportV4ResponseSchema
-          : isV3
-            ? projectImportV3ResponseSchema
-            : isV2
-              ? projectImportV2ResponseSchema
-              : projectImportResponseSchema;
+  const responseSchema = isV8
+    ? projectImportV8ResponseSchema
+    : isV7
+      ? projectImportV7ResponseSchema
+      : isV6
+        ? projectImportV6ResponseSchema
+        : isV5
+          ? projectImportV5ResponseSchema
+          : isV4
+            ? projectImportV4ResponseSchema
+            : isV3
+              ? projectImportV3ResponseSchema
+              : isV2
+                ? projectImportV2ResponseSchema
+                : projectImportResponseSchema;
   const projectId = uuid(suppliedProjectId);
 
   if (!input.dry_run) await purgeExpired(pool);
   return asActor(pool, actor, projectId, async (client, current, owner) => {
     if (!owner) throw new DomainError('forbidden');
     if (
-      (isV2 || isV3 || isV4 || isV5 || isV6 || isV7) &&
+      (isV2 || isV3 || isV4 || isV5 || isV6 || isV7 || isV8) &&
       current.proof.kind !== 'session'
     )
       throw new DomainError('forbidden');

@@ -4369,6 +4369,66 @@ try {
         ).toHaveCount(0);
         // Both the artifact and legacy panels are open for the accessibility scan.
         await scanCurrent('core-artifact-reference-panel');
+        // WP15: the estimate is its own explicitly opened disclosure inside task
+        // planning. Nothing is read or rendered while it stays closed.
+        await display('en', 'dark');
+        const planningPanel = page.locator('details.task-planning').filter({
+          has: page.getByTestId('task-planning-open'),
+        });
+        const planningSummary = planningPanel.getByTestId('task-planning-open');
+        await expect(planningSummary).toBeVisible();
+        await assertMinimumTarget(planningSummary);
+        await planningSummary.focus();
+        await page.keyboard.press('Enter');
+        await expect(planningPanel).toHaveJSProperty('open', true);
+        const estimatePanel = planningPanel
+          .locator('details.task-estimate-details')
+          .first();
+        const estimateSummary = estimatePanel.getByTestId('task-estimate-open');
+        await expect(estimateSummary).toBeVisible();
+        await assertMinimumTarget(estimateSummary);
+        // No projection is rendered, so nothing was fetched while it was closed.
+        await expect(
+          estimatePanel.getByTestId('task-estimate-value'),
+        ).toHaveCount(0);
+        await estimateSummary.click();
+        await expect(estimatePanel).toHaveJSProperty('open', true);
+        // Unknown is distinct from a known zero.
+        await expect(
+          estimatePanel.getByTestId('task-estimate-value'),
+        ).toContainText('Unknown');
+        const estimateInput = estimatePanel.getByTestId('task-estimate-input');
+        const estimateSave = estimatePanel.getByTestId('task-estimate-save');
+        const estimateClear = estimatePanel.getByTestId('task-estimate-clear');
+        for (const control of [estimateInput, estimateSave, estimateClear])
+          await assertMinimumTarget(control);
+        await expect(estimateClear).toBeDisabled();
+        // An explicit zero is a real value and its own versioned command.
+        const versionBeforeSave = await taskVersion();
+        await estimateInput.fill('0');
+        await expect(estimateSave).toBeEnabled();
+        await estimateSave.click();
+        await expect(
+          estimatePanel.getByTestId('task-estimate-value'),
+        ).toContainText('0 min');
+        expect(await taskVersion()).toBe(versionBeforeSave + 1);
+        // Clearing is a separate ordinary CSRF/ETag command on the new version.
+        await expect(estimateClear).toBeEnabled();
+        await estimateClear.click();
+        await expect(
+          estimatePanel.getByTestId('task-estimate-value'),
+        ).toContainText('Unknown');
+        expect(await taskVersion()).toBe(versionBeforeSave + 2);
+        // The surrounding task detail is unchanged and still usable.
+        await expect(page.getByTestId('task-detail-dialog')).toBeVisible();
+        await expect(page.getByTestId('task-edit-title')).toHaveValue(
+          task.title,
+        );
+        await noOverflow();
+        await scanCurrent('core-estimate-panel');
+        console.log(
+          'PASS WP15 estimate opens explicitly, keeps unknown apart from zero and clears with its own versioned command',
+        );
       } finally {
         const version = await taskVersion();
         await coreApi('DELETE', `/tasks/${taskId}`, undefined, version);

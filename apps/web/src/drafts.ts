@@ -213,6 +213,28 @@ export const emptyBlocker: BlockerDraft = {
   error: null,
 };
 
+/**
+ * The task estimate editor is an opt-in planning projection, so its draft
+ * keeps the authored text plus the single in-flight write intent. `input` is
+ * seeded from the server value when the disclosure opens and `''` means an
+ * untouched unknown, never an authored zero.
+ */
+export interface EstimateDraft {
+  input: string;
+  pending: {
+    key: string;
+    version: number;
+    body: { estimate_minutes: number | null };
+  } | null;
+  error: string | null;
+}
+
+export const emptyEstimate: EstimateDraft = {
+  input: '',
+  pending: null,
+  error: null,
+};
+
 export interface ProjectDrafts {
   create: TaskCreateDraft;
   createIntent: SubmittedIntent | null;
@@ -226,6 +248,7 @@ export interface ProjectDrafts {
   boardIntent: BoardIntent | null;
   subtasks: Record<string, SubtaskDraft>;
   blockers: Record<string, BlockerDraft>;
+  estimates: Record<string, EstimateDraft>;
   trashIntents: Record<string, TaskActionIntent>;
   restoreIntents: Record<string, TaskActionIntent>;
   execution: Record<string, TaskExecutionDraft>;
@@ -283,6 +306,7 @@ const EMPTY_PROJECT: ProjectDrafts = {
   boardIntent: null,
   subtasks: {},
   blockers: {},
+  estimates: {},
   trashIntents: {},
   restoreIntents: {},
   execution: {},
@@ -415,6 +439,21 @@ export class DraftStore {
       blockers: {
         ...current.blockers,
         [taskId]: { ...(current.blockers[taskId] ?? emptyBlocker), ...patch },
+      },
+    });
+  }
+
+  updateEstimate(
+    projectId: string,
+    taskId: string,
+    patch: Partial<EstimateDraft>,
+  ): void {
+    const current = this.get(projectId);
+    this.write(projectId, {
+      ...current,
+      estimates: {
+        ...current.estimates,
+        [taskId]: { ...(current.estimates[taskId] ?? emptyEstimate), ...patch },
       },
     });
   }
@@ -775,7 +814,11 @@ export class DraftStore {
 export function useProjectDrafts(
   store: DraftStore,
 ): Record<string, ProjectDrafts> {
-  return useSyncExternalStore(store.subscribe, store.getSnapshot);
+  return useSyncExternalStore(
+    store.subscribe,
+    store.getSnapshot,
+    store.getSnapshot,
+  );
 }
 
 function stableStringify(value: unknown): string {

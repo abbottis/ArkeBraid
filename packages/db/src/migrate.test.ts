@@ -238,6 +238,7 @@ describe('loadMigrationManifest', () => {
       '0035_milestone_planning',
       '0036_context_snapshots',
       '0037_context_policy',
+      '0038_task_estimate_minutes',
     ]);
   });
 

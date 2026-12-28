@@ -184,6 +184,8 @@ are absent from discovery rather than denied at call time.
 | `GET /api/v1/tasks/:task_id`                                                 | `get_task`                                                                                                           |
 | `GET /api/v1/tasks/:task_id/milestone`                                       | `get_task_milestone`                                                                                                 |
 | `PUT /api/v1/tasks/:task_id/milestone`                                       | Excluded: human session task-write authority for milestone membership                                                |
+| `GET /api/v1/tasks/:task_id/planning`                                        | Excluded: HTTP-only planning projection; `get_task` carries no authored estimate                                     |
+| `PATCH /api/v1/tasks/:task_id/planning`                                      | Excluded: HTTP-only task-write authority for the optional effort estimate                                            |
 | `PATCH /api/v1/tasks/:task_id`                                               | `update_task`                                                                                                        |
 | `DELETE /api/v1/tasks/:task_id`                                              | `delete_task`                                                                                                        |
 | `GET /api/v1/tasks/:task_id/dependencies`                                    | `list_task_dependencies`                                                                                             |

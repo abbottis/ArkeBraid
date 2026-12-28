@@ -68,6 +68,7 @@ const addedMigrationTags = [
   '0035_milestone_planning',
   '0036_context_snapshots',
   '0037_context_policy',
+  '0038_task_estimate_minutes',
 ];
 const previousMigrationCount = previousMigrationTags.length;
 const migrationCount = previousMigrationCount + addedMigrationTags.length;
@@ -346,6 +347,9 @@ const additivePreviousColumns = {
   // 0027 adds a nullable preset; existing grants stay NULL, asserted at the upgrade.
   project_access: ['role', 'preset'],
   task_dependencies: ['prerequisite_project_id'],
+  // 0038 adds the optional authored effort estimate. Existing tasks stay NULL
+  // after the upgrade (no default, no backfill), asserted at the upgrade.
+  tasks: ['estimate_minutes'],
 };
 function snapshotQuery({
   normalized = true,
@@ -1776,6 +1780,18 @@ try {
         'The seeded previous-release grant survives the upgrade as a legacy grant',
       );
       assert.equal(Number(sql('SELECT count(*) FROM public.tasks;')), 7);
+      // 0038 adds a nullable estimate column; the historical projection
+      // ignores only that intentionally absent column, so prove no existing
+      // task gained an estimate and none was backfilled.
+      assert.equal(
+        Number(
+          sql(
+            'SELECT count(*) FROM public.tasks WHERE estimate_minutes IS NOT NULL;',
+          ),
+        ),
+        0,
+        'The upgrade leaves every preserved task at an unknown (NULL) estimate',
+      );
       assert.equal(
         Number(
           sql('SELECT count(*) FROM public.tasks WHERE parent_id IS NOT NULL;'),

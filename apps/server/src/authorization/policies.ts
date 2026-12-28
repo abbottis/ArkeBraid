@@ -212,6 +212,11 @@ export const JSON_API_ROUTE_POLICIES: Readonly<Record<string, AccessPolicy>> = {
     'project:write',
   'GET /api/v1/tasks/:task_id/milestone': 'task:read',
   'PUT /api/v1/tasks/:task_id/milestone': 'task:write',
+  // WP15: one optional authored effort estimate per task. A strict,
+  // minimal, HTTP-only planning projection; the default task routes are
+  // unchanged and the write reuses the ordinary task update authority.
+  'GET /api/v1/tasks/:task_id/planning': 'task:read',
+  'PATCH /api/v1/tasks/:task_id/planning': 'task:write',
   // Calendar: one read-only projection of existing task due dates and
   // active milestone targets. No write route exists.
   'GET /api/v1/projects/:project_id/calendar': 'project:read',

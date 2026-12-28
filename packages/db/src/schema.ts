@@ -689,6 +689,10 @@ export const tasks = pgTable(
       .notNull(),
     position: integer('position').notNull(),
     dueDate: date('due_date', { mode: 'string' }),
+    // WP15: an optional authored effort estimate in whole minutes. `null`
+    // means unknown and is distinct from an authored zero; there is no
+    // default and no backfill, so every existing task stays `null`.
+    estimateMinutes: integer('estimate_minutes'),
     version: integer('version').default(1).notNull(),
     createdById: uuid('created_by_id').notNull(),
     trashedAt: timestamp('trashed_at', { withTimezone: true }),
@@ -772,6 +776,10 @@ export const tasks = pgTable(
     ),
     check('tasks_position_nonnegative', sql`${table.position} >= 0`),
     check('tasks_version_positive', sql`${table.version} > 0`),
+    check(
+      'tasks_estimate_minutes_bounded',
+      sql`${table.estimateMinutes} is null or (${table.estimateMinutes} >= 0 and ${table.estimateMinutes} <= 1000000)`,
+    ),
     check(
       'tasks_trash_shape',
       sql`(${table.trashedAt} is null and ${table.trashedById} is null) or (${table.trashedAt} is not null and ${table.trashedById} is not null)`,

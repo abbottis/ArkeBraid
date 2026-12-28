@@ -99,6 +99,6 @@ values.
 ## Interchange
 
 Context snapshots and the context policy are deliberately excluded from the
-V1–V7 project transfer files, the read-only startup context, MCP resources and
+V1–V8 project transfer files, the read-only startup context, MCP resources and
 project clone/template flows. Importing or exporting a project does not carry
 snapshots, and the policy does not travel with an import.

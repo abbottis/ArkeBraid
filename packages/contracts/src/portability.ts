@@ -41,6 +41,7 @@ import {
   milestoneStateSchema,
   milestoneTargetDateSchema,
 } from './milestones.js';
+import { estimateMinutesSchema } from './task-planning.js';
 
 const integer = z.number().int().min(0).max(2_147_483_647);
 const nonNegInt = integer;
@@ -238,7 +239,8 @@ export const portabilityExportRequestSchema = z.strictObject({
    * history with its source attribution. `v6` additionally carries the
    * recurrence series, their immutable revisions and their occurrence links.
    * `v7` additionally carries the authored project milestones and their
-   * optional task memberships.
+   * optional task memberships. `v8` additionally carries each task's authored
+   * effort estimate, including an explicit `null` for an unknown estimate.
    */
   format: z
     .literal('v1')
@@ -248,6 +250,7 @@ export const portabilityExportRequestSchema = z.strictObject({
     .or(z.literal('v5'))
     .or(z.literal('v6'))
     .or(z.literal('v7'))
+    .or(z.literal('v8'))
     .default('v1'),
 });
 
@@ -679,6 +682,34 @@ export type ExportTaskMilestoneLink = z.infer<
   typeof exportTaskMilestoneLinkSchema
 >;
 
+/**
+ * One task carried by a V8 export. It is exactly the frozen `exportTaskSchema`
+ * plus the task's authored effort estimate, so the V1–V7 task projection stays
+ * byte-identical and only an explicit V8 bundle can carry an estimate. The key
+ * is required and nullable rather than optional: a V8 export must state
+ * `null` for an unknown estimate instead of silently omitting the field, so a
+ * round trip cannot turn an unknown estimate into a lost field or vice versa.
+ */
+export const exportTaskV8Schema = exportTaskSchema.extend({
+  estimate_minutes: estimateMinutesSchema,
+});
+
+export type ExportTaskV8 = z.infer<typeof exportTaskV8Schema>;
+
+/**
+ * Full-fidelity transfer (`schema_version: 8`). V8 keeps every V7 collection
+ * and additionally carries each task's authored effort estimate, preserving
+ * the distinction between an unknown estimate (`null`) and an authored zero.
+ * It is a deliberate opt-in: an estimate is never implied by an older bundle
+ * and never attaches to a task a bundle cannot name exactly.
+ */
+export const projectExportV8Schema = projectExportV7Schema.extend({
+  schema_version: z.literal(8),
+  tasks: z.array(exportTaskV8Schema).max(2_000),
+});
+
+export type ProjectExportV8 = z.infer<typeof projectExportV8Schema>;
+
 export const projectExportBundleSchema = z.discriminatedUnion(
   'schema_version',
   [
@@ -689,6 +720,7 @@ export const projectExportBundleSchema = z.discriminatedUnion(
     projectExportV5Schema,
     projectExportV6Schema,
     projectExportV7Schema,
+    projectExportV8Schema,
   ],
 );
 
@@ -721,6 +753,12 @@ export const projectImportCreateRequestSchema = z.strictObject({
    * milestone or its task membership is always a deliberate act.
    */
   restore_milestones: z.boolean().optional(),
+  /**
+   * Explicit consent to restore the V8 task estimates in addition to every
+   * older scope. A V8 bundle requires all five, so carrying an authored
+   * estimate across a project boundary is always a deliberate act.
+   */
+  restore_estimates: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -731,6 +769,7 @@ export const projectImportMergeRequestSchema = z.strictObject({
   restore_reviews: z.boolean().optional(),
   restore_recurrence: z.boolean().optional(),
   restore_milestones: z.boolean().optional(),
+  restore_estimates: z.boolean().optional(),
   bundle: projectExportBundleSchema,
 });
 
@@ -851,6 +890,40 @@ export const projectImportV7ResponseSchema =
     skipped: projectImportV7CountsSchema,
   });
 
+/**
+ * V8 estimate transfer counters, reported separately from the per-collection
+ * `created`/`skipped` counts because an estimate is never a collection of its
+ * own: it is one nullable attribute of a task that is already counted under
+ * `tasks`. `restored` counts non-null estimates written onto newly created
+ * tasks; `unchanged` counts mapped existing tasks whose stored value already
+ * equals the source, so nothing was written; `conflicted` counts mapped
+ * existing tasks whose stored value differs and was preserved rather than
+ * overwritten; and `unmapped` counts non-null source estimates that no exact
+ * scoped task mapping could attach, which the import never guesses at. A
+ * dry run reports the same counters as the values it would produce, and
+ * `dry_run` distinguishes a plan from an applied transfer.
+ */
+export const projectImportEstimateCountsSchema = z.strictObject({
+  restored: nonNegInt.default(0),
+  unchanged: nonNegInt.default(0),
+  conflicted: nonNegInt.default(0),
+  unmapped: nonNegInt.default(0),
+});
+
+export type ProjectImportEstimateCounts = z.infer<
+  typeof projectImportEstimateCountsSchema
+>;
+
+/**
+ * V8 import report. The V7 report shape is preserved exactly; V8 additionally
+ * reports the estimate transfer counters above.
+ */
+export const projectImportV8ResponseSchema =
+  projectImportV7ResponseSchema.extend({
+    schema_version: z.literal(8),
+    estimates: projectImportEstimateCountsSchema,
+  });
+
 type VisitState = 0 | 1 | 2;
 
 /**
@@ -935,7 +1008,8 @@ export function validateProjectExportBundle(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     uniqueIdChecks.push([
       'task_submission',
@@ -949,7 +1023,8 @@ export function validateProjectExportBundle(
   if (
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     uniqueIdChecks.push([
       'review_policy',
@@ -1191,7 +1266,8 @@ export function validateProjectExportBundle(
     bundle.schema_version === 4 ||
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     const submissionTaskOf = new Map(
       bundle.task_submissions.map(
@@ -1692,7 +1768,8 @@ export function validateProjectExportBundle(
   if (
     bundle.schema_version === 5 ||
     bundle.schema_version === 6 ||
-    bundle.schema_version === 7
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
   ) {
     const reviewVersions = new Set<number>();
     for (const policy of bundle.review_policies) {
@@ -1828,7 +1905,11 @@ export function validateProjectExportBundle(
     }
   }
 
-  if (bundle.schema_version === 6 || bundle.schema_version === 7) {
+  if (
+    bundle.schema_version === 6 ||
+    bundle.schema_version === 7 ||
+    bundle.schema_version === 8
+  ) {
     const seriesIds = new Set<string>();
     for (const series of bundle.recurrence_series) {
       if (seriesIds.has(series.id)) {
@@ -1921,7 +2002,7 @@ export function validateProjectExportBundle(
     }
   }
 
-  if (bundle.schema_version === 7) {
+  if (bundle.schema_version === 7 || bundle.schema_version === 8) {
     const milestoneIds = new Set<string>();
     for (const milestone of bundle.milestones) {
       if (milestoneIds.has(milestone.id)) {
@@ -2012,6 +2093,9 @@ export type ProjectImportV6Response = z.infer<
 export type ProjectImportV7Response = z.infer<
   typeof projectImportV7ResponseSchema
 >;
+export type ProjectImportV8Response = z.infer<
+  typeof projectImportV8ResponseSchema
+>;
 export type ProjectImportResponse = z.infer<typeof projectImportResponseSchema>;
 export type ProjectImportResponseVersioned =
   | ProjectImportResponse
@@ -2020,4 +2104,5 @@ export type ProjectImportResponseVersioned =
   | z.infer<typeof projectImportV4ResponseSchema>
   | z.infer<typeof projectImportV5ResponseSchema>
   | z.infer<typeof projectImportV6ResponseSchema>
-  | z.infer<typeof projectImportV7ResponseSchema>;
+  | z.infer<typeof projectImportV7ResponseSchema>
+  | z.infer<typeof projectImportV8ResponseSchema>;

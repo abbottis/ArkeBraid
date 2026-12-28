@@ -60,6 +60,26 @@
   border-radius: 10px;
 }
 
+/* WP15: the estimate editor stays one compact, bounded column so it never
+   overflows a narrow task detail at 200% text. */
+.task-estimate {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.task-estimate-input {
+  inline-size: 100%;
+  max-inline-size: 16rem;
+  min-block-size: 44px;
+}
+
+.task-estimate .task-form {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
 .task-detail-panel {
   position: static;
   inline-size: 100%;

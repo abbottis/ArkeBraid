@@ -532,7 +532,9 @@ formats are additive and opt-in: `v3` swaps the legacy link collection for
 `artifact_references`, `v4` adds the evidence graph, `v5` adds the immutable
 review graph and `v6` adds the bounded recurrence graph
 (`recurrence_series`, `recurrence_series_revisions`,
-`recurrence_occurrences`). See
+`recurrence_occurrences`), `v7` adds the bounded milestone graph and `v8` adds
+the optional task estimate in minutes (`estimate_minutes`, `null` for unknown)
+on every task with all V7 collections. See
 [project portability](PROJECT_PORTABILITY.md).
 
 `POST /api/v1/projects/import` is owner-only (a current human workspace-owner

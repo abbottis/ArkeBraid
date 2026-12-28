@@ -22,7 +22,7 @@ bundle.
 | `POST` | `/api/v1/projects/import`              | human owner session | `200 ProjectImportResponseVersioned` |
 | `POST` | `/api/v1/projects/{project_id}/import` | human owner session | `200 ProjectImportResponseVersioned` |
 
-`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`, `v5`, `v6`, `v7`). The **default
+`GET …/export` accepts `format` (`v1` default, `v2`, `v3`, `v4`, `v5`, `v6`, `v7`, `v8`). The **default
 export is the frozen V1 shape** — adding a new collection never changes a V1
 response, so existing consumers and recorded fixtures keep their exact bytes.
 Only an explicit `format=v2` adds the newer collections (currently decisions,
@@ -46,8 +46,10 @@ that produced it and the scoped task it became). Explicit `format=v7` keeps
 every V6 collection and adds the bounded milestone graph: `milestones` (each
 project milestone with its authored name, description, date-only target and
 archived state) and `task_milestone_links` (the optional one-per-task
-membership). The V1 shape, the V1 default
-and every V1–V5 response, outcome and recorded replay are unchanged.
+membership). Explicit `format=v8` keeps every V7 collection and additionally
+carries the optional task estimate in minutes on each task. The V1 shape, the V1
+default and every V1–V7 response, outcome and recorded replay are unchanged;
+V8 is a new opt-in format and changes nothing that V1–V7 already return.
 
 A V4 bundle additionally carries durable source provenance: each submission and
 evidence row keeps its original author, subject, artifact and creation time
@@ -104,14 +106,16 @@ names it. A V6 bundle additionally requires an explicit
 `restore_recurrence: true`, so the recurrence graph is restored only by a
 request that names it too. A V7 bundle additionally requires an explicit
 `restore_milestones: true`, so the milestone graph is restored only by a
-request that names it too, and all four consents are then required together.
-`restore_reviews`, `restore_recurrence` and `restore_milestones` are
+request that names it too, and all four consents are then required together. A
+V8 bundle additionally requires an explicit `restore_estimates: true`, so a V8
+import requires all five consents together. `restore_reviews`,
+`restore_recurrence`, `restore_milestones` and `restore_estimates` are
 opt-in, never a default; each is rejected as an unknown scope on a bundle that
 cannot carry it — in particular, enabling `restore_milestones: true` on an
 older bundle is refused — and an older bundle without `restore_decisions` is
-rejected as before. The V1–V6 response versions, their shapes, their replays
-and their matching compatibility are unchanged; V7 is an additional version,
-not a revision of them. Owner authority is re-checked inside
+rejected as before. The V1–V7 response versions, their shapes, their replays
+and their matching compatibility are unchanged; V7 and V8 are additional
+versions, not revisions of them. Owner authority is re-checked inside
 the import transaction on preview, write and replay, so a replayed key cannot
 restore decisions, restored evidence or restored review history without a
 currently valid owner session.
@@ -198,13 +202,62 @@ membership and is never bumped, and an unchanged repeat, a self-export or a
 rejected import never bumps. Lifecycle, active claim generation, acceptance
 criteria and pending review are untouched by a restored link.
 
+## V8 task estimates
+
+A V8 bundle is the full-fidelity format: it carries every V7 collection plus
+`estimate_minutes` on each task, an integer of authored effort in minutes or
+`null`. The column is **nullable and optional**, and the two states are
+distinct: `null` means _unknown_ and is carried as `null`, while `0` means a
+known zero and is carried as `0`. A V8 bundle never invents an estimate and
+never defaults one, so an export of a project whose estimates were never
+authored restores exactly as unknown. Estimates are planning metadata only:
+restoring one never changes scheduling, readiness, claim state, task versions or
+any reported elapsed time, and no task projection other than the explicit
+planning read route exposes it.
+
+An import accepts a V8 bundle only with `restore_estimates: true` in addition to
+the inherited `restore_decisions`, `restore_reviews`, `restore_recurrence` and
+`restore_milestones` consents. A missing flag, or a flag naming a scope the
+bundle cannot carry, is refused as `validation_failed` before any effect.
+
+A V8 import attaches an estimate only to a task the bundle named by its own
+scoped native id or by the deterministic id derived from it — the same mapping
+the other V7 collections use. A task matched by task number alone is never an
+identity, so a non-null estimate for it is **not attached** and is reported in
+the `estimates.unmapped` counter with a warning; a `null` for a number-only
+match is not intent and is reported neither as restored nor as unmapped. Two
+distinct source task ids that would both present an estimate to one target task
+are refused as `validation_failed`, exactly like an ambiguous milestone
+assignment, so a value is never applied to whichever task a loop reaches first.
+
+On a create-new import every source task is inserted, so each non-null estimate
+is attached atomically with its own task row and counted in `estimates.restored`.
+On a merge an inserted task is treated the same way, while a task the bundle
+matches to an already-local target is never rewritten: an equal value is counted
+as `estimates.unchanged` with no write, and a differing value keeps the
+target's established estimate and is counted as `estimates.conflicted` with a
+warning. The import never silently overwrites a local estimate, and it never
+reports full restoration while an estimate was dropped.
+
+The V8 report adds one `estimates` object with `restored`, `unchanged`,
+`conflicted` and `unmapped` counts. They are planned by the same code path on a
+dry run and an apply, so dry-run and applied counts agree, and an idempotent
+replay returns the recorded report unchanged. The counts are also recorded in
+the bounded private `project_imported` audit entry; the estimate value itself is
+never copied into audit metadata. A V8 re-export of a restored project reports
+the restored values, so a V8 round trip preserves every non-conflicted estimate
+including zero and unknown. Imports of V1–V7 bundles are unaffected: they carry
+no estimate intent, leave the column untouched, and keep their exact report
+shapes.
+
 ## Context snapshots are out of interchange
 
 Context snapshots, their retained working rules and acceptance criteria, and the
 per-project context policy are deliberately absent from every transfer format.
 V1 through V7 keep their schemas, default projection and behavior unchanged and
-carry no snapshot, policy or capacity row; a V7 export never reads those tables
-and a V7 import never creates or changes them. The same exclusion applies to
+carry no snapshot, policy or capacity row; V8 adds only the task estimate and
+shares the same deliberate exclusion, so a V8 export never reads those tables
+and a V8 import never creates or changes them. The same exclusion applies to
 project clone and template flows. Importing a project therefore cannot restore
 a remote retention decision or recover another workspace's retained text, and
 the policy stays whatever the target project's own owner set. Retained text that
