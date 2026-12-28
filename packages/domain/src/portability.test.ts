@@ -1,23 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import type { Pool, PoolClient } from 'pg';
-import type {
-  ProjectExport,
-  ProjectExportV2,
-  ProjectExportV3,
-  ProjectExportV4,
-  ProjectExportV5,
-  ProjectExportV6,
-  ProjectExportV7,
-  ProjectExportV8,
-  ProjectImportV4Counts,
-  ProjectImportV5Counts,
-  ProjectImportV6Counts,
-  ProjectImportV7Counts,
-  ExportMilestone,
-  ExportRecurrenceSeries,
-  ExportRecurrenceSeriesRevision,
-  ExportRecurrenceOccurrence,
-  ExportTaskMilestoneLink,
+import {
+  projectImportV8ResponseSchema,
+  type ProjectExport,
+  type ProjectExportV2,
+  type ProjectExportV3,
+  type ProjectExportV4,
+  type ProjectExportV5,
+  type ProjectExportV6,
+  type ProjectExportV7,
+  type ProjectExportV8,
+  type ProjectImportV4Counts,
+  type ProjectImportV5Counts,
+  type ProjectImportV6Counts,
+  type ProjectImportV7Counts,
+  type ExportMilestone,
+  type ExportRecurrenceSeries,
+  type ExportRecurrenceSeriesRevision,
+  type ExportRecurrenceOccurrence,
+  type ExportTaskMilestoneLink,
 } from '@arkebraid/contracts';
 import {
   deterministicUuid,
@@ -4615,9 +4616,8 @@ describe('V8 task estimate portability', () => {
       ...v8Consent,
       bundle: makeV8Bundle([0, 15]),
     });
-    const value = outcome.value;
+    const value = projectImportV8ResponseSchema.parse(outcome.value);
     expect(value.schema_version).toBe(8);
-    if (value.schema_version !== 8) throw new Error('unreachable');
     expect(value.estimates).toEqual({
       restored: 2,
       unchanged: 0,
@@ -4639,8 +4639,7 @@ describe('V8 task estimate portability', () => {
       ...v8Consent,
       bundle: makeV8Bundle([null, null]),
     });
-    const value = outcome.value;
-    if (value.schema_version !== 8) throw new Error('unreachable');
+    const value = projectImportV8ResponseSchema.parse(outcome.value);
     expect(value.estimates.restored).toBe(0);
     const taskInserts = state.inserts.filter((insert) =>
       insert.sql.includes('INSERT INTO public.tasks'),
@@ -4668,8 +4667,7 @@ describe('V8 task estimate portability', () => {
         bundle: makeV8MergeBundle(mergeTaskId, [15]),
       },
     );
-    const value = outcome.value;
-    if (value.schema_version !== 8) throw new Error('unreachable');
+    const value = projectImportV8ResponseSchema.parse(outcome.value);
     expect(value.estimates).toEqual({
       restored: 0,
       unchanged: 1,
@@ -4700,8 +4698,7 @@ describe('V8 task estimate portability', () => {
         bundle: makeMinimalV8MergeBundle(mergeTaskId, null),
       },
     );
-    const unknownValue = unknown.value;
-    if (unknownValue.schema_version !== 8) throw new Error('unreachable');
+    const unknownValue = projectImportV8ResponseSchema.parse(unknown.value);
     expect(unknownValue.estimates).toEqual({
       restored: 0,
       unchanged: 1,
@@ -4727,8 +4724,7 @@ describe('V8 task estimate portability', () => {
         bundle: makeV8MergeBundle(mergeTaskId, [9]),
       },
     );
-    const value = outcome.value;
-    if (value.schema_version !== 8) throw new Error('unreachable');
+    const value = projectImportV8ResponseSchema.parse(outcome.value);
     expect(value.estimates).toEqual({
       restored: 0,
       unchanged: 0,
@@ -4763,8 +4759,7 @@ describe('V8 task estimate portability', () => {
         bundle: makeMinimalV8MergeBundle(mergeTaskId, 15),
       },
     );
-    const value = outcome.value;
-    if (value.schema_version !== 8) throw new Error('unreachable');
+    const value = projectImportV8ResponseSchema.parse(outcome.value);
     expect(value.estimates).toEqual({
       restored: 0,
       unchanged: 0,
@@ -4789,8 +4784,7 @@ describe('V8 task estimate portability', () => {
         bundle: makeMinimalV8MergeBundle(mergeTaskId, null),
       },
     );
-    const unknownValue = unknown.value;
-    if (unknownValue.schema_version !== 8) throw new Error('unreachable');
+    const unknownValue = projectImportV8ResponseSchema.parse(unknown.value);
     expect(unknownValue.estimates).toEqual({
       restored: 0,
       unchanged: 0,
