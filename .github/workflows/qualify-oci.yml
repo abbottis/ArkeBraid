@@ -97,6 +97,7 @@ jobs:
       - name: Require the trusted dispatch and the protected main check
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
           node scripts/qualification-guards.mjs dispatch
@@ -301,7 +302,7 @@ jobs:
             --format json >"$RUNNER_TEMP/provenance.json"
           gh attestation verify "oci://$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
             --repo abbottis/ArkeBraid \
-            --predicate-type https://spdx.dev/Document \
+            --predicate-type https://spdx.dev/Document/v2.3 \
             --signer-workflow abbottis/ArkeBraid/.github/workflows/qualify-oci.yml \
             --source-ref refs/heads/main \
             --source-digest "$GITHUB_SHA" \
@@ -332,7 +333,7 @@ jobs:
             printf 'cosign accepted a wrong expected identity.\n' >&2
             exit 1
           fi
-          grep -Fq "none of the expected identities matched what was in the certificate" \
+          grep -Fq "failed to verify certificate identity: no matching CertificateIdentity found, last error: expected SAN value" \
             "$RUNNER_TEMP/wrong-identity.log"
 
           # The bundle is taken only from the trusted positive provenance verify
