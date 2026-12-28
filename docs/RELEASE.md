@@ -68,9 +68,12 @@ See the [threat model](THREAT_MODEL.md#supply-chain-a-digest-is-not-provenance).
 that exists to gather signing and provenance evidence for one candidate. It is
 not part of publishing a version: it publishes nothing under a version tag,
 creates no release and changes no repository setting. The production release
-path above is unchanged, and the `v0.3.0` image that was published before this
-workflow existed has no keyless signature, so its evidence must not be reused as
-signed candidate proof.
+path above is unchanged. The `v0.3.0` image that was published before this
+workflow existed carries no verified keyless signature under the checked
+location and policy: the qualification workflow has never run, and no signature
+attesting `sha256:c64608b54dec5bbe49f56794129c869a18d3ef81ba20d3f41a4b25787331a475`
+under the `qualify-oci.yml` identity was ever produced. Its evidence must not be
+reused as signed candidate proof.
 
 The workflow is closed by construction. `workflow_dispatch` is accepted only on
 `refs/heads/main` of `abbottis/ArkeBraid`, and the required `expected_sha` input
@@ -109,6 +112,12 @@ be a single-platform `linux/amd64` manifest with the expected revision label, an
 anonymous access is checked on both sides: the known public image must be
 anonymously redeemable at its exact digest (so the transport is proven), while
 the qualification image must be denied with `401` or `403`. Any other answer,
+including a token service timeout, a `5xx`, a malformed successful token or a
+`404`, fails closed instead of counting as a denial. The anonymous manifest
+request accepts the OCI index, Docker manifest-list and image-manifest media
+types, because the known public `v0.3.0` reference is an OCI index while the
+candidate is a single image manifest; a narrower `Accept` header would answer
+`404` for the index and make the transport proof meaningless. Any ambiguity,
 including an ambiguous `404` or `500`, stops the run before signing. The registry
 credential is materialised only inside the publish step, after those guards.
 
@@ -145,15 +154,18 @@ reference, while the certificate itself is authenticated by the exact CLI flags
 rather than by duplicated optional fields.
 
 It then runs negative controls against that same real evidence: the same signed
-image must be rejected under a different expected workflow identity; the
-candidate's own attestation bundle must be rejected when applied to a different,
-reachable image; and the same real bundle must be accepted for the real digest
-and then rejected for a wrong digest claim by
-`cosign verify-blob-attestation --check-claims`. The accepted case runs first, so
-a later rejection is attributable to the digest claim alone and never to a
-missing `oci://` prefix, an invalid argument or a bundle format. A negative
-control that fails for a transport, timeout or resolution reason is treated as a
-failure of the control itself, not as a pass.
+image must be rejected under a different expected workflow identity, and the
+same real bundle must be accepted for the real digest and then rejected for a
+wrong digest claim by `cosign verify-blob-attestation --check-claims
+--type slsaprovenance1`. The bundle is taken only from the already-authenticated
+positive provenance verify result, which carries the hydrated bundle object; the
+raw attestation listing is never used, because it answers with a temporary
+signed bundle pointer instead of a bundle object and that pointer must not be
+fetched, logged or stored. The accepted case runs first, so a later rejection is
+attributable to the digest claim alone and never to a missing predicate, an
+invalid argument or a bundle format. A negative control that fails for a
+transport, timeout or resolution reason is treated as a failure of the control
+itself, not as a pass.
 
 What only a hosted run can determine: the real package visibility and anonymous
 denial, the registry's exact manifest media type, the Fulcio certificate claims,

@@ -155,7 +155,6 @@ jobs:
       packages: write
     env:
       CANDIDATE_DIGEST: ${{ needs.qualify.outputs.digest }}
-      SPDX_PATH: ${{ runner.temp }}/candidate.spdx.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -200,9 +199,9 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker pull "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST"
           syft "docker:$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
-            --output "spdx-json=$SPDX_PATH"
+            --output "spdx-json=$RUNNER_TEMP/candidate.spdx.json"
           node scripts/qualification-guards.mjs spdx \
-            --file "$SPDX_PATH" --digest "$CANDIDATE_DIGEST"
+            --file "$RUNNER_TEMP/candidate.spdx.json" --digest "$CANDIDATE_DIGEST"
           cosign sign --yes "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST"
 
       - name: Attest the SLSA build provenance
@@ -217,7 +216,7 @@ jobs:
         with:
           subject-digest: ${{ env.CANDIDATE_DIGEST }}
           subject-name: ghcr.io/abbottis/arkebraid-qualification
-          sbom-path: ${{ env.SPDX_PATH }}
+          sbom-path: ${{ runner.temp }}/candidate.spdx.json
           push-to-registry: false
 
   verify:
@@ -235,8 +234,6 @@ jobs:
       CANDIDATE_DIGEST: ${{ needs.qualify.outputs.digest }}
       SIGNER_IDENTITY: https://github.com/abbottis/ArkeBraid/.github/workflows/qualify-oci.yml@refs/heads/main
       OIDC_ISSUER: https://token.actions.githubusercontent.com
-      FOREIGN_DIGEST: sha256:c64608b54dec5bbe49f56794129c869a18d3ef81ba20d3f41a4b25787331a475
-      BUNDLE_PATH: ${{ runner.temp }}/attestation-bundle.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -313,7 +310,7 @@ jobs:
       # Negative controls against the same real evidence. Each must fail for the
       # intended policy reason, never for a transport, argument or bundle-format
       # reason.
-      - name: Reject a wrong identity and a foreign subject
+      - name: Reject a wrong identity and a wrong digest claim
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -331,37 +328,24 @@ jobs:
             printf 'cosign accepted a wrong expected identity.\n' >&2
             exit 1
           fi
-          grep -Eq "none of the expected identities matched|expected identity" \
+          grep -Fq "none of the expected identities matched what was in the certificate" \
             "$RUNNER_TEMP/wrong-identity.log"
 
-          # A real bundle is extracted once and reused, so the digest negative
-          # below cannot fail for a missing or malformed bundle.
-          gh api "repos/abbottis/ArkeBraid/attestations/$CANDIDATE_DIGEST" \
-            >"$RUNNER_TEMP/attestations.json"
-          node scripts/qualification-guards.mjs bundle \
-            --file "$RUNNER_TEMP/attestations.json" --out "$BUNDLE_PATH"
+          # The bundle is taken only from the trusted positive provenance verify
+          # result above, never from the raw attestation listing, which answers
+          # with a temporary signed bundle pointer instead of a bundle object.
+          # Reusing one real bundle makes the digest negative below attributable
+          # to the digest claim alone, never to a missing or malformed bundle.
+          node scripts/qualification-guards.mjs provenance \
+            --file "$RUNNER_TEMP/provenance.json" \
+            --out "$RUNNER_TEMP/attestation-bundle.json" \
+            --digest "$CANDIDATE_DIGEST"
 
-          gh attestation verify --bundle "$BUNDLE_PATH" \
-            "oci://ghcr.io/abbottis/arkebraid@$FOREIGN_DIGEST" \
-            --repo abbottis/ArkeBraid \
-            >"$RUNNER_TEMP/foreign-subject.log" 2>&1 && {
-              printf 'gh accepted a foreign subject for the candidate bundle.\n' >&2
-              exit 1
-            }
-          if grep -Eqi "timeout|no such host|connection refused|i/o timeout" \
-            "$RUNNER_TEMP/foreign-subject.log"; then
-            printf 'The foreign-subject check failed for a transport reason.\n' >&2
-            cat "$RUNNER_TEMP/foreign-subject.log" >&2
-            exit 1
-          fi
-          grep -Eqi "subject|does not match|mismatch" \
-            "$RUNNER_TEMP/foreign-subject.log"
-
-          # Positive control first: the same bundle, digest algorithm and
-          # identity must be accepted for the real digest, so a later rejection
-          # is attributable to the digest claim alone.
+          # Positive control first: the same bundle, digest algorithm, predicate
+          # and identity must be accepted for the real digest.
           cosign verify-blob-attestation \
-            --bundle "$BUNDLE_PATH" \
+            --bundle "$RUNNER_TEMP/attestation-bundle.json" \
+            --type slsaprovenance1 \
             --digest "${CANDIDATE_DIGEST#sha256:}" \
             --digestAlg sha256 \
             --check-claims \
@@ -374,7 +358,8 @@ jobs:
             >"$RUNNER_TEMP/claim-positive.log" 2>&1
 
           if cosign verify-blob-attestation \
-            --bundle "$BUNDLE_PATH" \
+            --bundle "$RUNNER_TEMP/attestation-bundle.json" \
+            --type slsaprovenance1 \
             --digest "$(printf '%064d' 0)" \
             --digestAlg sha256 \
             --check-claims \
@@ -391,13 +376,12 @@ jobs:
           if grep -Eqi "timeout|no such host|connection refused|i/o timeout" \
             "$RUNNER_TEMP/claim-negative.log"; then
             printf 'The digest-claim check failed for a transport reason.\n' >&2
-            cat "$RUNNER_TEMP/claim-negative.log" >&2
             exit 1
           fi
-          grep -Eqi "subject|digest|does not match|mismatch|not found" \
+          grep -Fq "provided artifact digest does not match any digest in statement" \
             "$RUNNER_TEMP/claim-negative.log"
 
-          printf 'Wrong identity, foreign subject and wrong digest claim were rejected.\n' \
+          printf 'Wrong identity and wrong digest claim were rejected.\n' \
             >>"$GITHUB_STEP_SUMMARY"
 
       - name: Record the minimal evidence

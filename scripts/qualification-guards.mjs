@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 export const CANONICAL_REPOSITORY = 'abbottis/ArkeBraid';
 export const CANONICAL_OWNER = 'abbottis';
@@ -25,6 +26,11 @@ export const SIGNER_IDENTITY =
 export const OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
 export const FOREIGN_DIGEST =
   'sha256:c64608b54dec5bbe49f56794129c869a18d3ef81ba20d3f41a4b25787331a475';
+
+// The only predicate the bundle extraction accepts. The SPDX attestation is
+// never reused for the offline negative controls, because its subject carries
+// the scanned image rather than the published manifest.
+export const PROVENANCE_PREDICATE = 'https://slsa.dev/provenance/v1';
 
 export const MANIFEST_MEDIA_TYPES = [
   'application/vnd.oci.image.manifest.v1+json',
@@ -214,20 +220,26 @@ export function assertPrivatePackage(packageJson) {
 // GHCR answers 401 to an unauthenticated manifest request even for a public
 // image, so a bare 401 proves nothing. The meaningful pair is: the known public
 // image is anonymously redeemable at its exact digest, and the candidate is not.
-export function assertAnonymousTransport(status) {
-  if (status !== 200) {
+// Both halves need the anonymous token first, so the token result is part of the
+// proof rather than an implementation detail.
+export function assertAnonymousTransport(result) {
+  if (result?.tokenStatus !== 200 || result?.manifestStatus !== 200) {
     throw new Error(
-      `Anonymous access to the known public image returned HTTP ${status}; the transport is not proven.`,
+      `Anonymous access to the known public image returned token HTTP ${String(result?.tokenStatus)} and manifest HTTP ${String(result?.manifestStatus)}; the transport is not proven.`,
     );
   }
 }
 
-export function assertAnonymousDenied(status) {
-  if (status !== 401 && status !== 403) {
-    throw new Error(
-      `Anonymous access to the qualification image returned HTTP ${status}, not a denial; refusing to sign.`,
-    );
-  }
+// Denial is proven only by a real token denial (401/403) or by a successful
+// anonymous token followed by a manifest denial (401/403). Anything else — a
+// missing token, a 404, a 5xx — is an ambiguity and must fail closed.
+export function assertAnonymousDenied(result) {
+  const denied = (status) => status === 401 || status === 403;
+  if (denied(result?.tokenStatus)) return;
+  if (result?.tokenStatus === 200 && denied(result?.manifestStatus)) return;
+  throw new Error(
+    `Anonymous access to the qualification image returned token HTTP ${String(result?.tokenStatus)} and manifest HTTP ${String(result?.manifestStatus)}, not a denial; refusing to sign.`,
+  );
 }
 
 export function assertSingleManifest(mediaType) {
@@ -348,8 +360,9 @@ export function assertSignatureBundle(payload, digest) {
   if (!Array.isArray(payload) || payload.length === 0) {
     throw new Error('The signature payload is not a non-empty array.');
   }
-  const references = [];
-  const digests = new Set();
+  let bound = 0;
+  let namedDigest = false;
+  let namedImage = false;
   for (const entry of payload) {
     const critical = entry?.critical;
     if (!SIGNATURE_TYPES.has(critical?.type)) {
@@ -358,8 +371,10 @@ export function assertSignatureBundle(payload, digest) {
       );
     }
     const identity = critical?.identity ?? {};
-    const named = identity['docker-reference'];
-    if (typeof named === 'string') references.push(named);
+    const digests = new Set();
+    const images = [];
+    const reference = identity['docker-reference'];
+    if (typeof reference === 'string') images.push(reference.split('@')[0]);
     for (const container of [critical?.image, identity]) {
       if (!container || typeof container !== 'object') continue;
       for (const [key, value] of Object.entries(container)) {
@@ -371,19 +386,29 @@ export function assertSignatureBundle(payload, digest) {
     if (issuer !== undefined && issuer !== OIDC_ISSUER) {
       throw new Error('The verified signature has a different OIDC issuer.');
     }
+    if (digests.has(digest)) namedDigest = true;
+    if (images.includes(CANONICAL_IMAGE)) namedImage = true;
+    // The image repository and the exact manifest digest must come from the
+    // same payload entry: a digest from one signature and a reference from
+    // another never prove that this signature covers this image.
+    if (digests.has(digest) && images.includes(CANONICAL_IMAGE)) bound += 1;
   }
-  if (!digests.has(digest)) {
+  if (bound === 0) {
+    if (!namedDigest) {
+      throw new Error(
+        'The verified signature does not bind the candidate digest.',
+      );
+    }
+    if (!namedImage) {
+      throw new Error(
+        'The verified signature does not name the candidate image.',
+      );
+    }
     throw new Error(
-      'The verified signature does not bind the candidate digest.',
+      'The verified signature binds the candidate digest and image in different payload entries.',
     );
   }
-  const images = references.map((reference) => reference.split('@')[0]);
-  if (!images.includes(CANONICAL_IMAGE)) {
-    throw new Error(
-      'The verified signature does not name the candidate image.',
-    );
-  }
-  return { entries: payload.length };
+  return { entries: payload.length, bound };
 }
 
 function ghJson(args) {
@@ -477,31 +502,64 @@ function registryManifest(digest) {
 }
 
 // An anonymous pull token is requested for the exact repository, then redeemed
-// against the exact manifest. The token value is never printed.
-async function anonymousManifest(repository, digest) {
+// against the exact manifest. The token value is never printed. The Accept
+// header carries every media type the exact public control can be served as,
+// because the known public v0.3.0 image is an OCI index while the candidate is a
+// single image manifest: a narrow Accept header would answer 404 for the index
+// and make the transport proof meaningless.
+const MANIFEST_ACCEPT = [...MANIFEST_MEDIA_TYPES, ...INDEX_MEDIA_TYPES].join(
+  ', ',
+);
+
+export async function anonymousManifest(repository, digest) {
+  requireDigest(digest, 'manifest digest');
   const tokenUrl = `https://ghcr.io/token?service=ghcr.io&scope=${encodeURIComponent(`repository:${repository}:pull`)}`;
-  const tokenResponse = await fetch(tokenUrl, { redirect: 'error' });
+  let tokenResponse;
+  try {
+    tokenResponse = await fetch(tokenUrl, { redirect: 'error' });
+  } catch {
+    throw new Error(
+      'The anonymous token service could not be reached; failing closed.',
+    );
+  }
   // The body is read exactly once: a consumed body cannot be re-read.
   const tokenBody = await tokenResponse.text().catch(() => '');
   let token = null;
-  if (tokenResponse.status === 200 && tokenBody) {
+  if (tokenResponse.status === 200) {
+    let parsed;
     try {
-      const parsed = JSON.parse(tokenBody);
-      if (typeof parsed.token === 'string' && parsed.token.length > 0) {
-        token = parsed.token;
-      }
+      parsed = JSON.parse(tokenBody);
     } catch {
-      token = null;
+      throw new Error(
+        'The anonymous token service returned a malformed token; failing closed.',
+      );
     }
+    if (typeof parsed?.token !== 'string' || parsed.token.length === 0) {
+      throw new Error(
+        'The anonymous token service returned no usable token; failing closed.',
+      );
+    }
+    token = parsed.token;
+  } else if (tokenResponse.status !== 401 && tokenResponse.status !== 403) {
+    // 401/403 is a real token denial and stays a valid denial answer; any other
+    // status (timeout, 404, 5xx) is an ambiguity and must fail closed.
+    throw new Error(
+      `The anonymous token service answered HTTP ${tokenResponse.status}; failing closed.`,
+    );
   }
-  const headers = {
-    Accept: 'application/vnd.oci.image.manifest.v1+json',
-  };
+  const headers = { Accept: MANIFEST_ACCEPT };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const manifestResponse = await fetch(
-    `https://ghcr.io/v2/${repository}/manifests/${digest}`,
-    { headers, redirect: 'error' },
-  );
+  let manifestResponse;
+  try {
+    manifestResponse = await fetch(
+      `https://ghcr.io/v2/${repository}/manifests/${digest}`,
+      { headers, redirect: 'error' },
+    );
+  } catch {
+    throw new Error(
+      'The registry manifest could not be reached; failing closed.',
+    );
+  }
   await manifestResponse.arrayBuffer();
   return {
     tokenStatus: tokenResponse.status,
@@ -619,12 +677,12 @@ async function publishedGuard(digest) {
     `${CANONICAL_OWNER}/${CONTROL_PACKAGE}`,
     FOREIGN_DIGEST,
   );
-  assertAnonymousTransport(baseline.manifestStatus);
+  assertAnonymousTransport(baseline);
   const candidate = await anonymousManifest(
     `${CANONICAL_OWNER}/${CANONICAL_PACKAGE}`,
     digest,
   );
-  assertAnonymousDenied(candidate.manifestStatus);
+  assertAnonymousDenied(candidate);
   console.log(
     `PASS private ${mediaType} ${digest} is linux/amd64 and anonymously denied`,
   );
@@ -650,14 +708,73 @@ function signatureGuard(file, digest) {
   );
 }
 
-function bundleGuard(file, out) {
-  const listing = JSON.parse(readFileSync(file, 'utf8'));
-  const bundle = listing?.attestations?.[0]?.bundle;
-  if (!bundle || typeof bundle !== 'object') {
-    throw new Error('The attestation listing carries no bundle.');
+// gh 2.107.0 `attestation verify --format json` prints an array whose first
+// element carries the hydrated Sigstore bundle as an object. The raw list
+// endpoint is deliberately NOT used: `repos/…/attestations/<digest>` answers
+// with `bundle: null` plus a temporary signed bundle pointer, and that pointer
+// must never be fetched, logged or stored. The bundle is therefore taken only
+// from the already-authenticated positive verify result, and it is reused for
+// the offline digest negative so that a rejection can only be about the digest
+// claim.
+export function assertProvenanceStatement(result, digest) {
+  requireDigest(digest, 'candidate digest');
+  const entries = Array.isArray(result)
+    ? result
+    : Array.isArray(result?.verificationResults)
+      ? result.verificationResults
+      : null;
+  if (!entries || entries.length === 0) {
+    throw new Error(
+      'The provenance verification result is not a non-empty array.',
+    );
   }
-  writeFileSync(out, JSON.stringify(bundle), { mode: 0o600 });
-  console.log('PASS the candidate attestation bundle was extracted');
+  const entry = entries[0] ?? {};
+  const bundle = entry.attestation?.bundle ?? entry.bundle;
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) {
+    throw new Error('The verified provenance carries no hydrated bundle.');
+  }
+  const payload = bundle.dsseEnvelope?.payload;
+  if (typeof payload !== 'string' || payload.length === 0) {
+    throw new Error('The verified provenance bundle has no DSSE payload.');
+  }
+  let statement;
+  try {
+    statement = JSON.parse(Buffer.from(payload, 'base64').toString('utf8'));
+  } catch {
+    throw new Error('The verified provenance payload is not a JSON statement.');
+  }
+  if (statement?.predicateType !== PROVENANCE_PREDICATE) {
+    throw new Error(
+      `The verified attestation has an unexpected predicate: ${String(statement?.predicateType)}.`,
+    );
+  }
+  const subjects = Array.isArray(statement.subject) ? statement.subject : [];
+  if (subjects.length !== 1) {
+    throw new Error(
+      'The verified provenance does not have exactly one subject.',
+    );
+  }
+  if (subjects[0]?.digest?.sha256 !== digestHex(digest)) {
+    throw new Error(
+      'The verified provenance subject does not bind the candidate digest.',
+    );
+  }
+  return {
+    predicate: statement.predicateType,
+    subject: typeof subjects[0].name === 'string' ? subjects[0].name : null,
+    bundle,
+  };
+}
+
+function provenanceGuard(file, out, digest) {
+  const summary = assertProvenanceStatement(
+    JSON.parse(readFileSync(file, 'utf8')),
+    digest,
+  );
+  writeFileSync(out, JSON.stringify(summary.bundle), { mode: 0o600 });
+  console.log(
+    `PASS the verified ${summary.predicate} bundle binds ${digest}${summary.subject ? ` as ${summary.subject}` : ''}`,
+  );
 }
 
 function expectReject(label, action, pattern) {
@@ -880,22 +997,39 @@ function selfTest() {
     /not private/,
   );
 
-  assertAnonymousTransport(200);
+  assertAnonymousTransport({ tokenStatus: 200, manifestStatus: 200 });
   expectReject(
     'public transport denied',
-    () => assertAnonymousTransport(401),
+    () => assertAnonymousTransport({ tokenStatus: 200, manifestStatus: 401 }),
     /transport is not proven/,
   );
-  assertAnonymousDenied(401);
-  assertAnonymousDenied(403);
+  expectReject(
+    'public token not redeemed',
+    () => assertAnonymousTransport({ tokenStatus: 403, manifestStatus: 404 }),
+    /transport is not proven/,
+  );
+  assertAnonymousDenied({ tokenStatus: 401, manifestStatus: 404 });
+  assertAnonymousDenied({ tokenStatus: 403, manifestStatus: 404 });
+  assertAnonymousDenied({ tokenStatus: 200, manifestStatus: 401 });
+  assertAnonymousDenied({ tokenStatus: 200, manifestStatus: 403 });
   expectReject(
     'anonymous allowed',
-    () => assertAnonymousDenied(200),
+    () => assertAnonymousDenied({ tokenStatus: 200, manifestStatus: 200 }),
+    /not a denial/,
+  );
+  expectReject(
+    'anonymous missing token',
+    () => assertAnonymousDenied({ tokenStatus: 200, manifestStatus: 404 }),
     /not a denial/,
   );
   expectReject(
     'ambiguous status',
-    () => assertAnonymousDenied(500),
+    () => assertAnonymousDenied({ tokenStatus: 500, manifestStatus: 500 }),
+    /not a denial/,
+  );
+  expectReject(
+    'ambiguous token 404',
+    () => assertAnonymousDenied({ tokenStatus: 404, manifestStatus: 404 }),
     /not a denial/,
   );
 
@@ -1134,6 +1268,209 @@ function selfTest() {
       ),
     /does not name the candidate image/,
   );
+  expectReject(
+    'signature digest and image split across entries',
+    () =>
+      assertSignatureBundle(
+        [
+          {
+            critical: {
+              identity: { 'docker-reference': 'ghcr.io/evil/x@' + digest },
+              image: { 'docker-manifest-digest': digest },
+              type: 'https://sigstore.dev/cosign/sign/v1',
+            },
+          },
+          {
+            critical: {
+              identity: {
+                'docker-reference': `${CANONICAL_IMAGE}@${'f'.repeat(64)}`,
+              },
+              type: 'https://sigstore.dev/cosign/sign/v1',
+            },
+          },
+        ],
+        digest,
+      ),
+    /different payload entries/,
+  );
+  expectReject(
+    'signature digest and image split with a wrong image',
+    () =>
+      assertSignatureBundle(
+        [
+          {
+            critical: {
+              image: { 'docker-manifest-digest': digest },
+              type: 'https://sigstore.dev/cosign/sign/v1',
+            },
+          },
+          {
+            critical: {
+              identity: { 'docker-reference': 'ghcr.io/evil/x@' + digest },
+              type: 'https://sigstore.dev/cosign/sign/v1',
+            },
+          },
+        ],
+        digest,
+      ),
+    /does not name the candidate image/,
+  );
+
+  // The trusted positive verify result is the only bundle source. The raw
+  // attestation listing is never used: it carries a temporary signed bundle
+  // pointer instead of a bundle object.
+  const statement = {
+    _type: 'https://in-toto.io/Statement/v1',
+    subject: [{ name: CANONICAL_IMAGE, digest: { sha256: digestHex(digest) } }],
+    predicateType: PROVENANCE_PREDICATE,
+    predicate: { buildDefinition: {}, runDetails: {} },
+  };
+  const provenanceResult = [
+    {
+      attestation: {
+        bundle: {
+          mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json',
+          dsseEnvelope: {
+            payloadType: 'application/vnd.in-toto+json',
+            payload: Buffer.from(JSON.stringify(statement), 'utf8').toString(
+              'base64',
+            ),
+          },
+        },
+      },
+    },
+  ];
+  assert.equal(
+    assertProvenanceStatement(provenanceResult, digest).predicate,
+    PROVENANCE_PREDICATE,
+  );
+  assert.equal(
+    assertProvenanceStatement({ verificationResults: provenanceResult }, digest)
+      .subject,
+    CANONICAL_IMAGE,
+  );
+  expectReject(
+    'provenance not an array',
+    () => assertProvenanceStatement({}, digest),
+    /not a non-empty array/,
+  );
+  expectReject(
+    'provenance empty array',
+    () => assertProvenanceStatement([], digest),
+    /not a non-empty array/,
+  );
+  expectReject(
+    'provenance null bundle',
+    () =>
+      assertProvenanceStatement([{ attestation: { bundle: null } }], digest),
+    /no hydrated bundle/,
+  );
+  expectReject(
+    'provenance bundle pointer',
+    () =>
+      assertProvenanceStatement(
+        [{ attestation: { bundle: 'https://example.invalid/bundle' } }],
+        digest,
+      ),
+    /no hydrated bundle/,
+  );
+  expectReject(
+    'provenance no payload',
+    () => assertProvenanceStatement([{ attestation: { bundle: {} } }], digest),
+    /no DSSE payload/,
+  );
+  expectReject(
+    'provenance payload not json',
+    () =>
+      assertProvenanceStatement(
+        [
+          {
+            attestation: {
+              bundle: { dsseEnvelope: { payload: 'bm90IGpzb24=' } },
+            },
+          },
+        ],
+        digest,
+      ),
+    /not a JSON statement/,
+  );
+  expectReject(
+    'provenance predicate drift',
+    () =>
+      assertProvenanceStatement(
+        [
+          {
+            attestation: {
+              bundle: {
+                dsseEnvelope: {
+                  payload: Buffer.from(
+                    JSON.stringify({ ...statement, predicateType: 'other' }),
+                    'utf8',
+                  ).toString('base64'),
+                },
+              },
+            },
+          },
+        ],
+        digest,
+      ),
+    /unexpected predicate/,
+  );
+  expectReject(
+    'provenance two subjects',
+    () =>
+      assertProvenanceStatement(
+        [
+          {
+            attestation: {
+              bundle: {
+                dsseEnvelope: {
+                  payload: Buffer.from(
+                    JSON.stringify({
+                      ...statement,
+                      subject: [...statement.subject, statement.subject[0]],
+                    }),
+                    'utf8',
+                  ).toString('base64'),
+                },
+              },
+            },
+          },
+        ],
+        digest,
+      ),
+    /exactly one subject/,
+  );
+  expectReject(
+    'provenance subject drift',
+    () =>
+      assertProvenanceStatement(
+        [
+          {
+            attestation: {
+              bundle: {
+                dsseEnvelope: {
+                  payload: Buffer.from(
+                    JSON.stringify({
+                      ...statement,
+                      subject: [
+                        {
+                          name: CANONICAL_IMAGE,
+                          digest: { sha256: 'f'.repeat(64) },
+                        },
+                      ],
+                    }),
+                    'utf8',
+                  ).toString('base64'),
+                },
+              },
+            },
+          },
+        ],
+        digest,
+      ),
+    /does not bind the candidate digest/,
+  );
 
   console.log('PASS qualification guards rejected every synthetic bypass');
 }
@@ -1173,8 +1510,8 @@ async function main() {
     case 'signature':
       signatureGuard(argument('file'), argument('digest'));
       return;
-    case 'bundle':
-      bundleGuard(argument('file'), argument('out'));
+    case 'provenance':
+      provenanceGuard(argument('file'), argument('out'), argument('digest'));
       return;
     case 'self-test':
       selfTest();
@@ -1184,7 +1521,14 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`FAIL ${error?.message ?? error}`);
-  process.exitCode = 1;
-});
+// Only run the CLI when this file is executed directly, so the exported guards
+// can be imported by a focused local check without a spurious command error.
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  main().catch((error) => {
+    console.error(`FAIL ${error?.message ?? error}`);
+    process.exitCode = 1;
+  });
+}
