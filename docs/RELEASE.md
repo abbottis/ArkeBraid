@@ -51,12 +51,23 @@ The owner may opt into an early `v1.0.0-beta.1` prerelease instead of an
 immediate stable `1.0.0` release. A beta is published only from a prerelease
 tag of the exact shape `vMAJOR.MINOR.PATCH-beta.N`, where `N` is an integer
 without a leading zero, for example `v1.0.0-beta.1`. The tag must equal the
-shared version in the root and every workspace manifest, the Node.js version
-lockstep must hold, and the commit must already carry a successful `baseline`
-check on `main`. `scripts/check-release-version.mjs` rejects a leading zero, any
-other prerelease identifier, build metadata, an invalid OCI tag and any tag that
-does not match the manifest, so an invalid beta tag fails before the image is
-built.
+shared version in the root and every workspace manifest and the Node.js version
+lockstep must hold. A beta additionally requires the exact protected `main`
+push of `ci.yml`: the live remote tag must peel to the checked-out commit
+before the image is built and again before it is published, and exactly one
+completed successful `ci.yml` `push` run on `main` for that commit must exist
+whose `baseline` check run (by GitHub Actions) belongs to that run's check
+suite. The ancestry check and the loose baseline query remain for stable tags
+but are not sufficient for a beta, because neither binds the baseline
+conclusion to the run that actually built that commit on `main`. The workflow
+reads the workflow-run and check-run listings with the scoped token and, because
+the repository is public, falls back to the same unauthenticated GitHub read
+when the token lacks `actions: read`; any failure fails closed. The workflow-run
+API is used rather than the check-suite endpoint, which reports a null `event`
+and cannot establish the branch or event. `scripts/check-release-version.mjs`
+also rejects a leading zero, any other prerelease identifier, build metadata,
+an invalid OCI tag, a tag that does not match the manifest and a manifest that
+is not in lockstep, so an invalid beta tag fails before the image is built.
 
 A beta tag publishes exactly one image under its distinct versioned tag
 (`ghcr.io/<owner>/<repo>:vMAJOR.MINOR.PATCH-beta.N`) and creates a GitHub

@@ -40,6 +40,16 @@ jobs:
           gh api --method GET "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs" \
             -f check_name=baseline --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion' \
             | grep -Fx success
+      # A beta prerelease must be traceable to the exact successful protected
+      # `main` push of ci.yml, and the live tag must still peel to the commit
+      # being built. Stable tags keep the existing checks above.
+      - name: Verify the beta tag and the protected main push run
+        if: contains(github.ref_name, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/check-release-version.mjs tag-commit "$GITHUB_REF_NAME"
+          node scripts/check-release-version.mjs beta-ci
       - name: Build and verify the runtime image
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
@@ -59,6 +69,9 @@ jobs:
           PRERELEASE: ${{ contains(github.ref_name, '-') }}
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME"
+          if [ "$PRERELEASE" = "true" ]; then
+            node scripts/check-release-version.mjs tag-commit "$GITHUB_REF_NAME"
+          fi
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$image"
           digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image")
