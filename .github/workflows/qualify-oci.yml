@@ -97,6 +97,7 @@ jobs:
       - name: Require the trusted dispatch and the protected main check
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
         run: |
           set -euo pipefail
           node scripts/qualification-guards.mjs dispatch
