@@ -8,10 +8,12 @@ Use the exact Node/pnpm baseline in the root README.
 
 The schema source is `packages/db/src/schema.ts`. Applied SQL migrations,
 their journal and their snapshots live under `packages/db/migrations/`.
-The released schema defines 38 tables. Forward-only SQL migrations run from
-`0000_foundation.sql` through `0030_review_notifications.sql`; an applied
-migration is never edited. Scoped foreign keys bind task hierarchies to their
-workspace and project.
+The checked-in main line defines 59 tables, with forward-only SQL migrations
+from `0000_foundation.sql` through `0038_task_estimate_minutes.sql`; an applied
+migration is never edited. The published `v0.3.0` source defines 42 tables and
+27 migrations through `0026_artifact_references.sql`. The checked-in main line
+is newer than the published release and is not itself published. Scoped foreign
+keys bind task hierarchies to their workspace and project.
 A grouping completion may have a null generation and still references its
 task and author. IDs and numbers survive soft trash and restore.
 Dependency endpoints and blocker attribution use scoped foreign keys. A
@@ -202,8 +204,9 @@ migration, malformed journal, unexpected SQL file or ahead/unknown ledger fails
 closed. A rerun applies only pending entries. Health never migrates implicitly.
 The infrastructure ledger is managed by the migration runner, outside Drizzle's
 business schema; use the repository runner rather than `drizzle-kit push/migrate`.
-The current head is `0030_review_notifications`; its runtime inventory entry
-is asserted by the runtime suite so the released tag list cannot drift.
+The checked-in main head is `0038_task_estimate_minutes`; its runtime inventory
+entry is asserted by the runtime suite so the checked-in list cannot drift from
+the separate migration-runner ledger.
 
 Production migrations remain forward-only. Use expand/contract changes and a
 verified pre-migration backup. Before updating a live deployment, rehearse
@@ -309,7 +312,8 @@ private with the same care as the source database. A restore can reinstate old
 credential/revocation state. Recovery procedures must account for token revocation
 and invalidate restored browser sessions before real use; do not expose a restored
 copy as an additional live service. The session-signing secret belongs to protected
-configuration and is not supplied by the database archive.
+configuration and is not supplied by the database archive. See the
+database role and backup responsibilities in the [threat model](THREAT_MODEL.md#database-roles-and-backup-responsibility).
 
 ## Verification
 
