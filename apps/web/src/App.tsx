@@ -69,7 +69,7 @@ function routeFromHash(): Route {
   if (location.hash === '#search') return { kind: 'search' };
   if (location.hash === '#inbox') return { kind: 'inbox' };
   const selected =
-    /^#projects\/([0-9a-f-]{36})(?:\/(assigned|inbox|questions|decisions|ideas|activity|recurrence|templates|milestones|calendar|manage|tasks)(?:\/([0-9a-f-]{36}))?)?$/i.exec(
+    /^#projects\/([0-9a-f-]{36})(?:\/(assigned|inbox|questions|decisions|ideas|activity|recurrence|templates|milestones|calendar|timeline|manage|tasks)(?:\/([0-9a-f-]{36}))?)?$/i.exec(
       location.hash,
     );
   const projectId = selected?.[1]?.toLowerCase();
@@ -119,6 +119,7 @@ function routeFromHash(): Route {
     view === 'templates' ||
     view === 'milestones' ||
     view === 'calendar' ||
+    view === 'timeline' ||
     view === 'manage'
   )
     return { kind: 'projects', projectId, view: { kind: view } };

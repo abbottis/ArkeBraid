@@ -16,6 +16,7 @@ import { recurrence } from './recurrence.js';
 import { templates } from './templates.js';
 import { milestones } from './milestones.js';
 import { calendar } from './calendar.js';
+import { timeline } from './timeline.js';
 
 export const resources = {
   en: {
@@ -33,6 +34,7 @@ export const resources = {
     templates: templates.en,
     milestones: milestones.en,
     calendar: calendar.en,
+    timeline: timeline.en,
   },
   de: {
     ...de,
@@ -49,6 +51,7 @@ export const resources = {
     templates: templates.de,
     milestones: milestones.de,
     calendar: calendar.de,
+    timeline: timeline.de,
   },
   es: {
     ...es,
@@ -65,6 +68,7 @@ export const resources = {
     templates: templates.es,
     milestones: milestones.es,
     calendar: calendar.es,
+    timeline: timeline.es,
   },
   fr: {
     ...fr,
@@ -81,5 +85,6 @@ export const resources = {
     templates: templates.fr,
     milestones: milestones.fr,
     calendar: calendar.fr,
+    timeline: timeline.fr,
   },
 } satisfies Resource;

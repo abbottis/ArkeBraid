@@ -33,6 +33,7 @@ import { RecurrenceSection } from './Recurrence.js';
 import { TemplatesSection } from './Templates.js';
 import { MilestonesSection } from './Milestones.js';
 import { CalendarSection } from './Calendar.js';
+import { TimelineSection } from './Timeline.js';
 import { ProjectSettings } from './ProjectSettings.js';
 
 type Project = ReturnType<typeof projectSchema.parse>;
@@ -50,6 +51,7 @@ export type ProjectView =
         | 'templates'
         | 'milestones'
         | 'calendar'
+        | 'timeline'
         | 'manage';
     }
   | { kind: 'question'; questionId: string }
@@ -356,6 +358,12 @@ export function ProjectDetail({
       label: t('projectCalendar'),
       testId: 'project-calendar-open',
     },
+    {
+      kind: 'timeline',
+      href: `${projectPath}/timeline`,
+      label: t('projectTimeline'),
+      testId: 'project-timeline-open',
+    },
     ...(canMaintain
       ? [
           {
@@ -611,6 +619,14 @@ export function ProjectDetail({
       )}
       {item && view.kind === 'calendar' && (
         <CalendarSection
+          api={api}
+          projectId={item.id}
+          draft={draft}
+          onOpenTask={openTask}
+        />
+      )}
+      {item && view.kind === 'timeline' && (
+        <TimelineSection
           api={api}
           projectId={item.id}
           draft={draft}

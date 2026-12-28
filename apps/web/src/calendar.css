@@ -78,3 +78,125 @@
   font-size: 0.85rem;
   color: var(--muted, inherit);
 }
+
+/* Timeline: the same day list on one ascending axis, plus bounded hints. */
+.timeline-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+
+.timeline-filters > label {
+  font-weight: 600;
+}
+
+.timeline-filters > select {
+  min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+}
+
+.timeline-unsupported,
+.timeline-prerequisites {
+  font-size: 0.85rem;
+  color: var(--muted, inherit);
+}
+
+.timeline-prerequisites {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+}
+
+/* Prerequisite links reuse the touch-sized target rule of the day entries. */
+.timeline-prerequisite-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.timeline-prerequisite-link:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+}
+
+/*
+ * Timeline: a visual date axis beside the semantic day list.
+ *
+ * The list itself stays the accessible equivalent — a plain ordered list of
+ * authored days — so the axis is purely decorative: two pseudo-elements, no
+ * canvas, no measurement and no extra state. The markers are the timeline's
+ * own visual language, distinct from the calendar's month grid.
+ */
+.timeline-view .timeline-days {
+  position: relative;
+  padding-left: 22px;
+}
+
+.timeline-view .timeline-days::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--border, currentColor);
+  opacity: 0.6;
+}
+
+.timeline-view .timeline-days > .calendar-day {
+  position: relative;
+}
+
+.timeline-view .timeline-days > .calendar-day::before {
+  content: '';
+  position: absolute;
+  top: 12px;
+  left: -20px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid var(--accent, currentColor);
+  border-radius: 50%;
+  background: var(--surface, transparent);
+}
+
+/* A narrow window keeps the axis inside the list and shrinks the markers. */
+@media (max-width: 640px) {
+  .timeline-view .timeline-days {
+    padding-left: 16px;
+  }
+
+  .timeline-view .timeline-days::before {
+    left: 3px;
+  }
+
+  .timeline-view .timeline-days > .calendar-day::before {
+    left: -15px;
+    width: 7px;
+    height: 7px;
+  }
+}
+
+/* Motion is never required to read the axis. */
+@media (prefers-reduced-motion: reduce) {
+  .timeline-view .timeline-days::before,
+  .timeline-view .timeline-days > .calendar-day::before {
+    transition: none;
+  }
+}

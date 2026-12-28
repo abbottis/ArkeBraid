@@ -234,6 +234,11 @@ import {
   calendarTaskEntrySchema,
   calendarMilestoneEntrySchema,
   calendarEntrySchema,
+  timelineListQuerySchema,
+  timelineListResponseSchema,
+  timelineTaskEntrySchema,
+  timelineMilestoneEntrySchema,
+  timelineEntrySchema,
   templateApplyResultSchema,
   templateArchiveInputSchema,
   templateDocumentSchema,
@@ -676,6 +681,10 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
     CalendarMilestoneEntry: jsonSchema(calendarMilestoneEntrySchema),
     CalendarEntry: jsonSchema(calendarEntrySchema),
     CalendarListResponse: jsonSchema(calendarListResponseSchema),
+    TimelineTaskEntry: jsonSchema(timelineTaskEntrySchema),
+    TimelineMilestoneEntry: jsonSchema(timelineMilestoneEntrySchema),
+    TimelineEntry: jsonSchema(timelineEntrySchema),
+    TimelineListResponse: jsonSchema(timelineListResponseSchema),
     // The route owns the optimistic version through If-Match; the body carries
     // only the authored fields, and `target_date: null` clears a target.
     MilestonePatch: {
@@ -4434,6 +4443,26 @@ export function createOpenApiDocument(config: AuthConfig): OpenApiDocument {
             ],
             description:
               'Project read access required. from_date and to_date are inclusive date-only selectors spanning at most 366 days. The projection is read-only: non-trashed tasks with a due date (terminal tasks keep their lifecycle) and active milestones with a target date. Archived milestones stay in their own view. No audit event, notification, write or lifecycle change occurs, and the cursor is bound to caller, project, range and projection.',
+          },
+        ),
+      },
+      '/api/v1/projects/{project_id}/timeline': {
+        get: operation(
+          'listProjectTimeline',
+          'List dated tasks and active milestone targets in ascending chronological order',
+          {
+            200: response(
+              'TimelineListResponse',
+              'One page of timeline entries in ascending day, milestone-before-task, id order, with a bounded same-project dependency hint.',
+            ),
+          },
+          {
+            parameters: [
+              projectId,
+              ...queryParameters(timelineListQuerySchema, '50'),
+            ],
+            description:
+              'Project read access required. from_date and to_date are inclusive date-only selectors spanning at most 366 days. The projection is read-only: non-trashed tasks with a due date (terminal tasks keep their lifecycle) and active milestones with a target date. The optional lifecycle filter reuses the existing task lifecycle vocabulary. Each task entry lists only same-project prerequisites that are on the current page; dependencies_incomplete reports that at least one visible task has a same-project prerequisite outside the page (or that the edge set was clipped) without disclosing any off-page identifier. undated_tasks is reported as the boolean has_undated_tasks: it is true when at least one in-scope task has no due date and is therefore absent from the projection, and it costs one bounded existence check rather than a project aggregate. It covers tasks only; a milestone with no target date is not reported by this hint. No audit event, notification, write, schedule or lifecycle change occurs, and the cursor is bound to caller, project, range and lifecycle filter.',
           },
         ),
       },

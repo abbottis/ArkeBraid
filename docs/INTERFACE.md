@@ -390,6 +390,25 @@ The view never claims that anything is running. Planned tasks are created
 prospectively by the existing recurrence pass; this screen only shows the
 captured schedule, the stored state and the next computed local date.
 
+## Project timeline
+
+Open **Timeline** in a project to see the same authored days the calendar reads
+on one ascending axis: a non-trashed task's due date and an active milestone's
+target date inside the current month, ordered by day and then milestone before
+task and id. The list is grouped by authored day with a date-only label, every
+entry links to the existing task or milestone destination, and a task on the
+page may show its same-project prerequisites that are also on the page. The
+projection is read only: it invents no span, duration, estimate, priority,
+critical path or readiness rule, writes nothing, and changes no task state.
+
+The optional lifecycle filter reuses the existing lifecycle vocabulary. A saved
+view may pre-fill it only when the view stores nothing the timeline cannot
+express; a view with any other active filter is reported explicitly and applied
+not at all, and the timeline never writes a view preference. Tasks with no due
+date are absent from the list and reported by an explicit hint rather than
+silently dropped, and an incomplete same-project dependency hint is reported
+rather than left ambiguous. Nothing from another project is ever shown.
+
 ## Own-profile API
 
 This bounded metadata surface makes persisted language/theme choices usable in

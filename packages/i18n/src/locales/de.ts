@@ -80,6 +80,7 @@ export const de = {
     projectRecurrence: 'Wiederkehrende Arbeit',
     projectMilestones: 'Meilensteine',
     projectCalendar: 'Kalender',
+    projectTimeline: 'Zeitleiste',
     assignedToMe: 'Mir zugewiesen',
     inboxPreview: 'Postfachvorschau',
     assignedTasks: 'Zugewiesene Aufgaben',
