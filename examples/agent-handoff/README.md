@@ -67,33 +67,37 @@ step names the real UI action or the real tool name and parameters. Replace
 
 ### Setup
 
-- [ ] Start the disposable instance and database on the pinned toolchain,
-      following [Run locally](../../README.md#run-locally).
-- [ ] Seed the owner and the two writers with distinct protected credentials.
-      Keep credentials outside the checkout and out of command lines, logs and
-      repository files.
-- [ ] Create the two writer agents and their project grants under
-      **Settings → Agents**, following
-      [Connect a named agent](../../docs/AGENT_ADMINISTRATION.md): a separate
-      named **Write** grant and a scoped token per writer. Enable pull on
-      writer A's grant only, so writer A can claim the unassigned task; writer
-      B is reached by reassignment and needs no pull.
-- [ ] Select the `planning` or `full` profile in both writer sessions through
-      `ARKEBRAID_MCP_PROFILE`, because `manage_task_reference` is not in
-      `core`. Set the profile in the client environment, not on a command line.
-- [ ] In each writer session call `get_me` first and confirm the expected named
-      principal, then `get_project_context` with the project id and confirm the
-      project is readable. Stop and correct the grant before any write.
-- [ ] Create the `Handoff demo` project as the owner, setting the `objective`
-      and `working_rules` from `fixture.json` when the create form supports
-      them, and read the project back to confirm the stored text.
+Order matters: the project must exist before its grants, and each agent must
+exist before its token and grant.
+
+- [ ] Set up and sign in as the owner: start the disposable instance and
+      database on the pinned toolchain, following
+      [Run locally](../../README.md#run-locally), then sign in as the owner.
+- [ ] Create the `Handoff demo` project as the owner with the `objective` and
+      `working_rules` from `fixture.json` when the create form supports them,
+      then read the project back to confirm the stored text.
+- [ ] Create each named agent under **Settings → Agents**, following
+      [Connect a named agent](../../docs/AGENT_ADMINISTRATION.md): issue a
+      scoped token and grant the actual project access. Give writer A and
+      writer B separate named **Write** grants and enable pull on writer A's
+      grant only, so writer A can claim the unassigned task; writer B is
+      reached by reassignment and needs no pull. Keep credentials outside the
+      checkout and out of command lines, logs and repository files.
+- [ ] Build and register a separate stdio MCP client for each writer, using
+      the [adapter registration](../../docs/MCP_ADAPTER.md#run-from-pi) and
+      the [compatibility matrix](../../docs/AGENT_COMPATIBILITY.md). Select
+      the `planning` or `full` profile because `manage_task_reference` is not
+      in `core`, and keep the token and profile as protected environment
+      references, never on a command line.
+- [ ] In each writer session call `get_me` and confirm the expected named
+      principal, then call `get_project_context` with the project id and
+      confirm the project is readable. Stop and correct the grant before any
+      write.
 - [ ] Optional negative controls, only if the run records the access checks:
       create one additional named agent with no project grant (the ungranted
       outsider) and one additional named agent with a **Read**-only grant on
-      the project (the separately read-only target grant). Grant neither pull.
+      the project (the read-only target grant). Grant neither pull.
 - [ ] Confirm `fixture.json` is unchanged and record its hash in the receipt.
-- [ ] Read the final persisted task state (lifecycle, active claim and
-      completion author) back from the instance before stopping it.
 
 ### Owner creates the work
 
@@ -167,11 +171,12 @@ step names the real UI action or the real tool name and parameters. Replace
 - [ ] Before reassignment, in writer B's own session call `list_ready_tasks`
       and confirm the foreign assignment is not offered, then call `start_task`
       and confirm `409 conflict_foreign_claim`.
-- [ ] In the outsider's own session call `get_me` and record the principal.
-      Then call `get_task` and record the actual status: an inaccessible
-      project or parent commonly returns `404 not_found` (no project access
-      row), not `403`. Separately confirm that a read-only grant attempting a
-      write returns `403 forbidden`. Do not record `403` for both reads.
+- [ ] When the optional negative controls are in use, call `get_me` in the
+      outsider's own session and record the principal. Then call `get_task`
+      and record the actual status: an inaccessible project or parent
+      commonly returns `404 not_found` (no project access row), not `403`.
+      Separately confirm that a write from the read-only target grant returns
+      `403 forbidden`. Do not record `403` for both reads.
 
 ### Owner reassigns after release
 
@@ -212,6 +217,8 @@ step names the real UI action or the real tool name and parameters. Replace
 - [ ] Read `get_task` and confirm `lifecycle` `done`, `active_claim` `null` and
       the completion author is writer B. Read `list_task_progress` and confirm
       the final result and both generations.
+- [ ] Before stopping the test instance, read the final persisted task state
+      (lifecycle, active claim and completion author) back from the instance.
 
 ### Legacy path and evidence
 
