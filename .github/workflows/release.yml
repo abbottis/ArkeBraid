@@ -317,19 +317,29 @@ jobs:
         run: |
           set -euo pipefail
           identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@$GITHUB_REF"
+          # The expected identity is the only field changed here: it names the
+          # ci.yml workflow at this same real tag ref, so the certificate
+          # extensions for the repository, ref, commit and trigger still match
+          # and cosign rejects the signature only at the SAN comparison.
+          wrong_identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@$GITHUB_REF"
 
           if cosign verify \
-            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-identity "$wrong_identity" \
             --certificate-oidc-issuer "$OIDC_ISSUER" \
             --certificate-github-workflow-repository "$GITHUB_REPOSITORY" \
-            --certificate-github-workflow-ref "refs/heads/main" \
+            --certificate-github-workflow-ref "$GITHUB_REF" \
             --certificate-github-workflow-sha "$GITHUB_SHA" \
             --certificate-github-workflow-trigger "push" \
             "$BETA_IMAGE@$BETA_DIGEST" >"$RUNNER_TEMP/wrong-identity.log" 2>&1; then
             printf 'cosign accepted a wrong expected identity.\n' >&2
             exit 1
           fi
-          grep -Fq "none of the expected identities matched what was in the certificate" \
+          if grep -Eqi "timeout|no such host|connection refused|i/o timeout" \
+            "$RUNNER_TEMP/wrong-identity.log"; then
+            printf 'The identity check failed for a transport reason.\n' >&2
+            exit 1
+          fi
+          grep -Fq "no matching CertificateIdentity found" \
             "$RUNNER_TEMP/wrong-identity.log"
 
           # The bundle is taken only from the trusted positive provenance verify

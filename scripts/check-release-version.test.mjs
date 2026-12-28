@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   copyFileSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -37,6 +36,7 @@ import {
   assertTagPeelsToCommit,
   assertBlobBytes,
   assertBlobRedirect,
+  readBounded,
   betaNotesPath,
   classifyReleaseTag,
   classifyReleaseVersion,
@@ -336,8 +336,9 @@ const OTHER_DIGEST = `sha256:${'d'.repeat(64)}`;
 
 const OWNER = CANONICAL_REPOSITORY.split('/')[0].toLowerCase();
 // The published workspace packages are scoped to the product name, not the
-// GitHub owner, so the fixture uses the same literal scope the guard requires.
-const WORKSPACE_PURL = `${PRODUCT_NPM_SCOPE}server@1.0.0-beta.1`;
+// GitHub owner, so the fixture pins the real scope as a literal: it must keep
+// being accepted even if the exported constant ever changes.
+const WORKSPACE_PURL = 'pkg:npm/%40arkebraid/server@1.0.0-beta.1';
 const TAG = 'v1.0.0-beta.1';
 const REF = `refs/tags/${TAG}`;
 const REVISION = 'e'.repeat(40);
@@ -953,68 +954,43 @@ test('binds the SPDX document, the signature and the provenance to the digest', 
   );
 });
 
-// The retained SBOM is the real Syft inventory of an actually published image,
-// captured read-only from the pinned supply-chain evidence. It is the only
-// honest positive for the inventory check, because a synthetic fixture can only
-// assert the shape this script expects.
-const RETAINED_SBOM = fileURLToPath(
-  new URL(
-    '../../evidence/WP17/301f10187726eddd9e347a07bf320a088ec6f395/supply-chain/released-verified-image.spdx.json',
-    import.meta.url,
-  ),
-);
-const RETAINED_SBOM_DIGEST =
-  'sha256:2e0872e79988f0bae9f2cace9607ba1aaf608fbe3e87addd5e4276efd6f0d7c5';
-
-test(
-  'accepts the retained real published-image inventory and rejects a wrong namespace',
-  { skip: !existsSync(RETAINED_SBOM) && 'retained SBOM evidence not present' },
-  () => {
-    const document = JSON.parse(readFileSync(RETAINED_SBOM, 'utf8'));
-    assert.equal(document.spdxVersion, 'SPDX-2.3');
-    const summary = assertReleaseSpdxDocument(document, RETAINED_SBOM_DIGEST);
-    assert.equal(summary.packages, 382);
-    assert.equal(summary.application, 291);
-    assert.equal(summary.operatingSystem, 89);
-
-    // The real inventory names the product scope, never the GitHub owner, so a
-    // document whose only workspace package uses the owner scope is rejected.
-    const ownerScoped = structuredClone(document);
-    for (const entry of ownerScoped.packages) {
-      for (const reference of entry.externalRefs ?? []) {
-        if (reference.referenceLocator?.startsWith(PRODUCT_NPM_SCOPE)) {
-          reference.referenceLocator = reference.referenceLocator.replace(
-            PRODUCT_NPM_SCOPE,
-            `pkg:npm/%40${OWNER}/`,
-          );
-        }
-      }
-    }
-    assert.throws(
-      () => assertReleaseSpdxDocument(ownerScoped, RETAINED_SBOM_DIGEST),
-      new RegExp(
-        `no ${PRODUCT_NPM_SCOPE.replace('/', '\\/')} workspace package`,
+// The genuine archived Syft inventory of an actually published image is kept as
+// separate private evidence and is deliberately not referenced from this file,
+// so this suite runs unchanged in clean public CI. The fixture above pins the
+// same real product scope as a literal instead.
+const withWorkspacePurl = (locator) =>
+  spdxDocument({
+    packages: spdxDocument().packages.map((entry) => ({
+      ...entry,
+      externalRefs: entry.externalRefs?.map((reference) =>
+        reference.referenceLocator === WORKSPACE_PURL
+          ? { ...reference, referenceLocator: locator }
+          : reference,
       ),
-    );
+    })),
+  });
 
-    // An unrelated project's namespace is not this repository's application.
-    const foreign = structuredClone(document);
-    for (const entry of foreign.packages) {
-      for (const reference of entry.externalRefs ?? []) {
-        if (reference.referenceLocator?.startsWith(PRODUCT_NPM_SCOPE)) {
-          reference.referenceLocator = reference.referenceLocator.replace(
-            PRODUCT_NPM_SCOPE,
-            'pkg:npm/%40someone-else/',
-          );
-        }
-      }
-    }
-    assert.throws(
-      () => assertReleaseSpdxDocument(foreign, RETAINED_SBOM_DIGEST),
-      /is not an inventory of this repository's own application/,
-    );
-  },
-);
+test('rejects an inventory whose workspace package uses another namespace', () => {
+  // The GitHub owner scope is the exact substitution the earlier derivation
+  // produced, so this is the regression for deriving the scope from the slug.
+  assert.throws(
+    () =>
+      assertReleaseSpdxDocument(
+        withWorkspacePurl(`pkg:npm/%40${OWNER}/server@1.0.0-beta.1`),
+        DIGEST,
+      ),
+    new RegExp(`no ${PRODUCT_NPM_SCOPE.replace('/', '\\/')} workspace package`),
+  );
+  // An unrelated project's namespace is not this repository's application.
+  assert.throws(
+    () =>
+      assertReleaseSpdxDocument(
+        withWorkspacePurl('pkg:npm/%40someone-else/server@1.0.0-beta.1'),
+        DIGEST,
+      ),
+    new RegExp(`no ${PRODUCT_NPM_SCOPE.replace('/', '\\/')} workspace package`),
+  );
+});
 
 test('rejects a synthetic inventory that names no product workspace package', () => {
   // Swap the product workspace package for an unrelated npm dependency, so the
@@ -1024,7 +1000,7 @@ test('rejects a synthetic inventory that names no product workspace package', ()
     packages: spdxDocument().packages.map((entry) => ({
       ...entry,
       externalRefs: entry.externalRefs?.map((reference) =>
-        reference.referenceLocator?.startsWith(PRODUCT_NPM_SCOPE)
+        reference.referenceLocator === WORKSPACE_PURL
           ? { ...reference, referenceLocator: 'pkg:npm/zod@4.6.7' }
           : reference,
       ),
@@ -1078,7 +1054,7 @@ test('follows only HTTPS registry redirects and never carries the credential', (
   assert.equal(cross.url, 'https://cdn.example.net/blob');
   assert.throws(
     () => assertBlobRedirect({ location: 'http://ghcr.io/v2/x', current }),
-    /non-HTTPS location/,
+    /non-HTTPS origin http:\/\/ghcr\.io/,
   );
   assert.throws(
     () => assertBlobRedirect({ location: null, current }),
@@ -1088,6 +1064,53 @@ test('follows only HTTPS registry redirects and never carries the credential', (
     () => assertBlobRedirect({ location: '', current }),
     /redirected without a location/,
   );
+  // A redirect target may carry a signed query, so only the origin is ever
+  // reported.
+  assert.throws(
+    () =>
+      assertBlobRedirect({ location: 'http://ghcr.io/x?sig=secret', current }),
+    /^Error: The registry redirected to the non-HTTPS origin http:\/\/ghcr\.io; failing closed\.$/,
+  );
+});
+
+test('enforces the configuration size bound while streaming', async () => {
+  const chunk = new Uint8Array(1024 * 1024);
+
+  // No Content-Length: the bound must still trip mid-stream, before the whole
+  // body is accumulated.
+  const streamed = new Response(
+    new ReadableStream({
+      start(controller) {
+        for (
+          let index = 0;
+          index < BLOB_MAX_BYTES / chunk.length + 2;
+          index += 1
+        ) {
+          controller.enqueue(chunk);
+        }
+        controller.close();
+      },
+    }),
+    { headers: {} },
+  );
+  assert.equal(streamed.headers.get('content-length'), null);
+  await assert.rejects(
+    () => readBounded(streamed, DIGEST),
+    /exceeds the \d+-byte limit while streaming/,
+  );
+
+  // A lying declared length is rejected before the body is read at all.
+  const declared = new Response(new Uint8Array(0), {
+    headers: { 'content-length': String(BLOB_MAX_BYTES + 1) },
+  });
+  await assert.rejects(
+    () => readBounded(declared, DIGEST),
+    /declared \d+ bytes/,
+  );
+
+  // A body inside the bound still comes back whole.
+  const small = new Response(new Uint8Array([1, 2, 3]), { headers: {} });
+  assert.deepEqual([...(await readBounded(small, DIGEST))], [1, 2, 3]);
 });
 
 test('binds the trusted push event to the checked-out revision and live tag', () => {
@@ -1618,10 +1641,7 @@ test('verifies both hydrated DSSE bodies and the real image inventory', () => {
   assert.match(verify, /check-release-version\.mjs beta-signature/);
 
   // The negative controls must fail for the policy reason, not for transport.
-  assert.match(
-    verify,
-    /none of the expected identities matched what was in the certificate/,
-  );
+  assert.match(verify, /no matching CertificateIdentity found/);
   assert.match(
     verify,
     /provided artifact digest does not match any digest in statement/,
@@ -1638,6 +1658,64 @@ test('verifies both hydrated DSSE bodies and the real image inventory', () => {
     /actions\/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4\.2\.2/,
   );
   assert.match(jobBlock('sign'), /push-to-registry: false/);
+});
+
+test('changes only the expected SAN in the identity negative', () => {
+  const negative = jobBlock('verify').slice(
+    jobBlock('verify').indexOf('- name: Reject a wrong identity'),
+  );
+  const identityBlock = negative.slice(
+    0,
+    negative.indexOf('cosign verify-blob-attestation'),
+  );
+  const claimBlock = negative.slice(
+    negative.indexOf('cosign verify-blob-attestation'),
+  );
+
+  // The expected identity is the only field that differs from the real one, and
+  // it names the ci.yml workflow at this same real tag ref.
+  assert.ok(
+    identityBlock.includes(
+      'wrong_identity="https://github.com/$GITHUB_REPOSITORY/.github/workflows/ci.yml@$GITHUB_REF"',
+    ),
+  );
+  assert.ok(identityBlock.includes('--certificate-identity "$wrong_identity"'));
+
+  // Every other identity field keeps the real tag, commit and issuer, so cosign
+  // checks the certificate extensions first and fails only at the SAN.
+  assert.ok(
+    identityBlock.includes('--certificate-github-workflow-ref "$GITHUB_REF"'),
+  );
+  assert.ok(
+    identityBlock.includes('--certificate-github-workflow-sha "$GITHUB_SHA"'),
+  );
+  assert.ok(identityBlock.includes('--certificate-oidc-issuer "$OIDC_ISSUER"'));
+  assert.ok(
+    identityBlock.includes(
+      '--certificate-github-workflow-repository "$GITHUB_REPOSITORY"',
+    ),
+  );
+  assert.ok(
+    identityBlock.includes('--certificate-github-workflow-trigger "push"'),
+  );
+  assert.ok(!identityBlock.includes('refs/heads/main'));
+
+  // The only accepted rejection reason is the SAN mismatch, and a transport
+  // failure is never accepted.
+  assert.ok(
+    identityBlock.includes('grep -Fq "no matching CertificateIdentity found"'),
+  );
+  assert.ok(
+    identityBlock.includes('The identity check failed for a transport reason'),
+  );
+
+  // The claim positive and the wrong-digest negative keep the release identity.
+  assert.ok(claimBlock.includes('--certificate-identity "$identity"'));
+  assert.ok(
+    claimBlock.includes(
+      'provided artifact digest does not match any digest in statement',
+    ),
+  );
 });
 
 test('composes the beta notes from the reviewed packet in this checkout', () => {

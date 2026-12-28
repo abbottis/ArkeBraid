@@ -1001,7 +1001,8 @@ export function assertBlobBytes(bytes, digest) {
 
 // Resolve one registry redirect. Only HTTPS locations are followed, and the
 // caller must drop the registry credential whenever the origin changes, so a
-// redirect can never exfiltrate the token to another host.
+// redirect can never exfiltrate the token to another host. Only the origin is
+// reported, because a temporary redirect target may carry a signed query.
 export function assertBlobRedirect({ location, current }) {
   if (typeof location !== 'string' || location.length === 0) {
     throw new Error(
@@ -1012,10 +1013,40 @@ export function assertBlobRedirect({ location, current }) {
   const next = new URL(location, base);
   if (next.protocol !== 'https:') {
     throw new Error(
-      `The registry redirected to the non-HTTPS location ${next.href}; failing closed.`,
+      `The registry redirected to the non-HTTPS origin ${next.origin}; failing closed.`,
     );
   }
   return { url: next.href, crossOrigin: next.origin !== base.origin };
+}
+
+// Read a response body incrementally and fail as soon as the configured bound is
+// crossed, so an absent or inaccurate Content-Length cannot force the whole body
+// into memory before it is rejected. Exported so the bound is testable without a
+// registry.
+export async function readBounded(response, digest) {
+  const declared = Number(response.headers.get('content-length') ?? Number.NaN);
+  if (Number.isFinite(declared) && declared > BLOB_MAX_BYTES) {
+    throw new Error(
+      `The registry declared ${declared} bytes for the image configuration ${digest}, larger than the ${BLOB_MAX_BYTES}-byte limit; failing closed.`,
+    );
+  }
+  if (response.body === null) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > BLOB_MAX_BYTES) {
+      await reader.cancel().catch(() => {});
+      throw new Error(
+        `The image configuration ${digest} exceeds the ${BLOB_MAX_BYTES}-byte limit while streaming; failing closed.`,
+      );
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks, total);
 }
 
 // Read an image configuration blob by its content digest. Blobs may be served
@@ -1061,10 +1092,7 @@ async function registryBlob(repository, digest) {
         `The registry declared ${declared} bytes for the image configuration ${digest}, larger than the ${BLOB_MAX_BYTES}-byte limit; failing closed.`,
       );
     }
-    const bytes = assertBlobBytes(
-      Buffer.from(await response.arrayBuffer()),
-      digest,
-    );
+    const bytes = assertBlobBytes(await readBounded(response, digest), digest);
     return bytes.toString('utf8');
   }
   throw new Error(
