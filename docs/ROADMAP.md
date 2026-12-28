@@ -102,7 +102,7 @@ reclassified.
 | Calendar views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
 | Timeline views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
 | Milestones                                        | Later candidate       | Implemented; publication pending | Work Record, below                                 |
-| Estimates                                         | Later candidate       | Proposed                         | Work Record, below                                 |
+| Estimates                                         | Later candidate       | Implemented; publication pending | Work Record, below                                 |
 | Delegated run records and completion gate (WP09A) | Later candidate       | Deferred                         | Work Record, below                                 |
 | External termination reporting (WP09B)            | Later candidate       | Deferred                         | Interoperability, below                            |
 | Decision records (WP04)                           | Later candidate       | Released                         | Implemented on main after 0.2.1                    |
@@ -186,8 +186,17 @@ and optional; final release and publication remain owner-approved.
   `restore_milestones: true`; V1 stays the default and V1–V6 stay byte-identical.
   See [Milestones API](MILESTONES_API.md) and
   [Project portability](PROJECT_PORTABILITY.md#v7-milestone-provenance-and-bounded-export).
-- **Estimates (WP15).** Proposed. Record planned effort against work. This remains
-  a separate undecided candidate and is not part of the milestone implementation.
+- **Estimates (WP15).** Implemented; publication pending. Record authored planned
+  effort in whole minutes as an explicitly opened task-detail control backed by a
+  separate scoped planning projection (`GET`/`PATCH /tasks/:id/planning`) with the
+  ordinary task version fence, CSRF and idempotency replay. Unknown (`null`) stays
+  distinct from a known zero and nothing is inferred about actual effort,
+  scheduling or readiness. A single additive nullable `tasks.estimate_minutes`
+  column, no default and no backfill, leaves every existing projection unchanged;
+  an explicit V8 project transfer carries it with inherited consents and
+  dry-run/applied reporting while V1–V7 stay frozen. See
+  [Task planning API](TASK_PLANNING_API.md) and
+  [Project portability](PROJECT_PORTABILITY.md#v8-task-estimates).
 - **Delegated run records and an optional completion gate (WP09A).** Deferred.
   Keep the sole-parent-writer workflow: the parent alone claims, writes progress
   and completes or submits, while workers have no ArkeBraid write authority. A

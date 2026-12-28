@@ -97,6 +97,21 @@ The estimate is not a lifecycle, claim or review field:
 - Permission and stale-version errors are the ordinary task errors
   (`forbidden`, `not_found`, `conflict_stale_version`).
 
+## Browser control
+
+Task detail exposes the estimate as one compact **Estimate** disclosure inside
+**Dependencies and blockers**, so it is explicit rather than ambient. It performs
+no request while closed, and on open it reads the projection above and shows
+unknown apart from a known zero. Saving and clearing are ordinary writes through
+the PATCH route: the current task version, the session CSRF header and one
+scoped idempotency key. Editing and clearing are frozen while a write is
+uncertain, and a single explicit retry replays the recorded key, version and
+body — including a clear — before the value is re-read through this same scoped
+GET. Closing the disclosure discards the projection, so a reopen always rechecks
+and a denied, stale or mismatched read never leaves an earlier value on screen.
+Viewers see the value read-only. The control stores nothing locally and never
+infers actual effort, scheduling or readiness.
+
 ## Compatibility and storage
 
 The estimate lives in one additive nullable column,

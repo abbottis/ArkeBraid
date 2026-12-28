@@ -156,6 +156,13 @@ Task detail provides title-first subtask entry, links to parent and child tasks,
 prerequisites and dependents, manual block controls, and saved results and
 handoffs. Eligible project participants appear by name in the assignment field.
 Existing task version and execution protections apply to each edit. A compact
+**Estimate** disclosure inside **Dependencies and blockers** records authored
+planned effort in whole minutes through the separate [planning
+projection](TASK_PLANNING_API.md): it reads only while open, shows unknown apart
+from a known zero, saves and clears with the current task version, CSRF header
+and its own idempotency key, and offers one explicit retry when a write's
+outcome is uncertain. It infers nothing about actual effort, scheduling or
+readiness, and viewers get the value read-only. A compact
 **Artifact references** panel records typed external pointers (GitHub pull request,
 commit or CI run; document/report HTTPS link; generic reference) with their own
 add/remove, version and replay semantics; URLs open only when activated, with

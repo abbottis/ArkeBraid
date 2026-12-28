@@ -27,6 +27,7 @@ import {
   type ReadPage,
 } from './ProjectCollaboration.js';
 import { lifecycleKey, taskNumber } from './TaskHierarchy.js';
+import { TaskEstimate } from './TaskEstimate.js';
 
 type Dependency = TaskDependencyListResponse['items'][number] & { id: string };
 function isRedactedDependencyTask(
@@ -401,6 +402,7 @@ export function TaskPlanning({
   draft,
   draftStore,
   canWrite,
+  canEditEstimate,
   busy,
   onTaskOpen,
   onChanged,
@@ -410,6 +412,7 @@ export function TaskPlanning({
   draft: PreferenceDraft;
   draftStore: DraftStore;
   canWrite: boolean;
+  canEditEstimate: boolean;
   busy: boolean;
   onTaskOpen: (id: string) => void;
   onChanged: () => void;
@@ -426,6 +429,15 @@ export function TaskPlanning({
         <summary data-testid="task-planning-open">{t('planning')}</summary>
         {planningOpen && (
           <div className="task-planning-content">
+            <TaskEstimate
+              api={api}
+              task={task}
+              locale={draft.locale}
+              draftStore={draftStore}
+              canWrite={canEditEstimate}
+              busy={busy}
+              onChanged={onChanged}
+            />
             {canWrite && (
               <ManualBlocker
                 api={api}
