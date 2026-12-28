@@ -106,7 +106,9 @@ projections, the generic task PATCH and the existing task schema are unchanged.
 The projection is HTTP-only: the MCP route matrix documents both planning routes
 as excluded, and no MCP tool, profile or tool list changes.
 
-Portability export/import schemas V1–V7 are frozen and do not carry the
-estimate. A later explicit full-fidelity version may offer it with inherited
-restore requirements, dry-run and applied reporting; that transfer is out of
-scope for this slice and is not performed here.
+Portability export/import schemas V1–V7 stay frozen and carry no estimate. The
+explicit V8 full-fidelity format carries `estimate_minutes` on every task with
+its inherited V7 collections, requires `restore_estimates: true` alongside the
+inherited consents, and reports `restored`/`unchanged`/`conflicted`/`unmapped`
+counts with the same values on a dry run, an apply and an idempotent replay. See
+[project portability](PROJECT_PORTABILITY.md).

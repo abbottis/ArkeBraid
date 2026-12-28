@@ -8,6 +8,7 @@ import type {
   ProjectExportV5,
   ProjectExportV6,
   ProjectExportV7,
+  ProjectExportV8,
   ProjectImportV4Counts,
   ProjectImportV5Counts,
   ProjectImportV6Counts,
@@ -4404,5 +4405,432 @@ describe('V7 milestone graph transfer', () => {
     );
     expect(updates).toHaveLength(1);
     expect(updates[0]).toContain('SET version = version + 1');
+  });
+});
+
+const v8Consent = { ...v7Consent, restore_estimates: true };
+
+/** A V8 create bundle whose two tasks carry the supplied estimates. */
+function makeV8Bundle(
+  estimates: (number | null)[] = [15, null],
+): ProjectExportV8 {
+  const base = makeV7Bundle() as unknown as Record<string, unknown>;
+  const tasks = (base.tasks as Record<string, unknown>[]).map(
+    (task, index) => ({
+      ...task,
+      estimate_minutes: estimates[index] ?? null,
+    }),
+  );
+  return { ...base, schema_version: 8, tasks } as unknown as ProjectExportV8;
+}
+
+/** A V8 merge bundle with one source task carrying the supplied estimate. */
+function makeV8MergeBundle(
+  taskId: string = mergeTaskId,
+  estimates: (number | null)[] = [15],
+): ProjectExportV8 {
+  const base = makeV7MergeBundle(taskId) as unknown as Record<string, unknown>;
+  const tasks = (base.tasks as Record<string, unknown>[]).map(
+    (task, index) => ({
+      ...task,
+      estimate_minutes: estimates[index] ?? null,
+    }),
+  );
+  return { ...base, schema_version: 8, tasks } as unknown as ProjectExportV8;
+}
+
+/**
+ * A V8 merge bundle that states one estimate and nothing else, so a
+ * number-only match cannot be rejected by an unrelated graph edge.
+ */
+function makeMinimalV8MergeBundle(
+  taskId: string,
+  estimate: number | null,
+): ProjectExportV8 {
+  const base = makeMinimalV7MergeBundle(taskId) as unknown as Record<
+    string,
+    unknown
+  >;
+  return {
+    ...base,
+    schema_version: 8,
+    tasks: [{ ...makeTask(taskId, null, 7), estimate_minutes: estimate }],
+    milestones: [],
+    task_milestone_links: [],
+  } as unknown as ProjectExportV8;
+}
+
+function storedEstimateTask(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: rootTaskId,
+    number: 1,
+    title: 'Root',
+    description: '',
+    acceptance_criteria: '',
+    lifecycle: 'open',
+    priority: 'normal',
+    position: 1,
+    due_date: null,
+    pull_enabled: false,
+    parent_id: null,
+    origin_idea_id: null,
+    assignee_id: null,
+    created_by_id: ownerId,
+    label_ids: [],
+    trashed_at: null,
+    trashed_by_id: null,
+    created_at: instant,
+    updated_at: instant,
+    estimate_minutes: null,
+    ...overrides,
+  };
+}
+
+/**
+ * A state whose every inherited collection holds a real row, so a V8 export
+ * parity claim cannot pass on an empty graph.
+ */
+function substantiveState(): FakeState {
+  const state = seedState();
+  state.labels = [];
+  state.questions = [];
+  state.comments = [];
+  state.tasks = [
+    storedEstimateTask(),
+    storedEstimateTask({
+      id: childTaskId,
+      number: 2,
+      parent_id: rootTaskId,
+      position: 2,
+      estimate_minutes: 0,
+    }),
+  ];
+  state.externalLinks = [
+    {
+      id: '00000000-0000-4000-8000-000000000070',
+      task_id: rootTaskId,
+      progress_id: null,
+      provider: 'https',
+      kind: 'document_url',
+      repo_owner: null,
+      repo_name: null,
+      external_ref: null,
+      url: 'https://example.test/spec',
+      title: 'Spec',
+      label: null,
+      source: 'user',
+      revision: null,
+      commit: null,
+      version: null,
+      cached_state: null,
+      cached_synced_at: null,
+      created_by_id: ownerId,
+      created_at: instant,
+    },
+  ];
+  state.submissions = [makeStoredSubmission(rootTaskId)];
+  state.evidence = [makeStoredEvidenceRow(rootTaskId)];
+  state.reviewPolicies = [makeStoredReviewPolicy()];
+  state.reviewRequests = [makeStoredReviewRequest(rootTaskId)];
+  state.reviewDecisions = [makeStoredReviewDecision()];
+  state.series = [makeStoredRecurrenceSeries()];
+  state.seriesRevisions = [makeStoredRecurrenceRevision()];
+  state.occurrences = [makeStoredRecurrenceOccurrence({ task_id: rootTaskId })];
+  state.milestones = [makeStoredMilestone({ project_id: projectId })];
+  state.milestoneLinks = [
+    makeStoredMilestoneLink({ project_id: projectId, task_id: rootTaskId }),
+  ];
+  return state;
+}
+
+describe('V8 task estimate portability', () => {
+  it('carries every inherited collection and keeps unknown distinct from zero', async () => {
+    const state = substantiveState();
+    const v7 = await exportProject(fakePool(state), owner, projectId, 'v7');
+    const v8 = await exportProject(fakePool(state), owner, projectId, 'v8');
+    if (v7.schema_version !== 7 || v8.schema_version !== 8)
+      throw new Error('unreachable');
+    // The inherited graph must be substantive, not an empty shell.
+    for (const collection of [
+      'artifact_references',
+      'task_submissions',
+      'task_evidence',
+      'review_policies',
+      'review_requests',
+      'review_decisions',
+      'recurrence_series',
+      'recurrence_series_revisions',
+      'recurrence_occurrences',
+      'milestones',
+      'task_milestone_links',
+    ] as const) {
+      expect(v8[collection].length, collection).toBeGreaterThan(0);
+      expect(v8[collection], collection).toEqual(v7[collection]);
+    }
+    expect(v8.tasks.map((task) => task.estimate_minutes)).toEqual([null, 0]);
+    // V7 keeps its exact task projection: the key is not merely null there.
+    expect('estimate_minutes' in v7.tasks[0]!).toBe(false);
+    const withoutEstimate = (task: ProjectExportV8['tasks'][number]) =>
+      Object.fromEntries(
+        Object.entries(task).filter(([key]) => key !== 'estimate_minutes'),
+      );
+    expect(v7.tasks).toEqual(v8.tasks.map(withoutEstimate));
+  });
+
+  it('requires all five consents for a V8 bundle and none of them for a V7 bundle', async () => {
+    const state = seedState();
+    const denied = [
+      v7Consent,
+      { ...v8Consent, restore_estimates: undefined },
+      { ...v8Consent, restore_milestones: undefined },
+      { ...v8Consent, restore_decisions: undefined },
+    ];
+    for (const consent of denied) {
+      await expect(
+        importProjectCreate(fakePool(state), owner, key, {
+          strategy: 'create_new',
+          dry_run: true,
+          ...consent,
+          bundle: makeV8Bundle(),
+        }),
+      ).rejects.toMatchObject({ code: 'validation_failed' });
+    }
+    await expect(
+      importProjectCreate(fakePool(state), owner, key, {
+        strategy: 'create_new',
+        dry_run: true,
+        ...v8Consent,
+        bundle: makeV7Bundle(),
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+  });
+
+  it('attaches every non-null estimate to the new task it creates', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      ...v8Consent,
+      bundle: makeV8Bundle([0, 15]),
+    });
+    const value = outcome.value;
+    expect(value.schema_version).toBe(8);
+    if (value.schema_version !== 8) throw new Error('unreachable');
+    expect(value.estimates).toEqual({
+      restored: 2,
+      unchanged: 0,
+      conflicted: 0,
+      unmapped: 0,
+    });
+    const taskInserts = state.inserts.filter((insert) =>
+      insert.sql.includes('INSERT INTO public.tasks'),
+    );
+    expect(taskInserts).toHaveLength(2);
+    expect(taskInserts.map((insert) => insert.params[20])).toEqual([0, 15]);
+  });
+
+  it('restores nothing for an all-unknown V8 bundle', async () => {
+    const state = seedState();
+    const outcome = await importProjectCreate(fakePool(state), owner, key, {
+      strategy: 'create_new',
+      dry_run: false,
+      ...v8Consent,
+      bundle: makeV8Bundle([null, null]),
+    });
+    const value = outcome.value;
+    if (value.schema_version !== 8) throw new Error('unreachable');
+    expect(value.estimates.restored).toBe(0);
+    const taskInserts = state.inserts.filter((insert) =>
+      insert.sql.includes('INSERT INTO public.tasks'),
+    );
+    expect(taskInserts.map((insert) => insert.params[20])).toEqual([
+      null,
+      null,
+    ]);
+  });
+
+  it('reports an equal value on a matched target as unchanged without writing it', async () => {
+    const state = seedState();
+    state.tasks = [
+      { id: mergeTaskId, number: 7, version: 1, estimate_minutes: 15 },
+    ];
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v8Consent,
+        bundle: makeV8MergeBundle(mergeTaskId, [15]),
+      },
+    );
+    const value = outcome.value;
+    if (value.schema_version !== 8) throw new Error('unreachable');
+    expect(value.estimates).toEqual({
+      restored: 0,
+      unchanged: 1,
+      conflicted: 0,
+      unmapped: 0,
+    });
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('UPDATE public.tasks SET estimate_minutes'),
+      ),
+    ).toBe(false);
+
+    // An unknown carried value equals an unknown target value, so it is a
+    // no-op too: the bundle states every estimate, and `null` is one of them.
+    const unknownState = seedState();
+    unknownState.tasks = [
+      { id: mergeTaskId, number: 7, version: 1, estimate_minutes: null },
+    ];
+    const unknown = await importProjectMerge(
+      fakePool(unknownState),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v8Consent,
+        bundle: makeMinimalV8MergeBundle(mergeTaskId, null),
+      },
+    );
+    const unknownValue = unknown.value;
+    if (unknownValue.schema_version !== 8) throw new Error('unreachable');
+    expect(unknownValue.estimates).toEqual({
+      restored: 0,
+      unchanged: 1,
+      conflicted: 0,
+      unmapped: 0,
+    });
+  });
+
+  it('keeps a differing target value and reports it as conflicted', async () => {
+    const state = seedState();
+    state.tasks = [
+      { id: mergeTaskId, number: 7, version: 1, estimate_minutes: 5 },
+    ];
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v8Consent,
+        bundle: makeV8MergeBundle(mergeTaskId, [9]),
+      },
+    );
+    const value = outcome.value;
+    if (value.schema_version !== 8) throw new Error('unreachable');
+    expect(value.estimates).toEqual({
+      restored: 0,
+      unchanged: 0,
+      conflicted: 1,
+      unmapped: 0,
+    });
+    expect(value.warnings).toContain(
+      `Task ${mergeTaskId} already has a different estimate, so the imported value was not applied.`,
+    );
+    // The established local value stands; nothing overwrites it.
+    expect(
+      state.queries.some((sql) =>
+        sql.includes('UPDATE public.tasks SET estimate_minutes'),
+      ),
+    ).toBe(false);
+  });
+
+  it('reports a non-null estimate matched by number only as unmapped', async () => {
+    const state = seedState();
+    // The stored target carries a different identity but the same task number,
+    // so the bundle task can only be matched by number.
+    state.tasks = [{ id: existingTaskId, number: 7, estimate_minutes: 4 }];
+    const outcome = await importProjectMerge(
+      fakePool(state),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v8Consent,
+        bundle: makeMinimalV8MergeBundle(mergeTaskId, 15),
+      },
+    );
+    const value = outcome.value;
+    if (value.schema_version !== 8) throw new Error('unreachable');
+    expect(value.estimates).toEqual({
+      restored: 0,
+      unchanged: 0,
+      conflicted: 0,
+      unmapped: 1,
+    });
+    expect(value.warnings).toContain(
+      'Task 7 matched by number only, so its estimate was not restored.',
+    );
+    // A number-only null is a carried unknown, not a restorable value.
+    const unknownState = seedState();
+    unknownState.tasks = [{ id: existingTaskId, number: 7 }];
+    const unknown = await importProjectMerge(
+      fakePool(unknownState),
+      owner,
+      projectId,
+      key,
+      {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v8Consent,
+        bundle: makeMinimalV8MergeBundle(mergeTaskId, null),
+      },
+    );
+    const unknownValue = unknown.value;
+    if (unknownValue.schema_version !== 8) throw new Error('unreachable');
+    expect(unknownValue.estimates).toEqual({
+      restored: 0,
+      unchanged: 0,
+      conflicted: 0,
+      unmapped: 0,
+    });
+    expect(unknownValue.warnings).not.toContain(
+      'Task 7 matched by number only, so its estimate was not restored.',
+    );
+  });
+
+  it('rejects two source tasks presenting the same target estimate', async () => {
+    // Source A matches the stored target natively; source B matches the very
+    // same target through its deterministic id, so both state one value.
+    const sourceBId = '00000000-0000-4000-8000-0000000000bb';
+    const targetId = deterministicUuid(`${projectId}:task:${sourceBId}`);
+    const state = seedState();
+    state.tasks = [
+      { id: targetId, number: 7, version: 1, estimate_minutes: 5 },
+    ];
+    const base = makeV8MergeBundle(targetId) as unknown as Record<
+      string,
+      unknown
+    >;
+    const bundle = {
+      ...base,
+      tasks: [
+        { ...makeTask(targetId, null, 7), estimate_minutes: 5 },
+        { ...makeTask(sourceBId, null, 8), estimate_minutes: 9 },
+      ],
+      task_milestone_links: [makeMilestoneLink(targetId)],
+    } as unknown as ProjectExportV8;
+    await expect(
+      importProjectMerge(fakePool(state), owner, projectId, key, {
+        strategy: 'merge_append_only',
+        dry_run: false,
+        ...v8Consent,
+        bundle,
+      }),
+    ).rejects.toMatchObject({ code: 'validation_failed' });
+    expect(writes(state)).toEqual([]);
   });
 });

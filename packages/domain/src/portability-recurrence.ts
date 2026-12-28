@@ -51,7 +51,8 @@ export interface RecurrenceGraphArgs {
   projectId: string;
   bundle:
     | Extract<ProjectExportBundle, { schema_version: 6 }>
-    | Extract<ProjectExportBundle, { schema_version: 7 }>;
+    | Extract<ProjectExportBundle, { schema_version: 7 }>
+    | Extract<ProjectExportBundle, { schema_version: 8 }>;
   write: boolean;
   map: {
     required(id: string): string;

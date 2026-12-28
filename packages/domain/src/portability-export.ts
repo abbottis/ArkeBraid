@@ -6,6 +6,7 @@ import {
   projectExportV5Schema,
   projectExportV6Schema,
   projectExportV7Schema,
+  projectExportV8Schema,
   type ExportMilestone,
   type ExportRecurrenceOccurrence,
   type ExportRecurrenceSeries,
@@ -38,6 +39,24 @@ const instant = (value: Date | string): string => new Date(value).toISOString();
 
 const instantOrNull = (value: Date | string | null): string | null =>
   value === null ? null : new Date(value).toISOString();
+
+/**
+ * Cumulative portability format ranks. Every later format inherits every
+ * earlier collection, so the `isV*` predicates inside `exportProject` derive
+ * from this one table instead of naming each format once per collection.
+ */
+const EXPORT_FORMAT_RANK = {
+  v1: 1,
+  v2: 2,
+  v3: 3,
+  v4: 4,
+  v5: 5,
+  v6: 6,
+  v7: 7,
+  v8: 8,
+} as const;
+
+type ExportFormat = keyof typeof EXPORT_FORMAT_RANK;
 
 // V3 reference rows are formatted as UTC microsecond text by SQL. Parsing
 // that text into a JavaScript date would truncate sub-millisecond provenance,
@@ -255,6 +274,7 @@ interface ExportTaskRow {
   created_at: Date | string;
   updated_at: Date | string;
   label_ids: string[];
+  estimate_minutes: number | null;
 }
 
 interface ExportDependencyRow {
@@ -450,6 +470,18 @@ function exportTask(row: ExportTaskRow) {
     trashed_by_id: row.trashed_by_id,
     created_at: instant(row.created_at),
     updated_at: instant(row.updated_at),
+  };
+}
+
+/**
+ * V8 only: the frozen V1 task projection plus the authored estimate. Kept
+ * separate from `exportTask` so every V1–V7 bundle keeps its exact existing
+ * task keys and strict parse.
+ */
+function exportTaskV8(row: ExportTaskRow) {
+  return {
+    ...exportTask(row),
+    estimate_minutes: row.estimate_minutes,
   };
 }
 
@@ -798,7 +830,7 @@ export async function exportProject(
   pool: Pool,
   suppliedActor: Actor,
   suppliedProjectId: string,
-  format: 'v1' | 'v2' | 'v3' | 'v4' | 'v5' | 'v6' | 'v7' = 'v1',
+  format: ExportFormat = 'v1',
 ): Promise<ProjectExportBundle> {
   const actor = actorInput(suppliedActor);
   const projectId = uuid(suppliedProjectId);
@@ -844,7 +876,7 @@ export async function exportProject(
       `SELECT t.id, t.number, t.title, t.description, t.acceptance_criteria, t.lifecycle,
          t.priority, t.position, t.due_date::text AS due_date, t.pull_enabled, t.parent_id,
          t.origin_idea_id, t.assignee_id, t.created_by_id, t.trashed_at, t.trashed_by_id,
-         t.created_at, t.updated_at,
+         t.created_at, t.updated_at, t.estimate_minutes,
          COALESCE(tl.label_ids, '{}'::uuid[]) AS label_ids
        FROM public.tasks t
        LEFT JOIN LATERAL (
@@ -930,17 +962,15 @@ export async function exportProject(
 
     // V1 and V2 export the frozen GitHub-only link projection; HTTPS
     // references exist only in V3 and later.
-    const isV3 =
-      format === 'v3' ||
-      format === 'v4' ||
-      format === 'v5' ||
-      format === 'v6' ||
-      format === 'v7';
-    const isV4 =
-      format === 'v4' || format === 'v5' || format === 'v6' || format === 'v7';
-    const isV5 = format === 'v5' || format === 'v6' || format === 'v7';
-    const isV6 = format === 'v6' || format === 'v7';
-    const isV7 = format === 'v7';
+    // Cumulative format predicates: every later format inherits every earlier
+    // collection, so a new format is named once here and nowhere else.
+    const formatRank = EXPORT_FORMAT_RANK[format];
+    const isV3 = formatRank >= 3;
+    const isV4 = formatRank >= 4;
+    const isV5 = formatRank >= 5;
+    const isV6 = formatRank >= 6;
+    const isV7 = formatRank >= 7;
+    const isV8 = formatRank >= 8;
     const externalLinks = await client.query<ExportExternalLinkRow>(
       `SELECT id, task_id, progress_id, provider, kind, repo_owner, repo_name,
           external_ref, url, title, cached_state, cached_synced_at, created_by_id,
@@ -1317,6 +1347,30 @@ export async function exportProject(
         ...decisionArrays,
         task_submissions: taskSubmissions.map(exportTaskSubmission),
         task_evidence: taskEvidence.map(exportTaskEvidence),
+      });
+    }
+
+    if (isV8) {
+      return projectExportV8Schema.parse({
+        ...base,
+        schema_version: 8 as const,
+        tasks: tasks.rows.map(exportTaskV8),
+        artifact_references: artifactReferences.map(exportArtifactReference),
+        ...decisionArrays,
+        task_submissions: taskSubmissions.map(exportTaskSubmission),
+        task_evidence: taskEvidence.map(exportTaskEvidence),
+        review_policies: reviewPolicies.map(exportReviewPolicy),
+        review_requests: reviewRequests.map(exportTaskReviewRequest),
+        review_decisions: reviewDecisions.map(exportTaskReviewDecision),
+        recurrence_series: recurrenceSeries.map(exportRecurrenceSeries),
+        recurrence_series_revisions: recurrenceRevisions.map(
+          exportRecurrenceSeriesRevision,
+        ),
+        recurrence_occurrences: recurrenceOccurrences.map(
+          exportRecurrenceOccurrence,
+        ),
+        milestones: milestones.map(exportMilestone),
+        task_milestone_links: taskMilestoneLinks.map(exportTaskMilestoneLink),
       });
     }
 

@@ -8,6 +8,7 @@ import {
   projectExportV5Schema,
   projectExportV6Schema,
   projectExportV7Schema,
+  projectExportV8Schema,
   projectImportCreateRequestSchema,
   projectImportMergeRequestSchema,
   validateProjectExportBundle,
@@ -18,6 +19,7 @@ import {
   type ProjectExportV5,
   type ProjectExportV6,
   type ProjectExportV7,
+  type ProjectExportV8,
   type ExportMilestone,
   type ExportTaskMilestoneLink,
   type ExportRecurrenceSeries,
@@ -1057,8 +1059,11 @@ describe('V7 milestone portability', () => {
     expect(portabilityExportRequestSchema.parse({ format: 'v7' }).format).toBe(
       'v7',
     );
+    expect(portabilityExportRequestSchema.parse({ format: 'v8' }).format).toBe(
+      'v8',
+    );
     expect(() =>
-      portabilityExportRequestSchema.parse({ format: 'v8' }),
+      portabilityExportRequestSchema.parse({ format: 'v9' }),
     ).toThrow();
   });
 
@@ -1148,6 +1153,89 @@ describe('V7 milestone portability', () => {
         bundle: v6,
       }).restore_milestones,
     ).toBe(true);
+  });
+});
+
+describe('V8 task estimate portability', () => {
+  const withEstimate = (estimate: number | null): ProjectExportV8 => {
+    const base = makeV7Bundle() as unknown as Record<string, unknown>;
+    return {
+      ...base,
+      schema_version: 8,
+      tasks: (base.tasks as Record<string, unknown>[]).map((task) => ({
+        ...task,
+        estimate_minutes: estimate,
+      })),
+    } as unknown as ProjectExportV8;
+  };
+
+  it('carries an explicit unknown and a known zero as distinct values', () => {
+    const unknown = withEstimate(null);
+    const zero = withEstimate(0);
+    expect(
+      projectExportV8Schema.parse(unknown).tasks[0]!.estimate_minutes,
+    ).toBe(null);
+    expect(projectExportV8Schema.parse(zero).tasks[0]!.estimate_minutes).toBe(
+      0,
+    );
+    expect(validateProjectExportBundle(unknown)).toEqual({ ok: true });
+    expect(validateProjectExportBundle(zero)).toEqual({ ok: true });
+  });
+
+  it('requires the estimate on every V8 task and bounds it', () => {
+    const bundle = withEstimate(15);
+    const missing = { ...bundle, tasks: [{ ...bundle.tasks[0]! }] } as Record<
+      string,
+      unknown
+    >;
+    delete (missing.tasks as Record<string, unknown>[])[0]!.estimate_minutes;
+    expect(() => projectExportV8Schema.parse(missing)).toThrow();
+    expect(() => projectExportV8Schema.parse(withEstimate(-1))).toThrow();
+    expect(() =>
+      projectExportV8Schema.parse(withEstimate(1_000_001)),
+    ).toThrow();
+  });
+
+  it('keeps the V7 task projection free of the estimate key', () => {
+    expect(
+      projectExportV7Schema.parse(makeV7Bundle()).tasks[0],
+    ).not.toHaveProperty('estimate_minutes');
+  });
+
+  it('requires restore_estimates only for a V8 bundle', () => {
+    const bundle = withEstimate(30);
+    const request = {
+      strategy: 'create_new' as const,
+      restore_decisions: true,
+      restore_reviews: true,
+      restore_recurrence: true,
+      restore_milestones: true,
+      bundle,
+    };
+    expect(
+      projectImportCreateRequestSchema.parse(request).restore_estimates,
+    ).toBe(undefined);
+    expect(
+      projectImportCreateRequestSchema.parse({
+        ...request,
+        restore_estimates: true,
+      }).restore_estimates,
+    ).toBe(true);
+    expect(
+      projectImportMergeRequestSchema.parse({
+        strategy: 'merge_append_only',
+        restore_estimates: true,
+        bundle,
+      }).restore_estimates,
+    ).toBe(true);
+  });
+
+  it('rejects a V8 bundle with the estimate missing from one task', () => {
+    const bundle = withEstimate(5);
+    const second = { ...bundle.tasks[1]! };
+    delete (second as Record<string, unknown>).estimate_minutes;
+    const tasks = [bundle.tasks[0], second];
+    expect(() => projectExportV8Schema.parse({ ...bundle, tasks })).toThrow();
   });
 });
 
@@ -1797,8 +1885,11 @@ describe('V4 evidence export schema', () => {
     expect(portabilityExportRequestSchema.parse({ format: 'v7' }).format).toBe(
       'v7',
     );
+    expect(portabilityExportRequestSchema.parse({ format: 'v8' }).format).toBe(
+      'v8',
+    );
     expect(() =>
-      portabilityExportRequestSchema.parse({ format: 'v8' }),
+      portabilityExportRequestSchema.parse({ format: 'v9' }),
     ).toThrow();
   });
 
