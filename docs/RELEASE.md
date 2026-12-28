@@ -70,8 +70,9 @@ not part of publishing a version: it publishes nothing under a version tag,
 creates no release and changes no repository setting. The production release
 path above is unchanged. The `v0.3.0` image that was published before this
 workflow existed carries no verified keyless signature under the checked
-location and policy: the qualification workflow has never run, and no signature
-attesting `sha256:c64608b54dec5bbe49f56794129c869a18d3ef81ba20d3f41a4b25787331a475`
+location and policy: the qualification workflow has not produced a signed and
+verified candidate, and no signature attesting
+`sha256:c64608b54dec5bbe49f56794129c869a18d3ef81ba20d3f41a4b25787331a475`
 under the `qualify-oci.yml` identity was ever produced. Its evidence must not be
 reused as signed candidate proof.
 
@@ -86,40 +87,86 @@ which is required to return exactly one completed `success` run for that path,
 event, branch and commit, and the `baseline` check run must belong to that run's
 check suite. The check-suite endpoint is not used for this: it reports a null
 `event`, so it cannot establish the event or branch by itself. A single
-concurrency group serialises the approved namespace, and a dispatch that finds
-the namespace already present fails closed instead of publishing a second
-candidate.
+concurrency group serialises the destination, so at most one qualification run
+can be in flight at a time.
+
+The workflow has two deliberately separate modes. `preflight` is the read-only
+default: it proves the destination and exits without building, pushing, signing
+or requesting an identity token. `qualify` is the separately authorised mode
+that builds, publishes, signs and verifies exactly one candidate; it requires
+`preflight` to have succeeded and repeats the destination proof itself, so the
+read-only mode is never the authority for a write.
+
+The destination is **pre-existing and pre-verified**, never created by this
+workflow. It is the private package
+`ghcr.io/abbottis/arkebraid-qualification-private` under the repository owner,
+created by the owner outside this repository from an inert marker artifact that
+carries no source-linking label, so the package does not inherit the visibility
+of the public repository and is not linked back to it. The repository is granted
+package access explicitly, and there is no creation path here: a destination
+that does not resolve with HTTP `200` stops the run instead of being made.
+
+The destination is bound by two exact values supplied as guarded string
+dispatch inputs — the numeric package id and the sha256 digest of the inert seed
+version. The guard reads them from the trusted dispatch event payload only after
+binding that payload to the canonical repository, `refs/heads/main`, the
+`workflow_dispatch` event and the run commit through `expected_sha`; they are
+never mapped into step environment (Actions prints step env values before a step
+runs), never committed to this repository and never printed. `qualify` fails
+closed when either is blank, when the dispatch is not a `qualify` dispatch, or
+after any drift. `preflight` reports only which predicates hold and no private
+value.
+
+Before anything is built or written, both sides of the identity are proven: the
+known public `abbottis/arkebraid` package must resolve as a public container
+package at the canonical owner (an authenticated control that shows the
+repository token can reach the package API), the destination must resolve as a
+private container package with the canonical owner, name and a stable numeric
+id, the inert seed tag must resolve to exactly one version digest, and anonymous
+access must be denied for that exact seed digest while the known public image
+remains anonymously redeemable at its own immutable digest — so the denial is a
+property of the private destination rather than of a broken transport. Any other
+answer, including a token-service timeout, a `5xx`, a malformed successful token
+or a `404`, fails closed instead of counting as a denial.
+
+One destination means one publication. Immediately before the build and again
+immediately before the push, the guard reads the destination's authenticated
+version listing and fails closed if any existing version already carries a
+qualification tag: the seed survives a successful write, so without this check a
+second run could reuse the approved destination. After the push, and again in
+the signing and read-only verification jobs, the guard requires exactly one
+qualification version, carrying this run's `qualify-<run>-<attempt>` tag at the
+announced immutable digest, and rejects a renamed tag, a second qualification
+publication or a digest mismatch. OCI signature and referrer records carry tags
+outside the qualification namespace and are therefore allowed.
 
 The candidate is built once from the checked-out commit with
 `docker buildx build --platform linux/amd64 --provenance=false --sbom=false` and
 passes the same `scripts/smoke-compose.mjs` smoke test as a release. It is then
-pushed to the private `ghcr.io/abbottis/arkebraid-qualification` namespace under
-a unique non-versioned `qualify-<run>-<attempt>` tag. After publication only the
-immutable manifest digest is used. The artifact is a **single-platform
-`linux/amd64` image manifest, not a multi-platform index**, so there is no
-index-to-child relation to assert and the digest is bound to exactly one
-platform; the workflow refuses to continue if the registry reports an index.
+pushed to that private destination under a unique non-versioned
+`qualify-<run>-<attempt>` tag, without the source label that would link the
+package to the public repository and let it inherit repository visibility; the
+exact commit is still bound by the revision label and the signed provenance.
+After publication only the immutable manifest digest is used. The artifact is a
+**single-platform `linux/amd64` image manifest, not a multi-platform index**, so
+there is no index-to-child relation to assert and the digest is bound to exactly
+one platform; the workflow refuses to continue if the registry reports an index.
 
-Before anything is signed the workflow requires corroboration that the package
-is private. The repository package-listing route is not a documented endpoint, so
-absence is not inferred from it: the exact user-package endpoint must resolve the
-known public `abbottis/arkebraid` package as a public container package (an auth
-and transport control), and must then answer exactly `404` for
-`abbottis/arkebraid-qualification`. After publication the same endpoint must
-resolve the qualification package as `visibility: private`. The registry's own
-manifest bytes are hashed and must equal the candidate digest, the manifest must
-be a single-platform `linux/amd64` manifest with the expected revision label, and
-anonymous access is checked on both sides: the known public image must be
-anonymously redeemable at its exact digest (so the transport is proven), while
-the qualification image must be denied with `401` or `403`. Any other answer,
-including a token service timeout, a `5xx`, a malformed successful token or a
-`404`, fails closed instead of counting as a denial. The anonymous manifest
-request accepts the OCI index, Docker manifest-list and image-manifest media
-types, because the known public `v0.3.0` reference is an OCI index while the
-candidate is a single image manifest; a narrower `Accept` header would answer
-`404` for the index and make the transport proof meaningless. Any ambiguity,
-including an ambiguous `404` or `500`, stops the run before signing. The registry
-credential is materialised only inside the publish step, after those guards.
+After publication the same destination endpoint must resolve the package as
+`visibility: private`. The registry's own manifest bytes are hashed and must
+equal the candidate digest, the manifest must be a single-platform `linux/amd64`
+manifest with the expected revision label, and anonymous access is checked on
+both sides: the known public image must be anonymously redeemable at its exact
+digest (so the transport is proven), while the qualification image must be
+denied with `401` or `403`. Any other answer, including a token service
+timeout, a `5xx`, a malformed successful token or a `404`, fails closed instead
+of counting as a denial. The anonymous manifest request accepts the OCI index,
+Docker manifest-list and image-manifest media types, because the known public
+`v0.3.0` reference is an OCI index while the candidate is a single image
+manifest; a narrower `Accept` header would answer `404` for the index and make
+the transport proof meaningless. Any ambiguity, including an ambiguous `404` or
+`500`, stops the run before signing. The registry credential is materialised
+only inside the publish step, after those guards.
 
 Signing and attestation happen in a second job that holds the OIDC and
 attestation authority but does not build or verify. Syft `1.58.0` and Cosign

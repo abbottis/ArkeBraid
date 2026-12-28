@@ -9,7 +9,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 export const CANONICAL_REPOSITORY = 'abbottis/ArkeBraid';
@@ -192,11 +193,79 @@ export function assertSeededVersion({ versions, tag }) {
   return requireDigest(matches[0]?.name, `the ${tag} manifest digest`);
 }
 
+// The qualification tag namespace. Only tags of the form `qualify-<run>-<attempt>`
+// count as a publication of the product candidate; OCI signature and referrer
+// records carry tags such as `sha256-<digest>.sig`, which are outside this
+// namespace and are therefore allowed.
+function qualificationTags(version) {
+  const tags = version?.metadata?.container?.tags;
+  return Array.isArray(tags) ? tags.filter((tag) => TAG_PATTERN.test(tag)) : [];
+}
+
+// Exactly one qualification publication is allowed for the whole lifetime of
+// the destination. This check runs before the build and again immediately
+// before the push, so a second product run cannot reuse the approved
+// one-destination/one-publication slot even though the private seed survives a
+// successful write.
+export function assertNoQualificationTag({ versions }) {
+  if (!Array.isArray(versions)) {
+    throw new Error('The destination version listing is not an array.');
+  }
+  const published = versions.filter(
+    (version) => qualificationTags(version).length > 0,
+  );
+  if (published.length > 0) {
+    throw new Error(
+      `The destination already carries ${published.length} qualification version(s); exactly one qualification publication is allowed.`,
+    );
+  }
+  return true;
+}
+
+// The post-push check: exactly one qualification version exists, it carries the
+// expected run tag, and its registry digest is the announced candidate digest.
+// A second qualification tag, a renamed tag or a digest mismatch fails closed.
+export function assertCandidateVersion({ versions, tag, digest }) {
+  assertCandidateTag(tag);
+  requireDigest(digest, 'candidate digest');
+  if (!Array.isArray(versions)) {
+    throw new Error('The destination version listing is not an array.');
+  }
+  const published = versions.filter(
+    (version) => qualificationTags(version).length > 0,
+  );
+  if (published.length !== 1) {
+    throw new Error(
+      `The destination carries ${published.length} qualification versions instead of exactly one.`,
+    );
+  }
+  const version = published[0];
+  if (!qualificationTags(version).includes(tag)) {
+    throw new Error(
+      'The destination qualification version does not carry the expected run tag.',
+    );
+  }
+  const actual = requireDigest(
+    version?.name,
+    'the destination qualification version digest',
+  );
+  if (actual !== digest) {
+    throw new Error(
+      'The destination qualification version digest does not equal the announced candidate digest.',
+    );
+  }
+  return true;
+}
+
 // `requireApproved` is the writing path: the dispatch must carry the expected
 // package id and seed digest, and both must match the live destination exactly.
 // The read-only preflight leaves it false, so it can prove the destination and
 // report only predicates. A supplied approval is checked even in preflight, so
 // any drift fails closed before anything can be written.
+//
+// The approval never travels through the job environment: GitHub prints step env
+// values before a step runs, so the expected pair is read from the trusted event
+// payload by `approvalFromEvent` instead.
 export function assertDestination({
   packageJson,
   seedDigest,
@@ -516,6 +585,108 @@ function ghJson(args) {
   return JSON.parse(result.stdout);
 }
 
+// The authenticated version listing of the one approved destination. Paginated
+// so a referrer-heavy listing cannot silently truncate the set of qualification
+// tags the publication guards inspect.
+function destinationVersions() {
+  const versions = [];
+  for (let page = 1; page <= 10; page += 1) {
+    const batch = ghJson([
+      'api',
+      '--method',
+      'GET',
+      `users/${CANONICAL_OWNER}/packages/container/${CANONICAL_PACKAGE}/versions?per_page=100&page=${page}`,
+    ]);
+    if (!Array.isArray(batch)) {
+      throw new Error('The destination version listing is not an array.');
+    }
+    versions.push(...batch);
+    if (batch.length < 100) {
+      return versions;
+    }
+  }
+  throw new Error(
+    'The destination version listing did not terminate within 10 pages.',
+  );
+}
+
+// The expected approval is read from the trusted event payload, never from the
+// job environment: GitHub prints step env values before a step runs. The payload
+// is only trusted after it is bound to the canonical repository, ref, event and
+// the run commit through the dispatch's own `expected_sha`.
+function readEventPayload() {
+  if (!process.env.GITHUB_EVENT_PATH) {
+    return null;
+  }
+  return JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+}
+
+function assertTrustedDispatchEvent(event) {
+  if (event === null || typeof event !== 'object') {
+    throw new Error(
+      'The trusted dispatch payload is missing, so the destination approval cannot be read.',
+    );
+  }
+  if (process.env.GITHUB_EVENT_NAME !== CANONICAL_EVENT) {
+    throw new Error(`The event is not a ${CANONICAL_EVENT} dispatch.`);
+  }
+  if (event.repository?.full_name !== CANONICAL_REPOSITORY) {
+    throw new Error(
+      'The dispatch payload is not bound to the canonical repository.',
+    );
+  }
+  if (event.ref !== CANONICAL_REF) {
+    throw new Error(`The dispatch payload ref is not ${CANONICAL_REF}.`);
+  }
+  const inputs = event.inputs ?? event.workflow_dispatch?.inputs;
+  if (inputs === null || typeof inputs !== 'object') {
+    throw new Error(
+      'The dispatch payload carries no workflow_dispatch inputs.',
+    );
+  }
+  if (
+    typeof inputs.expected_sha !== 'string' ||
+    !SHA_PATTERN.test(inputs.expected_sha)
+  ) {
+    throw new Error(
+      'The dispatch expected_sha is not 40 lowercase hexadecimal characters.',
+    );
+  }
+  if (process.env.GITHUB_SHA !== inputs.expected_sha) {
+    throw new Error('The run commit does not equal the dispatch expected_sha.');
+  }
+  return inputs;
+}
+
+// The dispatch input mode must authorise the guard mode: `qualify` is the only
+// input that may drive a `require` check, so a read-only preflight dispatch can
+// never be promoted into a write by calling the CLI with `--mode require`.
+export function approvalFromEvent(mode) {
+  const inputs = assertTrustedDispatchEvent(readEventPayload());
+  // `require` is the writing path and is authorised only by the `qualify`
+  // dispatch input; `preflight` is the read-only default. Any other guard mode
+  // is refused, so a typo can never widen the authority of a dispatch.
+  if (mode !== 'require' && mode !== 'preflight') {
+    throw new Error(`Unknown destination mode: ${mode}.`);
+  }
+  const dispatchMode = mode === 'require' ? 'qualify' : 'preflight';
+  if (inputs.mode !== dispatchMode) {
+    throw new Error(
+      `The dispatch mode does not authorise the ${mode} destination check.`,
+    );
+  }
+  return {
+    expectedPackageId: optionalApproval(
+      inputs.expected_package_id,
+      assertExpectedPackageId,
+    ),
+    expectedSeedDigest: optionalApproval(
+      inputs.expected_seed_digest,
+      assertExpectedSeedDigest,
+    ),
+  };
+}
+
 function ghStatus(args) {
   const result = spawnSync('gh', args, { encoding: 'utf8', timeout: 120_000 });
   if (result.error) {
@@ -716,7 +887,7 @@ function destinationMode(value) {
 // before the push, before signing and by the hosted verification. `preflight`
 // may run without the approval and then only proves the destination
 // predicates; `require` is the writing path and demands the expected package id
-// and seed digest from the trusted dispatch payload. The seed is never pulled
+// and seed digest from the trusted event payload. The seed is never pulled
 // or executed: its digest is the registry's own version digest for the tag.
 //
 // Nothing private is printed: only the predicate names and their booleans, so
@@ -750,12 +921,7 @@ async function destinationGuard({
     );
   }
   const packageJson = ghJsonFrom(target.body, 'The destination package');
-  const versions = ghJson([
-    'api',
-    '--method',
-    'GET',
-    `users/${CANONICAL_OWNER}/packages/container/${CANONICAL_PACKAGE}/versions?per_page=100`,
-  ]);
+  const versions = destinationVersions();
   const seedDigest = assertSeededVersion({ versions, tag: SEED_TAG });
   const destination = assertDestination({
     packageJson,
@@ -774,22 +940,21 @@ async function destinationGuard({
     seedDigest,
   );
   assertAnonymousDenied(denied);
-  const predicates = {
-    public_transport_control: true,
-    destination_resolved: true,
-    package_type_container: true,
-    owner_canonical: true,
-    name_canonical: true,
-    visibility_private: true,
-    package_id_stable: true,
-    seed_tag_single_version: true,
-    package_id_equals_approval: destination.packageIdMatched,
-    seed_digest_equals_approval: destination.seedDigestMatched,
-    anonymous_denial: true,
-  };
-  for (const [predicate, passed] of Object.entries(predicates)) {
-    console.log(`${passed ? 'PASS' : 'FAIL'} ${predicate}`);
-  }
+  // Only successful predicates are ever printed as PASS. In discovery mode the
+  // approval pair is simply not asserted, so it is reported as SKIP rather than
+  // as a failure; an actual mismatch throws before this point.
+  const approvalState = destination.approval === 'exact' ? 'PASS' : 'SKIP';
+  console.log('PASS public_transport_control');
+  console.log('PASS destination_resolved');
+  console.log('PASS package_type_container');
+  console.log('PASS owner_canonical');
+  console.log('PASS name_canonical');
+  console.log('PASS visibility_private');
+  console.log('PASS package_id_stable');
+  console.log('PASS seed_tag_single_version');
+  console.log(`${approvalState} package_id_equals_approval`);
+  console.log(`${approvalState} seed_digest_equals_approval`);
+  console.log('PASS anonymous_denial');
 }
 
 async function publishedGuard(digest) {
@@ -1291,6 +1456,249 @@ function selfTest() {
       }),
     /approval is missing/,
   );
+
+  const qualificationVersion = {
+    id: 8,
+    name: digest,
+    metadata: { container: { tags: ['qualify-12345-1'] } },
+  };
+  const referrerVersion = {
+    id: 9,
+    name: `sha256:${'e'.repeat(64)}`,
+    metadata: { container: { tags: [`sha256-${'e'.repeat(64)}.sig`] } },
+  };
+  assert.equal(
+    assertNoQualificationTag({
+      versions: [seedVersion, referrerVersion],
+    }),
+    true,
+  );
+  expectReject(
+    'qualification publication already present',
+    () =>
+      assertNoQualificationTag({
+        versions: [seedVersion, qualificationVersion],
+      }),
+    /exactly one qualification publication/,
+  );
+  expectReject(
+    'publication listing not an array',
+    () => assertNoQualificationTag({ versions: {} }),
+    /not an array/,
+  );
+  assert.equal(
+    assertCandidateVersion({
+      versions: [seedVersion, qualificationVersion],
+      tag: 'qualify-12345-1',
+      digest,
+    }),
+    true,
+  );
+  expectReject(
+    'candidate version missing',
+    () =>
+      assertCandidateVersion({
+        versions: [seedVersion],
+        tag: 'qualify-12345-1',
+        digest,
+      }),
+    /exactly one/,
+  );
+  expectReject(
+    'second qualification version',
+    () =>
+      assertCandidateVersion({
+        versions: [qualificationVersion, qualificationVersion],
+        tag: 'qualify-12345-1',
+        digest,
+      }),
+    /exactly one/,
+  );
+  expectReject(
+    'candidate run tag renamed',
+    () =>
+      assertCandidateVersion({
+        versions: [qualificationVersion],
+        tag: 'qualify-99999-1',
+        digest,
+      }),
+    /expected run tag/,
+  );
+  expectReject(
+    'candidate digest drift',
+    () =>
+      assertCandidateVersion({
+        versions: [qualificationVersion],
+        tag: 'qualify-12345-1',
+        digest: `sha256:${'d'.repeat(64)}`,
+      }),
+    /does not equal the announced candidate digest/,
+  );
+  expectReject(
+    'candidate listing not an array',
+    () =>
+      assertCandidateVersion({
+        versions: {},
+        tag: 'qualify-12345-1',
+        digest,
+      }),
+    /not an array/,
+  );
+
+  const eventPath = `${tmpdir()}/qualification-approval-${process.pid}.json`;
+  const trustedEvent = (overrides = {}) => ({
+    repository: { full_name: CANONICAL_REPOSITORY },
+    ref: CANONICAL_REF,
+    inputs: {
+      expected_sha: sha,
+      mode: 'qualify',
+      expected_package_id: '4242',
+      expected_seed_digest: digest,
+    },
+    ...overrides,
+  });
+  const withEnv = (values, action) => {
+    const saved = Object.fromEntries(
+      Object.keys(values).map((key) => [key, process.env[key]]),
+    );
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    try {
+      return action();
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
+  };
+  const dispatchEnv = {
+    GITHUB_EVENT_NAME: CANONICAL_EVENT,
+    GITHUB_SHA: sha,
+  };
+  const publishEvent = (payload) => {
+    writeFileSync(eventPath, JSON.stringify(payload), { mode: 0o600 });
+    return { ...dispatchEnv, GITHUB_EVENT_PATH: eventPath };
+  };
+  assert.deepEqual(
+    withEnv(publishEvent(trustedEvent()), () => approvalFromEvent('require')),
+    { expectedPackageId: 4242, expectedSeedDigest: digest },
+  );
+  expectReject(
+    'approval from a preflight dispatch',
+    () =>
+      withEnv(publishEvent(trustedEvent()), () =>
+        approvalFromEvent('preflight'),
+      ),
+    /does not authorise the preflight destination check/,
+  );
+  expectReject(
+    'require check on a preflight dispatch',
+    () =>
+      withEnv(
+        publishEvent(
+          trustedEvent({
+            inputs: { ...trustedEvent().inputs, mode: 'preflight' },
+          }),
+        ),
+        () => approvalFromEvent('require'),
+      ),
+    /does not authorise the require destination check/,
+  );
+  expectReject(
+    'unknown destination mode',
+    () =>
+      withEnv(publishEvent(trustedEvent()), () => approvalFromEvent('bogus')),
+    /Unknown destination mode: bogus/,
+  );
+  expectReject(
+    'approval from a foreign repository',
+    () =>
+      withEnv(
+        publishEvent(
+          trustedEvent({ repository: { full_name: 'evil/ArkeBraid' } }),
+        ),
+        () => approvalFromEvent('require'),
+      ),
+    /not bound to the canonical repository/,
+  );
+  expectReject(
+    'approval from a foreign ref',
+    () =>
+      withEnv(publishEvent(trustedEvent({ ref: 'refs/heads/feature' })), () =>
+        approvalFromEvent('require'),
+      ),
+    /ref is not refs\/heads\/main/,
+  );
+  expectReject(
+    'approval from another commit',
+    () =>
+      withEnv(
+        publishEvent(
+          trustedEvent({
+            inputs: { ...trustedEvent().inputs, expected_sha: other },
+          }),
+        ),
+        () => approvalFromEvent('require'),
+      ),
+    /does not equal the dispatch expected_sha/,
+  );
+  expectReject(
+    'approval from a malformed package id',
+    () =>
+      withEnv(
+        publishEvent(
+          trustedEvent({
+            inputs: { ...trustedEvent().inputs, expected_package_id: '0' },
+          }),
+        ),
+        () => approvalFromEvent('require'),
+      ),
+    /guarded decimal string/,
+  );
+  expectReject(
+    'dispatch without inputs',
+    () =>
+      withEnv(publishEvent(trustedEvent({ inputs: undefined })), () =>
+        approvalFromEvent('require'),
+      ),
+    /carries no workflow_dispatch inputs/,
+  );
+  expectReject(
+    'require without any approval',
+    () =>
+      withEnv({ GITHUB_EVENT_PATH: undefined }, () =>
+        resolveApproval('require'),
+      ),
+    /No trusted dispatch payload/,
+  );
+  assert.deepEqual(
+    withEnv({ GITHUB_EVENT_PATH: undefined }, () =>
+      resolveApproval('preflight'),
+    ),
+    { expectedPackageId: null, expectedSeedDigest: null },
+  );
+  expectReject(
+    'partial approval pair',
+    () =>
+      assertDestination({
+        packageJson: destinationPackage,
+        seedDigest: digest,
+        requireApproved: true,
+        expectedPackageId: 4242,
+        expectedSeedDigest: null,
+      }),
+    /needs both the expected package id/,
+  );
+  unlinkSync(eventPath);
 
   assert.equal(assertExpectedPackageId('4242'), 4242);
   for (const rejected of ['', '0', '04242', '-7', '42 ', '4.2', 'abc', '1e3']) {
@@ -1811,6 +2219,33 @@ function optionalApproval(value, parse) {
   return parse(value);
 }
 
+// Explicit arguments exist only for offline probes: when either is supplied the
+// event payload is not consulted, so a local run can exercise a guard without a
+// dispatch. In the workflow no argument is ever passed, so the approval always
+// comes from the trusted event payload.
+function resolveApproval(mode) {
+  const expectedPackageId = optionalApproval(
+    argument('expected-package-id'),
+    assertExpectedPackageId,
+  );
+  const expectedSeedDigest = optionalApproval(
+    argument('expected-seed-digest'),
+    assertExpectedSeedDigest,
+  );
+  if (expectedPackageId !== null || expectedSeedDigest !== null) {
+    return { expectedPackageId, expectedSeedDigest };
+  }
+  if (process.env.GITHUB_EVENT_PATH === undefined) {
+    if (mode === 'require') {
+      throw new Error(
+        'No trusted dispatch payload and no explicit destination approval; refusing to continue.',
+      );
+    }
+    return { expectedPackageId: null, expectedSeedDigest: null };
+  }
+  return approvalFromEvent(mode);
+}
+
 async function main() {
   const [command] = process.argv.slice(2);
   switch (command) {
@@ -1832,15 +2267,24 @@ async function main() {
     case 'destination':
       await destinationGuard({
         mode: argument('mode') ?? 'preflight',
-        expectedPackageId: optionalApproval(
-          argument('expected-package-id'),
-          assertExpectedPackageId,
-        ),
-        expectedSeedDigest: optionalApproval(
-          argument('expected-seed-digest'),
-          assertExpectedSeedDigest,
-        ),
+        ...resolveApproval(argument('mode') ?? 'preflight'),
       });
+      return;
+    case 'no-qualification-tag':
+      assertNoQualificationTag({ versions: destinationVersions() });
+      console.log(
+        'PASS no destination version carries a qualification tag yet',
+      );
+      return;
+    case 'candidate-version':
+      assertCandidateVersion({
+        versions: destinationVersions(),
+        tag: argument('tag'),
+        digest: argument('digest'),
+      });
+      console.log(
+        'PASS exactly the expected run tag resolves to the candidate digest',
+      );
       return;
     case 'published':
       await publishedGuard(argument('digest'));

@@ -52,11 +52,12 @@ on:
           - qualify
       expected_package_id:
         description: >-
-          Numeric id of the approved destination package, typed as a number and
-          compared exactly against the trusted dispatch payload. Required by
-          qualify; preflight only compares it when present.
+          Numeric id of the approved destination package as a guarded decimal
+          string, compared exactly against the trusted dispatch payload. It is
+          read from the event payload by the guard, never mapped into step env.
+          Required by qualify; preflight only compares it when present.
         required: false
-        type: number
+        type: string
       expected_seed_digest:
         description: >-
           sha256 digest of the inert seed version of the approved destination,
@@ -137,24 +138,20 @@ jobs:
           node scripts/qualification-guards.mjs ci-check --sha "$GITHUB_SHA"
 
       # The destination is proven, never created. The expected package id and
-      # inert seed digest arrive as guarded dispatch strings: they are compared
-      # exactly, never committed to this repository and never printed. When the
-      # dispatch omits them the preflight still runs and reports only which
-      # predicates hold, so the discovery needs no second guard change. No
-      # credential beyond the job token is materialised.
+      # inert seed digest are read from the trusted event payload by the guard:
+      # they are compared exactly, never committed to this repository, never
+      # mapped into step env (Actions prints env values before a step runs) and
+      # never printed. When the dispatch omits them the preflight still runs and
+      # reports only which predicates hold, so the discovery needs no second
+      # guard change. No credential beyond the job token is materialised.
       - name: Preflight the approved private destination
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_PACKAGE_ID: ${{ inputs.expected_package_id }}
-          EXPECTED_SEED_DIGEST: ${{ inputs.expected_seed_digest }}
         run: |
           set -euo pipefail
-          # The guard echoes predicate names and booleans only: no package id,
-          # no digest and no evidence file, so this log is safe to publish.
-          node scripts/qualification-guards.mjs destination \
-            --mode preflight \
-            --expected-package-id "$EXPECTED_PACKAGE_ID" \
-            --expected-seed-digest "$EXPECTED_SEED_DIGEST"
+          # The guard echoes predicate names and booleans only: no package id
+          # and no digest, so this log is safe to publish.
+          node scripts/qualification-guards.mjs destination --mode preflight
 
   qualify:
     name: Build, smoke and publish the candidate
@@ -216,21 +213,27 @@ jobs:
           node scripts/qualification-guards.mjs ci-check --sha "$GITHUB_SHA"
 
       # The destination already exists and is approved by exact id and seed
-      # digest; there is no creation path here. Both expected values come from
-      # the dispatch as guarded strings: `--mode require` fails closed when
-      # either is blank and after any drift, so a missing approval can never
-      # reach a build.
+      # digest; there is no creation path here. Both expected values are read
+      # from the trusted event payload: `--mode require` fails closed when
+      # either is blank, when the dispatch is not a `qualify` dispatch, and
+      # after any drift, so a missing approval can never reach a build.
       - name: Require the approved private destination before building
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_PACKAGE_ID: ${{ inputs.expected_package_id }}
-          EXPECTED_SEED_DIGEST: ${{ inputs.expected_seed_digest }}
         run: |
           set -euo pipefail
-          node scripts/qualification-guards.mjs destination \
-            --mode require \
-            --expected-package-id "$EXPECTED_PACKAGE_ID" \
-            --expected-seed-digest "$EXPECTED_SEED_DIGEST"
+          node scripts/qualification-guards.mjs destination --mode require
+
+      # One destination, one publication. The seed survives a successful write,
+      # so this fails closed when any existing version already carries a
+      # qualification tag; signature and referrer tags fall outside the
+      # qualification namespace and are allowed.
+      - name: Require that no qualification publication exists yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs no-qualification-tag
 
       - name: Build and smoke the candidate image
         run: |
@@ -257,22 +260,26 @@ jobs:
         id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_PACKAGE_ID: ${{ inputs.expected_package_id }}
-          EXPECTED_SEED_DIGEST: ${{ inputs.expected_seed_digest }}
         run: |
           set -euo pipefail
           tag="$(cat "$RUNNER_TEMP/qualification-tag")"
           # The same proof is repeated immediately before the push: the
           # destination and its approval are re-read, not cached from preflight.
-          node scripts/qualification-guards.mjs destination \
-            --mode require \
-            --expected-package-id "$EXPECTED_PACKAGE_ID" \
-            --expected-seed-digest "$EXPECTED_SEED_DIGEST"
+          node scripts/qualification-guards.mjs destination --mode require
+          # The one-publication rule is re-checked against the live listing
+          # after the build, so a concurrent or earlier run cannot slip in.
+          node scripts/qualification-guards.mjs no-qualification-tag
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$QUALIFICATION_IMAGE:$tag"
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$QUALIFICATION_IMAGE:$tag")"
           digest="${digest##*@}"
           node scripts/qualification-guards.mjs published --digest "$digest"
+          # Exactly one qualification version exists and it is this run's tag at
+          # this immutable digest: a renamed tag, a second publication or a
+          # digest mismatch stops before any signature is requested.
+          node scripts/qualification-guards.mjs candidate-version \
+            --tag "$tag" \
+            --digest "$digest"
           printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
           printf 'Candidate manifest: %s\n' "$digest" >>"$GITHUB_STEP_SUMMARY"
 
@@ -325,16 +332,17 @@ jobs:
       - name: Bind the approved destination before signing
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_PACKAGE_ID: ${{ inputs.expected_package_id }}
-          EXPECTED_SEED_DIGEST: ${{ inputs.expected_seed_digest }}
         run: |
           set -euo pipefail
           # The same guard as the build path: an identity drift after the push
           # must stop the OIDC signing step, not just the publication.
-          node scripts/qualification-guards.mjs destination \
-            --mode require \
-            --expected-package-id "$EXPECTED_PACKAGE_ID" \
-            --expected-seed-digest "$EXPECTED_SEED_DIGEST"
+          node scripts/qualification-guards.mjs destination --mode require
+          # Sign exactly one publication: the tag must still be the one this
+          # run pushed, at the announced digest. The tag is derived from the
+          # run identity, not carried across jobs through a temp file.
+          node scripts/qualification-guards.mjs candidate-version \
+            --tag "qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --digest "$CANDIDATE_DIGEST"
 
       # This job signs and attests only. Verification is a separate read-only
       # job so that no verification step can mint an identity or write.
@@ -407,18 +415,19 @@ jobs:
       - name: Re-check the published boundary and anonymous denial
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_PACKAGE_ID: ${{ inputs.expected_package_id }}
-          EXPECTED_SEED_DIGEST: ${{ inputs.expected_seed_digest }}
         run: |
           set -euo pipefail
           node scripts/qualification-guards.mjs candidate --digest "$CANDIDATE_DIGEST"
           # Final hosted proof of the same identity, with only read permission:
           # the private destination, the approval match and the anonymous
           # denial are re-proven after publication and before verification.
-          node scripts/qualification-guards.mjs destination \
-            --mode require \
-            --expected-package-id "$EXPECTED_PACKAGE_ID" \
-            --expected-seed-digest "$EXPECTED_SEED_DIGEST"
+          node scripts/qualification-guards.mjs destination --mode require
+          # The published version must still be exactly this run's tag at this
+          # digest; a second qualification publication after the push fails
+          # closed here instead of being signed or trusted.
+          node scripts/qualification-guards.mjs candidate-version \
+            --tag "qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --digest "$CANDIDATE_DIGEST"
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           node scripts/qualification-guards.mjs published --digest "$CANDIDATE_DIGEST"
 
