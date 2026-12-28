@@ -21,6 +21,7 @@ import {
   assertStaticOrigin,
   assertWorkerHealth,
 } from './runtime-assertions.mjs';
+import { runCandidateImageRehearsal } from './runtime-rehearsal.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // The verified previous source uses schema 15 (merged P7.2 gallery main).
@@ -2342,6 +2343,22 @@ try {
         retriedLocalePreserved: retried.locale,
         deadLetterRetriedLocalePreserved: deadLetter.locale,
       };
+    },
+  );
+
+  // WP17 S2: the smallest combined released-image to candidate-image
+  // upgrade/restore rehearsal. It reuses this run's exact built candidate
+  // image and a separate disposable Compose project, and never reuses this
+  // fixture's containers, application or persistent volume.
+  await check(
+    'candidate image rehearses the released v0.3.0 upgrade and restore',
+    async () => {
+      receipt.candidateImageRehearsal = await runCandidateImageRehearsal({
+        root,
+        candidateId,
+        baseProject: project,
+        log: (name) => console.log('  PASS ' + name),
+      });
     },
   );
 
