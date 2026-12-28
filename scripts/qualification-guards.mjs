@@ -2,9 +2,9 @@
 // Fail-closed guards for the one approved candidate OCI qualification run.
 //
 // Every guard either accepts an exact, trusted value or throws. Nothing here
-// prints a credential or performs a write: the registry and API calls are
-// read-only, and the only write in the workflow happens in the publish step,
-// after these guards have passed.
+// prints a credential. The registry and API calls are read-only: the only
+// writes in the workflow happen after these guards have passed, and the
+// read-only preflight never builds, pushes or signs.
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -14,8 +14,16 @@ import { pathToFileURL } from 'node:url';
 
 export const CANONICAL_REPOSITORY = 'abbottis/ArkeBraid';
 export const CANONICAL_OWNER = 'abbottis';
-export const CANONICAL_PACKAGE = 'arkebraid-qualification';
+export const CANONICAL_PACKAGE = 'arkebraid-qualification-private';
 export const CANONICAL_IMAGE = `ghcr.io/${CANONICAL_OWNER}/${CANONICAL_PACKAGE}`;
+export const SEED_TAG = 'privacy-probe';
+// The dedicated private destination is approved by exact identity, never by a
+// fresh discovery. Both values stay null until the owner has created the
+// package and approved the discovered numeric id and inert seed digest. The
+// read-only preflight only reports the discovered values for that approval;
+// every build or publish path fails closed while either value is unset.
+export const EXPECTED_PACKAGE_ID = null;
+export const EXPECTED_SEED_DIGEST = null;
 export const CANONICAL_REF = 'refs/heads/main';
 export const CANONICAL_EVENT = 'workflow_dispatch';
 export const REQUIRED_CHECK = 'baseline';
@@ -45,6 +53,7 @@ export const INDEX_MEDIA_TYPES = [
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const DIGEST_PATTERN = /^sha256:[0-9a-f]{64}$/;
 const TAG_PATTERN = /^qualify-[1-9][0-9]*-[1-9][0-9]*$/;
+const PROBE_TAG_PATTERN = /^seed-probe-[1-9][0-9]*-[1-9][0-9]*$/;
 
 export function requireHexSha(value, label) {
   if (typeof value !== 'string' || !SHA_PATTERN.test(value)) {
@@ -134,12 +143,79 @@ export function assertControlPackage(packageJson) {
   }
 }
 
-export function assertPackageAbsent(status) {
-  if (status !== 404) {
+// The destination is identified by its stable numeric package id, so a rename,
+// a recreated package or a different target fails closed even when the name and
+// visibility still look right.
+export function assertPackageId(id) {
+  if (!Number.isInteger(id) || id <= 0) {
     throw new Error(
-      `The qualification package resolved with HTTP ${status}, not an exact 404 absence; refusing to publish.`,
+      'The destination package has no stable positive numeric id.',
     );
   }
+  return id;
+}
+
+// The inert seed is never pulled or executed. Its digest is the registry's own
+// version digest for the fixed tag, so exactly one version must carry it.
+export function assertSeededVersion({ versions, tag }) {
+  if (!Array.isArray(versions)) {
+    throw new Error('The destination version listing is not an array.');
+  }
+  const matches = versions.filter((version) =>
+    Array.isArray(version?.metadata?.container?.tags)
+      ? version.metadata.container.tags.includes(tag)
+      : false,
+  );
+  if (matches.length !== 1) {
+    throw new Error(
+      `Exactly one destination version is tagged ${tag}, found ${matches.length}.`,
+    );
+  }
+  return requireDigest(matches[0]?.name, `the ${tag} manifest digest`);
+}
+
+// `requireApproved` is the write path: it refuses to build or publish until the
+// owner-approved package id and seed digest are pinned in this file and match
+// the live destination. The read-only preflight leaves it false so it can
+// discover and report the values once, without ever authorising a write.
+export function assertDestination({
+  packageJson,
+  seedDigest,
+  requireApproved,
+  expectedPackageId = EXPECTED_PACKAGE_ID,
+  expectedSeedDigest = EXPECTED_SEED_DIGEST,
+}) {
+  assertPrivatePackage(packageJson);
+  const packageId = assertPackageId(packageJson?.id);
+  requireDigest(seedDigest, 'destination seed digest');
+  if (expectedPackageId !== null && packageId !== expectedPackageId) {
+    throw new Error(
+      `The destination package id ${packageId} differs from the approved id ${expectedPackageId}; refusing to continue.`,
+    );
+  }
+  if (expectedSeedDigest !== null && seedDigest !== expectedSeedDigest) {
+    throw new Error(
+      'The destination seed manifest digest differs from the approved digest; refusing to continue.',
+    );
+  }
+  if (
+    requireApproved &&
+    (expectedPackageId === null || expectedSeedDigest === null)
+  ) {
+    throw new Error(
+      'The destination package id and seed digest are not approved yet; refusing to build or publish.',
+    );
+  }
+  return { packageId, seedDigest };
+}
+
+export function assertProbeTag(tag) {
+  if (typeof tag !== 'string' || !PROBE_TAG_PATTERN.test(tag)) {
+    throw new Error(
+      'The seed probe tag is not a unique, non-versioned probe tag of the form seed-probe-<run>-<attempt>.',
+    );
+  }
+  return tag;
 }
 
 export function assertControlResolved(status) {
@@ -613,7 +689,20 @@ function ciGuard(sha) {
   );
 }
 
-function namespaceGuard() {
+function destinationMode(value) {
+  if (value !== 'preflight' && value !== 'require') {
+    throw new Error(`Unknown destination mode: ${String(value)}.`);
+  }
+  return value;
+}
+
+// Read-only proof of the one approved destination. `preflight` discovers and
+// reports the live identity; `require` is the write path and additionally
+// demands the owner-approved package id and seed digest pinned in this file.
+// The seed is never pulled or executed: its digest is the registry's own
+// version digest for the fixed tag.
+async function destinationGuard(mode, out) {
+  destinationMode(mode);
   const control = ghStatus([
     'api',
     '-i',
@@ -630,8 +719,89 @@ function namespaceGuard() {
     'GET',
     `users/${CANONICAL_OWNER}/packages/container/${CANONICAL_PACKAGE}`,
   ]);
-  assertPackageAbsent(target.status);
-  console.log('PASS the approved qualification namespace is still absent');
+  if (target.status !== 200) {
+    throw new Error(
+      `The dedicated private destination resolved with HTTP ${target.status}, not 200; the owner must create and approve it before any qualification.`,
+    );
+  }
+  const packageJson = ghJsonFrom(target.body, 'The destination package');
+  const versions = ghJson([
+    'api',
+    '--method',
+    'GET',
+    `users/${CANONICAL_OWNER}/packages/container/${CANONICAL_PACKAGE}/versions?per_page=100`,
+  ]);
+  const destination = assertDestination({
+    packageJson,
+    seedDigest: assertSeededVersion({ versions, tag: SEED_TAG }),
+    requireApproved: mode === 'require',
+  });
+  const baseline = await anonymousManifest(
+    `${CANONICAL_OWNER}/${CONTROL_PACKAGE}`,
+    FOREIGN_DIGEST,
+  );
+  assertAnonymousTransport(baseline);
+  const denied = await anonymousManifest(
+    `${CANONICAL_OWNER}/${CANONICAL_PACKAGE}`,
+    destination.seedDigest,
+  );
+  assertAnonymousDenied(denied);
+  const evidence = {
+    package: `${CANONICAL_OWNER}/${CANONICAL_PACKAGE}`,
+    package_id: destination.packageId,
+    visibility: packageJson.visibility,
+    seed_tag: SEED_TAG,
+    seed_digest: destination.seedDigest,
+    mode,
+    approved: EXPECTED_PACKAGE_ID !== null && EXPECTED_SEED_DIGEST !== null,
+    control: { token: baseline.tokenStatus, manifest: baseline.manifestStatus },
+    anonymous: { token: denied.tokenStatus, manifest: denied.manifestStatus },
+  };
+  if (out) {
+    writeFileSync(out, `${JSON.stringify(evidence, null, 2)}\n`, {
+      mode: 0o600,
+    });
+  }
+  console.log(
+    `PASS destination ${evidence.package} id ${evidence.package_id} is ${evidence.visibility}; inert seed ${SEED_TAG} ${evidence.seed_digest} is anonymously denied`,
+  );
+}
+
+// Verification half of the inert write rehearsal: the probe image was pushed by
+// an explicitly authorised run, and this guard only proves that its tag now
+// resolves to exactly one digest and that the package is still private.
+async function seedProbeGuard(tag) {
+  assertProbeTag(tag);
+  const resolved = ghStatus([
+    'api',
+    '-i',
+    '--method',
+    'GET',
+    `users/${CANONICAL_OWNER}/packages/container/${CANONICAL_PACKAGE}`,
+  ]);
+  assertControlResolved(resolved.status);
+  const packageJson = ghJsonFrom(resolved.body, 'The destination package');
+  assertPrivatePackage(packageJson);
+  const versions = ghJson([
+    'api',
+    '--method',
+    'GET',
+    `users/${CANONICAL_OWNER}/packages/container/${CANONICAL_PACKAGE}/versions?per_page=100`,
+  ]);
+  const digest = assertSeededVersion({ versions, tag });
+  const baseline = await anonymousManifest(
+    `${CANONICAL_OWNER}/${CONTROL_PACKAGE}`,
+    FOREIGN_DIGEST,
+  );
+  assertAnonymousTransport(baseline);
+  const denied = await anonymousManifest(
+    `${CANONICAL_OWNER}/${CANONICAL_PACKAGE}`,
+    digest,
+  );
+  assertAnonymousDenied(denied);
+  console.log(
+    `PASS inert probe ${tag} ${digest} is served and the destination is still ${packageJson.visibility}`,
+  );
 }
 
 async function publishedGuard(digest) {
@@ -882,12 +1052,65 @@ function selfTest() {
       }),
     /not public/,
   );
-  assertPackageAbsent(404);
-  expectReject('package present', () => assertPackageAbsent(200), /exact 404/);
+  assertPackageId(4242);
   expectReject(
-    'package ambiguous',
-    () => assertPackageAbsent(403),
-    /exact 404/,
+    'missing package id',
+    () => assertPackageId(undefined),
+    /numeric id/,
+  );
+  expectReject('zero package id', () => assertPackageId(0), /numeric id/);
+  expectReject(
+    'fractional package id',
+    () => assertPackageId(1.5),
+    /numeric id/,
+  );
+  const seedVersion = {
+    id: 7,
+    name: digest,
+    metadata: { container: { tags: [SEED_TAG] } },
+  };
+  assert.equal(
+    assertSeededVersion({ versions: [seedVersion], tag: SEED_TAG }),
+    digest,
+  );
+  expectReject(
+    'seed tag absent',
+    () => assertSeededVersion({ versions: [], tag: SEED_TAG }),
+    /Exactly one destination version/,
+  );
+  expectReject(
+    'seed tag duplicated',
+    () =>
+      assertSeededVersion({
+        versions: [seedVersion, seedVersion],
+        tag: SEED_TAG,
+      }),
+    /Exactly one destination version/,
+  );
+  expectReject(
+    'seed version not a digest',
+    () =>
+      assertSeededVersion({
+        versions: [{ ...seedVersion, name: SEED_TAG }],
+        tag: SEED_TAG,
+      }),
+    /sha256 digest/,
+  );
+  expectReject(
+    'version listing not an array',
+    () => assertSeededVersion({ versions: {}, tag: SEED_TAG }),
+    /not an array/,
+  );
+  assertProbeTag('seed-probe-12345-1');
+  expectReject(
+    'versioned probe tag',
+    () => assertProbeTag('v1.0.0'),
+    /non-versioned probe tag/,
+  );
+  expectReject(
+    'seed tag is not a probe tag',
+    () => assertProbeTag(SEED_TAG),
+    /non-versioned probe tag/,
   );
   assertControlResolved(200);
   expectReject(
@@ -995,6 +1218,74 @@ function selfTest() {
         owner: { login: CANONICAL_OWNER },
       }),
     /not private/,
+  );
+
+  const destinationPackage = {
+    id: 4242,
+    name: CANONICAL_PACKAGE,
+    package_type: 'container',
+    owner: { login: CANONICAL_OWNER },
+    visibility: 'private',
+  };
+  assert.deepEqual(
+    assertDestination({
+      packageJson: destinationPackage,
+      seedDigest: digest,
+      requireApproved: false,
+    }),
+    { packageId: 4242, seedDigest: digest },
+  );
+  assert.deepEqual(
+    assertDestination({
+      packageJson: destinationPackage,
+      seedDigest: digest,
+      requireApproved: true,
+      expectedPackageId: 4242,
+      expectedSeedDigest: digest,
+    }),
+    { packageId: 4242, seedDigest: digest },
+  );
+  expectReject(
+    'destination not private',
+    () =>
+      assertDestination({
+        packageJson: { ...destinationPackage, visibility: 'public' },
+        seedDigest: digest,
+        requireApproved: false,
+      }),
+    /not private/,
+  );
+  expectReject(
+    'destination id drift',
+    () =>
+      assertDestination({
+        packageJson: destinationPackage,
+        seedDigest: digest,
+        requireApproved: false,
+        expectedPackageId: 99,
+      }),
+    /differs from the approved id/,
+  );
+  expectReject(
+    'destination seed drift',
+    () =>
+      assertDestination({
+        packageJson: destinationPackage,
+        seedDigest: digest,
+        requireApproved: false,
+        expectedSeedDigest: `sha256:${'d'.repeat(64)}`,
+      }),
+    /differs from the approved digest/,
+  );
+  expectReject(
+    'unapproved destination write',
+    () =>
+      assertDestination({
+        packageJson: destinationPackage,
+        seedDigest: digest,
+        requireApproved: true,
+      }),
+    /not approved yet/,
   );
 
   assertAnonymousTransport({ tokenStatus: 200, manifestStatus: 200 });
@@ -1498,8 +1789,15 @@ async function main() {
     case 'ci-check':
       ciGuard(argument('sha'));
       return;
-    case 'namespace-absent':
-      namespaceGuard();
+    case 'destination':
+      await destinationGuard(argument('mode') ?? 'preflight', argument('out'));
+      return;
+    case 'probe-tag':
+      assertProbeTag(argument('tag'));
+      console.log('PASS the seed probe tag is unique and non-versioned');
+      return;
+    case 'seed-probe':
+      await seedProbeGuard(argument('tag'));
       return;
     case 'published':
       await publishedGuard(argument('digest'));
