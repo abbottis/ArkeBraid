@@ -198,6 +198,8 @@ export async function runCandidateImageRehearsal({
 
   let directory;
   let composeFile;
+  // Only a file this fixture actually wrote may be handed back to Compose.
+  let composeFileWritten = false;
   let archive;
   let sourcePort;
   let candidatePort;
@@ -454,6 +456,7 @@ export async function runCandidateImageRehearsal({
       ) + '\n',
       { mode: 0o600 },
     );
+    composeFileWritten = true;
   }
 
   function record(name) {
@@ -992,26 +995,37 @@ export async function runCandidateImageRehearsal({
 
   function cleanupResources() {
     const problems = [];
-    const downArgs = ['compose', '--project-name', project];
-    if (composeFile) downArgs.push('--file', composeFile);
-    downArgs.push('down', '--volumes', '--remove-orphans');
-    // A missing generated file means nothing was ever created, so Compose is
-    // never invoked without the fixture file.
-    const down = composeFile
-      ? command('docker', downArgs, { allowFailure: true })
-      : { status: 0, signal: null };
-    const downExit = down.signal ?? down.status;
+    // Compose is only ever invoked with the file this fixture wrote; if no
+    // file was written there is nothing of ours to tear down with Compose.
+    let downExit = null;
+    if (composeFileWritten) {
+      const down = command(
+        'docker',
+        [
+          'compose',
+          '--project-name',
+          project,
+          '--file',
+          composeFile,
+          'down',
+          '--volumes',
+          '--remove-orphans',
+        ],
+        { allowFailure: true },
+      );
+      downExit = down.signal ?? down.status;
+      if (down.error || Boolean(down.signal) || down.status !== 0) {
+        problems.push(
+          scrub(
+            `compose down exited ${downExit}${
+              down.error ? `: ${down.error.message}` : ''
+            }`,
+          ),
+        );
+      }
+    }
 
     removeFixtureContainers(problems);
-
-    // Best effort: drop the pulled released image reference so this fixture
-    // leaves no new public artifact reference behind. A reference shared with
-    // another local image is reported but never fails the rehearsal.
-    const imageRemoval = command('docker', ['image', 'rm', RELEASED_IMAGE], {
-      allowFailure: true,
-    });
-    const releasedImageRemoved =
-      !imageRemoval.error && imageRemoval.status === 0;
 
     const containers = tryList([
       'ps',
@@ -1056,7 +1070,6 @@ export async function runCandidateImageRehearsal({
       containersRemaining: containers.lines ? remainingContainers.length : null,
       volumesRemaining: volumes.lines ? remainingVolumes.length : null,
       networksRemaining: networks.lines ? remainingNetworks.length : null,
-      releasedImageRemoved,
       problems,
     };
   }
@@ -1077,12 +1090,24 @@ export async function runCandidateImageRehearsal({
   } finally {
     try {
       cleanup = cleanupResources();
-      if (directory) rmSync(directory, { recursive: true, force: true });
     } catch (error) {
       cleanup = {
         ...cleanup,
         problems: [...(cleanup.problems ?? []), scrub(error.message)],
       };
+    } finally {
+      // The protected temp directory is removed even when resource cleanup
+      // throws, so no partial fixture configuration survives.
+      if (directory) {
+        try {
+          rmSync(directory, { recursive: true, force: true });
+        } catch (error) {
+          cleanup = {
+            ...cleanup,
+            problems: [...(cleanup.problems ?? []), scrub(error.message)],
+          };
+        }
+      }
     }
   }
   receipt.cleanup = cleanup;
@@ -1101,5 +1126,23 @@ export async function runCandidateImageRehearsal({
       `Rehearsal cleanup failed: ${scrub(cleanup.problems.join('; '))}`,
     );
   }
+  // Exactly one sanitized machine-readable line: the CI default does not pass
+  // --capture-evidence, so this is the recorded hosted evidence. It carries no
+  // archive path, data-subject ID, credential URL or token.
+  console.log(
+    'WP17 candidate rehearsal: ' +
+      JSON.stringify({
+        releasedDigest: RELEASED_IMAGE,
+        candidateImageId: candidateId,
+        publishedMigrations: PUBLISHED_MIGRATIONS,
+        restoredApplied: receipt.restored.applied,
+        restoredTotal: receipt.restored.total,
+        cleanup: {
+          containers: cleanup.containersRemaining,
+          volumes: cleanup.volumesRemaining,
+          networks: cleanup.networksRemaining,
+        },
+      }),
+  );
   return receipt;
 }
