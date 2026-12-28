@@ -348,8 +348,13 @@ and optional; final release and publication remain owner-approved.
 - **ARM64 onboarding evaluation (WP16).** Proposed, evaluation only. The release
   workflow publishes a Linux x86-64 image; no ARM64 base image, runner or digest
   has been tested.
-- **API and MCP compatibility policy (WP16, WP17).** Proposed. A documented
-  policy for keeping the HTTP API and the MCP surface aligned as both evolve.
+- **API and MCP compatibility policy (WP16, WP17).** In progress. The current
+  guarantee is documented in the
+  [compatibility and deprecation policy](AGENT_COMPATIBILITY.md#compatibility-and-deprecation-policy):
+  stable V1 defaults, explicit versioned opt-ins, human-owner restores and no
+  scheduled removal. The published v0.3.0 V1 export shape is frozen and
+  re-parsed by the current contract schemas. A documented policy for keeping the
+  HTTP API and the MCP surface aligned as both evolve remains the overall goal.
 
 ### Cross-cutting QA and validation
 
@@ -372,9 +377,15 @@ and optional; final release and publication remain owner-approved.
   portability. Any evaluation starts from the synthetic WP06 trials and their
   stated limitations and commits no ownership mapping, sync design or
   publication. It remains an evaluation, not a feature commitment.
-- **Reliability and 1.0 release candidate (WP17).** Proposed. Regression,
-  security, migration, portability and compatibility evidence before a 1.0
-  release, subject to owner readiness.
+- **Reliability and 1.0 release candidate (WP17).** In progress. The threat
+  model and its known limits are documented in [THREAT_MODEL.md](THREAT_MODEL.md),
+  and the first frozen-client compatibility regression is committed. Remaining
+  before a 1.0 release: a published image/restore rehearsal into an independent
+  disposable instance, focused worker crash/restart/concurrency/replay and
+  throughput evidence under comparable load, and the current accepted/deferred
+  findings. The pending external pilot remains unverified evidence, not an
+  approved release. Subject to owner readiness; no release, digest, tag or
+  production deployment is approved here.
 
 ## Rejected and deferred approaches
 

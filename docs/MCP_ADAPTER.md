@@ -136,6 +136,15 @@ context small. `planning` and `full` are optional for triage and project
 administration. Tools outside the selected profile are not registered, so they
 are absent from discovery rather than denied at call time.
 
+Profiles are additive within a major version: a tool is never removed from its
+own profile without a major version, and the published v0.3.0 names remain in
+each profile. The published v0.3.0 inventories were 23 `core`, 59 `planning` and
+65 `full`; the inventories above are larger and still contain every published
+name. Adding a tool is not a removal and does not change an existing tool's
+request or response shape, and an unset `ARKEBRAID_MCP_PROFILE` still registers
+`full`. See the
+[compatibility and deprecation policy](AGENT_COMPATIBILITY.md#compatibility-and-deprecation-policy).
+
 ### HTTP route-to-tool matrix
 
 | HTTP command                                                                 | MCP tool / disposition                                                                                               |

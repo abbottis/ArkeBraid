@@ -1,8 +1,12 @@
 # Project portability
 
 Project export and import move a project's planning state between instances.
-The wire format is versioned so a newer export can still be read by an older
-client and an older export can still be imported by a newer one.
+The wire format is versioned. The **default export is the frozen V1 shape**, so
+a consumer written against V1 keeps its exact bytes, and a newer instance reads
+and imports that V1 bundle. A newer bundle uses an explicit opt-in schema with
+separate collections; an older strict reader is allowed to reject it, so a
+newer export is not promised to be readable by an older client. An older V1
+export is imported by a newer client.
 
 Project export/import moves **one project's versioned projections**, including
 identifiers and history, and intentionally omits active runtime state; it is not

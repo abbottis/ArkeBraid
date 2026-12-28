@@ -44,3 +44,20 @@ the configuration, backup and migration steps in the
 Before upgrading a live workspace, back up PostgreSQL and read the release
 notes. Keep the prior image reference and the matching database backup
 available for recovery.
+
+## Image digests and provenance
+
+A release records the immutable image digest. Pinning `ARKEBRAID_IMAGE` to that
+digest selects exactly the published bytes regardless of later tag movement. A
+digest is a content reference, not a supply-chain attestation: it proves which
+bytes were published, not how, by whom or from which source commit they were
+built.
+
+The release workflow builds the image from the tagged commit with SHA-pinned
+actions and records the source, revision and version labels, but it does not
+currently publish an SBOM, an image signature or a build provenance
+attestation. The base image is referenced by a version tag, and the packaged
+notices are a dependency licence record rather than a security attestation.
+Treat the published image, its digest and any future provenance attestation as
+separate facts, and do not describe a verified digest as verified provenance.
+See the [threat model](THREAT_MODEL.md#supply-chain-a-digest-is-not-provenance).

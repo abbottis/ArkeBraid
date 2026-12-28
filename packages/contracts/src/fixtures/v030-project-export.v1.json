@@ -1,0 +1,215 @@
+{
+  "format": "arkebraid.project.export",
+  "schema_version": 1,
+  "exported_at": "2026-11-16T17:00:00.000Z",
+  "project": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Portability",
+    "description": "description",
+    "objective": "objective",
+    "working_rules": "rules",
+    "status": "active",
+    "repo_url": null,
+    "repo_default_branch": null,
+    "repo_monorepo_dir": null,
+    "created_at": "2026-11-16T17:00:00.000Z",
+    "updated_at": "2026-11-16T17:00:00.000Z"
+  },
+  "participants": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000d",
+      "kind": "human",
+      "display_name": "Ada"
+    }
+  ],
+  "labels": [
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "name": "bug",
+      "color": "red",
+      "description": "",
+      "created_at": "2026-11-16T17:00:00.000Z",
+      "updated_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "ideas": [
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "title": "First idea",
+      "description": "",
+      "created_by_id": "00000000-0000-4000-8000-00000000000d",
+      "label_ids": ["00000000-0000-4000-8000-000000000002"],
+      "created_at": "2026-11-16T17:00:00.000Z",
+      "updated_at": "2026-11-16T17:00:00.000Z",
+      "converted_at": null,
+      "converted_by_id": null,
+      "trashed_at": null,
+      "trashed_by_id": null
+    }
+  ],
+  "tasks": [
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "number": 1,
+      "title": "Parent task",
+      "description": "",
+      "acceptance_criteria": "",
+      "lifecycle": "open",
+      "priority": "normal",
+      "position": 0,
+      "due_date": null,
+      "pull_enabled": false,
+      "parent_id": null,
+      "origin_idea_id": "00000000-0000-4000-8000-000000000003",
+      "assignee_id": null,
+      "created_by_id": "00000000-0000-4000-8000-00000000000d",
+      "label_ids": ["00000000-0000-4000-8000-000000000002"],
+      "trashed_at": null,
+      "trashed_by_id": null,
+      "created_at": "2026-11-16T17:00:00.000Z",
+      "updated_at": "2026-11-16T17:00:00.000Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "number": 2,
+      "title": "Child task",
+      "description": "",
+      "acceptance_criteria": "",
+      "lifecycle": "open",
+      "priority": "low",
+      "position": 1,
+      "due_date": "2026-12-31",
+      "pull_enabled": true,
+      "parent_id": "00000000-0000-4000-8000-000000000004",
+      "origin_idea_id": null,
+      "assignee_id": null,
+      "created_by_id": "00000000-0000-4000-8000-00000000000d",
+      "label_ids": [],
+      "trashed_at": null,
+      "trashed_by_id": null,
+      "created_at": "2026-11-16T17:00:00.000Z",
+      "updated_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "dependencies": [
+    {
+      "prerequisite_task_id": "00000000-0000-4000-8000-000000000004",
+      "dependent_task_id": "00000000-0000-4000-8000-000000000005",
+      "created_by_id": "00000000-0000-4000-8000-00000000000d",
+      "created_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "external_dependencies": [
+    {
+      "direction": "prerequisite",
+      "local_task_id": "00000000-0000-4000-8000-000000000004",
+      "external_project_ref": null,
+      "external_task_ref": null,
+      "satisfied": false
+    }
+  ],
+  "manual_blockers": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000b",
+      "task_id": "00000000-0000-4000-8000-000000000005",
+      "reason": "Waiting on upstream",
+      "set_by_id": "00000000-0000-4000-8000-00000000000d",
+      "set_at": "2026-11-16T17:00:00.000Z",
+      "cleared_by_id": null,
+      "cleared_at": null
+    }
+  ],
+  "task_completions": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000c",
+      "task_id": "00000000-0000-4000-8000-000000000004",
+      "author_id": "00000000-0000-4000-8000-00000000000d",
+      "result": "done",
+      "created_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "questions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "task_id": "00000000-0000-4000-8000-000000000005",
+      "requester_id": "00000000-0000-4000-8000-00000000000d",
+      "addressee_id": "00000000-0000-4000-8000-00000000000d",
+      "text": "Is the scope final?",
+      "choices": ["yes", "no"],
+      "blocking": true,
+      "state": "answered",
+      "version": 1,
+      "answer_revision": 1,
+      "created_at": "2026-11-16T17:00:00.000Z",
+      "updated_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "answer_revisions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "question_id": "00000000-0000-4000-8000-000000000006",
+      "revision": 1,
+      "question_version": 1,
+      "author_id": "00000000-0000-4000-8000-00000000000d",
+      "answer": "yes",
+      "choice": 0,
+      "choice_text": "yes",
+      "created_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "question_events": [
+    {
+      "id": "00000000-0000-4000-8000-000000000008",
+      "question_id": "00000000-0000-4000-8000-000000000006",
+      "question_version": 1,
+      "event": "answered",
+      "author_id": "00000000-0000-4000-8000-00000000000d",
+      "reason": "",
+      "state": "answered",
+      "addressee_id": "00000000-0000-4000-8000-00000000000d",
+      "created_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "task_progress": [
+    {
+      "id": "00000000-0000-4000-8000-000000000009",
+      "task_id": "00000000-0000-4000-8000-000000000004",
+      "generation": "00000000-0000-4000-8000-00000000000e",
+      "author_id": "00000000-0000-4000-8000-00000000000d",
+      "kind": "result",
+      "note": "result note",
+      "question_id": null,
+      "released": false,
+      "created_at": "2026-11-16T17:00:00.000Z",
+      "handoff_receipt": null
+    }
+  ],
+  "comments": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000a",
+      "task_id": "00000000-0000-4000-8000-000000000005",
+      "question_id": null,
+      "author_id": "00000000-0000-4000-8000-00000000000d",
+      "text": "A comment",
+      "created_at": "2026-11-16T17:00:00.000Z"
+    }
+  ],
+  "external_links": [
+    {
+      "id": "00000000-0000-4000-8000-00000000000f",
+      "task_id": "00000000-0000-4000-8000-000000000004",
+      "progress_id": null,
+      "provider": "github",
+      "kind": "pull_request",
+      "repo_owner": "acme",
+      "repo_name": "widgets",
+      "external_ref": "42",
+      "url": "https://github.com/acme/widgets/pull/42",
+      "title": "Add the feature",
+      "cached_state": "open",
+      "cached_synced_at": "2026-11-16T17:00:00.000Z",
+      "created_by_id": "00000000-0000-4000-8000-00000000000d",
+      "created_at": "2026-11-16T17:00:00.000Z"
+    }
+  ]
+}
