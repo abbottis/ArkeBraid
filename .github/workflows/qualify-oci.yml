@@ -302,7 +302,7 @@ jobs:
             --format json >"$RUNNER_TEMP/provenance.json"
           gh attestation verify "oci://$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
             --repo abbottis/ArkeBraid \
-            --predicate-type https://spdx.dev/Document \
+            --predicate-type https://spdx.dev/Document/v2.3 \
             --signer-workflow abbottis/ArkeBraid/.github/workflows/qualify-oci.yml \
             --source-ref refs/heads/main \
             --source-digest "$GITHUB_SHA" \
