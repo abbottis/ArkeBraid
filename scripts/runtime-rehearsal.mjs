@@ -48,38 +48,48 @@ const FORWARD_MIGRATIONS = [
 const SOURCE_DATABASE = 'arkebraid_runtime';
 const RESTORED_DATABASE = 'arkebraid_restored';
 const LEDGER_TABLE = 'arkebraid_migrations';
+const PROJECT_LABEL = 'com.docker.compose.project';
+const SERVICE_LABEL = 'com.docker.compose.service';
+const MIGRATION_SERVICE = 'rehearsal-migrate';
+const FIXTURE_SERVICES = new Set([
+  'postgres',
+  'restore_postgres',
+  'app',
+  'candidate_app',
+  MIGRATION_SERVICE,
+]);
 
-// Legacy tables whose rows must survive the released-to-candidate upgrade
-// byte-for-byte apart from the documented new-column projection. Migrations
-// 0027, 0029 and 0038 are the only forward migrations that add columns to an
-// already existing table; every other forward migration adds a new table.
+// Only the representative released rows plus the published ledger. The
+// independent socket proof already covered the decision, question and artifact
+// history graph, so this image rehearsal seeds the smallest project, named
+// Read grant, task and claim that still exercises every forward-added column.
 const LEGACY_TABLES = [
   'projects',
   'project_access',
   'tasks',
   'claims',
-  'task_progress',
-  'questions',
-  'answer_revisions',
-  'task_external_links',
-  'decisions',
-  'decision_revisions',
-  'decision_revision_links',
-  'decision_events',
   LEDGER_TABLE,
 ];
 
 function legacyProjection(table) {
-  if (table === 'project_access') return "to_jsonb(t) - 'preset'";
-  if (table === 'tasks') return "to_jsonb(t) - 'estimate_minutes'";
+  if (table === 'project_access') return `to_jsonb("source") - 'preset'`;
+  if (table === 'tasks') return `to_jsonb("source") - 'estimate_minutes'`;
   if (table === 'claims') {
-    return "to_jsonb(t) - ARRAY['review_required','review_policy_revision_id']";
+    return `to_jsonb("source") - ARRAY['review_required','review_policy_revision_id']`;
   }
-  return 'to_jsonb(t)';
+  return 'to_jsonb("source")';
 }
 
 function legacyFilter(table) {
   return table === LEDGER_TABLE ? `WHERE idx < ${PUBLISHED_MIGRATIONS}` : '';
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function uuid(value, label) {
+  assert.match(String(value), UUID_PATTERN, `The ${label} is a UUID`);
+  return String(value);
 }
 
 function freePort() {
@@ -92,6 +102,13 @@ function freePort() {
       server.close(() => resolve(address.port));
     });
   });
+}
+
+async function distinctLoopbackPorts() {
+  for (;;) {
+    const [first, second] = await Promise.all([freePort(), freePort()]);
+    if (first !== second) return [first, second];
+  }
 }
 
 function digest(value) {
@@ -122,44 +139,50 @@ export async function runCandidateImageRehearsal({
 
   const suffix = randomBytes(5).toString('hex');
   const project = `${baseProject}-rehearsal-${suffix}`;
-  const directory = mkdtempSync(join(tmpdir(), 'arkebraid-wp17-rehearsal-'));
-  const composeFile = join(directory, 'compose.json');
-  const archive = join(directory, 'released-checkpoint.dump');
+  // Compose names the project's dedicated resources deterministically, so the
+  // cleanup proof can match them exactly instead of trusting a label alone.
+  const sourceVolume = `${project}_source-data`;
+  const restoreVolume = `${project}_restore-data`;
+  const defaultNetwork = `${project}_default`;
 
-  const sourcePassword = randomBytes(24).toString('base64url');
-  const adminPassword = randomBytes(24).toString('base64url');
-  const runtimePassword = randomBytes(24).toString('base64url');
-  const sessionSecret = randomBytes(48).toString('base64url');
+  // Every generated credential is registered here so each diagnostic path can
+  // redact it, including the compose file body and the one-off token.
+  const secrets = [];
+  function secret(value) {
+    secrets.push(String(value));
+    return value;
+  }
+  function scrub(text) {
+    let result = String(text);
+    for (const value of secrets) {
+      result = result.split(value).join('[redacted]');
+    }
+    return result;
+  }
+
+  const sourcePassword = secret(randomBytes(24).toString('base64url'));
+  const adminPassword = secret(randomBytes(24).toString('base64url'));
+  const runtimePassword = secret(randomBytes(24).toString('base64url'));
+  const sessionSecret = secret(randomBytes(48).toString('base64url'));
   const ownerLogin = `rehearsal.${suffix}`;
-  const ownerPassword = randomBytes(36).toString('base64url');
-  const secrets = [
-    sourcePassword,
-    adminPassword,
-    runtimePassword,
-    sessionSecret,
-    ownerPassword,
-  ];
-
-  const sourcePort = await freePort();
-  const candidatePort = await freePort();
-  const sourceOrigin = `http://127.0.0.1:${sourcePort}`;
-  const candidateOrigin = `http://127.0.0.1:${candidatePort}`;
-  const sourceUrl = `postgresql://arkebraid_runtime:${sourcePassword}@postgres:5432/${SOURCE_DATABASE}`;
-  const migrationUrl = `postgresql://postgres:${adminPassword}@restore_postgres:5432/${RESTORED_DATABASE}`;
-  const restoreUrl = `postgresql://arkebraid_runtime:${runtimePassword}@restore_postgres:5432/${RESTORED_DATABASE}`;
+  const ownerPassword = secret(randomBytes(36).toString('base64url'));
+  const sourceUrl = secret(
+    `postgresql://arkebraid_runtime:${sourcePassword}@postgres:5432/${SOURCE_DATABASE}`,
+  );
+  const migrationUrl = secret(
+    `postgresql://postgres:${adminPassword}@restore_postgres:5432/${RESTORED_DATABASE}`,
+  );
+  const restoreUrl = secret(
+    `postgresql://arkebraid_runtime:${runtimePassword}@restore_postgres:5432/${RESTORED_DATABASE}`,
+  );
 
   const workspaceName = 'WP17 release rehearsal';
   const ownerDisplayName = 'WP17 rehearsal owner';
   const agentName = 'WP17 release-read identity';
-  const projectId = randomUUID();
-  const foreignProjectId = randomUUID();
-  const taskId = randomUUID();
-  const generation = randomUUID();
-  const progressId = randomUUID();
-  const linkId = randomUUID();
-  const artifactId = randomUUID();
-  const questionId = randomUUID();
-  const decisionId = randomUUID();
+  const projectId = uuid(randomUUID(), 'project id');
+  const foreignProjectId = uuid(randomUUID(), 'foreign project id');
+  const taskId = uuid(randomUUID(), 'task id');
+  const generation = uuid(randomUUID(), 'claim generation');
 
   const receipt = {
     scope: 'hosted_compose_released_image_upgrade_restore',
@@ -173,13 +196,16 @@ export async function runCandidateImageRehearsal({
     checks: [],
   };
 
-  function scrub(text) {
-    let result = String(text);
-    for (const secret of secrets) {
-      result = result.split(secret).join('[redacted]');
-    }
-    return result;
-  }
+  let directory;
+  let composeFile;
+  let archive;
+  let sourcePort;
+  let candidatePort;
+  let sourceOrigin;
+  let candidateOrigin;
+  let sourceContainer;
+  let restoreContainer;
+  let agent;
 
   function command(name, args, { input, allowFailure = false, cwd } = {}) {
     const result = spawnSync(name, args, {
@@ -203,6 +229,7 @@ export async function runCandidateImageRehearsal({
   }
 
   function compose(args, options = {}) {
+    assert.ok(composeFile, 'The rehearsal Compose file is created first');
     return command(
       'docker',
       ['compose', '--project-name', project, '--file', composeFile, ...args],
@@ -221,12 +248,12 @@ export async function runCandidateImageRehearsal({
     const id = ids.split('\n')[0];
     const info = inspect(id);
     assert.equal(
-      info.Config.Labels['com.docker.compose.project'],
+      info.Config.Labels[PROJECT_LABEL],
       project,
       `The rehearsal ${service} container carries this project label`,
     );
     assert.equal(
-      info.Config.Labels['com.docker.compose.service'],
+      info.Config.Labels[SERVICE_LABEL],
       service,
       `The rehearsal ${service} container carries this service label`,
     );
@@ -259,7 +286,7 @@ export async function runCandidateImageRehearsal({
     const raw = scalar(
       containerId,
       database,
-      `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY idx), '[]'::jsonb) FROM public.${LEDGER_TABLE} t;`,
+      `SELECT COALESCE(jsonb_agg(to_jsonb("ledger") ORDER BY "ledger".idx), '[]'::jsonb) FROM public."${LEDGER_TABLE}" AS "ledger";`,
     );
     return raw === '' ? [] : JSON.parse(raw);
   }
@@ -271,7 +298,7 @@ export async function runCandidateImageRehearsal({
       const raw = scalar(
         containerId,
         database,
-        `SELECT COALESCE(jsonb_agg(row), '[]'::jsonb) FROM (SELECT ${projection} AS row FROM public."${table}" ${legacyFilter(table)} ORDER BY ${projection}::text) sub;`,
+        `SELECT COALESCE(jsonb_agg("snapshot_row" ORDER BY "snapshot_row"::text), '[]'::jsonb) FROM (SELECT ${projection} AS "snapshot_row" FROM public."${table}" AS "source" ${legacyFilter(table)}) AS "snapshot";`,
       );
       snapshot[table] = raw === '' ? [] : JSON.parse(raw);
     }
@@ -283,6 +310,7 @@ export async function runCandidateImageRehearsal({
     while (Date.now() < deadline) {
       try {
         const response = await fetch(`${origin}/health/ready`, {
+          redirect: 'manual',
           signal: AbortSignal.timeout(3000),
         });
         if (response.status === 200) {
@@ -297,14 +325,15 @@ export async function runCandidateImageRehearsal({
     throw new Error(`Timed out waiting for ${origin} readiness`);
   }
 
-  async function bearer(path, { method = 'GET', body, headers = {} } = {}) {
-    const response = await fetch(`${candidateOrigin}${path}`, {
+  async function bearer(origin, path, { method = 'GET', body, headers } = {}) {
+    const response = await fetch(`${origin}${path}`, {
       method,
+      redirect: 'manual',
       headers: {
         authorization: `Bearer ${agent.token}`,
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-        ...headers,
+        ...(headers ?? {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(10_000),
@@ -350,82 +379,87 @@ export async function runCandidateImageRehearsal({
     TRUSTED_PROXIES: '',
   });
 
-  writeFileSync(
-    composeFile,
-    JSON.stringify(
-      {
-        services: {
-          postgres: {
-            image: POSTGRES_IMAGE,
-            user: 'postgres',
-            restart: 'no',
-            environment: {
-              POSTGRES_USER: 'arkebraid_runtime',
-              POSTGRES_DB: SOURCE_DATABASE,
-              POSTGRES_PASSWORD: sourcePassword,
+  function writeComposeFile() {
+    writeFileSync(
+      composeFile,
+      JSON.stringify(
+        {
+          services: {
+            postgres: {
+              image: POSTGRES_IMAGE,
+              user: 'postgres',
+              restart: 'no',
+              environment: {
+                POSTGRES_USER: 'arkebraid_runtime',
+                POSTGRES_DB: SOURCE_DATABASE,
+                POSTGRES_PASSWORD: sourcePassword,
+              },
+              volumes: ['source-data:/var/lib/postgresql'],
+              healthcheck: postgresHealthcheck(
+                'arkebraid_runtime',
+                SOURCE_DATABASE,
+              ),
+              stop_grace_period: '10s',
             },
-            volumes: ['source-data:/var/lib/postgresql'],
-            healthcheck: postgresHealthcheck(
-              'arkebraid_runtime',
-              SOURCE_DATABASE,
-            ),
-            stop_grace_period: '10s',
-          },
-          restore_postgres: {
-            image: POSTGRES_IMAGE,
-            user: 'postgres',
-            restart: 'no',
-            environment: {
-              POSTGRES_USER: 'postgres',
-              POSTGRES_DB: 'postgres',
-              POSTGRES_PASSWORD: adminPassword,
+            restore_postgres: {
+              image: POSTGRES_IMAGE,
+              user: 'postgres',
+              restart: 'no',
+              environment: {
+                POSTGRES_USER: 'postgres',
+                POSTGRES_DB: 'postgres',
+                POSTGRES_PASSWORD: adminPassword,
+              },
+              volumes: ['restore-data:/var/lib/postgresql'],
+              healthcheck: postgresHealthcheck('postgres', 'postgres'),
+              stop_grace_period: '10s',
             },
-            volumes: ['restore-data:/var/lib/postgresql'],
-            healthcheck: postgresHealthcheck('postgres', 'postgres'),
-            stop_grace_period: '10s',
-          },
-          app: {
-            image: RELEASED_IMAGE,
-            pull_policy: 'never',
-            init: true,
-            read_only: true,
-            restart: 'no',
-            environment: {
-              ...appEnvironment(sourceUrl, sourceOrigin),
-              DATABASE_MIGRATION_MODE: 'startup',
+            app: {
+              image: RELEASED_IMAGE,
+              pull_policy: 'never',
+              init: true,
+              read_only: true,
+              restart: 'no',
+              environment: {
+                ...appEnvironment(sourceUrl, sourceOrigin),
+                DATABASE_MIGRATION_MODE: 'startup',
+              },
+              depends_on: { postgres: { condition: 'service_healthy' } },
+              ports: [`127.0.0.1:${sourcePort}:3000`],
+              healthcheck: readyHealthcheck,
+              stop_grace_period: '10s',
             },
-            depends_on: { postgres: { condition: 'service_healthy' } },
-            ports: [`127.0.0.1:${sourcePort}:3000`],
-            healthcheck: readyHealthcheck,
-            stop_grace_period: '10s',
-          },
-          candidate_app: {
-            image: candidateId,
-            pull_policy: 'never',
-            init: true,
-            read_only: true,
-            restart: 'no',
-            environment: {
-              ...appEnvironment(restoreUrl, candidateOrigin),
-              DATABASE_MIGRATION_MODE: 'separate',
+            candidate_app: {
+              image: candidateId,
+              pull_policy: 'never',
+              init: true,
+              read_only: true,
+              restart: 'no',
+              environment: {
+                ...appEnvironment(restoreUrl, candidateOrigin),
+                DATABASE_MIGRATION_MODE: 'separate',
+              },
+              depends_on: {
+                restore_postgres: { condition: 'service_healthy' },
+              },
+              ports: [`127.0.0.1:${candidatePort}:3000`],
+              healthcheck: readyHealthcheck,
+              stop_grace_period: '10s',
             },
-            depends_on: { restore_postgres: { condition: 'service_healthy' } },
-            ports: [`127.0.0.1:${candidatePort}:3000`],
-            healthcheck: readyHealthcheck,
-            stop_grace_period: '10s',
           },
+          volumes: { 'source-data': {}, 'restore-data': {} },
         },
-        volumes: { 'source-data': {}, 'restore-data': {} },
-      },
-      null,
-      2,
-    ) + '\n',
-    { mode: 0o600 },
-  );
+        null,
+        2,
+      ) + '\n',
+      { mode: 0o600 },
+    );
+  }
 
-  let sourceContainer;
-  let restoreContainer;
-  let agent;
+  function record(name) {
+    receipt.checks.push(name);
+    log(name);
+  }
 
   async function rehearsal() {
     // 1. Prove the pulled released image is the reviewed immutable artifact.
@@ -482,7 +516,8 @@ export async function runCandidateImageRehearsal({
     await waitReady(sourceOrigin);
     record('started the disposable synthetic source on the released image');
 
-    // 3. Provision real owner and read identity through the released image.
+    // 3. Provision the real owner credential and a named Read identity through
+    //    the released image, then register the issued token for redaction.
     const seed = JSON.parse(
       compose([
         'exec',
@@ -497,6 +532,8 @@ export async function runCandidateImageRehearsal({
         'seed',
       ]).stdout,
     );
+    const workspaceId = uuid(seed.workspaceId, 'seeded workspace id');
+    const ownerId = uuid(seed.ownerId, 'seeded owner id');
     compose(
       [
         'exec',
@@ -527,61 +564,53 @@ export async function runCandidateImageRehearsal({
       ]).stdout,
     );
     assert.equal(agent.ok, true, 'The read identity is created');
-    record('provisioned a real owner session and a named Read identity');
+    const agentPrincipalId = uuid(agent.principalId, 'agent principal id');
+    secret(agent.token);
+    record('provisioned a real owner credential and a named Read identity');
 
-    // 4. Seed legacy business rows with the released schema.
+    // 4. Seed the representative released rows with the released schema.
     psql(
       sourceContainer,
       SOURCE_DATABASE,
       `
         INSERT INTO public.projects (id, workspace_id, name, description, next_task_number)
-        VALUES ('${projectId}', '${seed.workspaceId}', 'Release rehearsal / Café', 'Created by the released image before the forward migrations.', 8);
+        VALUES ('${projectId}', '${workspaceId}', 'Release rehearsal / Café', 'Created by the released image before the forward migrations.', 8);
         INSERT INTO public.projects (id, workspace_id, name, description, next_task_number)
-        VALUES ('${foreignProjectId}', '${seed.workspaceId}', 'Release rehearsal / Fremde', 'Untouched foreign project.', 1);
+        VALUES ('${foreignProjectId}', '${workspaceId}', 'Release rehearsal / Fremde', 'Untouched foreign project.', 1);
         INSERT INTO public.project_access (workspace_id, project_id, principal_id, level)
-        VALUES ('${seed.workspaceId}', '${projectId}', '${agent.principalId}', 'read');
+        VALUES ('${workspaceId}', '${projectId}', '${agentPrincipalId}', 'read');
         INSERT INTO public.tasks (id, workspace_id, project_id, number, position, title, description, created_by_id)
-        VALUES ('${taskId}', '${seed.workspaceId}', '${projectId}', 1, 0, 'Released image task', 'Created before the forward migrations.', '${seed.ownerId}');
+        VALUES ('${taskId}', '${workspaceId}', '${projectId}', 1, 0, 'Released image task', 'Created before the forward migrations.', '${ownerId}');
         INSERT INTO public.claims (generation, workspace_id, project_id, task_id, principal_id, state, closed_at, closed_by_id)
-        VALUES ('${generation}', '${seed.workspaceId}', '${projectId}', '${taskId}', '${seed.ownerId}', 'released', now(), '${seed.ownerId}');
-        INSERT INTO public.task_progress (id, workspace_id, project_id, task_id, generation, author_id, kind, note)
-        VALUES ('${progressId}', '${seed.workspaceId}', '${projectId}', '${taskId}', '${generation}', '${seed.ownerId}', 'result', 'Released image durable result.');
-        INSERT INTO public.task_external_links
-          (id, workspace_id, project_id, task_id, progress_id, provider, kind, repo_owner, repo_name, external_ref, url, title, cached_state, cached_synced_at, created_at, created_by_id)
-        VALUES ('${linkId}', '${seed.workspaceId}', '${projectId}', '${taskId}', '${progressId}', 'github', 'pull_request', 'example', 'example', '123', 'https://github.com/Example/Example/pull/123', 'Prior PR', 'merged', '2026-01-02T03:04:05.123800Z', '2026-01-02T03:04:04.123900Z', '${seed.ownerId}');
-        INSERT INTO public.task_external_links
-          (id, workspace_id, project_id, task_id, progress_id, provider, kind, url, label, created_by_id)
-        VALUES ('${artifactId}', '${seed.workspaceId}', '${projectId}', '${taskId}', '${progressId}', 'https', 'document_url', 'https://fixture.invalid/prior-artifact', 'Published artifact', '${seed.ownerId}');
-        INSERT INTO public.questions (id, workspace_id, project_id, task_id, requester_id, addressee_id, text, choices, state, version, answer_revision)
-        VALUES ('${questionId}', '${seed.workspaceId}', '${projectId}', '${taskId}', '${seed.ownerId}', '${seed.ownerId}', 'Released image question', '[]', 'answered', 2, 1);
-        INSERT INTO public.answer_revisions (workspace_id, project_id, question_id, revision, question_version, author_id, answer)
-        VALUES ('${seed.workspaceId}', '${projectId}', '${questionId}', 1, 2, '${seed.ownerId}', 'Released image answer');
-        INSERT INTO public.decisions (id, workspace_id, project_id, title, created_by_id)
-        VALUES ('${decisionId}', '${seed.workspaceId}', '${projectId}', 'Released image decision', '${seed.ownerId}');
-        INSERT INTO public.decision_revisions (decision_id, workspace_id, project_id, revision, title, author_id)
-        VALUES ('${decisionId}', '${seed.workspaceId}', '${projectId}', 1, 'Released image decision', '${seed.ownerId}');
-        INSERT INTO public.decision_events (decision_id, workspace_id, project_id, event, revision, state, actor_id)
-        VALUES ('${decisionId}', '${seed.workspaceId}', '${projectId}', 'proposed', 1, 'proposed', '${seed.ownerId}');
-        INSERT INTO public.decision_revision_links (decision_id, workspace_id, project_id, revision, task_id)
-        VALUES ('${decisionId}', '${seed.workspaceId}', '${projectId}', 1, '${taskId}');
+        VALUES ('${generation}', '${workspaceId}', '${projectId}', '${taskId}', '${ownerId}', 'released', now(), '${ownerId}');
       `,
     );
-    record(
-      'seeded legacy project, task, claim, links, question and decision rows',
-    );
+    record('seeded the representative released project, Read grant and task');
 
-    // 5. Prove the released runtime serves the owner session and the old task.
-    const sourceClient = new RuntimeClient(sourceOrigin);
-    const sourceLogin = await sourceClient.login(ownerLogin, ownerPassword);
+    // 5. Prove the old named Read identity really reads before the restore.
+    const sourceMe = await bearer(sourceOrigin, '/api/v1/me');
     assert.equal(
-      sourceLogin.principal.id,
-      seed.ownerId,
-      'The released runtime resolves the seeded owner session',
+      sourceMe.status,
+      200,
+      'The released runtime authorizes the named Read identity',
     );
-    await sourceClient.project(projectId);
-    record(
-      'proved the released runtime serves the owner session and old project',
+    assert.equal(
+      sourceMe.json.principal.id,
+      agentPrincipalId,
+      'The released runtime resolves the named Read identity',
     );
+    const sourceTask = await bearer(sourceOrigin, `/api/v1/tasks/${taskId}`);
+    assert.equal(
+      sourceTask.status,
+      200,
+      'The released runtime serves the seeded old task to the Read identity',
+    );
+    assert.equal(
+      sourceTask.json.id,
+      taskId,
+      'The released runtime serves the old task identity',
+    );
+    record('proved the old named Read identity against the released runtime');
 
     // 6. Capture the released ledger, preserved state and private checkpoint.
     const sourceLedger = ledger(sourceContainer, SOURCE_DATABASE);
@@ -622,10 +651,11 @@ export async function runCandidateImageRehearsal({
       'restore_postgres',
     ]);
     restoreContainer = container('restore_postgres');
-    assert.notEqual(
-      restoreContainer,
-      sourceContainer,
-      'The restore destination is an independent disposable instance',
+    assert.ok(
+      !inspect(restoreContainer).Mounts.some(
+        (mount) => mount.Name === sourceVolume,
+      ),
+      'The restore destination does not share the released source volume',
     );
     restoreDatabase({
       container: restoreContainer,
@@ -648,13 +678,13 @@ export async function runCandidateImageRehearsal({
         'run',
         '--rm',
         '--name',
-        `${project}-migrate`,
+        `${project}-${MIGRATION_SERVICE}`,
         '--network',
         `${project}_default`,
         '--label',
-        `com.docker.compose.project=${project}`,
+        `${PROJECT_LABEL}=${project}`,
         '--label',
-        'com.docker.compose.service=rehearsal-migrate',
+        `${SERVICE_LABEL}=${MIGRATION_SERVICE}`,
         '--env',
         `DATABASE_URL=${migrationUrl}`,
         '--env',
@@ -727,7 +757,8 @@ export async function runCandidateImageRehearsal({
     );
     record('provisioned the standard runtime role on the restored destination');
 
-    // 10. Prove the preserved released state and the default projection.
+    // 10. Prove the preserved released state, the published ledger rows and
+    //     the explicit null estimate default on the restored destination.
     const restoredSnapshot = legacySnapshot(
       restoreContainer,
       RESTORED_DATABASE,
@@ -735,12 +766,21 @@ export async function runCandidateImageRehearsal({
     assert.deepEqual(
       restoredSnapshot,
       sourceSnapshot,
-      'The released business state is preserved byte-for-byte apart from the documented projection',
+      'The released business state is preserved apart from the documented projection',
     );
     assert.deepEqual(
       restoredSnapshot[LEDGER_TABLE],
       sourceSnapshot[LEDGER_TABLE],
       'The published migration ledger rows are preserved exactly',
+    );
+    assert.equal(
+      scalar(
+        restoreContainer,
+        RESTORED_DATABASE,
+        `SELECT (estimate_minutes IS NULL)::text FROM public.tasks WHERE id = '${taskId}';`,
+      ),
+      'true',
+      'The restored old task keeps the explicit null estimate default',
     );
     receipt.restored = {
       database: RESTORED_DATABASE,
@@ -771,7 +811,8 @@ export async function runCandidateImageRehearsal({
     receipt.candidateImageId = candidateId;
     record('served the restored state with the exact built candidate image');
 
-    // 12. Prove the candidate serves the old owner session.
+    // 12. Reauthenticate the owner against the candidate. This is a fresh
+    //     credential exchange, not a claim that a browser session survived.
     const candidateClient = new RuntimeClient(candidateOrigin);
     const candidateLogin = await candidateClient.login(
       ownerLogin,
@@ -779,43 +820,54 @@ export async function runCandidateImageRehearsal({
     );
     assert.equal(
       candidateLogin.principal.id,
-      seed.ownerId,
-      'The candidate resolves the restored owner session',
+      ownerId,
+      'The candidate reauthenticates the restored owner credential',
     );
     await candidateClient.project(projectId);
-    record(
-      'proved the candidate serves the restored owner session and project',
-    );
+    record('reauthenticated the owner credential against the candidate');
 
     // 13. Prove authorized old reads under the exact candidate image.
-    const me = await bearer('/api/v1/me');
+    const me = await bearer(candidateOrigin, '/api/v1/me');
     assert.equal(
       me.status,
       200,
-      'The candidate authorizes the restored identity',
+      'The candidate authorizes the restored Read identity',
     );
     assert.equal(
       me.json.principal.id,
-      agent.principalId,
+      agentPrincipalId,
       'The candidate resolves the restored Read identity',
     );
-    const task = await bearer(`/api/v1/tasks/${taskId}`);
+    const task = await bearer(candidateOrigin, `/api/v1/tasks/${taskId}`);
     assert.equal(
       task.status,
       200,
       'The candidate serves the restored old task',
     );
-    assert.equal(
-      task.json.id,
-      taskId,
-      'The candidate serves the old task identity',
-    );
+    assert.equal(task.json.id, taskId, 'The candidate serves the old task');
     assert.equal(
       Object.hasOwn(task.json, 'estimate_minutes'),
       false,
       'The old task keeps the frozen default projection',
     );
-    const foreign = await bearer(`/api/v1/projects/${foreignProjectId}`);
+    const planning = await bearer(
+      candidateOrigin,
+      `/api/v1/tasks/${taskId}/planning`,
+    );
+    assert.equal(
+      planning.status,
+      200,
+      'The candidate serves the restored task planning projection',
+    );
+    assert.equal(
+      planning.json.estimate_minutes,
+      null,
+      'The restored old task reports the explicit null planning default',
+    );
+    const foreign = await bearer(
+      candidateOrigin,
+      `/api/v1/projects/${foreignProjectId}`,
+    );
     assert.equal(
       foreign.status,
       404,
@@ -824,11 +876,14 @@ export async function runCandidateImageRehearsal({
     record('proved authorized old reads and the frozen default projection');
 
     // 14. Prove the owner-only project import boundary under the candidate.
-    const exported = await bearer(`/api/v1/projects/${projectId}/export`);
+    const exported = await bearer(
+      candidateOrigin,
+      `/api/v1/projects/${projectId}/export`,
+    );
     assert.equal(
       exported.status,
       200,
-      'The candidate exports the restored project as the released owner',
+      'The candidate exports the restored project as the Read identity',
     );
     assert.equal(
       exported.json.schema_version,
@@ -840,10 +895,10 @@ export async function runCandidateImageRehearsal({
       false,
       'The default project export does not widen to the decision graph',
     );
-    const imported = await bearer('/api/v1/projects/import', {
+    const imported = await bearer(candidateOrigin, '/api/v1/projects/import', {
       method: 'POST',
       body: { bundle: exported.json },
-      headers: { 'idempotency-key': randomUUID() },
+      headers: { 'idempotency-key': uuid(randomUUID(), 'idempotency key') },
     });
     assert.equal(
       imported.status,
@@ -866,55 +921,185 @@ export async function runCandidateImageRehearsal({
       'The released source state is unchanged after the rehearsal',
     );
     record('proved the released source and its checkpoint are untouched');
-
-    return receipt;
   }
 
-  function record(name) {
-    receipt.checks.push(name);
-    log(name);
+  // Cleanup proof. A failed `compose down`, listing or inspection is never
+  // treated as evidence of success: the receipt records the observed exit and
+  // only a positive listing of this project's labeled resources is accepted.
+  function tryList(args) {
+    const result = command('docker', args, { allowFailure: true });
+    if (result.error || result.status !== 0) {
+      return {
+        problem: `${args.join(' ')} exited ${
+          result.signal ?? result.status
+        } ${scrub(result.stderr ?? '')}`,
+      };
+    }
+    return {
+      lines: result.stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean),
+    };
   }
 
-  let failure;
-  try {
-    await rehearsal();
-  } catch (error) {
-    failure = error;
-  }
-
-  // Best-effort cleanup, limited to this random Compose project and its
-  // labeled one-off migration container.
-  compose(['down', '--volumes', '--remove-orphans'], { allowFailure: true });
-  command('docker', ['rm', '--force', `${project}-migrate`], {
-    allowFailure: true,
-  });
-  const remaining = command(
-    'docker',
-    [
+  function removeFixtureContainers(problems) {
+    const listed = tryList([
       'ps',
       '-a',
       '--filter',
-      `label=com.docker.compose.project=${project}`,
+      `label=${PROJECT_LABEL}=${project}`,
       '--format',
       '{{.ID}}',
-    ],
-    { allowFailure: true },
-  ).stdout.trim();
-  rmSync(directory, { recursive: true, force: true });
-  receipt.cleanup = {
-    project,
-    containersRemaining: remaining === '' ? 0 : remaining.split('\n').length,
-  };
-  if (remaining !== '') {
-    const cleanupError = new Error(
-      `Rehearsal containers remain after cleanup: ${remaining}`,
-    );
-    if (failure) {
-      console.error(scrub(cleanupError.message));
-    } else {
-      failure = cleanupError;
+    ]);
+    if (listed.problem) {
+      problems.push(`container listing failed: ${listed.problem}`);
+      return;
+    }
+    for (const id of listed.lines) {
+      let labels;
+      try {
+        labels = inspect(id)?.Config?.Labels ?? {};
+      } catch (error) {
+        problems.push(`container inspection failed: ${scrub(error.message)}`);
+        continue;
+      }
+      if (
+        labels[PROJECT_LABEL] !== project ||
+        !FIXTURE_SERVICES.has(labels[SERVICE_LABEL])
+      ) {
+        problems.push(`refused to remove a foreign container ${id}`);
+        continue;
+      }
+      const removed = command('docker', ['rm', '--force', id], {
+        allowFailure: true,
+      });
+      if (removed.error || removed.status !== 0) {
+        problems.push(
+          `removal of ${id} exited ${removed.signal ?? removed.status}`,
+        );
+      }
     }
   }
-  if (failure) throw failure;
+
+  function matchNames(expected, listing, label, problems) {
+    if (listing.problem) {
+      problems.push(`${label} listing failed: ${listing.problem}`);
+      return [];
+    }
+    return listing.lines.filter((name) => expected.includes(name));
+  }
+
+  function cleanupResources() {
+    const problems = [];
+    const downArgs = ['compose', '--project-name', project];
+    if (composeFile) downArgs.push('--file', composeFile);
+    downArgs.push('down', '--volumes', '--remove-orphans');
+    // A missing generated file means nothing was ever created, so Compose is
+    // never invoked without the fixture file.
+    const down = composeFile
+      ? command('docker', downArgs, { allowFailure: true })
+      : { status: 0, signal: null };
+    const downExit = down.signal ?? down.status;
+
+    removeFixtureContainers(problems);
+
+    // Best effort: drop the pulled released image reference so this fixture
+    // leaves no new public artifact reference behind. A reference shared with
+    // another local image is reported but never fails the rehearsal.
+    const imageRemoval = command('docker', ['image', 'rm', RELEASED_IMAGE], {
+      allowFailure: true,
+    });
+    const releasedImageRemoved =
+      !imageRemoval.error && imageRemoval.status === 0;
+
+    const containers = tryList([
+      'ps',
+      '-a',
+      '--filter',
+      `label=${PROJECT_LABEL}=${project}`,
+      '--format',
+      '{{.ID}}',
+    ]);
+    const volumes = tryList(['volume', 'ls', '--format', '{{.Name}}']);
+    const networks = tryList(['network', 'ls', '--format', '{{.Name}}']);
+
+    if (containers.problem) {
+      problems.push(`container listing failed: ${containers.problem}`);
+    }
+    const remainingContainers = containers.lines ?? [];
+    const remainingVolumes = matchNames(
+      [sourceVolume, restoreVolume],
+      volumes,
+      'volume',
+      problems,
+    );
+    const remainingNetworks = matchNames(
+      [defaultNetwork],
+      networks,
+      'network',
+      problems,
+    );
+    if (remainingContainers.length > 0) {
+      problems.push(`containers remain: ${remainingContainers.join(', ')}`);
+    }
+    if (remainingVolumes.length > 0) {
+      problems.push(`volumes remain: ${remainingVolumes.join(', ')}`);
+    }
+    if (remainingNetworks.length > 0) {
+      problems.push(`networks remain: ${remainingNetworks.join(', ')}`);
+    }
+
+    return {
+      project,
+      composeDownExit: downExit,
+      containersRemaining: containers.lines ? remainingContainers.length : null,
+      volumesRemaining: volumes.lines ? remainingVolumes.length : null,
+      networksRemaining: networks.lines ? remainingNetworks.length : null,
+      releasedImageRemoved,
+      problems,
+    };
+  }
+
+  let failure;
+  let cleanup = { project, problems: ['cleanup did not run'] };
+  try {
+    directory = mkdtempSync(join(tmpdir(), 'arkebraid-wp17-rehearsal-'));
+    composeFile = join(directory, 'compose.json');
+    archive = join(directory, 'released-checkpoint.dump');
+    [sourcePort, candidatePort] = await distinctLoopbackPorts();
+    sourceOrigin = `http://127.0.0.1:${sourcePort}`;
+    candidateOrigin = `http://127.0.0.1:${candidatePort}`;
+    writeComposeFile();
+    await rehearsal();
+  } catch (error) {
+    failure = error;
+  } finally {
+    try {
+      cleanup = cleanupResources();
+      if (directory) rmSync(directory, { recursive: true, force: true });
+    } catch (error) {
+      cleanup = {
+        ...cleanup,
+        problems: [...(cleanup.problems ?? []), scrub(error.message)],
+      };
+    }
+  }
+  receipt.cleanup = cleanup;
+
+  if (failure) {
+    // Never mask the original failure; report cleanup problems separately.
+    if (cleanup.problems.length > 0) {
+      console.error(
+        scrub(`Rehearsal cleanup problems: ${cleanup.problems.join('; ')}`),
+      );
+    }
+    throw failure;
+  }
+  if (cleanup.problems.length > 0) {
+    throw new Error(
+      `Rehearsal cleanup failed: ${scrub(cleanup.problems.join('; '))}`,
+    );
+  }
   return receipt;
 }
