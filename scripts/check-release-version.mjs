@@ -336,6 +336,14 @@ export const WORKFLOW_BUILD_TYPE =
   'https://actions.github.io/buildtypes/workflow/v1';
 // The reviewed release notes live at a repository path derived from the tag.
 export const RELEASE_NOTES_DIRECTORY = 'docs/releases';
+// The published workspace packages are scoped to the product name @arkebraid
+// (packages/* and apps/*), which is not the GitHub owner, so the npm scope is a
+// literal and must not be derived from the repository slug.
+export const PRODUCT_NPM_SCOPE = 'pkg:npm/%40arkebraid/';
+// An image configuration is a few KiB. The bound keeps a hostile or corrupt
+// registry response from being buffered or parsed unbounded.
+export const BLOB_MAX_BYTES = 8 * 1024 * 1024;
+export const BLOB_MAX_REDIRECTS = 5;
 // The only beta tag the release workflow may publish. A future reviewed policy
 // change is required before any other beta tag can be published.
 export const AUTHORISED_BETA_TAGS = Object.freeze(['v1.0.0-beta.1']);
@@ -505,11 +513,12 @@ export function assertReleaseSpdxDocument(document, digest) {
   }
   // The inventory must contain this repository's own workspace packages. A
   // generic base image, a different project or an empty scan does not prove
-  // that the published image was built from the checked-out revision.
-  const workspace = `pkg:npm/%40${CANONICAL_REPOSITORY.split('/')[0].toLowerCase()}/`;
-  if (!purls.some((locator) => locator.startsWith(workspace))) {
+  // that the published image was built from the checked-out revision. The
+  // scope is the literal product scope, because the workspace packages are
+  // published under @arkebraid and not under the GitHub owner name.
+  if (!purls.some((locator) => locator.startsWith(PRODUCT_NPM_SCOPE))) {
     throw new Error(
-      `The SPDX document has no ${workspace} workspace package, so it is not an inventory of this repository's own application.`,
+      `The SPDX document has no ${PRODUCT_NPM_SCOPE} workspace package, so it is not an inventory of this repository's own application.`,
     );
   }
   return {
@@ -970,27 +979,97 @@ async function registryManifest(repository, reference) {
   return { status: 200, digest, mediaType, body };
 }
 
-// Read an image configuration blob by its content digest. Blobs are served
-// directly by the registry, so redirects are followed, but the digest is the
-// content address the registry itself resolved.
+// Verify the raw image configuration bytes before anything parses them. The
+// descriptor digest is the content address the registry resolved, so the bytes
+// must hash to exactly that digest and stay within the size bound.
+export function assertBlobBytes(bytes, digest) {
+  requireDigest(digest, 'the requested image configuration digest');
+  const buffer = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
+  if (buffer.length > BLOB_MAX_BYTES) {
+    throw new Error(
+      `The image configuration is ${buffer.length} bytes, larger than the ${BLOB_MAX_BYTES}-byte limit; failing closed.`,
+    );
+  }
+  const actual = `sha256:${createHash('sha256').update(buffer).digest('hex')}`;
+  if (actual !== digest) {
+    throw new Error(
+      `The image configuration bytes hash to ${actual}, not the requested digest ${digest}; failing closed.`,
+    );
+  }
+  return buffer;
+}
+
+// Resolve one registry redirect. Only HTTPS locations are followed, and the
+// caller must drop the registry credential whenever the origin changes, so a
+// redirect can never exfiltrate the token to another host.
+export function assertBlobRedirect({ location, current }) {
+  if (typeof location !== 'string' || location.length === 0) {
+    throw new Error(
+      'The registry redirected without a location; failing closed.',
+    );
+  }
+  const base = new URL(current);
+  const next = new URL(location, base);
+  if (next.protocol !== 'https:') {
+    throw new Error(
+      `The registry redirected to the non-HTTPS location ${next.href}; failing closed.`,
+    );
+  }
+  return { url: next.href, crossOrigin: next.origin !== base.origin };
+}
+
+// Read an image configuration blob by its content digest. Blobs may be served
+// through a redirect, but only over HTTPS and never with the registry
+// credential forwarded to a different origin. The bytes are hashed and held to
+// the requested digest before they are parsed.
 async function registryBlob(repository, digest) {
   requireDigest(digest, 'the image configuration digest');
   const token = await registryToken(repository);
-  let response;
-  try {
-    response = await fetch(`https://ghcr.io/v2/${repository}/blobs/${digest}`, {
-      headers: { Authorization: `Bearer ${token}` },
-      redirect: 'follow',
-    });
-  } catch {
-    throw new Error('The registry blob could not be reached; failing closed.');
-  }
-  if (response.status !== 200) {
-    throw new Error(
-      `The registry answered HTTP ${response.status} for the image configuration ${digest}; failing closed.`,
+  let url = `https://ghcr.io/v2/${repository}/blobs/${digest}`;
+  let authorization = `Bearer ${token}`;
+  for (let hop = 0; hop <= BLOB_MAX_REDIRECTS; hop += 1) {
+    let response;
+    try {
+      response = await fetch(url, {
+        headers: authorization === null ? {} : { Authorization: authorization },
+        redirect: 'manual',
+      });
+    } catch {
+      throw new Error(
+        'The registry blob could not be reached; failing closed.',
+      );
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const redirect = assertBlobRedirect({
+        location: response.headers.get('location'),
+        current: url,
+      });
+      if (redirect.crossOrigin) authorization = null;
+      url = redirect.url;
+      continue;
+    }
+    if (response.status !== 200) {
+      throw new Error(
+        `The registry answered HTTP ${response.status} for the image configuration ${digest}; failing closed.`,
+      );
+    }
+    const declared = Number(
+      response.headers.get('content-length') ?? Number.NaN,
     );
+    if (Number.isFinite(declared) && declared > BLOB_MAX_BYTES) {
+      throw new Error(
+        `The registry declared ${declared} bytes for the image configuration ${digest}, larger than the ${BLOB_MAX_BYTES}-byte limit; failing closed.`,
+      );
+    }
+    const bytes = assertBlobBytes(
+      Buffer.from(await response.arrayBuffer()),
+      digest,
+    );
+    return bytes.toString('utf8');
   }
-  return response.text();
+  throw new Error(
+    `The image configuration ${digest} redirected more than ${BLOB_MAX_REDIRECTS} times; failing closed.`,
+  );
 }
 
 function imageRepository() {

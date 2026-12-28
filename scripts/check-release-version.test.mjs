@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -33,17 +35,21 @@ import {
   assertResolvedDigest,
   assertSingleManifest,
   assertTagPeelsToCommit,
+  assertBlobBytes,
+  assertBlobRedirect,
   betaNotesPath,
   classifyReleaseTag,
   classifyReleaseVersion,
   digestHex,
   requireDigest,
   requireHexSha,
+  BLOB_MAX_BYTES,
   CANONICAL_IMAGE,
   CANONICAL_REPOSITORY,
   INTOTO_PAYLOAD_TYPE,
   INTOTO_STATEMENT_TYPE,
   OIDC_ISSUER,
+  PRODUCT_NPM_SCOPE,
   PROVENANCE_PREDICATE,
   RELEASE_NOTES_DIRECTORY,
   RELEASE_WORKFLOW_PATH,
@@ -329,6 +335,9 @@ const DIGEST = `sha256:${'c'.repeat(64)}`;
 const OTHER_DIGEST = `sha256:${'d'.repeat(64)}`;
 
 const OWNER = CANONICAL_REPOSITORY.split('/')[0].toLowerCase();
+// The published workspace packages are scoped to the product name, not the
+// GitHub owner, so the fixture uses the same literal scope the guard requires.
+const WORKSPACE_PURL = `${PRODUCT_NPM_SCOPE}server@1.0.0-beta.1`;
 const TAG = 'v1.0.0-beta.1';
 const REF = `refs/tags/${TAG}`;
 const REVISION = 'e'.repeat(40);
@@ -357,7 +366,7 @@ const spdxDocument = (overrides = {}) => ({
       externalRefs: [
         {
           referenceType: 'purl',
-          referenceLocator: `pkg:npm/%40${OWNER}/server@1.0.0-beta.1`,
+          referenceLocator: WORKSPACE_PURL,
         },
       ],
     },
@@ -941,6 +950,143 @@ test('binds the SPDX document, the signature and the provenance to the digest', 
         image: CANONICAL_IMAGE,
       }),
     /not SPDX-2.3/,
+  );
+});
+
+// The retained SBOM is the real Syft inventory of an actually published image,
+// captured read-only from the pinned supply-chain evidence. It is the only
+// honest positive for the inventory check, because a synthetic fixture can only
+// assert the shape this script expects.
+const RETAINED_SBOM = fileURLToPath(
+  new URL(
+    '../../evidence/WP17/301f10187726eddd9e347a07bf320a088ec6f395/supply-chain/released-verified-image.spdx.json',
+    import.meta.url,
+  ),
+);
+const RETAINED_SBOM_DIGEST =
+  'sha256:2e0872e79988f0bae9f2cace9607ba1aaf608fbe3e87addd5e4276efd6f0d7c5';
+
+test(
+  'accepts the retained real published-image inventory and rejects a wrong namespace',
+  { skip: !existsSync(RETAINED_SBOM) && 'retained SBOM evidence not present' },
+  () => {
+    const document = JSON.parse(readFileSync(RETAINED_SBOM, 'utf8'));
+    assert.equal(document.spdxVersion, 'SPDX-2.3');
+    const summary = assertReleaseSpdxDocument(document, RETAINED_SBOM_DIGEST);
+    assert.equal(summary.packages, 382);
+    assert.equal(summary.application, 291);
+    assert.equal(summary.operatingSystem, 89);
+
+    // The real inventory names the product scope, never the GitHub owner, so a
+    // document whose only workspace package uses the owner scope is rejected.
+    const ownerScoped = structuredClone(document);
+    for (const entry of ownerScoped.packages) {
+      for (const reference of entry.externalRefs ?? []) {
+        if (reference.referenceLocator?.startsWith(PRODUCT_NPM_SCOPE)) {
+          reference.referenceLocator = reference.referenceLocator.replace(
+            PRODUCT_NPM_SCOPE,
+            `pkg:npm/%40${OWNER}/`,
+          );
+        }
+      }
+    }
+    assert.throws(
+      () => assertReleaseSpdxDocument(ownerScoped, RETAINED_SBOM_DIGEST),
+      new RegExp(
+        `no ${PRODUCT_NPM_SCOPE.replace('/', '\\/')} workspace package`,
+      ),
+    );
+
+    // An unrelated project's namespace is not this repository's application.
+    const foreign = structuredClone(document);
+    for (const entry of foreign.packages) {
+      for (const reference of entry.externalRefs ?? []) {
+        if (reference.referenceLocator?.startsWith(PRODUCT_NPM_SCOPE)) {
+          reference.referenceLocator = reference.referenceLocator.replace(
+            PRODUCT_NPM_SCOPE,
+            'pkg:npm/%40someone-else/',
+          );
+        }
+      }
+    }
+    assert.throws(
+      () => assertReleaseSpdxDocument(foreign, RETAINED_SBOM_DIGEST),
+      /is not an inventory of this repository's own application/,
+    );
+  },
+);
+
+test('rejects a synthetic inventory that names no product workspace package', () => {
+  // Swap the product workspace package for an unrelated npm dependency, so the
+  // inventory still has npm and deb packages and only the product-scope
+  // requirement can fail.
+  const withoutProduct = spdxDocument({
+    packages: spdxDocument().packages.map((entry) => ({
+      ...entry,
+      externalRefs: entry.externalRefs?.map((reference) =>
+        reference.referenceLocator?.startsWith(PRODUCT_NPM_SCOPE)
+          ? { ...reference, referenceLocator: 'pkg:npm/zod@4.6.7' }
+          : reference,
+      ),
+    })),
+  });
+  assert.throws(
+    () => assertReleaseSpdxDocument(withoutProduct, DIGEST),
+    new RegExp(`no ${PRODUCT_NPM_SCOPE.replace('/', '\\/')} workspace package`),
+  );
+});
+
+test('verifies raw image configuration bytes against the descriptor digest', () => {
+  const config = Buffer.from('{"os":"linux"}');
+  const digest = `sha256:${createHash('sha256').update(config).digest('hex')}`;
+  assert.equal(
+    assertBlobBytes(config, digest).toString('utf8'),
+    '{"os":"linux"}',
+  );
+
+  // A body that does not hash to the requested descriptor digest is rejected
+  // before anything parses it.
+  assert.throws(
+    () => assertBlobBytes(Buffer.from('{"os":"windows"}'), digest),
+    /bytes hash to sha256:[0-9a-f]{64}, not the requested digest/,
+  );
+  assert.throws(
+    () => assertBlobBytes(config, `sha256:${'0'.repeat(64)}`),
+    /not the requested digest/,
+  );
+  assert.throws(
+    () => assertBlobBytes(Buffer.alloc(BLOB_MAX_BYTES + 1), digest),
+    /larger than the \d+-byte limit/,
+  );
+  assert.throws(
+    () => assertBlobBytes(config, 'not-a-digest'),
+    /must be a lowercase sha256 digest/,
+  );
+});
+
+test('follows only HTTPS registry redirects and never carries the credential', () => {
+  const current = 'https://ghcr.io/v2/abbottis/arkebraid/blobs/sha256:abc';
+  assert.deepEqual(
+    assertBlobRedirect({ location: '/v2/other/blobs/sha256:abc', current }),
+    { url: 'https://ghcr.io/v2/other/blobs/sha256:abc', crossOrigin: false },
+  );
+  const cross = assertBlobRedirect({
+    location: 'https://cdn.example.net/blob',
+    current,
+  });
+  assert.equal(cross.crossOrigin, true);
+  assert.equal(cross.url, 'https://cdn.example.net/blob');
+  assert.throws(
+    () => assertBlobRedirect({ location: 'http://ghcr.io/v2/x', current }),
+    /non-HTTPS location/,
+  );
+  assert.throws(
+    () => assertBlobRedirect({ location: null, current }),
+    /redirected without a location/,
+  );
+  assert.throws(
+    () => assertBlobRedirect({ location: '', current }),
+    /redirected without a location/,
   );
 });
 
