@@ -83,12 +83,16 @@ exist before its token and grant.
       grant only, so writer A can claim the unassigned task; writer B is
       reached by reassignment and needs no pull. Keep credentials outside the
       checkout and out of command lines, logs and repository files.
-- [ ] Build and register a separate stdio MCP client for each writer, using
-      the [adapter registration](../../docs/MCP_ADAPTER.md#run-from-pi) and
-      the [compatibility matrix](../../docs/AGENT_COMPATIBILITY.md). Select
-      the `planning` or `full` profile because `manage_task_reference` is not
-      in `core`, and keep the token and profile as protected environment
-      references, never on a command line.
+- [ ] Build and register a separate stdio MCP client for each writer. In the
+      linked [Pi registration example](../../docs/MCP_ADAPTER.md#run-from-pi)
+      replace the example's explicit `core` profile with `planning` or `full`,
+      because that `core` would override the reader's shell environment and
+      `manage_task_reference` is not registered in `core`, and set
+      `ARKEBRAID_MCP_PROFILE` on each client's adapter. Keep the literal
+      credential in the secret store while the example keeps its quoted
+      `${ARKEBRAID_API_TOKEN}` environment reference; see the
+      [compatibility matrix](../../docs/AGENT_COMPATIBILITY.md) for other
+      clients.
 - [ ] In each writer session call `get_me` and confirm the expected named
       principal, then call `get_project_context` with the project id and
       confirm the project is readable. Stop and correct the grant before any
@@ -214,11 +218,10 @@ exist before its token and grant.
       returns the reference, not the task.
 - [ ] Call `complete_task` with generation 2, the task `version` from that
       `get_task`, the same final result and an `idempotency_key`.
-- [ ] Read `get_task` and confirm `lifecycle` `done`, `active_claim` `null` and
-      the completion author is writer B. Read `list_task_progress` and confirm
-      the final result and both generations.
-- [ ] Before stopping the test instance, read the final persisted task state
-      (lifecycle, active claim and completion author) back from the instance.
+- [ ] Before stopping the test instance, read back the final persisted state:
+      call `get_task` and confirm the completion author is writer B,
+      `lifecycle` `done` and `active_claim` `null`; read `list_task_progress`
+      and confirm the final result and both generations.
 
 ### Legacy path and evidence
 
