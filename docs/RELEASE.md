@@ -61,3 +61,114 @@ notices are a dependency licence record rather than a security attestation.
 Treat the published image, its digest and any future provenance attestation as
 separate facts, and do not describe a verified digest as verified provenance.
 See the [threat model](THREAT_MODEL.md#supply-chain-a-digest-is-not-provenance).
+
+## Candidate qualification (not a release)
+
+`.github/workflows/qualify-oci.yml` is a separate, manually dispatched workflow
+that exists to gather signing and provenance evidence for one candidate. It is
+not part of publishing a version: it publishes nothing under a version tag,
+creates no release and changes no repository setting. The production release
+path above is unchanged. The `v0.3.0` image that was published before this
+workflow existed carries no verified keyless signature under the checked
+location and policy: the qualification workflow has never run, and no signature
+attesting `sha256:c64608b54dec5bbe49f56794129c869a18d3ef81ba20d3f41a4b25787331a475`
+under the `qualify-oci.yml` identity was ever produced. Its evidence must not be
+reused as signed candidate proof.
+
+The workflow is closed by construction. `workflow_dispatch` is accepted only on
+`refs/heads/main` of `abbottis/ArkeBraid`, and the required `expected_sha` input
+must equal the trusted run commit exactly; it is only compared, never checked
+out, passed to a command or used as a path. The commit must already carry a
+successful `baseline` check for that exact SHA. The protected main run is read
+from the documented workflow-run API
+(`GET /repos/abbottis/ArkeBraid/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=…`),
+which is required to return exactly one completed `success` run for that path,
+event, branch and commit, and the `baseline` check run must belong to that run's
+check suite. The check-suite endpoint is not used for this: it reports a null
+`event`, so it cannot establish the event or branch by itself. A single
+concurrency group serialises the approved namespace, and a dispatch that finds
+the namespace already present fails closed instead of publishing a second
+candidate.
+
+The candidate is built once from the checked-out commit with
+`docker buildx build --platform linux/amd64 --provenance=false --sbom=false` and
+passes the same `scripts/smoke-compose.mjs` smoke test as a release. It is then
+pushed to the private `ghcr.io/abbottis/arkebraid-qualification` namespace under
+a unique non-versioned `qualify-<run>-<attempt>` tag. After publication only the
+immutable manifest digest is used. The artifact is a **single-platform
+`linux/amd64` image manifest, not a multi-platform index**, so there is no
+index-to-child relation to assert and the digest is bound to exactly one
+platform; the workflow refuses to continue if the registry reports an index.
+
+Before anything is signed the workflow requires corroboration that the package
+is private. The repository package-listing route is not a documented endpoint, so
+absence is not inferred from it: the exact user-package endpoint must resolve the
+known public `abbottis/arkebraid` package as a public container package (an auth
+and transport control), and must then answer exactly `404` for
+`abbottis/arkebraid-qualification`. After publication the same endpoint must
+resolve the qualification package as `visibility: private`. The registry's own
+manifest bytes are hashed and must equal the candidate digest, the manifest must
+be a single-platform `linux/amd64` manifest with the expected revision label, and
+anonymous access is checked on both sides: the known public image must be
+anonymously redeemable at its exact digest (so the transport is proven), while
+the qualification image must be denied with `401` or `403`. Any other answer,
+including a token service timeout, a `5xx`, a malformed successful token or a
+`404`, fails closed instead of counting as a denial. The anonymous manifest
+request accepts the OCI index, Docker manifest-list and image-manifest media
+types, because the known public `v0.3.0` reference is an OCI index while the
+candidate is a single image manifest; a narrower `Accept` header would answer
+`404` for the index and make the transport proof meaningless. Any ambiguity,
+including an ambiguous `404` or `500`, stops the run before signing. The registry
+credential is materialised only inside the publish step, after those guards.
+
+Signing and attestation happen in a second job that holds the OIDC and
+attestation authority but does not build or verify. Syft `1.58.0` and Cosign
+`3.1.7` are downloaded from their releases and verified against the SHA256
+values pinned in the workflow. The image-derived SPDX document is generated from
+the published digest. Syft `1.58.0` emits no `documentDescribes` field, so the
+described subject is the single `DESCRIBES` relationship rather than that field:
+the guard requires exactly one such relationship, a `CONTAINER` root package
+whose `SHA256` checksum equals the candidate digest, a container purl, and
+non-empty application and operating-system package sets, so the document is a
+real image inventory and not an empty shell. The same digest is then signed
+keyless and attested twice, storing the SLSA build provenance and the SPDX
+document as GitHub attestations rather than OCI referrers. No image tar or
+artifact is uploaded between jobs, because the repository is public and Actions
+artifacts are readable by repository readers: the private image bytes stay on
+the runner and in the private package.
+
+Verification runs in a third, separate job that holds only read permissions — no
+`id-token: write`, no `attestations: write` and no `packages: write` — so no
+verification step can mint an identity or write anything. It re-checks the
+published boundary, verifies the signature against the exact certificate
+identity, OIDC issuer, workflow repository, ref, commit and trigger, and
+verifies the provenance and SPDX attestations separately with `gh attestation
+verify` using `oci://` image references, the exact signer workflow, source ref,
+source digest, OIDC issuer and the self-hosted-runner denial. Cosign prints a
+JSON **array** of signature payloads, and for an OCI bundle it rewrites each
+payload into `critical.image["docker-manifest-digest"]` plus a named
+`critical.identity["docker-reference"]`; because that rewrite is a static
+attestation which need not re-emit `Optional.Subject` or `Optional.Issuer`, the
+guard reads the array structurally and requires the candidate digest and image
+reference, while the certificate itself is authenticated by the exact CLI flags
+rather than by duplicated optional fields.
+
+It then runs negative controls against that same real evidence: the same signed
+image must be rejected under a different expected workflow identity, and the
+same real bundle must be accepted for the real digest and then rejected for a
+wrong digest claim by `cosign verify-blob-attestation --check-claims
+--type slsaprovenance1`. The bundle is taken only from the already-authenticated
+positive provenance verify result, which carries the hydrated bundle object; the
+raw attestation listing is never used, because it answers with a temporary
+signed bundle pointer instead of a bundle object and that pointer must not be
+fetched, logged or stored. The accepted case runs first, so a later rejection is
+attributable to the digest claim alone and never to a missing predicate, an
+invalid argument or a bundle format. A negative control that fails for a
+transport, timeout or resolution reason is treated as a failure of the control
+itself, not as a pass.
+
+What only a hosted run can determine: the real package visibility and anonymous
+denial, the registry's exact manifest media type, the Fulcio certificate claims,
+and the GitHub attestation store contents. Local checks cover the workflow and
+script syntax plus the guard logic against synthetic bypass attempts; they do not
+produce signing evidence.

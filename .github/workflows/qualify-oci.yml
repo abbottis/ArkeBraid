@@ -1,0 +1,403 @@
+# Qualifies exactly one candidate OCI artifact for the 1.0 supply-chain decision.
+#
+# The workflow is closed to a manual dispatch on the protected default branch and
+# is gated on the exact commit that already passed the required `baseline` check.
+# It publishes one image into the approved private GHCR namespace, signs that
+# immutable digest with the job's own OIDC identity, and only then verifies the
+# result from a separate read-only job.
+#
+# Boundaries kept here:
+#   * The repository is public, so the candidate image bytes never leave the
+#     runner or the private GHCR package. No artifact is uploaded: anything in
+#     Actions artifacts is readable by repository readers.
+#   * Only the checked immutable digest crosses job boundaries.
+#   * The build job holds `packages: write` but not `id-token: write`, so it
+#     cannot mint a signing identity. The signing job holds the OIDC and
+#     attestation authority but does not build or publish. The verification job
+#     holds no OIDC and no write permission at all.
+#   * No change to the release, CI or runtime workflows, the Dockerfile,
+#     dependencies, repository settings, secrets, roles or deployments.
+#   * The candidate tag is unique and non-versioned; the digest is the only
+#     reference used after publication.
+#   * No public package, no release, no deployment.
+
+name: Qualify candidate OCI artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: >-
+          Full 40-character commit SHA that must equal the run commit on
+          refs/heads/main. It is only compared, never checked out or executed.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  # One publication at a time for the single approved namespace. A queued
+  # dispatch then fails closed at the namespace-absence guard instead of
+  # publishing a second candidate.
+  group: qualify-oci-arkebraid-qualification
+  cancel-in-progress: false
+
+env:
+  QUALIFICATION_IMAGE: ghcr.io/abbottis/arkebraid-qualification
+  QUALIFICATION_REPOSITORY: abbottis/ArkeBraid
+  SYFT_VERSION: '1.58.0'
+  SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
+  COSIGN_VERSION: '3.1.7'
+  COSIGN_SHA256: 51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+
+jobs:
+  qualify:
+    name: Build, smoke and publish the candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      # `actions: read` covers the workflow-run listing; `checks: read` covers
+      # the check-run listing. Nothing else is needed to read the baseline.
+      actions: read
+      checks: read
+      contents: read
+      packages: write
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      # This runs before any repository code: the input is compared against the
+      # trusted context and never interpolated into a command.
+      - name: Guard the dispatch against trusted context
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_SHA" in
+            ''|*[!0-9a-f]*)
+              printf 'expected_sha must be 40 lowercase hex characters.\n' >&2
+              exit 1
+              ;;
+          esac
+          test "${#EXPECTED_SHA}" -eq 40
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REPOSITORY" = "abbottis/ArkeBraid"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned Node for the trusted smoke and repository scripts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Require the trusted dispatch and the protected main check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs dispatch
+          node scripts/qualification-guards.mjs revision \
+            --head "$(git rev-parse HEAD)"
+          node scripts/qualification-guards.mjs ci-check --sha "$GITHUB_SHA"
+
+      - name: Require the approved namespace to be absent
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/qualification-guards.mjs namespace-absent
+
+      - name: Build and smoke the candidate image
+        run: |
+          set -euo pipefail
+          tag="qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          node scripts/qualification-guards.mjs tag --tag "$tag"
+          printf '%s' "$tag" >"$RUNNER_TEMP/qualification-tag"
+          docker buildx build \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --tag "$QUALIFICATION_IMAGE:$tag" \
+            --load \
+            .
+          ARKEBRAID_IMAGE="$QUALIFICATION_IMAGE:$tag" node scripts/smoke-compose.mjs
+
+      # The registry credential is materialised only here, after every guard,
+      # and never reaches a build, smoke or signing step.
+      - name: Publish the candidate and verify the private boundary
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(cat "$RUNNER_TEMP/qualification-tag")"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$QUALIFICATION_IMAGE:$tag"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$QUALIFICATION_IMAGE:$tag")"
+          digest="${digest##*@}"
+          node scripts/qualification-guards.mjs published --digest "$digest"
+          printf 'digest=%s\n' "$digest" >>"$GITHUB_OUTPUT"
+          printf 'Candidate manifest: %s\n' "$digest" >>"$GITHUB_STEP_SUMMARY"
+
+  sign:
+    name: Sign and attest the immutable candidate
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      attestations: write
+      contents: read
+      id-token: write
+      packages: write
+    env:
+      CANDIDATE_DIGEST: ${{ needs.qualify.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned Node for the trusted repository scripts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Guard the candidate digest and namespace
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs candidate --digest "$CANDIDATE_DIGEST"
+
+      - name: Install pinned Syft and Cosign
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/qualification-bin"
+          mkdir -p "$bin"
+          curl -fsSLO \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          printf '%s  %s\n' "$SYFT_SHA256" "syft_${SYFT_VERSION}_linux_amd64.tar.gz" \
+            | sha256sum --check --strict
+          tar -xzf "syft_${SYFT_VERSION}_linux_amd64.tar.gz" -C "$bin" syft
+          curl -fsSLo "$bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          printf '%s  %s\n' "$COSIGN_SHA256" "$bin/cosign" | sha256sum --check --strict
+          chmod 0755 "$bin/cosign"
+          printf '%s\n' "$bin" >>"$GITHUB_PATH"
+          "$bin/syft" version
+          "$bin/cosign" version
+
+      # This job signs and attests only. Verification is a separate read-only
+      # job so that no verification step can mint an identity or write.
+      - name: Pull, describe, sign and attest the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST"
+          syft "docker:$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
+            --output "spdx-json=$RUNNER_TEMP/candidate.spdx.json"
+          node scripts/qualification-guards.mjs spdx \
+            --file "$RUNNER_TEMP/candidate.spdx.json" --digest "$CANDIDATE_DIGEST"
+          cosign sign --yes "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST"
+
+      - name: Attest the SLSA build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-digest: ${{ env.CANDIDATE_DIGEST }}
+          subject-name: ghcr.io/abbottis/arkebraid-qualification
+          push-to-registry: false
+
+      - name: Attest the image-derived SPDX document
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-digest: ${{ env.CANDIDATE_DIGEST }}
+          subject-name: ghcr.io/abbottis/arkebraid-qualification
+          sbom-path: ${{ runner.temp }}/candidate.spdx.json
+          push-to-registry: false
+
+  verify:
+    name: Verify the result from a read-only job
+    needs: [qualify, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # No OIDC, no attestation write and no package write: this job can only read.
+    permissions:
+      attestations: read
+      checks: read
+      contents: read
+      packages: read
+    env:
+      CANDIDATE_DIGEST: ${{ needs.qualify.outputs.digest }}
+      SIGNER_IDENTITY: https://github.com/abbottis/ArkeBraid/.github/workflows/qualify-oci.yml@refs/heads/main
+      OIDC_ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Pinned Node for the trusted repository scripts.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Install pinned Cosign
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/qualification-bin"
+          mkdir -p "$bin"
+          curl -fsSLo "$bin/cosign" \
+            "https://github.com/sigstore/cosign/releases/download/v${COSIGN_VERSION}/cosign-linux-amd64"
+          printf '%s  %s\n' "$COSIGN_SHA256" "$bin/cosign" | sha256sum --check --strict
+          chmod 0755 "$bin/cosign"
+          printf '%s\n' "$bin" >>"$GITHUB_PATH"
+          "$bin/cosign" version
+
+      - name: Re-check the published boundary and anonymous denial
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs candidate --digest "$CANDIDATE_DIGEST"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          node scripts/qualification-guards.mjs published --digest "$CANDIDATE_DIGEST"
+
+      - name: Verify the keyless signature and its identity
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --certificate-identity "$SIGNER_IDENTITY" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "abbottis/ArkeBraid" \
+            --certificate-github-workflow-ref "refs/heads/main" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "workflow_dispatch" \
+            --output json "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
+            >"$RUNNER_TEMP/signature.json"
+          node scripts/qualification-guards.mjs signature \
+            --file "$RUNNER_TEMP/signature.json" --digest "$CANDIDATE_DIGEST"
+
+      # Both attestations are stored in the GitHub attestation store, not in the
+      # registry: the two attest steps above set push-to-registry: false. The
+      # verification therefore scopes the lookup to the repository instead of
+      # asking the registry for a bundle.
+      - name: Verify the provenance and SPDX attestations separately
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
+            --repo abbottis/ArkeBraid \
+            --predicate-type https://slsa.dev/provenance/v1 \
+            --signer-workflow abbottis/ArkeBraid/.github/workflows/qualify-oci.yml \
+            --source-ref refs/heads/main \
+            --source-digest "$GITHUB_SHA" \
+            --cert-oidc-issuer "$OIDC_ISSUER" \
+            --deny-self-hosted-runners \
+            --format json >"$RUNNER_TEMP/provenance.json"
+          gh attestation verify "oci://$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
+            --repo abbottis/ArkeBraid \
+            --predicate-type https://spdx.dev/Document \
+            --signer-workflow abbottis/ArkeBraid/.github/workflows/qualify-oci.yml \
+            --source-ref refs/heads/main \
+            --source-digest "$GITHUB_SHA" \
+            --cert-oidc-issuer "$OIDC_ISSUER" \
+            --deny-self-hosted-runners \
+            --format json >"$RUNNER_TEMP/spdx-attestation.json"
+          printf 'SLSA provenance and SPDX attestations verified separately.\n' \
+            >>"$GITHUB_STEP_SUMMARY"
+
+      # Negative controls against the same real evidence. Each must fail for the
+      # intended policy reason, never for a transport, argument or bundle-format
+      # reason.
+      - name: Reject a wrong identity and a wrong digest claim
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          if cosign verify \
+            --certificate-identity "https://github.com/abbottis/ArkeBraid/.github/workflows/ci.yml@refs/heads/main" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "abbottis/ArkeBraid" \
+            --certificate-github-workflow-ref "refs/heads/main" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "workflow_dispatch" \
+            "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
+            >"$RUNNER_TEMP/wrong-identity.log" 2>&1; then
+            printf 'cosign accepted a wrong expected identity.\n' >&2
+            exit 1
+          fi
+          grep -Fq "none of the expected identities matched what was in the certificate" \
+            "$RUNNER_TEMP/wrong-identity.log"
+
+          # The bundle is taken only from the trusted positive provenance verify
+          # result above, never from the raw attestation listing, which answers
+          # with a temporary signed bundle pointer instead of a bundle object.
+          # Reusing one real bundle makes the digest negative below attributable
+          # to the digest claim alone, never to a missing or malformed bundle.
+          node scripts/qualification-guards.mjs provenance \
+            --file "$RUNNER_TEMP/provenance.json" \
+            --out "$RUNNER_TEMP/attestation-bundle.json" \
+            --digest "$CANDIDATE_DIGEST"
+
+          # Positive control first: the same bundle, digest algorithm, predicate
+          # and identity must be accepted for the real digest.
+          cosign verify-blob-attestation \
+            --bundle "$RUNNER_TEMP/attestation-bundle.json" \
+            --type slsaprovenance1 \
+            --digest "${CANDIDATE_DIGEST#sha256:}" \
+            --digestAlg sha256 \
+            --check-claims \
+            --certificate-identity "$SIGNER_IDENTITY" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "abbottis/ArkeBraid" \
+            --certificate-github-workflow-ref "refs/heads/main" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "workflow_dispatch" \
+            >"$RUNNER_TEMP/claim-positive.log" 2>&1
+
+          if cosign verify-blob-attestation \
+            --bundle "$RUNNER_TEMP/attestation-bundle.json" \
+            --type slsaprovenance1 \
+            --digest "$(printf '%064d' 0)" \
+            --digestAlg sha256 \
+            --check-claims \
+            --certificate-identity "$SIGNER_IDENTITY" \
+            --certificate-oidc-issuer "$OIDC_ISSUER" \
+            --certificate-github-workflow-repository "abbottis/ArkeBraid" \
+            --certificate-github-workflow-ref "refs/heads/main" \
+            --certificate-github-workflow-sha "$GITHUB_SHA" \
+            --certificate-github-workflow-trigger "workflow_dispatch" \
+            >"$RUNNER_TEMP/claim-negative.log" 2>&1; then
+            printf 'cosign accepted a wrong digest claim for the real bundle.\n' >&2
+            exit 1
+          fi
+          if grep -Eqi "timeout|no such host|connection refused|i/o timeout" \
+            "$RUNNER_TEMP/claim-negative.log"; then
+            printf 'The digest-claim check failed for a transport reason.\n' >&2
+            exit 1
+          fi
+          grep -Fq "provided artifact digest does not match any digest in statement" \
+            "$RUNNER_TEMP/claim-negative.log"
+
+          printf 'Wrong identity and wrong digest claim were rejected.\n' \
+            >>"$GITHUB_STEP_SUMMARY"
+
+      - name: Record the minimal evidence
+        run: |
+          set -euo pipefail
+          {
+            printf 'Candidate image: %s\n' "$QUALIFICATION_IMAGE"
+            printf 'Candidate digest: %s\n' "$CANDIDATE_DIGEST"
+            printf 'Artifact shape: single-platform linux/amd64 image manifest\n'
+            printf 'Signer identity: %s\n' "$SIGNER_IDENTITY"
+            printf 'OIDC issuer: %s\n' "$OIDC_ISSUER"
+            printf 'Attestations: SLSA provenance and image-derived SPDX in GitHub storage\n'
+            printf 'Package visibility: private, anonymous pull denied\n'
+            printf 'Verified by a read-only job with no OIDC or write permission.\n'
+          } >>"$GITHUB_STEP_SUMMARY"
