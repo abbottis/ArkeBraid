@@ -134,7 +134,7 @@ same credential are the same principal.
    ```
 
    The repository `.gitignore` already ignores `.env*`.
-   `ARKEBRAID_MCP_PROFILE=core` loads the 19-tool worker profile; `planning` and
+   `ARKEBRAID_MCP_PROFILE=core` loads the 32-tool worker profile; `planning` and
    `full` are optional for triage and project administration.
 
 ## 3. Register the adapter with Pi

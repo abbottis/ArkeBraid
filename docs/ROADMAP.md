@@ -331,10 +331,23 @@ and optional; final release and publication remain owner-approved.
   ADR and owner approval; that fixture alone does not reopen or approve them.
   See [ADR 0003](adr/0003-harness-outcome-trust.md) and
   [agent compatibility](AGENT_COMPATIBILITY.md#cooperative-outcome-notes-wp09b).
-- **Extended client interoperability and simplified onboarding (WP16).**
-  Proposed. Support more clients and reduce setup effort.
+- **Simplified local stdio onboarding (WP16).** Implemented on main;
+  publication pending. The [Quickstart](QUICKSTART.md) builds only the pinned
+  adapter and its contracts dependency from a clean frozen install, registers
+  the `planning` profile for the read-only example, and verifies identity and
+  project read access before any write. The executable Ready queue requires
+  Write. The `core`, `planning` and `full` profiles, the nine skills and the
+  existing tool and response contracts are unchanged. The
+  [compatibility matrix](AGENT_COMPATIBILITY.md) separates the protocol-level
+  SDK verification from the native client records.
+- **Additional client interoperability (WP16).** Proposed. Verify the remaining
+  native clients with the same read-only procedure and record each with its own
+  version and evidence; no runtime is claimed without a matching record.
 - **Remote MCP evaluation (WP16).** Proposed, evaluation only. Assess remote MCP
   transport before committing to it.
+- **ARM64 onboarding evaluation (WP16).** Proposed, evaluation only. The release
+  workflow publishes a Linux x86-64 image; no ARM64 base image, runner or digest
+  has been tested.
 - **API and MCP compatibility policy (WP16, WP17).** Proposed. A documented
   policy for keeping the HTTP API and the MCP surface aligned as both evolve.
 
@@ -356,7 +369,9 @@ and optional; final release and publication remain owner-approved.
   unmeasured benefit or exclusivity claim is made.
 - **CSV and GitHub Issues interchange evaluation.** Proposed, evaluation only.
   The historical evaluation at `17952aae` was lost when `b18f340` narrowed
-  portability. It remains an evaluation, not a feature commitment.
+  portability. Any evaluation starts from the synthetic WP06 trials and their
+  stated limitations and commits no ownership mapping, sync design or
+  publication. It remains an evaluation, not a feature commitment.
 - **Reliability and 1.0 release candidate (WP17).** Proposed. Regression,
   security, migration, portability and compatibility evidence before a 1.0
   release, subject to owner readiness.

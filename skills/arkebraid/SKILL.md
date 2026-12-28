@@ -43,7 +43,7 @@ the ArkeBraid API enforces permissions for the authenticated principal.
 
 ## Read-only connection check
 
-Worker setups set `ARKEBRAID_MCP_PROFILE=core` (19 execution, clarification and
+Worker setups set `ARKEBRAID_MCP_PROFILE=core` (32 execution, clarification and
 PR-link tools); `planning` and `full` are optional for triage and project
 administration.
 
@@ -53,15 +53,20 @@ question, inbox or claim state.
 1. Confirm the `arkebraid` MCP server is discovered. A missing server or tool
    is a setup gap, not an access result.
 2. `get_me {}` returns the caller principal. `401 unauthenticated` means the
-   token or registration is wrong.
-3. `get_project {project_id}` confirms project access. `404 not_found` or
-   `403 forbidden` means the caller has no access.
+   credential was rejected or revoked, or the registration points at another
+   workspace. A client that cannot reach the origin at all reports a connection
+   failure, not an access result.
+3. `get_project {project_id}` confirms the read grant and returns the project.
+   `404 not_found` means the caller cannot see that project.
 4. `get_project_context {project_id, limit: 5}` reports
-   `identity.principal` and `ready_tasks.status`. `ready_tasks.status:
-"forbidden"` means access is denied even though the connection works.
-5. `list_ready_tasks {project_id, limit: 10}` returns the eligible queue.
-   `tasks: []` with `ready_tasks.status: "available"` is an empty ready queue,
-   not a denial. In a strict project the queue excludes tasks whose required
+   `identity.principal` and `ready_tasks.status`. With a Read grant the project
+   still returns and `ready_tasks.status` is `"forbidden"`: the executable
+   ready queue needs project Write, so the queue is not readable with this
+   grant. That is a narrower grant, not a denied project.
+5. Call `list_ready_tasks {project_id, limit: 10}` only when
+   `ready_tasks.status` is `"available"`; with `"forbidden"` the queue is not
+   readable. `tasks: []` with `"available"` is an empty ready queue, not a
+   denial. In a strict project the queue excludes tasks whose required
    description or acceptance criteria are blank.
 
 Report the check result separately from any claim. Preserve the API error
