@@ -174,13 +174,22 @@ qualification digest, signature or attestation as evidence about the published
 beta image, and never copy one into a beta release. Only the digest recorded by
 the release workflow for the beta tag is authoritative for that release.
 
-This path is prepared but not exercised. The reviewed notes packet for the exact
-beta tag is prepared in this candidate, but no beta tag has been pushed, no
-release exists, and nothing here authorizes a public release by itself. Its
-routing, authority separation, subject binding, manifest rejection and notes
-gating are covered by the offline assertions in
-`scripts/check-release-version.test.mjs`; the registry, signature, attestation
-and release steps have not been run against a real beta tag.
+This path is exercised. The tag `v1.0.0-beta.1` was pushed at the verified source
+commit `d9d9307db4438653e7602d64d4c627c9ec6caf42`, and
+[release workflow run 52564371309](https://github.com/abbottis/ArkeBraid/actions/runs/52564371309)
+published it as the opt-in `linux/amd64` prerelease. It published exactly one
+image digest, signed with a keyless Sigstore identity bound to that workflow,
+repository, tag and commit, and attached SLSA build provenance and an
+image-derived SPDX attestation for that same digest; a separate read-only job
+with no signing authority verified the keyless signature and both attestation
+bodies before the prerelease was created. The digest of record for the beta is
+the one that workflow recorded in the
+[release notes](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0-beta.1);
+this document still carries no digest of its own. `v0.3.0` remains the GitHub
+Latest stable release, and the prerelease is not marked latest and moves no
+stable tag or alias. The path's routing, authority separation, subject binding,
+manifest rejection and notes gating remain covered by the offline assertions in
+`scripts/check-release-version.test.mjs`.
 
 ## Image digests and provenance
 
