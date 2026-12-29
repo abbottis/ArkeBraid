@@ -21,3 +21,8 @@ read the mode back from the thread (`t3 thread show <thread> --json` →
 `approval-required`. The recipe's
 [Approval guard](../../docs/T3_CODE_RECIPE.md#approval-guard) section covers the
 server log check and the administrator-owned `limits.maxRuntimeMode` ceiling.
+
+The environment-level `codexMcpToolApprovals` list is deliberately not part of
+this file: it is a `ServerSettings` field, its entries cover only T3's own
+`t3-code` and `t3-code-direct` servers, and an empty list does not revoke grants
+an operator has already remembered.

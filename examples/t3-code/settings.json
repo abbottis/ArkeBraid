@@ -2,7 +2,6 @@
   "projectSettingsOverrides": {
     "<t3-project-id>": {
       "defaultRuntimeMode": "approval-required",
-      "codexMcpToolApprovals": [],
       "mcpServers": {
         "arkebraid": {
           "command": "node",
