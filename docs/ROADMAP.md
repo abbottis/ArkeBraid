@@ -402,13 +402,23 @@ and optional; final release and publication remain owner-approved.
 - **ARM64 onboarding evaluation (WP16).** Proposed, evaluation only. The release
   workflow publishes a Linux x86-64 image; no ARM64 base image, runner or digest
   has been tested.
-- **API and MCP compatibility policy (WP16, WP17).** In progress. The current
-  guarantee is documented in the
-  [compatibility and deprecation policy](AGENT_COMPATIBILITY.md#compatibility-and-deprecation-policy):
-  stable V1 defaults, explicit versioned opt-ins, human-owner restores and no
-  scheduled removal. The published v0.3.0 V1 export shape is frozen and
-  re-parsed by the current contract schemas. A documented policy for keeping the
-  HTTP API and the MCP surface aligned as both evolve remains the overall goal.
+- **API and MCP compatibility policy (WP16, WP17).** Documented and shipped.
+  The [policy](AGENT_COMPATIBILITY.md#compatibility-and-deprecation-policy)
+  records stable V1 defaults, explicit versioned opt-ins, human-owner restores
+  and no scheduled removal, and promises no future rule or immutable boundary.
+  The published v0.3.0 default V1 export shape stays frozen as the
+  `packages/contracts/src/fixtures/v030-project-export.v1.json` fixture,
+  re-parsed by `packages/contracts/src/portability.compat.test.ts`.
+  `apps/server/src/openapi.test.ts` checks the OpenAPI document against the
+  exact fail-closed policy inventory, and
+  `apps/server/src/mcp-coverage.test.ts` maps every released JSON API operation
+  to a tool or a documented exclusion in
+  [MCP_ADAPTER.md](MCP_ADAPTER.md); neither claims blanket runtime parity.
+  Keeping the HTTP API and the MCP surface aligned as both evolve remains the
+  ongoing goal. Broader native-client evaluation stays separate and unverified.
+  The [client records](AGENT_COMPATIBILITY.md#client-setup-and-evidence) cover
+  only the specific clients and versions with their own observed runs, implying
+  no universal client support.
 
 ### Cross-cutting QA and validation
 
@@ -431,10 +441,12 @@ and optional; final release and publication remain owner-approved.
   portability. Any evaluation starts from the synthetic WP06 trials and their
   stated limitations and commits no ownership mapping, sync design or
   publication. It remains an evaluation, not a feature commitment.
-- **Reliability and 1.0 release candidate (WP17).** In progress. The threat
-  model and its known limits are documented in [THREAT_MODEL.md](THREAT_MODEL.md),
-  and the first frozen-client compatibility regression is committed. Already
-  executed evidence: hosted worker crash/restart and lease reclaim, a private
+- **Reliability and 1.0 release gate (WP17).** Completed; stable
+  [`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0)
+  verified. The threat model and its known limits are documented in
+  [THREAT_MODEL.md](THREAT_MODEL.md), and the first frozen-client compatibility
+  regression is committed. Already executed evidence: hosted worker
+  crash/restart and lease reclaim, a private
   two-cluster PostgreSQL backup/restore from the published v0.3.0 baseline to
   the current runtime, and bounded controlled performance reads. The first
   combined disposable image rehearsal also ran in hosted CI linked to PR 62:
@@ -449,12 +461,16 @@ and optional; final release and publication remain owner-approved.
   provenance; the observed controls rejected a wrong signer identity and a
   wrong digest, and the destination stayed private with anonymous denial. The
   private candidate qualification workflow is implemented on main and privately
-  verified; it is not a public release, and the stable `v1.0.0` release that
-  follows it is now published and current. External feedback remains a
-  follow-up. The candidate-only qualification workflow
-  (`.github/workflows/qualify-oci.yml`) publishes no version, public package or
-  release; the signed public beta artifact is a separate publication from the
-  release workflow.
+  verified; it is not a public release. The stable `v1.0.0` release that follows
+  it is now published and current, from protected `main` commit
+  `e2c687e064ce7ff533ca1dc134b6814a4200c1a9` via
+  [release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775);
+  that exact protected source passed
+  [source CI run 52603101335](https://github.com/abbottis/ArkeBraid/actions/runs/52603101335).
+  External feedback remains a follow-up. The candidate-only qualification
+  workflow (`.github/workflows/qualify-oci.yml`) publishes no version, public
+  package or release; the signed public beta artifact is a separate publication
+  from the release workflow.
 - **Beta publication.** Released in `v1.0.0-beta.1` as the opt-in
   `linux/amd64` prerelease, from tagged commit
   `d9d9307db4438653e7602d64d4c627c9ec6caf42` by
