@@ -45,6 +45,143 @@ Before upgrading a live workspace, back up PostgreSQL and read the release
 notes. Keep the prior image reference and the matching database backup
 available for recovery.
 
+## Opt-in beta prereleases
+
+The owner may opt into an early `v1.0.0-beta.1` prerelease instead of an
+immediate stable `1.0.0` release. A beta is published only from a prerelease
+tag of the exact shape `vMAJOR.MINOR.PATCH-beta.N`, where `N` is an integer
+without a leading zero, for example `v1.0.0-beta.1`. The tag must equal the
+shared version in the root and every workspace manifest and the Node.js version
+lockstep must hold. `scripts/check-release-version.mjs` rejects a leading zero,
+any other prerelease identifier, build metadata, an invalid OCI tag, a tag that
+does not match the manifest and a manifest that is not in lockstep, so an
+invalid beta tag fails before the image is built.
+
+A beta additionally binds four independent things, all of which must agree
+before anything is built:
+
+- **The trusted push event.** The event must be a `push` of the tag
+  `refs/tags/v1.0.0-beta.1`, its `after` commit must equal the trusted run
+  commit, it must not be a deletion, and the trusted run commit must equal the
+  checked-out revision.
+- **The live tag.** The remote tag must peel to that same checked-out commit.
+  This is re-checked again immediately before the first push and immediately
+  before the prerelease is created.
+- **The protected CI.** Exactly one completed successful `ci.yml` `push` run on
+  `main` for that exact commit must exist, and its `baseline` check run (by
+  GitHub Actions) must belong to that run's check suite. The ancestry check and
+  the loose baseline query remain for stable tags but are not sufficient for a
+  beta, because neither binds the baseline conclusion to the run that actually
+  built that commit on `main`.
+- **The reviewed notes.** The reviewed release notes packet for that exact tag
+  must exist in this checkout at `docs/releases/v1.0.0-beta.1.md`. The workflow
+  fails closed before building or pushing anything when it is absent, so an
+  unreviewed beta can never reach the registry. That file is added by the
+  version pull request, not by the release workflow.
+
+The workflow reads the workflow-run and check-run listings with the scoped token
+and, because the repository is public, falls back to the same unauthenticated
+GitHub read when the token lacks `actions: read`; any failure fails closed. The
+workflow-run API is used rather than the check-suite endpoint, which reports a
+null `event` and cannot establish the branch or event.
+
+The beta image is built exactly like the qualification candidate: one explicit
+platform (`--platform linux/amd64`), no registry-side provenance or SBOM
+(`--provenance=false --sbom=false`) and `--load`, so the smoke test exercises
+the very image that is pushed. Because the build is single-platform and loaded,
+the published manifest is a **single-platform `linux/amd64` image manifest, not
+a multi-platform index**. After the push the workflow resolves the published
+version tag, requires exactly that single manifest, and reads the actual
+platform and the `org.opencontainers.image.revision` and
+`org.opencontainers.image.version` labels back from the published image
+configuration. An OCI index is rejected, and so is a child-only inventory: an
+index digest or a child manifest's SPDX document is not proof of the subject.
+
+A beta tag publishes exactly one image under its distinct versioned tag
+(`ghcr.io/<owner>/<repo>:vMAJOR.MINOR.PATCH-beta.N`) and creates a GitHub
+release with `gh release create <tag> --verify-tag --generate-notes --prerelease
+--latest=false`, reading the reviewed notes from
+`docs/releases/<tag>.md` plus the runtime digest and run metadata. The release is
+therefore marked as a pre-release and never as Latest, and the workflow pushes no
+mutable stable alias such as `latest`, `vMAJOR.MINOR` or `vMAJOR`. Before the
+build the workflow also re-checks the tag and refuses to continue when the
+versioned beta tag already resolves in the registry, so a build that ran while
+the same tag was published elsewhere cannot overwrite a published beta image;
+any other registry answer fails closed rather than being treated as absent.
+
+Stable tags are unaffected and keep the existing behaviour byte-for-byte: the
+stable `docker build` invocation, the stable `gh release create <tag>
+--verify-tag --generate-notes` command and its notes, which carry the
+repository-qualified immutable reference
+(`Container image: \`ghcr.io/<owner>/<repo>:<tag>\` (immutable reference:
+\`ghcr.io/<owner>/<repo>@sha256:…\`)`), and the existing Latest behaviour. No
+stable run enters a beta signing, verification or release job, and the
+workflow-wide permissions are unchanged.
+
+Publication authority is deliberately narrower than the validator. The validator
+accepts any well-formed `X.Y.Z-beta.N` so a future beta can be prepared, but the
+workflow publishes only the exact authorised tag `v1.0.0-beta.1` of this
+repository; any other beta tag fails closed before the image is built until a
+reviewed policy changes that list.
+
+The beta path runs as four jobs. The `publish` job keeps the existing stable
+commands, permissions and Latest behaviour and adds the beta authority,
+image refusal, manifest check, digest readback and hand-off. The `sign` job
+holds the existing GHCR keyless signing and the GitHub SLSA provenance and SPDX
+attestation authority (`id-token: write`, `attestations: write`,
+`packages: write`) but builds nothing: it signs the exact digest the publish job
+handed off. The read-only `verify` job holds no OIDC and no write permission and
+re-checks the published boundary (tag, digest and single-platform manifest
+again), verifies the keyless signature against the exact tag-workflow identity,
+issuer, source ref, source commit and trigger, and then validates **both
+hydrated signed DSSE bodies independently**: the SLSA provenance and the
+image-derived SPDX SBOM. Each body is required to carry the exact in-toto
+statement type, the exact named subject `ghcr.io/<owner>/<repo>` and the actual
+published image digest, and the provenance body is additionally required to name
+the release workflow path, the release tag ref, this repository, a `push` event,
+the hosted runner, the matching builder identity and a resolved dependency on
+the published commit. The SPDX body is validated as a real inventory of this
+repository's own application: an `SPDX-2.3` document whose single `DESCRIBES`
+subject is a `CONTAINER` root package with the published digest, and which
+contains container, npm and deb package purls including a workspace
+`@arkebraid/*` package. The job then runs negative controls that must reject a
+wrong identity and a wrong subject. The `release` job holds `contents: write`
+only and runs only after the verification job reported success, so signing,
+verification and finalisation authority are separated and a partial failure
+cannot create a prerelease or move a published tag or alias. Both attestations
+are stored in the GitHub attestation store, so verification scopes the lookup to
+the repository rather than asking the registry for a bundle.
+
+`gh attestation verify --predicate-type` compares the DSSE `predicateType` claim
+exactly. The pinned attest action emits the versioned URI
+`https://spdx.dev/Document/v2.3` for an SPDX-2.3 document, so the workflow passes
+that exact value; the unversioned `https://spdx.dev/Document` finds no
+attestation and fails closed.
+
+The release workflow reuses the genuinely generic pure guards from
+`scripts/qualification-guards.mjs` (digest and SHA shape, single-manifest and
+platform checks, the protected-main run and check checks) by import rather than
+by copying them, and does not modify that workflow or its script. The
+qualification-specific guards (image namespace, candidate package name) are not
+reused, and nothing here broadens the qualification workflow to releases.
+
+Record the exact digest of the published beta image in its release notes, as for
+a stable release, and pin consumers to that digest. A digest from the private
+candidate qualification workflow is not the digest of the eventual published
+beta image: the qualification image lives in a separate private namespace and is
+built, signed and attested under different conditions. Never treat a
+qualification digest, signature or attestation as evidence about the published
+beta image, and never copy one into a beta release. Only the digest recorded by
+the release workflow for the beta tag is authoritative for that release.
+
+This path is prepared but not exercised. The reviewed notes packet for the exact
+beta tag is prepared in this candidate, but no beta tag has been pushed, no
+release exists, and nothing here authorizes a public release by itself. Its
+routing, authority separation, subject binding, manifest rejection and notes
+gating are covered by the offline assertions in
+`scripts/check-release-version.test.mjs`; the registry, signature, attestation
+and release steps have not been run against a real beta tag.
+
 ## Image digests and provenance
 
 A release records the immutable image digest. Pinning `ARKEBRAID_IMAGE` to that
@@ -54,12 +191,15 @@ bytes were published, not how, by whom or from which source commit they were
 built.
 
 The release workflow builds the image from the tagged commit with SHA-pinned
-actions and records the source, revision and version labels, but it does not
-currently publish an SBOM, an image signature or a build provenance
-attestation. The base image is referenced by a version tag, and the packaged
-notices are a dependency licence record rather than a security attestation.
-Treat the published image, its digest and any future provenance attestation as
-separate facts, and do not describe a verified digest as verified provenance.
+actions and records the source, revision and version labels. The stable path
+does not currently publish an SBOM, an image signature or a build provenance
+attestation. The opt-in beta path does (see
+[Opt-in beta prereleases](#opt-in-beta-prereleases)), and it verifies both
+attestations in a read-only job before creating the prerelease. The base image is
+referenced by a version tag, and the packaged notices are a dependency licence
+record rather than a security attestation. Treat the published image, its digest
+and any provenance attestation as separate facts, and do not describe a verified
+digest as verified provenance.
 See the [threat model](THREAT_MODEL.md#supply-chain-a-digest-is-not-provenance).
 
 ## Candidate qualification (not a release)
