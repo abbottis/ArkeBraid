@@ -136,10 +136,12 @@ version. The guard reads them from the trusted dispatch event payload only after
 binding that payload to the canonical repository, `refs/heads/main`, the
 `workflow_dispatch` event and the run commit through `expected_sha`; they are
 never mapped into step environment (Actions prints step env values before a step
-runs), never committed to this repository and never printed. `qualify` fails
-closed when either is blank, when the dispatch is not a `qualify` dispatch, or
-after any drift. `preflight` reports only which predicates hold and no private
-value.
+runs), never committed to this repository and never printed. Both writing modes
+and the read-only replacement admission fail closed when either value is blank
+or drifts, and a writing check additionally fails closed when the dispatch mode
+does not authorise it. `preflight` is discovery only: it reports which
+predicates hold and no private value, without asserting the pair, so a read-only
+sighting of the destination never becomes the authority for a write.
 
 Before anything is built or written, both sides of the identity are proven: the
 known public `abbottis/arkebraid` package must resolve as a public container

@@ -330,11 +330,13 @@ export function assertReplacementRunId(value) {
   if (typeof value !== 'string' || !DECIMAL_PATTERN.test(value)) {
     throw new Error('The replacement run id must be a guarded decimal string.');
   }
-  const id = Number(value);
-  if (!Number.isSafeInteger(id)) {
+  if (!Number.isSafeInteger(Number(value))) {
     throw new Error('The replacement run id is out of range.');
   }
-  return id;
+  // The canonical value stays the guarded string. The trusted payload, the API
+  // route and the tag all carry the same characters, so an already validated
+  // value is never re-parsed into a different type at a later boundary.
+  return value;
 }
 
 export function assertReplacementAttempt(value) {
@@ -343,11 +345,10 @@ export function assertReplacementAttempt(value) {
       'The replacement attempt must be a guarded decimal string.',
     );
   }
-  const attempt = Number(value);
-  if (!Number.isSafeInteger(attempt)) {
+  if (!Number.isSafeInteger(Number(value))) {
     throw new Error('The replacement attempt is out of range.');
   }
-  return attempt;
+  return value;
 }
 
 // The approved prior tag is bound to the approved prior run id and attempt, so a
@@ -415,7 +416,10 @@ export function assertPriorRun({ run, runId, attempt, commit }) {
   if (run === null || typeof run !== 'object') {
     throw new Error('The prior qualification run did not resolve.');
   }
-  if (run.id !== id) {
+  // The API reports the run id as a JSON number; it is normalised to the same
+  // canonical string at this single comparison boundary, so a numeric or a
+  // string form of the same id can never compare equal by accident.
+  if (typeof run.id !== 'number' || String(run.id) !== id) {
     throw new Error(
       'The prior run id does not equal the approved replacement run id.',
     );
@@ -436,7 +440,10 @@ export function assertPriorRun({ run, runId, attempt, commit }) {
       'The prior run commit does not equal the approved prior commit.',
     );
   }
-  if (run.run_attempt !== expectedAttempt) {
+  if (
+    typeof run.run_attempt !== 'number' ||
+    String(run.run_attempt) !== expectedAttempt
+  ) {
     throw new Error(
       'The prior terminal attempt does not equal the approved attempt.',
     );
@@ -1151,14 +1158,15 @@ function workflowRuns() {
   throw new Error('The workflow run listing did not terminate within 5 pages.');
 }
 
-// The prior run's jobs are read by the run's own id, so the recovery is bound to
-// the attempt that actually failed rather than to a generic failed run.
-function priorRunJobs(runId) {
+// The prior run's jobs are read for the exact terminal attempt, so the recovery
+// is bound to the attempt that actually failed rather than to a generic failed
+// run or to a later attempt of the same run.
+function priorRunJobs(runId, attempt) {
   return ghJson([
     'api',
     '--method',
     'GET',
-    `repos/${CANONICAL_REPOSITORY}/actions/runs/${assertReplacementRunId(runId)}/jobs?per_page=100`,
+    `repos/${CANONICAL_REPOSITORY}/actions/runs/${assertReplacementRunId(runId)}/attempts/${assertReplacementAttempt(attempt)}/jobs?per_page=100`,
   ]).jobs;
 }
 
@@ -1246,6 +1254,14 @@ const WRITING_DISPATCH_MODES = new Set(['qualify', 'replacement']);
 
 function dispatchInputs() {
   return assertTrustedDispatchEvent(readEventPayload());
+}
+
+// The run commit is the trusted dispatch's own `expected_sha`, which
+// `assertTrustedDispatchEvent` has already bound to `GITHUB_SHA`. Reading it in
+// one place keeps an unvalidated or missing commit out of the ancestry
+// comparison.
+function trustedRunCommit() {
+  return dispatchInputs().expected_sha;
 }
 
 function approvalFromInputs(inputs) {
@@ -1343,7 +1359,7 @@ export function writingAuthority() {
     return { dispatchMode: 'replacement', ...replacementIdentity(inputs) };
   }
   throw new Error(
-    'The dispatch mode does not authorise a writing destination check.',
+    'The dispatch mode does not authorise the writing destination check.',
   );
 }
 
@@ -1608,6 +1624,7 @@ async function proveAnonymousBoundary(subjectDigest) {
 // required to carry exactly the approved prior version and nothing else. The
 // approved prior artifact is never overwritten or deleted.
 async function proveReplacementPrior({ replacement, versions, runCommit }) {
+  requireHexSha(runCommit, 'the run commit');
   const run = priorRun(replacement.runId);
   assertPriorRun({
     run,
@@ -1618,7 +1635,9 @@ async function proveReplacementPrior({ replacement, versions, runCommit }) {
   assertPriorAncestry({
     status: compareCommits(replacement.commit, runCommit),
   });
-  assertPriorAttemptJobs({ jobs: priorRunJobs(replacement.runId) });
+  assertPriorAttemptJobs({
+    jobs: priorRunJobs(replacement.runId, replacement.attempt),
+  });
   assertReplacementInventory({
     versions,
     priorTag: replacement.tag,
@@ -1700,7 +1719,11 @@ async function replacementAdmissionGuard() {
     expectedPackageId: authority.expectedPackageId,
     expectedSeedDigest: authority.expectedSeedDigest,
   });
-  await proveReplacementPrior({ replacement: authority.replacement, versions });
+  await proveReplacementPrior({
+    replacement: authority.replacement,
+    versions,
+    runCommit: trustedRunCommit(),
+  });
   await proveAnonymousBoundary(seedDigest);
   console.log(
     'PASS the replacement admission is read-only and the destination is unchanged',
@@ -2660,10 +2683,46 @@ function selfTest() {
       commit: priorCommit,
     }),
     {
-      id: Number(priorRunId),
-      attempt: Number(priorAttempt),
+      id: priorRunId,
+      attempt: priorAttempt,
       commit: priorCommit,
     },
+  );
+  // The canonical identity stays the guarded string: a JSON number from the API
+  // is normalised at the comparison boundary, while a number supplied as the
+  // approval is refused rather than silently accepted.
+  expectReject(
+    'numeric prior run id',
+    () =>
+      assertPriorRun({
+        run: priorRunRecord,
+        runId: Number(priorRunId),
+        attempt: priorAttempt,
+        commit: priorCommit,
+      }),
+    /must be a guarded decimal string/,
+  );
+  expectReject(
+    'non-numeric API run attempt',
+    () =>
+      assertPriorRun({
+        run: { ...priorRunRecord, run_attempt: priorAttempt },
+        runId: priorRunId,
+        attempt: priorAttempt,
+        commit: priorCommit,
+      }),
+    /does not equal the approved attempt/,
+  );
+  expectReject(
+    'non-numeric API run id',
+    () =>
+      assertPriorRun({
+        run: { ...priorRunRecord, id: String(priorRunId) },
+        runId: priorRunId,
+        attempt: priorAttempt,
+        commit: priorCommit,
+      }),
+    /does not equal the approved replacement run id/,
   );
   expectReject(
     'wrong prior run id',
@@ -2776,6 +2835,36 @@ function selfTest() {
     () => assertPriorAncestry({ status: 'behind' }),
     /not an ancestor/,
   );
+  // The canonical replacement identity stays a guarded string through every
+  // boundary, and a number is refused instead of being coerced.
+  assert.equal(assertReplacementRunId(priorRunId), priorRunId);
+  assert.equal(assertReplacementAttempt(priorAttempt), priorAttempt);
+  for (const rejected of [
+    Number(priorRunId),
+    '0',
+    '042',
+    '-1',
+    ' 42',
+    '4.2',
+    'abc',
+    '',
+  ]) {
+    expectReject(
+      `replacement run id ${JSON.stringify(rejected)}`,
+      () => assertReplacementRunId(rejected),
+      /guarded decimal string/,
+    );
+  }
+  expectReject(
+    'replacement run id out of range',
+    () => assertReplacementRunId('9'.repeat(19)),
+    /run id is out of range/,
+  );
+  expectReject(
+    'replacement attempt out of range',
+    () => assertReplacementAttempt('9'.repeat(19)),
+    /attempt is out of range/,
+  );
   assertReplacementTag(priorTag, priorRunId, priorAttempt);
   expectReject(
     'renamed prior tag',
@@ -2784,8 +2873,8 @@ function selfTest() {
     /does not equal the approved prior run tag/,
   );
   assert.deepEqual(replacementFromInputs(replacementInputs), {
-    runId: Number(priorRunId),
-    attempt: Number(priorAttempt),
+    runId: priorRunId,
+    attempt: priorAttempt,
     tag: priorTag,
     digest: priorDigest,
     commit: priorCommit,
@@ -3361,8 +3450,8 @@ function selfTest() {
     {
       dispatchMode: 'replacement',
       replacement: {
-        runId: Number(priorRunId),
-        attempt: Number(priorAttempt),
+        runId: priorRunId,
+        attempt: priorAttempt,
         tag: priorTag,
         digest: priorDigest,
         commit: priorCommit,
@@ -3434,7 +3523,7 @@ function selfTest() {
         ),
         () => writingAuthority(),
       ),
-    /does not authorise a writing destination check/,
+    /does not authorise the writing destination check/,
   );
   // The dedicated read-only replacement mode is admitted by the admission guard
   // but must never be able to reach a writing check.
@@ -3453,7 +3542,7 @@ function selfTest() {
         ),
         () => writingAuthority(),
       ),
-    /does not authorise a writing destination check/,
+    /does not authorise the writing destination check/,
   );
   // The read-only replacement authority accepts both the dedicated
   // `replacement-preflight` mode and the writing `replacement` mode, and only
@@ -3474,8 +3563,8 @@ function selfTest() {
     {
       dispatchMode: 'replacement-preflight',
       replacement: {
-        runId: Number(priorRunId),
-        attempt: Number(priorAttempt),
+        runId: priorRunId,
+        attempt: priorAttempt,
         tag: priorTag,
         digest: priorDigest,
         commit: priorCommit,
