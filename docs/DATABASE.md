@@ -12,8 +12,10 @@ The checked-in main line defines 59 tables, with forward-only SQL migrations
 from `0000_foundation.sql` through `0038_task_estimate_minutes.sql`; an applied
 migration is never edited. The published `v0.3.0` source defines 42 tables and
 27 migrations through `0026_artifact_references.sql`. The checked-in main line
-is newer than the published release and is not itself published. Scoped foreign
-keys bind task hierarchies to their workspace and project.
+is that same 39-migration line, newer than the `v0.3.0` baseline and shipped in
+both the opt-in `v1.0.0-beta.1` prerelease and the published `v1.0.0` stable
+release. Scoped foreign keys bind task hierarchies to their workspace and
+project.
 A grouping completion may have a null generation and still references its
 task and author. IDs and numbers survive soft trash and restore.
 Dependency endpoints and blocker attribution use scoped foreign keys. A

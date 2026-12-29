@@ -6,18 +6,26 @@ does not start or manage external agent runs. This document is the sole product
 roadmap: it owns shipped outcomes, candidate scope and proposed sequencing.
 Other documents link here instead of maintaining a competing candidate list.
 
-The `0.2.0` and `0.3.0` outcomes are released. The implemented `1.0` scope
-listed below is released in the opt-in beta prerelease; the deferred and
-evaluation items stay open. The GitHub **Latest** stable release is
-[`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) at commit
-`96084a2cebba82901d7e505b30958ea7292db044`, verified and published on
-2026-12-24. The opt-in prerelease
+The `0.2.0`, `0.3.0` and `1.0` outcomes are released. The implemented `1.0`
+scope listed below shipped in the opt-in beta prerelease and then in the stable
+`1.0.0` release; the deferred and evaluation items stay open. The current GitHub
+**Latest** stable release is
+[`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) at commit
+`e2c687e064ce7ff533ca1dc134b6814a4200c1a9`, verified and published for
+`linux/amd64` on 2026-12-29 by
+[release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775),
+with immutable image digest
+`ghcr.io/abbottis/arkebraid@sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`.
+The beta-first record below is historical: the opt-in prerelease
 [`v1.0.0-beta.1`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0-beta.1)
 was published for `linux/amd64` on 2026-12-29 from the tagged commit
 `d9d9307db4438653e7602d64d4c627c9ec6caf42` by
-[release workflow run 52564371309](https://github.com/abbottis/ArkeBraid/actions/runs/52564371309).
-It is not marked latest and moves no stable tag or alias. The prior published
-release,
+[release workflow run 52564371309](https://github.com/abbottis/ArkeBraid/actions/runs/52564371309),
+is not marked latest and moves no stable tag or alias. The earlier stable
+[`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) at commit
+`96084a2cebba82901d7e505b30958ea7292db044`, verified and published on
+2026-12-24, was the GitHub **Latest** stable release until `v1.0.0`. The prior
+published release,
 [v0.2.1](https://github.com/abbottis/ArkeBraid/releases/tag/v0.2.1) at commit
 `3c00093261ce68c657ac8153b93e1ba33ae56d64`, published on 2026-12-18, contained the
 `0.2.0` outcomes; the `0.3.0` release adds the accepted slices listed in
@@ -123,6 +131,7 @@ reclassified.
 | Internal onboarding and guide repair (WP18)       | Engineering follow-up | Released in `v1.0.0-beta.1` | Interoperability, below                            |
 | Private candidate qualification (WP17)            | Release follow-up     | Implemented on main         | Cross-cutting QA, below                            |
 | Beta publication                                  | Release follow-up     | Released in `v1.0.0-beta.1` | Cross-cutting QA, below                            |
+| Stable `1.0.0` publication                        | Release follow-up     | Released                    | Cross-cutting QA, below                            |
 | `v0.3.0` version alignment                        | Release follow-up     | Released                    | Top of this roadmap                                |
 
 ## Proposed work
@@ -440,9 +449,9 @@ and optional; final release and publication remain owner-approved.
   provenance; the observed controls rejected a wrong signer identity and a
   wrong digest, and the destination stayed private with anonymous denial. The
   private candidate qualification workflow is implemented on main and privately
-  verified; it is not a public release. External feedback remains a follow-up,
-  and the stable release stays a separate pending decision. The candidate-only
-  qualification workflow
+  verified; it is not a public release, and the stable `v1.0.0` release that
+  follows it is now published and current. External feedback remains a
+  follow-up. The candidate-only qualification workflow
   (`.github/workflows/qualify-oci.yml`) publishes no version, public package or
   release; the signed public beta artifact is a separate publication from the
   release workflow.
@@ -456,8 +465,25 @@ and optional; final release and publication remain owner-approved.
   and commit, with SLSA build provenance and an image-derived SPDX attestation
   for that same digest, both verified separately in a read-only job before the
   prerelease was created. The privately verified candidate qualification above
-  is a separate private image and not evidence about this published digest, and
-  the stable `1.0.0` release remains a separate pending decision.
+  is a separate private image, not evidence about this published digest and not
+  about the stable release. This beta-first record stays historical: the beta
+  remained an opt-in prerelease that never moved GitHub **Latest**, and the
+  stable `v1.0.0` release replaced `v0.3.0` as the current GitHub **Latest**
+  stable release.
+- **Stable publication.** Released as the GitHub **Latest** stable `v1.0.0`,
+  from the verified protected `main` commit
+  `e2c687e064ce7ff533ca1dc134b6814a4200c1a9` (annotated tag object
+  `1ff6933b081c9a52f97ff5eced28f716a1bb971c`) by
+  [release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775)
+  on 2026-12-29. It published the immutable `linux/amd64` image digest
+  `sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`,
+  signed with a keyless Sigstore identity bound to `v1.0.0`'s own workflow,
+  repository, tag ref and source commit, with signed SLSA build provenance and a
+  signed
+  image-derived SPDX attestation for that same subject, each verified separately
+  in a read-only job before the release was created, and it moved the GitHub
+  **Latest** release from `v0.3.0` without changing the beta prerelease or the
+  earlier stable identities.
 
 ## Rejected and deferred approaches
 

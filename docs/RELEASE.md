@@ -12,13 +12,14 @@ Use a version listed on the [GitHub Releases page](https://github.com/abbottis/A
 Check out its Git tag so the Compose file, configuration example and documentation
 match the container. Set `ARKEBRAID_IMAGE` to the image tag from the release, or
 use the digest reference from its release notes for an immutable pin. For
-example, after `v0.1.0` is published:
+example, the verified
+[`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) release:
 
 ```sh
-git clone --branch v0.1.0 https://github.com/abbottis/ArkeBraid.git
+git clone --branch v1.0.0 https://github.com/abbottis/ArkeBraid.git
 cd ArkeBraid
-ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid:v0.1.0 docker compose --env-file .env.example pull
-ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid:v0.1.0 docker compose --env-file .env.example up --no-build --detach --wait
+ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid@sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e docker compose --env-file .env.example pull
+ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid@sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e docker compose --env-file .env.example up --no-build --detach --wait
 ```
 
 To finish a new local installation, run the workspace seed and owner setup
@@ -43,7 +44,9 @@ the configuration, backup and migration steps in the
 
 Before upgrading a live workspace, back up PostgreSQL and read the release
 notes. Keep the prior image reference and the matching database backup
-available for recovery.
+available for recovery. Rollback is a restore of that backup with the prior
+image reference, never an in-place down-migration, so a later forward migration
+is not reversed.
 
 ## Opt-in beta prereleases and the exact stable route
 
@@ -68,12 +71,16 @@ A beta additionally binds four independent things, all of which must agree
 before anything is built:
 
 - **The trusted push event.** The event must be a `push` of the tag
-  `refs/tags/v1.0.0-beta.1`, its `after` commit must equal the trusted run
-  commit, it must not be a deletion, and the trusted run commit must equal the
-  checked-out revision.
-- **The live tag.** The remote tag must peel to that same checked-out commit.
-  This is re-checked again immediately before the first push and immediately
-  before the prerelease is created.
+  `refs/tags/v1.0.0-beta.1` and must not be a deletion, the trusted run commit
+  (`GITHUB_SHA`) must equal the checked-out revision, and the pushed `after`
+  object must equal either the live peeled commit of that tag or the live raw
+  annotated tag object. Both accepted values are the ones the live remote
+  actually reports, so a stale object from an earlier push of the same tag, a
+  foreign id or another revision fails closed.
+- **The live tag.** The live remote tag's peeled value must equal that same
+  checked-out commit, and the pushed object must be that tag. This is re-checked
+  again immediately before the first push and immediately before the prerelease
+  is created.
 - **The protected CI.** Exactly one completed successful `ci.yml` `push` run on
   `main` for that exact commit must exist, and its `baseline` check run (by
   GitHub Actions) must belong to that run's check suite. The ancestry check and
@@ -120,8 +127,9 @@ The exact stable tag `v1.0.0` takes the same four-job modern path as the beta,
 with one channel difference. It is built and attested identically, and its
 finalisation creates the release with `gh release create <tag> --verify-tag
 --generate-notes --latest=true` and no `--prerelease`, so the exact stable tag
-becomes the GitHub Latest release only through the verified finalisation step. It
-is never a prerelease and never Latest at publication or at build time. Its
+becomes the GitHub **Latest** release only in that verified final GitHub release
+step: the image build and push do not update GitHub **Latest**, and only that
+final release step does. It is never a prerelease. Its
 reviewed notes must exist at `docs/releases/v1.0.0.md`, and the finalisation gate
 requires the channel computed for the tag, the digest-bound SBOM, the packaged
 SPDX document and the verified provenance bundle to agree before it creates the
@@ -209,17 +217,40 @@ with no signing authority verified the keyless signature and both attestation
 bodies before the prerelease was created. The digest of record for the beta is
 the one that workflow recorded in the
 [release notes](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0-beta.1);
-this document still carries no digest of its own. `v0.3.0` remains the GitHub
-Latest stable release, and the prerelease is not marked latest and moves no
-stable tag or alias. The path's routing, authority separation, subject binding,
-manifest rejection and notes gating remain covered by the offline assertions in
-`scripts/check-release-version.test.mjs`.
+this document records only the stable digest below, never the beta's. The beta is
+not marked latest and moves no stable tag or alias, so it left the GitHub
+**Latest** release at `v0.3.0` until the verified stable `v1.0.0` finalisation
+recorded below moved it. The path's routing, authority separation, subject
+binding, manifest rejection and notes gating remain covered by the offline
+assertions in `scripts/check-release-version.test.mjs`.
 
-The exact stable route is prepared on that same path and is exercised only when
-the `v1.0.0` tag is pushed and its finalisation gate passes. Until then no stable
-image digest, signature or attestation exists, and the stable route's
-`--latest=true` finalisation is covered only by the offline routing, channel and
-finalisation assertions.
+The exact stable tag `v1.0.0` ran on that same four-job modern path with one
+channel difference: its finalisation created the release with `--latest=true`
+and no `--prerelease`, so `v1.0.0` became the GitHub **Latest** release only
+through that verified finalisation step, and the beta prerelease above never did.
+Its reviewed notes exist at `docs/releases/v1.0.0.md`, and its finalisation gate
+required the channel computed for the tag, the digest-bound SBOM, the packaged
+SPDX document and the verified provenance bundle to agree before it created the
+release.
+
+The stable publication is recorded: its trusted `push` event reported an `after`
+object equal to one of the two exact values the modern binding accepts — the live
+peeled commit of `v1.0.0` or the live raw annotated tag object, whichever the
+remote actually reported. The annotated tag object
+`1ff6933b081c9a52f97ff5eced28f716a1bb971c` peels to the verified protected
+`main` commit `e2c687e064ce7ff533ca1dc134b6814a4200c1a9`, and
+[release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775)
+published it on 2026-12-29 as the
+[GitHub release](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0). It
+published exactly one immutable `linux/amd64` image digest,
+`ghcr.io/abbottis/arkebraid@sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`,
+signed with a keyless Sigstore identity bound to that workflow, repository, tag
+and commit, with signed SLSA build provenance and a signed image-derived SPDX
+attestation for that same subject, each verified separately in a read-only job
+before the release was created. The beta prerelease, the earlier stable `v0.3.0`
+identity and the observed registry aliases are unchanged, the stable digest is
+never copied from the beta, and a qualification digest is never the digest of
+the published image.
 
 ## Image digests and provenance
 
