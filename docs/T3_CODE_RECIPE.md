@@ -9,9 +9,10 @@ and it keeps documented behaviour separate from what was actually observed.
 > **Native absence is not a pass.** The pinned `t3` v0.1.18 Linux x64 release
 > binary was digest-verified and executed in isolation — version, CLI surface and
 > a loopback-only gateway — but no provider session, tool list or model trial was
-> started. Everything about tool discovery, per-project overrides and provider
-> approval below therefore remains documented behaviour, not an observed run.
-> See [Observed native scope](#observed-native-scope) and
+> started. The approval default and the project override were read from the tagged
+> source instead. Everything about tool discovery, per-project overrides and
+> provider approval below therefore remains documented behaviour, not an observed
+> run. See [Observed native scope](#observed-native-scope) and
 > [Verification and limitations](#verification-and-limitations).
 
 ## Authority and versions
@@ -38,6 +39,15 @@ both the release asset metadata and `SHA256SUMS`, and the extracted executable w
 run from a private directory. Check the installed release separately from upstream
 `main`: the pinned tag does not document `main`'s newer `--local` option, and the
 CLI surface observed on the binary is the `v0.1.18` one.
+
+Behaviour the guide does not state — the mode default, the project override and
+the policy ceiling — was read from the same tag `v0.1.18`:
+`packages/contracts/src/providerPolicy.ts`, `packages/contracts/src/settings.ts`,
+`packages/contracts/src/managedPolicy.ts`,
+`packages/contracts/src/orchestratorMcp.ts`, `apps/server/src/cli/thread.ts`,
+`apps/server/src/orchestration-v2/ThreadLaunchService.ts` and
+`apps/server/src/mcp/toolkits/thread/handlers.ts`. Line numbers in this document
+refer to that tag.
 
 ## Prerequisites
 
@@ -85,6 +95,7 @@ A synthetic example lives in
 {
   "projectSettingsOverrides": {
     "<t3-project-id>": {
+      "defaultRuntimeMode": "approval-required",
       "mcpServers": {
         "arkebraid": {
           "command": "node",
@@ -100,6 +111,10 @@ A synthetic example lives in
   }
 }
 ```
+
+The project override also carries `defaultRuntimeMode`, so the mode travels with
+the same project entry as the server and is not left to the server default; see
+[Approval guard](#approval-guard).
 
 Rules that follow from the guide:
 
@@ -238,17 +253,50 @@ and [Project permissions and handoffs](AGENT_SKILL.md#project-permissions-and-ha
 ## Approval guard
 
 The runtime decides whether a write tool runs; ArkeBraid cannot grant or
-withhold that. T3 Code's switch is the `defaultRuntimeMode` setting, whose
-accepted values are `approval-required`, `auto-accept-edits`, `auto` and
-`full-access`, and whose default is `full-access`. Keep it at
-`approval-required` for this recipe:
+withhold that, and neither the T3 Code defaults nor a model instruction can be
+relied on. At tag `v0.1.18` the mode is resolved outside this recipe's control,
+in four places read from the tagged source:
+
+- `packages/contracts/src/providerPolicy.ts:32` defines
+  `DEFAULT_RUNTIME_MODE: RuntimeMode = "full-access"`; the accepted values
+  `approval-required`, `auto-accept-edits`, `auto` and `full-access` are listed
+  at lines 22-27. The default is the most permissive value, and
+  `RUNTIME_MODE_RANK` orders it above the other three.
+- `packages/contracts/src/settings.ts:1361` exposes `defaultRuntimeMode` as a
+  per-project override (`ProjectSettingsOverrides`, listed as a project-scoped
+  key at line 1321), while line 1626 defaults the server setting to that same
+  `full-access` value.
+- `apps/server/src/cli/thread.ts:1194` calls `t3_thread_launch` with no mode, so
+  `t3 thread start` cannot choose the mode and inherits the project override or
+  the server default. `apps/server/src/orchestration-v2/ThreadLaunchService.ts:132`
+  shows the launch input itself does carry a required `runtimeMode`.
+- `packages/contracts/src/managedPolicy.ts:75` lets an administrator cap the
+  ceiling with `limits.maxRuntimeMode`, which `ThreadLaunchService.ts:400` reads
+  once for the server's life.
+
+Set the mode explicitly for the project, next to the server entry, and never
+depend on the default:
 
 ```json
 {
-  "defaultRuntimeMode": "approval-required",
-  "codexMcpToolApprovals": []
+  "projectSettingsOverrides": {
+    "<t3-project-id>": {
+      "defaultRuntimeMode": "approval-required",
+      "codexMcpToolApprovals": []
+    }
+  }
 }
 ```
+
+Then verify the mode that actually applies, not the file. Before any thread, the
+server log must contain no `failed to parse settings.json` warning. Before any
+named Write-agent turn, start the thread with a read-only probe message and read
+the mode back: `t3 thread show <thread> --json` returns `.thread.runtimeMode`
+(`packages/contracts/src/orchestratorMcp.ts:590`; the list form exposes the same
+field per thread at line 493), and the gateway's `t3_thread_configure` reports
+it too (`apps/server/src/mcp/toolkits/thread/handlers.ts:311`). Assert
+`approval-required` there; any other value stops the run before the Write turn
+is sent.
 
 Two failure modes matter. The first was reproduced on the pinned binary; the
 second follows from the session rules in the shipped bundle:
@@ -273,15 +321,27 @@ read from `/etc/t3code/policy.json` (macOS:
 {
   "schemaVersion": 1,
   "organization": "arkebraid",
+  "limits": { "maxRuntimeMode": "approval-required" },
   "settings": {
     "defaultRuntimeMode": { "value": "approval-required", "locked": true }
   }
 }
 ```
 
-`t3 policy check` accepted that document and printed the organization with a
-fingerprint; `interactionMode` is not a manageable setting in this release.
-Installing a policy is a system change and is outside this recipe.
+`t3 policy check` accepted exactly that document — settings and limits together —
+and printed `Managed by arkebraid (<path>, fingerprint 3cea8a02e716)` with the
+locked setting and the ceiling, exit `0`. A ceiling value outside the four
+accepted modes fails closed instead: the same command exits `77` with
+`ManagedPolicyFileError: T3 Code cannot use the managed policy at <path>: …
+Expected "approval-required" | "auto-accept-edits" | "auto" | "full-access" at
+["limits"]["maxRuntimeMode"]` and the note that the server will not start until
+an administrator fixes it. That is the opposite of the `settings.json` behaviour
+above, which falls back to `full-access`. `interactionMode` is not a manageable
+setting in this release. The ceiling is the stronger half, because it holds even
+when a project override or a future default is broader; the policy summary
+renders it as `<organization> limits threads to <label>`
+(`managedPolicy.ts:214-216`). Installing a policy is a system change and is
+outside this recipe.
 
 Identity stays out of the file. The adapter token lives in the environment T3
 starts sessions from, and `get_me` confirms the principal. A token never goes
@@ -293,19 +353,19 @@ belongs to the T3 client, not to ArkeBraid, so it is never written to evidence.
 The pinned release binary was digest-verified and executed in isolation; no
 provider session was started.
 
-| Item              | Observed value                                                                                                                                                                                                                                      |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Release tarball   | `t3-0.1.18-linux-x64.tar.gz`, `sha256 f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2`, equal to the release asset digest and to the `SHA256SUMS` line for that asset                                                              |
-| Executable member | `t3-linux-x64/t3`, `sha256 50835c62e81c30aa7b340d45792f1a5c91dfb29b188db2f5bb3f67505f884193`, byte-identical (`cmp`) to the copy that was executed                                                                                                  |
-| Version run       | `t3 --version` → `t3 v0.1.18` from a private home; no global state created                                                                                                                                                                          |
-| CLI surface       | `t3 --help` lists `serve`, `app`, `pair`, `auth`, `environment`, `mcp`, `browser`, `project`, `thread`, `usage`, `workflow`, `up`, `status`, `service`, `policy`, `doctor`, `install` and others; `t3 thread start --help` has no runtime-mode flag |
-| Gateway           | `t3 serve --host 127.0.0.1 --port 59463 --base-dir <private home> --no-browser` → `Listening on http://127.0.0.1:59463`; `GET /` → `200`                                                                                                            |
-| Bound sockets     | `127.0.0.1:59463` only; `t3 status --json` reported `service.installed false`, `connect.enabled false`, `lan.enabled false`                                                                                                                         |
-| Runtime record    | `userdata/server-runtime.json` → `host 127.0.0.1`, `port 59463`, `serverVersion 0.1.18`, `managedPolicy null`                                                                                                                                       |
-| Settings parse    | A clean file parsed silently; a file with `defaultRuntimeMode: "bogus-mode"` produced the `WARN failed to parse settings.json, using defaults` warning above                                                                                        |
-| Policy validation | `t3 policy check` accepted `defaultRuntimeMode`, `mcpServers` and `codexMcpToolApprovals` directives with `{"value": …, "locked": true}` and printed organization and fingerprint                                                                   |
-| Provider sessions | None: `userdata/provider-processes/` stayed empty and no session was created. The provider probe only read the installed providers and cached the nine ArkeBraid skills it found under `~/.agents/skills` and `~/.codex/skills`                     |
-| Global state      | Before and after: no `~/.t3`, no `/etc/t3code`, `~/.codex/config.toml` unchanged at `sha256 832b0dd4e7153f6f94866153f89907204b7eb5cce30c48ecf1f2299781184a60`                                                                                       |
+| Item              | Observed value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Release tarball   | `t3-0.1.18-linux-x64.tar.gz`, `sha256 f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2`, equal to the release asset digest and to the `SHA256SUMS` line for that asset                                                                                                                                                                                                                                                                                                                                                 |
+| Executable member | `t3-linux-x64/t3`, `sha256 50835c62e81c30aa7b340d45792f1a5c91dfb29b188db2f5bb3f67505f884193`, byte-identical (`cmp`) to the copy that was executed                                                                                                                                                                                                                                                                                                                                                                                     |
+| Version run       | `t3 --version` → `t3 v0.1.18` from a private home; no global state created                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| CLI surface       | `t3 --help` lists `serve`, `app`, `pair`, `auth`, `environment`, `mcp`, `browser`, `project`, `thread`, `usage`, `workflow`, `up`, `status`, `service`, `policy`, `doctor`, `install` and others; `t3 thread start --help` has no runtime-mode flag                                                                                                                                                                                                                                                                                    |
+| Gateway           | `t3 serve --host 127.0.0.1 --port 59463 --base-dir <private home> --no-browser` → `Listening on http://127.0.0.1:59463`; `GET /` → `200`                                                                                                                                                                                                                                                                                                                                                                                               |
+| Bound sockets     | `127.0.0.1:59463` only; `t3 status --json` reported `service.installed false`, `connect.enabled false`, `lan.enabled false`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Runtime record    | `userdata/server-runtime.json` → `host 127.0.0.1`, `port 59463`, `serverVersion 0.1.18`, `managedPolicy null`                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| Settings parse    | A clean file parsed silently; a file with `defaultRuntimeMode: "bogus-mode"` produced the `WARN failed to parse settings.json, using defaults` warning above                                                                                                                                                                                                                                                                                                                                                                           |
+| Policy validation | `t3 policy check` accepted `defaultRuntimeMode`, `mcpServers` and `codexMcpToolApprovals` directives with `{"value": …, "locked": true}`, and accepted a `limits.maxRuntimeMode: "approval-required"` ceiling together with a locked setting (exit `0`, `Managed by arkebraid (…, fingerprint 3cea8a02e716)`). An out-of-range ceiling exited `77` with `ManagedPolicyFileError … Expected "approval-required" \| "auto-accept-edits" \| "auto" \| "full-access" at ["limits"]["maxRuntimeMode"]`, so an invalid policy is fail-closed |
+| Provider sessions | None: `userdata/provider-processes/` stayed empty and no session was created. The provider probe only read the installed providers and cached the nine ArkeBraid skills it found under `~/.agents/skills` and `~/.codex/skills`                                                                                                                                                                                                                                                                                                        |
+| Global state      | Before and after: no `~/.t3`, no `/etc/t3code`, `~/.codex/config.toml` unchanged at `sha256 832b0dd4e7153f6f94866153f89907204b7eb5cce30c48ecf1f2299781184a60`                                                                                                                                                                                                                                                                                                                                                                          |
 
 Not observed: the on-demand tool list, a per-project `projectSettingsOverrides`
 effect, an MCP server omitted for an unset variable, and any provider turn. Those
@@ -324,8 +384,17 @@ export T3CODE_HOME=/srv/t3-private-home
 
 "$T3" serve --host 127.0.0.1 --port 47831 --base-dir "$T3CODE_HOME" --no-browser
 "$T3" project add /srv/arkebraid-fixture --title "T3 recipe fixture"
+
+# 1. Read-only probe turn: no Write tool is named in this message.
 "$T3" thread start /srv/arkebraid-fixture \
-  --provider codex --model <approved-model> --wait --json - < /srv/t3-fixture/prompt.md
+  --provider codex --model <approved-model> --wait --json \
+  - < /srv/t3-fixture/probe.md
+
+# 2. Assert the mode that actually applies, before any Write turn.
+"$T3" thread show "$THREAD" --json | jq -r '.thread.runtimeMode'   # approval-required
+
+# 3. Only then send the Write-agent turn.
+"$T3" thread send "$THREAD" --wait --json - < /srv/t3-fixture/write-turn.md
 ```
 
 Check all of the following before the thread, and treat any failure as a stop:
@@ -337,10 +406,12 @@ Check all of the following before the thread, and treat any failure as a stop:
    added.
 4. `t3 policy show` names the managed policy and says the running server loaded
    it, when an administrator has installed one.
+5. The thread record reports `approval-required` after the probe turn, as shown
+   above. A different value is a failed setup, not a result, and the Write turn
+   is not sent.
 
-After `thread start --json`, assert that the thread record's runtime mode is
-`approval-required`; anything else is a failed run, not a result. Keep the exact
-identity (`get_me`) and the thread id in the evidence, and no token.
+Keep the exact identity (`get_me`) and the thread id in the evidence, and no
+token.
 
 ## Verification and limitations
 
@@ -361,7 +432,13 @@ Checks run for this recipe:
   `GET /`, then stopped; no provider process was created.
 - Settings strictness: a deliberately bad `defaultRuntimeMode` reproduced the
   fail-open default warning, and the clean file produced none.
-- Policy validation: `t3 policy check` on the prepared approval-guard document.
+- Policy validation: `t3 policy check` on the prepared approval-guard document,
+  including the `limits.maxRuntimeMode` ceiling, and a negative run with an
+  out-of-range ceiling that exited `77`.
+- Tagged source reads: the mode default, the project override, the launch input
+  and the policy ceiling were confirmed at `v0.1.18` in the files named in
+  [Authority and versions](#authority-and-versions), so the approval guard rests
+  on read source rather than on a guess about defaults.
 
 What this recipe does not establish:
 
@@ -372,7 +449,8 @@ What this recipe does not establish:
   and digest-checked directly instead.
 - The managed policy was validated but not installed, because
   `/etc/t3code/policy.json` is a system change. Without it the approval guard
-  rests on the private `settings.json` and on asserting that its parse warning is
+  rests on the project override in the private `settings.json`, on the read-back
+  of the thread's runtime mode, and on asserting that its parse warning is
   absent.
 - A focused disposable synthetic run remains a follow-up for the orchestrator. It
   must stay loopback-only, scoped to a private test configuration, and keep normal

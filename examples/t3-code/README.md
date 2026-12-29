@@ -11,3 +11,13 @@ The adapter binary must already be built with the repository's pinned toolchain,
 and `ARKEBRAID_API_URL` and `ARKEBRAID_API_TOKEN` must be present in the
 environment that T3 Code starts sessions from; a server that names an unset
 variable is left out and the server log says which one.
+
+The same project entry sets `defaultRuntimeMode` to `approval-required`. T3 Code
+defaults to `full-access` (`packages/contracts/src/providerPolicy.ts:32` at tag
+`v0.1.18`), and `t3 thread start` cannot choose the mode itself, so the project
+override is what makes the approval prompt apply. Do not rely on the default:
+read the mode back from the thread (`t3 thread show <thread> --json` →
+`.thread.runtimeMode`) before the first Write-agent turn, and stop if it is not
+`approval-required`. The recipe's
+[Approval guard](../../docs/T3_CODE_RECIPE.md#approval-guard) section covers the
+server log check and the administrator-owned `limits.maxRuntimeMode` ceiling.
