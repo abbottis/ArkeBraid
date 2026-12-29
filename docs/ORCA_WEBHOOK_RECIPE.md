@@ -213,25 +213,27 @@ executed** for this recipe, and no Orca account, bot or hook was created.
 ### Conditional: a synthetic call to the Orca hook (template only)
 
 Nothing here was executed. This is the one call the operator can make **after**
-their durable verifier has already accepted the same bytes for the same
-`event_id`. It is a transport check only: it proves nothing about ArkeBraid
-delivery and it is not native ArkeBraid HMAC support.
+their durable verifier has verified `X-ArkeBraid-Signature-256` over the
+original raw ArkeBraid body. The gate then forwards only the projection from
+[What crosses the boundary](#what-crosses-the-boundary) — `event_id`,
+`event_type` and `task_id` — so `workspace_id`, `project_id`, `occurred_at` and
+`number` never cross. This is a transport check only: it proves nothing about
+ArkeBraid delivery and it is not native ArkeBraid HMAC support.
 
 ```sh
-# Prerequisite: the operator's durable verifier has accepted this exact body
-# and event_id. Synthetic values only; this recipe makes no live request.
-body_file=/run/secrets/orca-webhook-body.json   # minimal verified envelope:
-#   {"event_id":"<uuid>","event_type":"task.ready","occurred_at":"<rfc3339>",
-#    "workspace_id":"<uuid>","project_id":"<uuid>",
-#    "data":{"task_id":"<uuid>","number":3}}
-key_file=/run/secrets/orca-webhook-key          # Orca's own hook key, never echoed
-orca_key=$(cat "${key_file}")                    # shell variable, never logged
+# Prerequisite: the durable verifier has verified the MAC over the original raw
+# body, and this file holds the derived minimal projection. Synthetic values
+# only; this recipe makes no live request and echoes no secret.
+projection_file=/run/secrets/orca-webhook-projection.json  # exactly:
+#   {"event_id":"<uuid>","event_type":"task.ready","task_id":"<uuid>"}
+key_file=/run/secrets/orca-webhook-key                     # Orca's own hook key
+orca_key=$(cat "${key_file}")                              # shell variable, never echoed
 
 {
-  printf 'url = "https://<orca-base>/hooks/<hookId>"\n'
+  printf 'url = "https://example.com/hooks/<hookId>"\n'
   printf 'header = "Authorization: Bearer %s"\n' "${orca_key}"
   printf 'header = "Content-Type: application/json"\n'
-  printf 'data-binary = "@%s"\n' "${body_file}"
+  printf 'data-binary = "@%s"\n' "${projection_file}"
 } | curl --silent --show-error --config -
 ```
 
@@ -240,15 +242,17 @@ appears in no `ps` output, no shell history and no log. The pinned Orca form is
 `<base>/hooks/<hookId>` with the key as the Bearer token; `--config -` needs
 curl 7.55.0 or later.
 
-A `200` carrying `{"callId":"call_…","status":"queued"}` is a **transport
-acknowledgement**: Orca recorded the call, which is not a run. Any other status
-is a failed transport, not evidence about the task.
+`200` is an **HTTP receipt**, not execution. The JSON body carries
+`{callId, status}`, and `status` is one of `queued`, `duplicate`, `ignored` or
+`paused`; that field is Orca's own accounting and no value of it is a run, a
+claim or a task change. Any non-`2xx` response is an **HTTP transport failure**:
+nothing was accepted, so retry or dead-letter as the gate decides, and it is
+still not evidence about the task.
 
 Orca bounds that matter for the design: a call body is at most 1 MiB, a hook is
 rate-limited per rolling hour, and rotation raises `keyGeneration` while
-`previousKeyExpiresAt` states when the overlap ends. A caller's `200` carries
-`{callId, status}` where status is `queued`, `ignored`, `duplicate` or `paused`;
-none of these means the run is done.
+`previousKeyExpiresAt` states when the overlap ends. A caller's `200` is the
+receipt described above; none of its `status` values means the run is done.
 
 ## Delivery success is not execution success
 
