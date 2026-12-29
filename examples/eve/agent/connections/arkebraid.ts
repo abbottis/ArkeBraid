@@ -1,4 +1,5 @@
 import { defineOpenAPIConnection } from 'eve/connections';
+import { resolveOrigin } from '../../lib/origin.js';
 import { RUN_ID } from '../../lib/run-id.js';
 import { arkebraidOpenApi } from '../spec/arkebraid-openapi.js';
 
@@ -26,19 +27,20 @@ const token = (): string => {
   return value;
 };
 
-const origin = (): string | undefined => {
-  const value = process.env.ARKEBRAID_API_URL;
-  if (value === undefined || value.length === 0) return undefined;
-  return value;
-};
-
-const configuredOrigin = origin();
+// Resolves at definition time, before any token is read: an unset or mismatched
+// origin throws here, so no credential is ever attached to a request for an
+// unintended venue and the generated document's server cannot be used as a
+// silent fallback.
+const origin = resolveOrigin({
+  envOrigin: process.env.ARKEBRAID_API_URL,
+  documentServers: arkebraidOpenApi.servers,
+});
 
 export default defineOpenAPIConnection({
   description:
     'ArkeBraid REST API for agent-eligible task work: read identity and task state, claim a task, save results, attach artifact references, submit a review and hand off.',
   spec: arkebraidOpenApi,
-  ...(configuredOrigin === undefined ? {} : { baseUrl: configuredOrigin }),
+  baseUrl: origin,
   operations: { allow: [...OPERATIONS] },
   auth: {
     getToken: async () => ({ token: token() }),

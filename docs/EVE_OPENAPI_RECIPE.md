@@ -15,11 +15,18 @@ self-contained and deliberately outside the pnpm workspace.
 | Eve                        | `1.30.0` (npm pin; the SHA-512-verified tarball is retained in the WP16 evidence record), `ai` `7.1.22`                                   |
 | Node.js                    | `26.13.1` (matches `.nvmrc`)                                                                                                              |
 | ArkeBraid OpenAPI document | 2,287,712 bytes, SHA-256 `24bec4529c2eadf08d1d0f737f196a7503d0c11fa3d654a04bf677711c081811`, `openapi: 3.1.0`, 145 paths / 190 operations |
-| Subset module              | 7 paths, 4 component parameters, 15 component schemas, 198,595 bytes (generated, not committed)                                           |
+| Subset module              | 7 paths / 10 operations, 4 component parameters, 15 component schemas, 198,595 bytes (generated, not committed)                           |
+| Exposed to Eve             | exactly the 7 operations in `operations.allow`; the other 3 stay unreachable                                                              |
 
-The document is fetched from the API itself over an authenticated loopback
-request, so the `servers[0].url` entry is exactly the origin under test and the
-connection does not need a separate `baseUrl` unless the test target differs.
+The document embeds the venue's own origin in `servers[0].url`, so its byte
+length stays fixed for a revision (2,287,712 bytes here) while its SHA-256 changes
+with the loopback port. Two captures exist for this work — an earlier fixture
+origin (`24bec45…`) and the final fixture origin (`e23764c…`, the value recorded in
+the generated module's header) — and they differ only in that `servers` entry.
+Neither hash is a universal pin: the stable facts are `openapi: 3.1.0`, 145 paths
+and 190 operations, plus the seven-operation subset with its transitive `$ref`
+closure. A header hash is evidence for the capture that produced that module and
+nothing more.
 
 ## Why the local stdio adapter is not used
 
@@ -33,14 +40,22 @@ than being stored in the connector definition.
 ## Extract the operation subset
 
 `scripts/extract-subset.mjs` reads a saved `/api/v1/openapi.json` and keeps the
-seven operations the recipe needs, resolving the transitive `$ref` closure so the
-generated module is a complete, valid 3.1 document:
+seven **paths** the recipe needs, resolving the transitive `$ref` closure so the
+generated module is a complete, valid 3.1 document. Those paths declare ten
+operations; `operations.allow` exposes only the seven the work needs, so Eve
+cannot reach the extra methods (`PATCH`/`DELETE` on the task, the reference list)
+even though they are present in the subset:
 
 ```sh
-curl -sS -H "Authorization: Bearer $ARKEBRAID_API_TOKEN" \
-  "$ARKEBRAID_API_URL/api/v1/openapi.json" -o /tmp/arkebraid-openapi.json
+set +x   # never trace the request that carries the token
+printf 'Authorization: Bearer %s\n' "$ARKEBRAID_API_TOKEN" |
+  curl -sS --header @- "$ARKEBRAID_API_URL/api/v1/openapi.json" \
+    -o /tmp/arkebraid-openapi.json
 node scripts/extract-subset.mjs /tmp/arkebraid-openapi.json
 ```
+
+The header is supplied on curl's standard input (`--header @-`) so the token never
+appears in `argv`, in a shell trace or in a process listing.
 
 The module is **generated output and is gitignored** (`agent/spec/`), so a fresh
 checkout runs the generator once before `eve eval`. The generated header records
@@ -71,8 +86,16 @@ Request bodies are nested under `body` in the tool input.
 
 ```ts
 import { defineOpenAPIConnection } from 'eve/connections';
+import { resolveOrigin } from '../../lib/origin.js';
 import { RUN_ID } from '../../lib/run-id.js';
 import { arkebraidOpenApi } from '../spec/arkebraid-openapi.js';
+
+// Throws at definition time when the origin is unset or is not the one the
+// generated document was captured from — before any token can be handed out.
+const origin = resolveOrigin({
+  envOrigin: process.env.ARKEBRAID_API_URL,
+  documentServers: arkebraidOpenApi.servers,
+});
 
 const token = (): string => {
   const value = process.env.ARKEBRAID_API_TOKEN;
@@ -85,6 +108,7 @@ const token = (): string => {
 export default defineOpenAPIConnection({
   description: 'ArkeBraid /api/v1 surface, limited to the task lifecycle',
   spec: arkebraidOpenApi,
+  baseUrl: origin,
   operations: {
     allow: [
       'getIdentity',
@@ -116,6 +140,17 @@ Points that are easy to get wrong:
   task directly, even though the same credential could do so over plain HTTP.
 - **`spec` may be the parsed document object**, not only a URL. Inlining the
   subset keeps the connection offline-capable and makes the tested bytes explicit.
+- **The origin is mandatory and checked against the capture.** `lib/origin.ts`
+  throws when `ARKEBRAID_API_URL` is unset or when it does not equal the generated
+  document's `servers[0].url`, and the result is passed as `baseUrl`, so Eve has no
+  fallback target at all. The check runs at definition time, before `auth.getToken`
+  can attach a token to a request for an unintended venue. The value is validated
+  as an HTTP(S) origin first — opaque schemes, userinfo, query and fragment are
+  refused, and plain `http` is accepted only for the loopback test — so two invalid
+  targets cannot compare equal and no rejected value is repeated in an error.
+- **Environment contract.** `ARKEBRAID_API_URL`, `ARKEBRAID_API_TOKEN` and
+  `ARKEBRAID_TASK_ID` are required; `ARKEBRAID_PRINCIPAL_ID` is asserted by the
+  eval when it is set. The token is read only inside `getToken`, at call time.
 - **`auth.getToken` runs server-side at call time.** The token is read from the
   private connection environment and never appears in the definition, the model
   context, a log or the repository. `principalType` defaults to `"app"`, so the
@@ -258,8 +293,22 @@ live only in the private evidence record.
 cd examples/eve
 node scripts/extract-subset.mjs /tmp/arkebraid-openapi.json   # regenerate (ignored output)
 node_modules/.bin/eve eval                                    # native acceptance
+env -u ARKEBRAID_API_URL node_modules/.bin/eve eval           # exit 1, origin is mandatory
+ARKEBRAID_API_URL=http://127.0.0.1:1 node_modules/.bin/eve eval  # exit 1, origin mismatch
 npx prettier --check . && npx eslint .                        # repository gates
 ```
+
+The origin checks abort the eval with exit 1 and make no HTTP request. Validated
+cases: `file:///…` and `mailto:…` (`must be an http or https origin`),
+`http://192.0.2.10:8080` (`must use https outside the loopback test`),
+`http://u:p@127.0.0.1:<port>` (`must not carry userinfo`) and
+`http://127.0.0.1:<port>/?x=1` (`must not carry a query or fragment`). The two
+baseline failures read `ARKEBRAID_API_URL is not set; the connection refuses to
+fall back to the generated document origin.` and `ARKEBRAID_API_URL
+"http://127.0.0.1:1" does not match the generated document origin "…"; regenerate
+the subset for the intended venue.` A positive case with the matching origin loads
+the connection and fails later, on the missing fixture selectors — no origin
+error.
 
 `node --check` cannot be used on the authored modules: they are TypeScript with
 `.js` import specifiers, and Eve bundles them itself.
