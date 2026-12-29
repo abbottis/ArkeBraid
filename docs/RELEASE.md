@@ -144,7 +144,7 @@ the published commit. The SPDX body is validated as a real inventory of this
 repository's own application: an `SPDX-2.3` document whose single `DESCRIBES`
 subject is a `CONTAINER` root package with the published digest, and which
 contains container, npm and deb package purls including a workspace
-`@abbottis/*` package. The job then runs negative controls that must reject a
+`@arkebraid/*` package. The job then runs negative controls that must reject a
 wrong identity and a wrong subject. The `release` job holds `contents: write`
 only and runs only after the verification job reported success, so signing,
 verification and finalisation authority are separated and a partial failure
@@ -174,10 +174,11 @@ qualification digest, signature or attestation as evidence about the published
 beta image, and never copy one into a beta release. Only the digest recorded by
 the release workflow for the beta tag is authoritative for that release.
 
-This path is prepared but not exercised: no beta tag has been pushed, no release
-notes packet exists yet, and nothing here authorizes a public release by itself.
-Its routing, authority separation, subject binding, manifest rejection and
-notes gating are covered by the offline assertions in
+This path is prepared but not exercised. The reviewed notes packet for the exact
+beta tag is prepared in this candidate, but no beta tag has been pushed, no
+release exists, and nothing here authorizes a public release by itself. Its
+routing, authority separation, subject binding, manifest rejection and notes
+gating are covered by the offline assertions in
 `scripts/check-release-version.test.mjs`; the registry, signature, attestation
 and release steps have not been run against a real beta tag.
 

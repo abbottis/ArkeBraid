@@ -329,6 +329,46 @@ test('the CLI enforces an aligned beta manifest and rejects drift and mismatch',
   assert.match(stableMismatch.stderr, /must match v0\.3\.0/);
 });
 
+test('the CLI fails before building when the reviewed notes packet is absent', (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'arkebraid-notes-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+
+  writeFixture(fixture, '1.0.0-beta.1');
+  const notesIn = (cwd) =>
+    spawnSync(
+      process.execPath,
+      [join(cwd, 'scripts', 'check-release-version.mjs'), 'beta-notes'],
+      {
+        cwd,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+          GITHUB_REF_NAME: 'v1.0.0-beta.1',
+        },
+      },
+    );
+
+  const absent = notesIn(fixture);
+  assert.notEqual(absent.status, 0);
+  assert.match(
+    absent.stderr,
+    /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this beta release is not prepared/,
+  );
+
+  mkdirSync(join(fixture, 'docs', 'releases'), { recursive: true });
+  writeFileSync(
+    join(fixture, 'docs', 'releases', 'v1.0.0-beta.1.md'),
+    '# ArkeBraid v1.0.0-beta.1\n',
+  );
+  const present = notesIn(fixture);
+  assert.equal(present.status, 0, present.stderr);
+  assert.match(
+    present.stdout,
+    /PASS the reviewed release notes exist at docs\/releases\/v1\.0\.0-beta\.1\.md/,
+  );
+});
+
 // --- Offline matrix: beta routing, digest binding and sequencing ----------
 
 const DIGEST = `sha256:${'c'.repeat(64)}`;
@@ -1419,16 +1459,16 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   assert.notEqual(badDigest.status, 0);
   assert.match(badDigest.stderr, /sha256 digest/);
 
-  // The reviewed notes packet is absent from this checkout, so the prepared
-  // beta release must fail before building or pushing anything.
+  // The reviewed notes packet for the exact beta tag is prepared in this
+  // candidate, so the gate must accept it.
   const notes = runWith(['beta-notes'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v1.0.0-beta.1',
   });
-  assert.notEqual(notes.status, 0);
+  assert.equal(notes.status, 0, notes.stderr);
   assert.match(
-    notes.stderr,
-    /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this beta release is not prepared/,
+    notes.stdout,
+    /PASS the reviewed release notes exist at docs\/releases\/v1\.0\.0-beta\.1\.md/,
   );
 
   const notesUnauthorised = runWith(['beta-notes'], {

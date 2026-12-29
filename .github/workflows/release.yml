@@ -182,7 +182,8 @@ jobs:
       # not the registry manifest digest, so the inventory must come from the
       # pinned registry source directly by the immutable published manifest
       # digest for the single linux/amd64 platform. The existing docker login
-      # still authenticates Syft and Cosign against the same private registry.
+      # still authenticates Syft and Cosign against that authenticated GHCR
+      # registry.
       - name: Describe and sign the beta image
         env:
           GH_TOKEN: ${{ github.token }}
