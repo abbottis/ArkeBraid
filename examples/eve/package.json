@@ -1,0 +1,20 @@
+{
+  "name": "arkebraid-eve-openapi-recipe",
+  "version": "0.3.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Standalone Eve 1.30.0 fixture: a local agent that drives the ArkeBraid REST API through a verified OpenAPI connection.",
+  "engines": {
+    "node": "26.13.1"
+  },
+  "scripts": {
+    "eval": "eve eval",
+    "eval:list": "eve eval --list",
+    "spec:extract": "node scripts/extract-subset.mjs"
+  },
+  "dependencies": {
+    "ai": "7.1.22",
+    "eve": "1.30.0"
+  }
+}
