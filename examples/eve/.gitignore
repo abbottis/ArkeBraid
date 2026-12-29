@@ -1,0 +1,8 @@
+# Dependencies are installed locally and never committed.
+node_modules/
+
+# Eve session logs, traces and cache.
+.eve/
+
+# Generated from the live OpenAPI document by scripts/extract-subset.mjs.
+agent/spec/
