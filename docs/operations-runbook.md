@@ -52,7 +52,7 @@ and operate backups for a self-hosted workspace.
      node -e "fetch('http://127.0.0.1:3001/health/live').then(r => r.json()).then(console.log)"
    ```
 
-   The startup command above builds from source. For a [published image](RELEASE.md)
+   The startup command above builds from source. For a [published image](RELEASE.md#install-a-published-version)
    set `ARKEBRAID_IMAGE` in `.env` and use `up --no-build --detach --wait` instead.
 
    Expect `outbox_transport` in the worker response when at least one transport
