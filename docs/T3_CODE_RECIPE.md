@@ -204,11 +204,17 @@ Exceptions that change which side starts the command:
   along, literal keys do not. To keep sign-in with the agent, leave the server in
   that agent's configuration.
 
-For this recipe the practical reading was confirmed in the observed run: the
-ArkeBraid server registered in the project's `projectSettingsOverrides` was
-started on demand by the T3 Code gateway for the first session, its tools were
-discovered then, and the provider reached them by name through the gateway. The
-other providers and the refresh and lifecycle timings above were not exercised.
+The registration route above — a server added in **Settings → Tools**, or the
+equivalent `projectSettingsOverrides` entry — is the pinned upstream guide's
+documented behaviour and the recommended one for a normal installation. The
+measured run below did **not** exercise it. That run reached the fixture adapter
+through a private, process-scoped provider MCP launch override instead: the
+server was passed as an extra launch argument to the provider instance, with
+every inherited server explicitly disabled and no configuration file changed.
+So for this recipe the on-demand startup, the saved tool list, the refresh and
+the lifecycle timings above remain documented behaviour rather than an observed
+result, and the `projectSettingsOverrides` route was not independently shown to
+register or refresh the adapter. The other providers were not exercised either.
 
 ## Working with ArkeBraid through the adapter
 
@@ -370,18 +376,18 @@ One bounded local run at the pinned versions, against a disposable synthetic
 venue on loopback. It touched no production origin, no global configuration file
 and no real credential.
 
-| Item                 | Observed value                                                                                                                                                                                                                                  |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Versions             | T3 Code `0.1.18` (the release binary above) and Codex CLI `0.178.0`, the host's installed provider                                                                                                                                              |
-| Isolation            | One private disposable T3 home and project, one loopback-only gateway, one provider process; the host's global Codex configuration and sign-in were not modified                                                                                |
-| Skills               | The nine canonical skill directories installed once in the project's `.agents/skills`; the provider's own skill list named all nine from that root                                                                                              |
-| Identity             | `get_me {}` returned the synthetic agent principal, kind `agent`, member role, matching the venue's fixture record                                                                                                                              |
-| Read                 | `get_task {task_id}` returned the task at version 1 with no claim                                                                                                                                                                               |
-| Claim                | `start_task {task_id, expected_version: 1, idempotency_key}` returned version 2 and a fresh claim generation                                                                                                                                    |
-| Result               | `save_result {task_id, generation, expected_version: 2, idempotency_key, result}` returned version 3                                                                                                                                            |
-| Handoff              | `handoff {task_id, generation, expected_version: 3, idempotency_key, note, release: true, receipt{...}}` returned version 4 with the claim released                                                                                             |
-| Approval             | Three native prompts, one per write call, each resolved by a single Approve action; the read calls raised none; the thread's runtime mode stayed `approval-required` for all four turns                                                         |
-| Independent readback | The venue's own API and database readback agreed on versions 1 to 4, one generation for every claim-scoped write, the named actor, one `result` and one `handoff` progress record, `active_claim` null, and a replayed permit denied with `403` |
+| Item                 | Observed value                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Versions             | T3 Code `0.1.18` (the release binary above) and Codex CLI `0.178.0`, the host's installed provider                                                                                                                                                                                                                                                                      |
+| Isolation            | One private disposable T3 home and project, one loopback-only gateway, one provider process; the host's global Codex configuration and sign-in were not modified. The fixture adapter reached the provider through a process-scoped launch override on that instance, with every inherited server explicitly disabled — not through a **Settings → Tools** registration |
+| Skills               | The nine canonical skill directories installed once in the project's `.agents/skills`; the provider's own skill list named all nine from that root                                                                                                                                                                                                                      |
+| Identity             | `get_me {}` returned the synthetic agent principal, kind `agent`, member role, matching the venue's fixture record                                                                                                                                                                                                                                                      |
+| Read                 | `get_task {task_id}` returned the task at version 1 with no claim                                                                                                                                                                                                                                                                                                       |
+| Claim                | `start_task {task_id, expected_version: 1, idempotency_key}` returned version 2 and a fresh claim generation                                                                                                                                                                                                                                                            |
+| Result               | `save_result {task_id, generation, expected_version: 2, idempotency_key, result}` returned version 3                                                                                                                                                                                                                                                                    |
+| Handoff              | `handoff {task_id, generation, expected_version: 3, idempotency_key, note, release: true, receipt{...}}` returned version 4 with the claim released                                                                                                                                                                                                                     |
+| Approval             | Three native prompts, one per write call, each resolved by a single Approve action; the read calls raised none; the thread's runtime mode stayed `approval-required` for all four turns                                                                                                                                                                                 |
+| Independent readback | The venue's own API and database readback agreed on versions 1 to 4, one generation for every claim-scoped write, the named actor, one `result` and one `handoff` progress record, `active_claim` null, and a replayed permit denied with `403`                                                                                                                         |
 
 The run used a single thread and four turns. It is one synthetic exercise of the
 happy path, not a coverage claim.
@@ -405,9 +411,14 @@ documented behaviour.
 ## Reproducing the run
 
 The commands below are the shape of the observed run, with placeholders for the
-private home, the project and the approved model. Run them against a disposable
-project and a disposable ArkeBraid database, and never against a production
-origin:
+private home, the project and the approved model. The observed run passed the
+fixture server to the provider as a process-scoped launch override rather than
+through the **Settings → Tools** registration above, so the registration step is
+the guide's recommendation and not part of what was measured. Run these against a
+disposable project and a disposable ArkeBraid database, and never against a
+production origin. The gateway runs in its own terminal and stays up; the
+`thread` commands go in a separate shell that exports `T3CODE_HOME` and the
+fixture variables:
 
 ```sh
 T3=/opt/t3/0.1.18/t3                 # the digest-verified binary above
@@ -418,7 +429,7 @@ export T3CODE_HOME=/srv/t3-private-home
 
 # 1. Read-only turn first: the provider discovers the tools and reads identity.
 "$T3" thread start /srv/arkebraid-fixture \
-  --provider codex --model <approved-model> --wait --json \
+  --provider codex --model "$MODEL" --wait --json \
   - < /srv/t3-fixture/read-turn.md
 
 # 2. Assert the mode that actually applies, before any Write turn.
