@@ -45,11 +45,18 @@ Before upgrading a live workspace, back up PostgreSQL and read the release
 notes. Keep the prior image reference and the matching database backup
 available for recovery.
 
-## Opt-in beta prereleases
+## Opt-in beta prereleases and the exact stable route
 
-The owner may opt into an early `v1.0.0-beta.1` prerelease instead of an
-immediate stable `1.0.0` release. A beta is published only from a prerelease
-tag of the exact shape `vMAJOR.MINOR.PATCH-beta.N`, where `N` is an integer
+The modern release path serves exactly two authorised tags of this repository:
+the opt-in prerelease `v1.0.0-beta.1` and the exact stable release `v1.0.0`. A
+single `route` decision computed before anything is built classifies the pushed
+tag as `beta`, `stable` or `legacy`, and every modern job is gated on that
+decision. The channel that the finalisation job consumes is that same decision,
+so an unknown channel, or a channel that disagrees with the tag, fails closed
+instead of publishing with the wrong release flags. Every other stable tag keeps
+the legacy path described below.
+
+A beta is published only from a prerelease tag of the exact shape `vMAJOR.MINOR.PATCH-beta.N`, where `N` is an integer
 without a leading zero, for example `v1.0.0-beta.1`. The tag must equal the
 shared version in the root and every workspace manifest and the Node.js version
 lockstep must hold. `scripts/check-release-version.mjs` rejects a leading zero,
@@ -109,20 +116,33 @@ versioned beta tag already resolves in the registry, so a build that ran while
 the same tag was published elsewhere cannot overwrite a published beta image;
 any other registry answer fails closed rather than being treated as absent.
 
-Stable tags are unaffected and keep the existing behaviour byte-for-byte: the
-stable `docker build` invocation, the stable `gh release create <tag>
---verify-tag --generate-notes` command and its notes, which carry the
+The exact stable tag `v1.0.0` takes the same four-job modern path as the beta,
+with one channel difference. It is built and attested identically, and its
+finalisation creates the release with `gh release create <tag> --verify-tag
+--generate-notes --latest=true` and no `--prerelease`, so the exact stable tag
+becomes the GitHub Latest release only through the verified finalisation step. It
+is never a prerelease and never Latest at publication or at build time. Its
+reviewed notes must exist at `docs/releases/v1.0.0.md`, and the finalisation gate
+requires the channel computed for the tag, the digest-bound SBOM, the packaged
+SPDX document and the verified provenance bundle to agree before it creates the
+release.
+
+Every other stable tag keeps the legacy path byte-for-byte: the stable `docker
+build` invocation, the stable `gh release create <tag> --verify-tag
+--generate-notes` command and its notes, which carry the
 repository-qualified immutable reference
 (`Container image: \`ghcr.io/<owner>/<repo>:<tag>\` (immutable reference:
 \`ghcr.io/<owner>/<repo>@sha256:…\`)`), and the existing Latest behaviour. No
-stable run enters a beta signing, verification or release job, and the
+legacy stable run enters a signing, verification or release job, and the
 workflow-wide permissions are unchanged.
 
-Publication authority is deliberately narrower than the validator. The validator
-accepts any well-formed `X.Y.Z-beta.N` so a future beta can be prepared, but the
-workflow publishes only the exact authorised tag `v1.0.0-beta.1` of this
-repository; any other beta tag fails closed before the image is built until a
-reviewed policy changes that list.
+Publication authority is deliberately narrower than both validators. The
+validator accepts any well-formed `X.Y.Z` and any well-formed `X.Y.Z-beta.N` so a
+future stable release or beta can be prepared, but the workflow routes the modern
+path only for the exact authorised tags `v1.0.0` and `v1.0.0-beta.1` of this
+repository; every other stable tag follows the legacy path and any other
+prerelease tag fails closed before the image is built, until a reviewed policy
+changes those lists.
 
 The beta path runs as four jobs. The `publish` job keeps the existing stable
 commands, permissions and Latest behaviour and adds the beta authority,
@@ -148,7 +168,11 @@ contains container, npm and deb package purls including a workspace
 wrong identity and a wrong subject. The `release` job holds `contents: write`
 only and runs only after the verification job reported success, so signing,
 verification and finalisation authority are separated and a partial failure
-cannot create a prerelease or move a published tag or alias. Both attestations
+cannot create a release, mark the stable release Latest or move a published tag
+or alias. The finalisation job additionally branches on the channel computed by
+the `publish` job: the beta channel adds `--prerelease --latest=false`, the
+stable channel adds `--latest=true`, and any other channel fails closed before
+`gh release create` runs. Both attestations
 are stored in the GitHub attestation store, so verification scopes the lookup to
 the repository rather than asking the registry for a bundle.
 
@@ -191,6 +215,12 @@ stable tag or alias. The path's routing, authority separation, subject binding,
 manifest rejection and notes gating remain covered by the offline assertions in
 `scripts/check-release-version.test.mjs`.
 
+The exact stable route is prepared on that same path and is exercised only when
+the `v1.0.0` tag is pushed and its finalisation gate passes. Until then no stable
+image digest, signature or attestation exists, and the stable route's
+`--latest=true` finalisation is covered only by the offline routing, channel and
+finalisation assertions.
+
 ## Image digests and provenance
 
 A release records the immutable image digest. Pinning `ARKEBRAID_IMAGE` to that
@@ -200,11 +230,13 @@ bytes were published, not how, by whom or from which source commit they were
 built.
 
 The release workflow builds the image from the tagged commit with SHA-pinned
-actions and records the source, revision and version labels. The stable path
-does not currently publish an SBOM, an image signature or a build provenance
-attestation. The opt-in beta path does (see
-[Opt-in beta prereleases](#opt-in-beta-prereleases)), and it verifies both
-attestations in a read-only job before creating the prerelease. The base image is
+actions and records the source, revision and version labels. Both modern routes
+— the exact stable release and the opt-in beta — publish an SBOM, an image
+signature and a build provenance attestation, and each verifies both attestations
+in a read-only job before the release is created (see
+[Opt-in beta prereleases and the exact stable route](#opt-in-beta-prereleases-and-the-exact-stable-route)).
+A legacy stable tag outside the exact authorised list keeps the older behaviour
+without those attestations. The base image is
 referenced by a version tag, and the packaged notices are a dependency licence
 record rather than a security attestation. Treat the published image, its digest
 and any provenance attestation as separate facts, and do not describe a verified

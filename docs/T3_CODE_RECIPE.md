@@ -2,28 +2,30 @@
 
 Connect ArkeBraid's local stdio MCP adapter and the nine canonical Agent Skills to
 a T3 Code environment whose sessions run through a Codex provider, while keeping
-the runtime's normal on-request approvals. The recipe is written against one
+the runtime's own per-call approval prompt. The recipe is written against one
 pinned ArkeBraid revision, one pinned upstream guide and one pinned npm release,
 and it keeps documented behaviour separate from what was actually observed.
 
-> **Native absence is not a pass.** The pinned `t3` v0.1.18 Linux x64 release
-> binary was digest-verified and executed in isolation — version, CLI surface and
-> a loopback-only gateway — but no provider session, tool list or model trial was
-> started. The approval default and the project override were read from the tagged
-> source instead. Everything about tool discovery, per-project overrides and
-> provider approval below therefore remains documented behaviour, not an observed
-> run. See [Observed native scope](#observed-native-scope) and
+> **One bounded native run, nothing more.** The pinned T3 Code `0.1.18` release
+> binary and the host's pinned Codex CLI `0.178.0` were run once, locally and
+> loopback-only, against a disposable synthetic ArkeBraid venue: the nine
+> canonical skills discovered by the provider, `get_me`, one claim, one saved
+> result and one structured releasing handoff, each write approved by an ordinary
+> single-action native prompt. See [Observed native run](#observed-native-run).
+> Everything outside that measured scope — other providers, the refresh and
+> lifecycle timings, the managed-policy install path — remains documented
+> behaviour or tagged-source reading, not an observed result. See
 > [Verification and limitations](#verification-and-limitations).
 
 ## Authority and versions
 
 | Item            | Value                                                                                                                                                                                                                                                                                                  |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| ArkeBraid       | `2ea09a31613d9874075dd84009cd3af2c463a304`, branch `docs/t3-code-recipe`                                                                                                                                                                                                                               |
+| ArkeBraid       | `2ea09a31613d9874075dd84009cd3af2c463a304`, branch `docs/t3-code-recipe`; the observed run used base `04d734084bfa04fbf6900839dab499abdaac84a7`, branch `docs/t3-native-verification`                                                                                                                  |
 | Guide           | `docs/user/tools.md` at commit `9793a2a213709b1d39588d3e51cd5688cccf88b9`, byte-identical to tag `v0.1.18`; both `sha256 ecb650bafe025ae3dd5506dc21ea11204b419a1180b76a3745fbc71a297d552b` (7701 bytes)                                                                                                |
 | npm release     | `t3@0.1.18`, tag `54edf6af83e72fefa86c2977afdd762b9075101c`, engines `node >=20.11`                                                                                                                                                                                                                    |
 | Repository Node | `26.13.1` (`.nvmrc`, root `package.json`); the writing host reported `v26.15.0`                                                                                                                                                                                                                        |
-| Provider seen   | `codex-cli 0.178.0` on the host; not activated as a T3 provider here                                                                                                                                                                                                                                   |
+| Provider used   | Codex CLI `0.178.0`, the host's installed provider, activated as the T3 Code `codex` provider instance for the observed run                                                                                                                                                                            |
 | Release binary  | `t3-0.1.18-linux-x64.tar.gz` `sha256 f0e117ca1fd9319a6161db432f99db7f51ef26d59e1efdb5dd3001eab97f75b2`, equal to the release asset digest and the `SHA256SUMS` line; member `t3-linux-x64/t3` `sha256 50835c62e81c30aa7b340d45792f1a5c91dfb29b188db2f5bb3f67505f884193`; `t3 --version` → `t3 v0.1.18` |
 
 The guide was read from
@@ -148,13 +150,15 @@ Install the nine canonical skill directories, including their `references/`, fro
 the one pinned ArkeBraid revision. Do not keep a second maintained copy and do
 not re-edit instruction files; see [ArkeBraid Agent Skills](AGENT_SKILL.md#install).
 
-Skill discovery roots belong to the provider, not to T3 Code. Copy the same nine
-directories into the root that provider reads, for example project `.agents/skills`
-for Pi and Codex or project `.claude/skills` for Claude Code, and record the
-exact root in your run notes. On the pinned binary the Codex provider probe listed
-the nine skill directories it found under `~/.agents/skills` and `~/.codex/skills`,
-which is why the root belongs to the provider and not to the T3 settings file. T3 Code's own `"disabledSkills"` list hides a skill
-by exact name for Claude, Codex, OpenCode and GitHub Copilot only, and a
+Skill discovery roots belong to the provider, not to T3 Code. In the observed run
+the nine directories were installed once into the project's `.agents/skills`, and
+the provider's own skill list named all nine from that project root alongside the
+host's pre-existing roots — so a project copy is discoverable, and a root outside
+the project is not evidence that the project's copy was found. Copy the same nine
+directories into the root the provider reads, for example project
+`.agents/skills` for Codex or project `.claude/skills` for Claude Code, and record
+the exact root in your run notes. T3 Code's own `"disabledSkills"` list hides a
+skill by exact name for Claude, Codex, OpenCode and GitHub Copilot only, and a
 per-project override may set it to `true` or `false`; other agents can still use
 the skill. The full client matrix is in
 [Agent compatibility](AGENT_COMPATIBILITY.md).
@@ -200,11 +204,17 @@ Exceptions that change which side starts the command:
   along, literal keys do not. To keep sign-in with the agent, leave the server in
   that agent's configuration.
 
-For this recipe the practical reading is: register ArkeBraid in
-**Settings → Tools** scoped to the project, and the first session discovers the
-tools while the next session in the same project starts the adapter on first use.
-That is the guide's documented behaviour. The gateway's on-demand startup was not
-observed here, because no session was started.
+The registration route above — a server added in **Settings → Tools**, or the
+equivalent `projectSettingsOverrides` entry — is the pinned upstream guide's
+documented behaviour and the recommended one for a normal installation. The
+measured run below did **not** exercise it. That run reached the fixture adapter
+through a private, process-scoped provider MCP launch override instead: the
+server was passed as an extra launch argument to the provider instance, with
+every inherited server explicitly disabled and no configuration file changed.
+So for this recipe the on-demand startup, the saved tool list, the refresh and
+the lifecycle timings above remain documented behaviour rather than an observed
+result, and the `projectSettingsOverrides` route was not independently shown to
+register or refresh the adapter. The other providers were not exercised either.
 
 ## Working with ArkeBraid through the adapter
 
@@ -229,11 +239,14 @@ is a holder-bound fence over claim-scoped writes to that task. It is not a
 process identity, not proof of process liveness and not a separate credential:
 sessions that share a credential are the same principal.
 
-Approval stays with the runtime. Write tools follow the provider's normal
-on-request approval inside T3 Code; this recipe does not add auto-start,
-auto-approval or unattended execution, and it does not pre-approve the adapter.
-The concrete switch is the `defaultRuntimeMode` setting described in
-[Approval guard](#approval-guard).
+Approval stays with the runtime, and the runtime's answer is narrower than
+"on-request": at the pinned versions the `approval-required` mode resolves to the
+Codex `untrusted` approval policy with a read-only, network-restricted sandbox, and
+each write tool call raises its own native prompt. In the observed run every
+prompt offered a single ordinary Approve action, and each was used exactly once.
+This recipe adds no auto-start, auto-approval or unattended execution and does not
+pre-approve the adapter. See [Approval guard](#approval-guard) for the exact
+mapping and the settings that select it.
 
 ## External worker limits
 
@@ -288,6 +301,25 @@ and `t3-code-direct` (`settings.ts:1531-1536`). It therefore says nothing about
 the `arkebraid` server, and an empty list does not revoke remembered operator
 grants.
 
+What the mode resolves to was observed on the real thread rather than read from
+source. `approval-required` reaches the provider as `approval_policy "untrusted"`
+with `approvals_reviewer "user"` and a managed `permission_profile` of
+`file_system: restricted` (read-only on the workspace root) and `network:
+restricted`. No runtime mode at these versions pairs `on-request` with a read-only
+sandbox: the modes that select `on-request` widen the sandbox to workspace write.
+The provider-instance settings carry no approval field, so the project's mode is
+the only lever it has.
+
+The prompt is the provider's own MCP elicitation, one per write tool call, worded
+as a question about allowing that server to run that tool, with a single Approve
+action. It is a per-call answer, not a remembered grant: the observed run answered
+three prompts, one for each write call, and the read calls raised none.
+
+An operator may add a further guard outside the product — for example a separate
+permit that a fixture server checks before it accepts a write. That is an extra
+safety measure of one particular test setup, not a T3 Code or ArkeBraid
+requirement, and this recipe does not depend on it.
+
 Verify the mode that actually applies, not the file. Before any thread, the
 server log must contain no `failed to parse settings.json` warning: a file that
 fails to parse is replaced by defaults, and the default mode is `full-access`
@@ -338,28 +370,55 @@ starts sessions from, and `get_me` confirms the principal. A token never goes
 into `settings.json`, a prompt or a log, and the pairing token the gateway prints
 belongs to the T3 client, not to ArkeBraid.
 
-## Observed native scope
+## Observed native run
 
-The pinned release binary was digest-verified and executed in isolation; no
-provider session was started.
+One bounded local run at the pinned versions, against a disposable synthetic
+venue on loopback. It touched no production origin, no global configuration file
+and no real credential.
 
-| Item                   | Observed value                                                                                                                                                                                                                                                                                                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Release integrity      | `t3-0.1.18-linux-x64.tar.gz` `sha256 f0e117ca…f75b2`, equal to the release asset digest and to the `SHA256SUMS` line; member `t3-linux-x64/t3` `sha256 50835c62…84193`, `cmp`-identical to the executed copy                                                                                                                                                                                           |
-| CLI and gateway        | `t3 --version` → `t3 v0.1.18`; `t3 thread start --help` has no runtime-mode flag; one `t3 serve --host 127.0.0.1 --port 59463 --base-dir <private home> --no-browser` run gave `GET /` → `200`, only that listener, `server-runtime.json` with `managedPolicy null`, and was stopped                                                                                                                   |
-| Settings and policy    | A clean `settings.json` parsed silently, while `defaultRuntimeMode: "bogus-mode"` produced the `WARN failed to parse settings.json, using defaults` warning above; `t3 policy check` accepted a `limits.maxRuntimeMode: "approval-required"` ceiling with a locked setting (exit `0`) and rejected an out-of-range ceiling with exit `77` (`ManagedPolicyFileError … at ["limits"]["maxRuntimeMode"]`) |
-| No provider, no change | `userdata/provider-processes/` stayed empty and no session was created; the provider probe only cached the nine ArkeBraid skills found under `~/.agents/skills` and `~/.codex/skills`; before and after there was no `~/.t3`, no `/etc/t3code`, and `~/.codex/config.toml` was unchanged at `sha256 832b0dd4…4a60`                                                                                     |
+| Item                 | Observed value                                                                                                                                                                                                                                                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Versions             | T3 Code `0.1.18` (the release binary above) and Codex CLI `0.178.0`, the host's installed provider                                                                                                                                                                                                                                                                      |
+| Isolation            | One private disposable T3 home and project, one loopback-only gateway, one provider process; the host's global Codex configuration and sign-in were not modified. The fixture adapter reached the provider through a process-scoped launch override on that instance, with every inherited server explicitly disabled — not through a **Settings → Tools** registration |
+| Skills               | The nine canonical skill directories installed once in the project's `.agents/skills`; the provider's own skill list named all nine from that root                                                                                                                                                                                                                      |
+| Identity             | `get_me {}` returned the synthetic agent principal, kind `agent`, member role, matching the venue's fixture record                                                                                                                                                                                                                                                      |
+| Read                 | `get_task {task_id}` returned the task at version 1 with no claim                                                                                                                                                                                                                                                                                                       |
+| Claim                | `start_task {task_id, expected_version: 1, idempotency_key}` returned version 2 and a fresh claim generation                                                                                                                                                                                                                                                            |
+| Result               | `save_result {task_id, generation, expected_version: 2, idempotency_key, result}` returned version 3                                                                                                                                                                                                                                                                    |
+| Handoff              | `handoff {task_id, generation, expected_version: 3, idempotency_key, note, release: true, receipt{...}}` returned version 4 with the claim released                                                                                                                                                                                                                     |
+| Approval             | Three native prompts, one per write call, each resolved by a single Approve action; the read calls raised none; the thread's runtime mode stayed `approval-required` for all four turns                                                                                                                                                                                 |
+| Independent readback | The venue's own API and database readback agreed on versions 1 to 4, one generation for every claim-scoped write, the named actor, one `result` and one `handoff` progress record, `active_claim` null, and a replayed permit denied with `403`                                                                                                                         |
 
-Not observed: the on-demand tool list, a per-project `projectSettingsOverrides`
-effect, an MCP server omitted for an unset variable, and any provider turn. Those
-remain the guide's documented behaviour.
+The run used a single thread and four turns. It is one synthetic exercise of the
+happy path, not a coverage claim.
 
-## Prepared isolated run
+## Earlier binary and tagged-source observations
 
-The commands below are prepared but were not run, because a thread needs an
-approved provider profile, fixture grants and an owner-approved test token, and
-because a fixture must not run concurrently with the venue that is in use. Run
-them against a disposable project and a disposable ArkeBraid database:
+Before the run above, the pinned release binary was digest-verified and executed
+in isolation.
+
+| Item                | Observed value                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Release integrity   | `t3-0.1.18-linux-x64.tar.gz` `sha256 f0e117ca…f75b2`, equal to the release asset digest and to the `SHA256SUMS` line; member `t3-linux-x64/t3` `sha256 50835c62…84193`, `cmp`-identical to the executed copy                                                                                                                                                                                           |
+| CLI and gateway     | `t3 --version` → `t3 v0.1.18`; `t3 thread start --help` has no runtime-mode flag; one `t3 serve --host 127.0.0.1 --port 59463 --base-dir <private home> --no-browser` run gave `GET /` → `200`, only that listener, `server-runtime.json` with `managedPolicy null`, and was stopped                                                                                                                   |
+| Settings and policy | A clean `settings.json` parsed silently, while `defaultRuntimeMode: "bogus-mode"` produced the `WARN failed to parse settings.json, using defaults` warning above; `t3 policy check` accepted a `limits.maxRuntimeMode: "approval-required"` ceiling with a locked setting (exit `0`) and rejected an out-of-range ceiling with exit `77` (`ManagedPolicyFileError … at ["limits"]["maxRuntimeMode"]`) |
+| No global change    | No system policy file was created and the host's global Codex configuration was not modified; the run used a private disposable home and project rather than `~/.t3`, and `~/.codex/config.toml` stayed at `sha256 832b0dd4…4a60`                                                                                                                                                                      |
+
+Still not observed: the refresh and lifecycle timings, an MCP server omitted for
+an unset variable, and every provider other than Codex. Those remain the guide's
+documented behaviour.
+
+## Reproducing the run
+
+The commands below are the shape of the observed run, with placeholders for the
+private home, the project and the approved model. The observed run passed the
+fixture server to the provider as a process-scoped launch override rather than
+through the **Settings → Tools** registration above, so the registration step is
+the guide's recommendation and not part of what was measured. Run these against a
+disposable project and a disposable ArkeBraid database, and never against a
+production origin. The gateway runs in its own terminal and stays up; the
+`thread` commands go in a separate shell that exports `T3CODE_HOME` and the
+fixture variables:
 
 ```sh
 T3=/opt/t3/0.1.18/t3                 # the digest-verified binary above
@@ -368,16 +427,15 @@ export T3CODE_HOME=/srv/t3-private-home
 "$T3" serve --host 127.0.0.1 --port 47831 --base-dir "$T3CODE_HOME" --no-browser
 "$T3" project add /srv/arkebraid-fixture --title "T3 recipe fixture"
 
-# 1. Probe turn with no project credential: ARKEBRAID_API_TOKEN is unset, so the
-#    arkebraid server is left out and the session cannot call the adapter at all.
-env -u ARKEBRAID_API_TOKEN "$T3" thread start /srv/arkebraid-fixture \
-  --provider codex --model <approved-model> --wait --json \
-  - < /srv/t3-fixture/probe.md
+# 1. Read-only turn first: the provider discovers the tools and reads identity.
+"$T3" thread start /srv/arkebraid-fixture \
+  --provider codex --model "$MODEL" --wait --json \
+  - < /srv/t3-fixture/read-turn.md
 
 # 2. Assert the mode that actually applies, before any Write turn.
 "$T3" thread show "$THREAD" --json | jq -r '.thread.runtimeMode'   # approval-required
 
-# 3. Only then send the Write-agent turn.
+# 3. Only then send the write turn, one call per turn.
 "$T3" thread send "$THREAD" --wait --json - < /srv/t3-fixture/write-turn.md
 ```
 
@@ -394,11 +452,10 @@ Check all of the following before the thread, and treat any failure as a stop:
    above. A different value is a failed setup, not a result, and the Write turn
    is not sent.
 
-A probe that presents the writer token is not a read-only probe: the credential,
-not the prompt, decides what the adapter can do. Use either no project token, as
-above, or a token scoped read-only, and send the Write turn only after the mode
-assertion. Keep the exact identity (`get_me`) and the thread id in the evidence,
-and no token.
+A read-only turn is not the same as a read-only credential: the credential, not
+the prompt, decides what the adapter can do. Start with a token scoped read-only,
+assert the mode, and only then grant Write for the write turn. Keep the exact
+identity (`get_me`) and the thread id in the evidence, and no token.
 
 ## Verification and limitations
 
@@ -416,7 +473,8 @@ Checks run for this recipe:
 - Isolated execution: `t3 --version` and `t3 --help` from a private home, with no
   global state created.
 - Loopback gateway: one `t3 serve` run on `127.0.0.1`, verified with `ss` and a
-  `GET /`, then stopped; no provider process was created.
+  `GET /`; the observed run's gateway was loopback-only and was shut down together
+  with its provider process.
 - Settings strictness: a deliberately bad `defaultRuntimeMode` reproduced the
   fail-open default warning, and the clean file produced none.
 - Policy validation: `t3 policy check` on the prepared approval-guard document,
@@ -426,12 +484,16 @@ Checks run for this recipe:
   and the policy ceiling were confirmed at `v0.1.18` in the files named in
   [Authority and versions](#authority-and-versions), so the approval guard rests
   on read source rather than on a guess about defaults.
+- The observed native run above, with the venue's own API and database readback
+  agreeing with the provider's tool results on identity, versions, generation and
+  claim release.
 
 What this recipe does not establish:
 
-- No provider session, tool list, per-project override effect or model trial was
-  observed, so those remain documented behaviour. Native absence is not a pass:
-  the binary and a loopback gateway were observed, the session path was not.
+- The run covered one provider, one runtime mode and one happy path. Other
+  providers, other runtime modes, the refresh and lifecycle timings, concurrent
+  claims and failure handling were not exercised, so those remain documented
+  behaviour.
 - The `t3@0.1.18` npm launcher was not exercised; the release asset was fetched
   and digest-checked directly instead.
 - The managed policy was validated but not installed, because
@@ -439,8 +501,7 @@ What this recipe does not establish:
   rests on the project override in the private `settings.json`, on the read-back
   of the thread's runtime mode, and on asserting that its parse warning is
   absent.
-- A focused disposable synthetic run remains a follow-up for the orchestrator. It
-  must stay loopback-only, scoped to a private test configuration, and keep normal
-  native on-request approvals.
+- The observed run is one synthetic exercise, not a coverage claim, and it does
+  not replace the repository's own test suites.
 - T3 Code support for Pi is absent upstream, so Pi remains the client that the
   repository documents separately rather than a T3-managed path.

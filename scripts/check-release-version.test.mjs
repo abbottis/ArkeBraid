@@ -16,14 +16,18 @@ import test from 'node:test';
 
 import {
   assertAuthorisedBetaTag,
-  assertBetaFinalisation,
-  assertBetaImageAbsent,
-  assertBetaNotes,
-  assertBetaPushContext,
+  assertAuthorisedReleaseTag,
+  assertAuthorisedStableTag,
+  assertReleaseAbsent,
+  assertReleaseChannel,
+  assertReleaseFinalisation,
+  assertReleaseImageAbsent,
+  assertReleaseNotes,
+  assertReleasePushContext,
   assertPlatform,
   assertProtectedMainCheck,
   assertProtectedMainRun,
-  assertPublishedBetaManifest,
+  assertPublishedReleaseManifest,
   assertReleaseImage,
   assertReleaseProvenanceStatement,
   assertReleaseSignatureBundle,
@@ -39,7 +43,8 @@ import {
   assertBlobRedirect,
   readBounded,
   remoteTagRefPatterns,
-  betaNotesPath,
+  releaseNotesPath,
+  classifyReleaseRoute,
   classifyReleaseTag,
   classifyReleaseVersion,
   digestHex,
@@ -339,7 +344,7 @@ test('the CLI fails before building when the reviewed notes packet is absent', (
   const notesIn = (cwd) =>
     spawnSync(
       process.execPath,
-      [join(cwd, 'scripts', 'check-release-version.mjs'), 'beta-notes'],
+      [join(cwd, 'scripts', 'check-release-version.mjs'), 'release-notes'],
       {
         cwd,
         encoding: 'utf8',
@@ -355,7 +360,7 @@ test('the CLI fails before building when the reviewed notes packet is absent', (
   assert.notEqual(absent.status, 0);
   assert.match(
     absent.stderr,
-    /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this beta release is not prepared/,
+    /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this release is not prepared/,
   );
 
   mkdirSync(join(fixture, 'docs', 'releases'), { recursive: true });
@@ -536,6 +541,109 @@ test('scopes beta authority to the exact authorised tag and repository', () => {
   }
 });
 
+test('scopes the modern release authority to the exact beta and stable tags', () => {
+  assert.equal(
+    assertAuthorisedReleaseTag({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0-beta.1',
+    }),
+    'beta',
+  );
+  assert.equal(
+    assertAuthorisedReleaseTag({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0',
+    }),
+    'stable',
+  );
+  assert.doesNotThrow(() =>
+    assertAuthorisedStableTag({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0',
+    }),
+  );
+  for (const [repository, tag, pattern] of [
+    ['example/other', 'v1.0.0', /must be abbottis\/ArkeBraid/],
+    [CANONICAL_REPOSITORY, 'v0.3.0', /does not use the verified release path/],
+    [CANONICAL_REPOSITORY, 'v2.0.0', /does not use the verified release path/],
+    [CANONICAL_REPOSITORY, 'v1.0.0-beta.2', /X\.Y\.Z release tag/],
+    [CANONICAL_REPOSITORY, 'v1.0.0-alpha.1', /X\.Y\.Z release tag/],
+    [CANONICAL_REPOSITORY, undefined, /tag argument is required/],
+  ]) {
+    assert.throws(
+      () => assertAuthorisedStableTag({ repository, tag }),
+      pattern,
+      `${String(repository)} ${String(tag)}`,
+    );
+  }
+});
+
+test('routes only the exact authorised beta and stable tags to the modern path', () => {
+  assert.deepEqual(
+    classifyReleaseRoute({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0-beta.1',
+    }),
+    { modern: true, channel: 'beta' },
+  );
+  assert.deepEqual(
+    classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag: 'v1.0.0' }),
+    { modern: true, channel: 'stable' },
+  );
+  // Every other stable tag keeps the legacy path rather than the verified
+  // build, sign, verify and finalise route.
+  for (const tag of ['v0.3.0', 'v0.2.1', 'v2.0.0', 'v1.0.1']) {
+    assert.deepEqual(
+      classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag }),
+      { modern: false, channel: 'legacy' },
+      tag,
+    );
+  }
+  // An unsupported beta tag fails closed instead of reaching the legacy
+  // release, and a non-release tag is rejected outright.
+  for (const [tag, pattern] of [
+    ['v2.0.0-beta.2', /not authorised/],
+    ['v1.0.0-beta.2', /not authorised/],
+    ['v1.0.0-alpha.1', /not an X\.Y\.Z/],
+    ['v1.0', /not an X\.Y\.Z/],
+    ['1.0.0', /not an X\.Y\.Z/],
+  ]) {
+    assert.throws(
+      () => classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag }),
+      pattern,
+      tag,
+    );
+  }
+});
+
+test('keeps the legacy route for other stable tags in a noncanonical repository', () => {
+  // A fork keeps the historical legacy behaviour: the configured repository is
+  // accepted and the run pushes to that repository's own image. None of these
+  // grants modern authority.
+  for (const tag of ['v0.3.0', 'v0.4.0', 'v2.0.0', 'v1.0.1']) {
+    assert.deepEqual(
+      classifyReleaseRoute({ repository: 'example/other', tag }),
+      { modern: false, channel: 'legacy' },
+      tag,
+    );
+  }
+  // The exact modern tags stay closed to the canonical repository, and a
+  // non-release or unauthorised beta tag still fails closed in a fork.
+  for (const [repository, tag, pattern] of [
+    ['example/other', 'v1.0.0', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v1.0.0-beta.1', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v2.0.0-beta.2', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v1.0', /not an X\.Y\.Z/],
+    ['example/other', '1.0.0', /not an X\.Y\.Z/],
+  ]) {
+    assert.throws(
+      () => classifyReleaseRoute({ repository, tag }),
+      pattern,
+      `${String(repository)} ${String(tag)}`,
+    );
+  }
+});
+
 test('requires the registry to resolve the tag to exactly the published digest', () => {
   assert.doesNotThrow(() =>
     assertResolvedDigest({
@@ -575,11 +683,11 @@ test('requires the registry to resolve the tag to exactly the published digest',
 
 test('refuses to overwrite an existing beta image and fails closed otherwise', () => {
   assert.doesNotThrow(() =>
-    assertBetaImageAbsent({ tag: 'v1.0.0-beta.1', status: 404 }),
+    assertReleaseImageAbsent({ tag: 'v1.0.0-beta.1', status: 404 }),
   );
   assert.throws(
     () =>
-      assertBetaImageAbsent({
+      assertReleaseImageAbsent({
         tag: 'v1.0.0-beta.1',
         status: 200,
         digest: OTHER_DIGEST,
@@ -588,45 +696,153 @@ test('refuses to overwrite an existing beta image and fails closed otherwise', (
   );
   for (const status of [401, 403, 500, 503]) {
     assert.throws(
-      () => assertBetaImageAbsent({ tag: 'v1.0.0-beta.1', status }),
+      () => assertReleaseImageAbsent({ tag: 'v1.0.0-beta.1', status }),
       /failing closed instead of treating it as absent/,
       String(status),
     );
   }
 });
 
-test('requires verification before the beta prerelease is finalised', () => {
+test('requires an explicit 404 release lookup and fails closed otherwise', () => {
   assert.doesNotThrow(() =>
-    assertBetaFinalisation({
+    assertReleaseAbsent({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0',
+      status: 404,
+    }),
+  );
+  assert.throws(
+    () =>
+      assertReleaseAbsent({
+        repository: CANONICAL_REPOSITORY,
+        tag: 'v1.0.0',
+        status: 200,
+      }),
+    /already exists in abbottis\/ArkeBraid, refusing to overwrite/,
+  );
+  // A network failure yields no status, and 403, 429 and every other answer is
+  // never treated as absence.
+  for (const status of [403, 429, 500, undefined, '404']) {
+    assert.throws(
+      () =>
+        assertReleaseAbsent({
+          repository: CANONICAL_REPOSITORY,
+          tag: 'v1.0.0',
+          status,
+        }),
+      /did not return 404 .* failing closed instead of treating it as absent/,
+      String(status),
+    );
+  }
+  // The modern route stays canonical-only and closed to legacy tags.
+  assert.throws(
+    () =>
+      assertReleaseAbsent({
+        repository: 'example/other',
+        tag: 'v1.0.0',
+        status: 404,
+      }),
+    /must be abbottis\/ArkeBraid/,
+  );
+  assert.throws(
+    () =>
+      assertReleaseAbsent({
+        repository: CANONICAL_REPOSITORY,
+        tag: 'v0.3.0',
+        status: 404,
+      }),
+    /does not use the verified release path/,
+  );
+});
+
+test('requires the verified release tag and its exact channel before finalising', () => {
+  assert.doesNotThrow(() =>
+    assertReleaseFinalisation({
       repository: CANONICAL_REPOSITORY,
       tag: 'v1.0.0-beta.1',
+      channel: 'beta',
       digest: DIGEST,
       verified: true,
     }),
   );
+  assert.doesNotThrow(() =>
+    assertReleaseFinalisation({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.0',
+      channel: 'stable',
+      digest: DIGEST,
+      verified: true,
+    }),
+  );
+  // The channel consumed by finalisation must be the one the route computed
+  // for the tag; an unknown channel fails closed instead of publishing with the
+  // wrong flags.
+  for (const [tag, channel, pattern] of [
+    ['v1.0.0-beta.1', 'stable', /does not match the beta tag/],
+    ['v1.0.0', 'beta', /does not match the stable tag/],
+    ['v1.0.0', 'latest', /is not authorised; refusing to finalise/],
+    ['v1.0.0', undefined, /is not authorised; refusing to finalise/],
+  ]) {
+    assert.throws(
+      () =>
+        assertReleaseFinalisation({
+          repository: CANONICAL_REPOSITORY,
+          tag,
+          channel,
+          digest: DIGEST,
+          verified: true,
+        }),
+      pattern,
+      `${tag} ${String(channel)}`,
+    );
+  }
   for (const verified of [false, undefined, 'true']) {
     assert.throws(
       () =>
-        assertBetaFinalisation({
+        assertReleaseFinalisation({
           repository: CANONICAL_REPOSITORY,
           tag: 'v1.0.0-beta.1',
+          channel: 'beta',
           digest: DIGEST,
           verified,
         }),
-      /must be verified before the prerelease/,
+      /must be verified before the release is created/,
       String(verified),
     );
   }
   assert.throws(
     () =>
-      assertBetaFinalisation({
+      assertReleaseFinalisation({
         repository: CANONICAL_REPOSITORY,
         tag: 'v2.0.0-beta.1',
+        channel: 'beta',
         digest: DIGEST,
         verified: true,
       }),
     /not authorised/,
   );
+  // A stable tag that is not the exact authorised release never reaches the
+  // verified modern route.
+  assert.throws(
+    () =>
+      assertReleaseFinalisation({
+        repository: CANONICAL_REPOSITORY,
+        tag: 'v0.3.0',
+        channel: 'stable',
+        digest: DIGEST,
+        verified: true,
+      }),
+    /does not use the verified release path/,
+  );
+  assert.equal(assertReleaseChannel('beta'), 'beta');
+  assert.equal(assertReleaseChannel('stable'), 'stable');
+  for (const channel of ['latest', '', undefined, 1]) {
+    assert.throws(
+      () => assertReleaseChannel(channel),
+      /is not authorised; refusing to finalise/,
+      String(channel),
+    );
+  }
 });
 
 test('binds the SPDX document, the signature and the provenance to the digest', () => {
@@ -1168,13 +1384,13 @@ test('binds the trusted push event to the checked-out revision and live tag', ()
     rawTag: TAG_OBJECT,
     peeledSha: REVISION,
   };
-  assert.doesNotThrow(() => assertBetaPushContext(context));
+  assert.doesNotThrow(() => assertReleasePushContext(context));
   for (const [override, expected] of [
     [{ repository: 'example/other' }, /must be abbottis\/ArkeBraid/],
     [{ event: 'workflow_dispatch' }, /push event/],
     [{ ref: 'refs/heads/main' }, /does not name the tag/],
     [{ refName: 'v2.0.0-beta.1' }, /not authorised/],
-    [{ refName: 'v1.0.0' }, /X\.Y\.Z-beta\.N/],
+    [{ refName: 'v0.3.0' }, /does not use the verified release path/],
     [{ sha: 'f'.repeat(40) }, /does not equal the checked-out revision/],
     [
       { head: 'f'.repeat(40), peeledSha: 'f'.repeat(40) },
@@ -1200,7 +1416,7 @@ test('binds the trusted push event to the checked-out revision and live tag', ()
     ],
   ]) {
     assert.throws(
-      () => assertBetaPushContext({ ...context, ...override }),
+      () => assertReleasePushContext({ ...context, ...override }),
       expected,
       JSON.stringify(override),
     );
@@ -1298,20 +1514,20 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
     peeledSha: '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23',
   };
   assert.doesNotThrow(() =>
-    assertBetaPushContext({
+    assertReleasePushContext({
       ...context,
       payload: { ref: REF, after: context.rawTag, deleted: false },
     }),
   );
   assert.doesNotThrow(() =>
-    assertBetaPushContext({
+    assertReleasePushContext({
       ...context,
       payload: { ref: REF, after: context.peeledSha, deleted: false },
     }),
   );
   // A lightweight push records the commit itself in both fields.
   assert.doesNotThrow(() =>
-    assertBetaPushContext({
+    assertReleasePushContext({
       ...context,
       rawTag: context.peeledSha,
       payload: { ref: REF, after: context.peeledSha, deleted: false },
@@ -1332,7 +1548,7 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
   ]) {
     assert.throws(
       () =>
-        assertBetaPushContext({
+        assertReleasePushContext({
           ...context,
           payload: { ref: REF, after, deleted: false },
         }),
@@ -1343,7 +1559,7 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
   // A wrong peeled commit is rejected before the payload is even considered.
   assert.throws(
     () =>
-      assertBetaPushContext({
+      assertReleasePushContext({
         ...context,
         peeledSha: 'f'.repeat(40),
         payload: { ref: REF, after: context.rawTag, deleted: false },
@@ -1362,12 +1578,12 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
     peeledSha: context.peeledSha,
     payload: { ref: REF, after: 'b'.repeat(40), deleted: false },
   };
-  assert.throws(() => assertBetaPushContext(earlierRun), /does not peel/);
+  assert.throws(() => assertReleasePushContext(earlierRun), /does not peel/);
   // The same earlier run is still rejected when the trusted commit no longer
   // equals the checkout, so neither half can be replayed on its own.
   assert.throws(
     () =>
-      assertBetaPushContext({
+      assertReleasePushContext({
         ...earlierRun,
         head: context.peeledSha,
         peeledSha: context.peeledSha,
@@ -1378,7 +1594,7 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
   // neither, and a remote that cannot be resolved fails closed instead of
   // defaulting to the payload value.
   assert.doesNotThrow(() =>
-    assertBetaPushContext({
+    assertReleasePushContext({
       ...context,
       rawTag: undefined,
       peeledSha: undefined,
@@ -1391,7 +1607,7 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
   );
   assert.throws(
     () =>
-      assertBetaPushContext({
+      assertReleasePushContext({
         ...context,
         rawTag: undefined,
         peeledSha: undefined,
@@ -1404,7 +1620,7 @@ test('binds an annotated-tag push payload to the live tag object or its commit',
   );
   assert.throws(
     () =>
-      assertBetaPushContext({
+      assertReleasePushContext({
         ...context,
         rawTag: undefined,
         peeledSha: undefined,
@@ -1448,7 +1664,7 @@ test('requires the published beta manifest to be the tested single platform', ()
     version: '1.0.0-beta.1',
     tag: TAG,
   };
-  assert.doesNotThrow(() => assertPublishedBetaManifest(manifest));
+  assert.doesNotThrow(() => assertPublishedReleaseManifest(manifest));
   for (const [override, expected] of [
     [
       {
@@ -1504,12 +1720,12 @@ test('requires the published beta manifest to be the tested single platform', ()
       },
       /image version/,
     ],
-    [{ version: '1.0.0' }, /not a beta prerelease version/],
+    [{ version: '9.9.9' }, /does not match the tag/],
     [{ digest: 'sha256:short' }, /sha256 digest/],
     [{ revision: 'nope' }, /40 lowercase hexadecimal/],
   ]) {
     assert.throws(
-      () => assertPublishedBetaManifest({ ...manifest, ...override }),
+      () => assertPublishedReleaseManifest({ ...manifest, ...override }),
       expected,
       JSON.stringify(override),
     );
@@ -1534,22 +1750,32 @@ test('requires the published beta manifest to be the tested single platform', ()
   );
 });
 
-test('requires the reviewed release notes packet for the exact beta tag', () => {
-  assert.equal(betaNotesPath(TAG), `${RELEASE_NOTES_DIRECTORY}/${TAG}.md`);
-  assert.throws(() => betaNotesPath('v2.0.0-beta.1'), /not authorised/);
-  assert.throws(() => betaNotesPath('v1.0.0'), /X\.Y\.Z-beta\.N/);
+test('requires the reviewed release notes packet for the exact release tag', () => {
+  assert.equal(releaseNotesPath(TAG), `${RELEASE_NOTES_DIRECTORY}/${TAG}.md`);
+  assert.equal(
+    releaseNotesPath('v1.0.0'),
+    `${RELEASE_NOTES_DIRECTORY}/v1.0.0.md`,
+  );
+  assert.throws(() => releaseNotesPath('v2.0.0-beta.1'), /not authorised/);
+  assert.throws(
+    () => releaseNotesPath('v0.3.0'),
+    /does not use the verified release path/,
+  );
   assert.doesNotThrow(() =>
-    assertBetaNotes({ tag: TAG, content: '# ArkeBraid v1.0.0-beta.1\n' }),
+    assertReleaseNotes({ tag: TAG, content: '# ArkeBraid v1.0.0-beta.1\n' }),
+  );
+  assert.doesNotThrow(() =>
+    assertReleaseNotes({ tag: 'v1.0.0', content: '# ArkeBraid v1.0.0\n' }),
   );
   for (const content of [undefined, '', '   \n', 42]) {
     assert.throws(
-      () => assertBetaNotes({ tag: TAG, content }),
-      /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this beta release is not prepared/,
+      () => assertReleaseNotes({ tag: TAG, content }),
+      /are absent at docs\/releases\/v1\.0\.0-beta\.1\.md; this release is not prepared/,
       String(content),
     );
   }
   assert.throws(
-    () => assertBetaNotes({ tag: TAG, content: 'x'.repeat(65537) }),
+    () => assertReleaseNotes({ tag: TAG, content: 'x'.repeat(65537) }),
     /exceed 64 KiB/,
   );
 });
@@ -1577,14 +1803,14 @@ test('validates digest shape and hex extraction', () => {
   }
 });
 
-test('the CLI fails closed for unauthorised, unverified or malformed beta modes', () => {
+test('the CLI fails closed for unauthorised, unverified or malformed release modes', () => {
   const runWith = (args, env) =>
     spawnSync(process.execPath, [script, ...args], {
       encoding: 'utf8',
       env: { ...process.env, ...env },
     });
 
-  const unauthorised = runWith(['beta-authority'], {
+  const unauthorised = runWith(['release-authority'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v2.0.0-beta.1',
     GITHUB_SHA: 'a'.repeat(40),
@@ -1592,7 +1818,7 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   assert.notEqual(unauthorised.status, 0);
   assert.match(unauthorised.stderr, /not authorised/);
 
-  const foreign = runWith(['beta-authority'], {
+  const foreign = runWith(['release-authority'], {
     GITHUB_REPOSITORY: 'example/other',
     GITHUB_REF_NAME: 'v1.0.0-beta.1',
     GITHUB_SHA: 'a'.repeat(40),
@@ -1601,21 +1827,40 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   assert.match(foreign.stderr, /must be abbottis\/ArkeBraid/);
 
   const unverified = runWith(
-    ['beta-finalisation', '--digest', DIGEST, '--verified', 'false'],
+    [
+      'release-finalisation',
+      '--channel',
+      'beta',
+      '--digest',
+      DIGEST,
+      '--verified',
+      'false',
+    ],
     {
       GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
       GITHUB_REF_NAME: 'v1.0.0-beta.1',
     },
   );
   assert.notEqual(unverified.status, 0);
-  assert.match(unverified.stderr, /must be verified before the prerelease/);
+  assert.match(
+    unverified.stderr,
+    /must be verified before the release is created/,
+  );
 
-  const missingFlag = runWith(['beta-image'], {});
+  const missingFlag = runWith(['release-image'], {});
   assert.notEqual(missingFlag.status, 0);
   assert.match(missingFlag.stderr, /--tag flag is required/);
 
   const malformed = runWith(
-    ['beta-finalisation', '--digest', 'sha256:zz', '--verified', 'true'],
+    [
+      'release-finalisation',
+      '--channel',
+      'beta',
+      '--digest',
+      'sha256:zz',
+      '--verified',
+      'true',
+    ],
     {
       GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
       GITHUB_REF_NAME: 'v1.0.0-beta.1',
@@ -1624,9 +1869,19 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   assert.notEqual(malformed.status, 0);
   assert.match(malformed.stderr, /sha256 digest/);
 
+  const noChannel = runWith(
+    ['release-finalisation', '--digest', DIGEST, '--verified', 'true'],
+    {
+      GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+      GITHUB_REF_NAME: 'v1.0.0',
+    },
+  );
+  assert.notEqual(noChannel.status, 0);
+  assert.match(noChannel.stderr, /--channel flag is required/);
+
   // The prepared beta path fails closed before any build or push when the
   // trusted push context is absent.
-  const prepare = runWith(['beta-prepare'], {
+  const prepare = runWith(['release-prepare'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v1.0.0-beta.1',
     GITHUB_SHA: 'a'.repeat(40),
@@ -1634,7 +1889,7 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   assert.notEqual(prepare.status, 0);
   assert.match(prepare.stderr, /must be triggered by a push event/);
 
-  const push = runWith(['beta-push'], {
+  const push = runWith(['release-push'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v1.0.0-beta.1',
     GITHUB_SHA: 'a'.repeat(40),
@@ -1644,14 +1899,14 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
 
   // The trusted context is validated before the remote is touched, so each
   // malformed context reports its own reason.
-  const pushNoTag = runWith(['beta-push'], {
+  const pushNoTag = runWith(['release-push'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_SHA: 'a'.repeat(40),
   });
   assert.notEqual(pushNoTag.status, 0);
-  assert.match(pushNoTag.stderr, /A beta release tag argument is required/);
+  assert.match(pushNoTag.stderr, /A stable release tag argument is required/);
 
-  const pushRef = runWith(['beta-push'], {
+  const pushRef = runWith(['release-push'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v1.0.0-beta.1',
     GITHUB_REF: 'refs/heads/main',
@@ -1661,12 +1916,30 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
   assert.notEqual(pushRef.status, 0);
   assert.match(pushRef.stderr, /does not name the tag v1\.0\.0-beta\.1/);
 
-  const noTag = runWith(['beta-manifest', '--digest', DIGEST], {});
+  const noTag = runWith(['release-manifest', '--digest', DIGEST], {});
   assert.notEqual(noTag.status, 0);
   assert.match(noTag.stderr, /--tag flag is required/);
 
+  // The exact release-absence read stays canonical-only and fails before any
+  // network read for a foreign repository or a legacy tag.
+  const absentNoTag = runWith(['release-absent'], {});
+  assert.notEqual(absentNoTag.status, 0);
+  assert.match(absentNoTag.stderr, /--tag flag is required/);
+
+  const absentForeign = runWith(['release-absent', '--tag', 'v1.0.0'], {
+    GITHUB_REPOSITORY: 'example/other',
+  });
+  assert.notEqual(absentForeign.status, 0);
+  assert.match(absentForeign.stderr, /must be abbottis\/ArkeBraid/);
+
+  const absentLegacy = runWith(['release-absent', '--tag', 'v0.3.0'], {
+    GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+  });
+  assert.notEqual(absentLegacy.status, 0);
+  assert.match(absentLegacy.stderr, /does not use the verified release path/);
+
   const badDigest = runWith(
-    ['beta-manifest', '--tag', 'v1.0.0-beta.1', '--digest', 'sha256:zz'],
+    ['release-manifest', '--tag', 'v1.0.0-beta.1', '--digest', 'sha256:zz'],
     { GITHUB_REPOSITORY: CANONICAL_REPOSITORY },
   );
   assert.notEqual(badDigest.status, 0);
@@ -1674,7 +1947,7 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
 
   // The reviewed notes packet for the exact beta tag is prepared in this
   // candidate, so the gate must accept it.
-  const notes = runWith(['beta-notes'], {
+  const notes = runWith(['release-notes'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v1.0.0-beta.1',
   });
@@ -1684,7 +1957,7 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
     /PASS the reviewed release notes exist at docs\/releases\/v1\.0\.0-beta\.1\.md/,
   );
 
-  const notesUnauthorised = runWith(['beta-notes'], {
+  const notesUnauthorised = runWith(['release-notes'], {
     GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
     GITHUB_REF_NAME: 'v2.0.0-beta.1',
   });
@@ -1696,7 +1969,7 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
     const file = join(directory, 'attestation.json');
     writeFileSync(file, '[]');
     const empty = runWith(
-      ['beta-spdx-attestation', '--file', file, '--digest', DIGEST],
+      ['release-spdx-attestation', '--file', file, '--digest', DIGEST],
       { GITHUB_REPOSITORY: CANONICAL_REPOSITORY },
     );
     assert.notEqual(empty.status, 0);
@@ -1707,7 +1980,7 @@ test('the CLI fails closed for unauthorised, unverified or malformed beta modes'
 
     writeFileSync(file, 'not json');
     const malformed = runWith(
-      ['beta-spdx-attestation', '--file', file, '--digest', DIGEST],
+      ['release-spdx-attestation', '--file', file, '--digest', DIGEST],
       { GITHUB_REPOSITORY: CANONICAL_REPOSITORY },
     );
     assert.notEqual(malformed.status, 0);
@@ -1734,12 +2007,12 @@ const jobBlock = (name) => {
   return block.join('\n');
 };
 
-test('routes the beta-only jobs behind the prerelease tag and the verified gate', () => {
+test('routes the modern-only jobs behind the exact route and the verified gate', () => {
   for (const name of ['sign', 'verify', 'release']) {
     assert.match(
       jobBlock(name),
-      /if: contains\(github\.ref_name, '-'\)/,
-      `${name} must be beta-only`,
+      /if: needs\.publish\.outputs\.modern == 'true'/,
+      `${name} must be modern-only`,
     );
   }
   assert.match(jobBlock('verify'), /needs: \[publish, sign\]/);
@@ -1752,6 +2025,28 @@ test('routes the beta-only jobs behind the prerelease tag and the verified gate'
     jobBlock('release'),
     /needs\.verify\.outputs\.verified == 'true'/,
   );
+});
+
+test('routes the exact release tag before anything is built or pushed', () => {
+  const publish = jobBlock('publish');
+  assert.match(
+    publish,
+    /- name: Route the release tag\n {8}id: route\n {8}run: node scripts\/check-release-version\.mjs route >>"\$GITHUB_OUTPUT"/,
+  );
+  assert.match(publish, /modern: \$\{\{ steps\.route\.outputs\.modern \}\}/);
+  assert.match(publish, /channel: \$\{\{ steps\.route\.outputs\.channel \}\}/);
+  // The prepare gate is entered only on the modern route; every other stable
+  // tag keeps the legacy path and never reaches it.
+  assert.match(
+    publish,
+    /- name: Verify the authorised release tag, source and release notes\n {8}if: steps\.route\.outputs\.modern == 'true'/,
+  );
+  assert.match(publish, /check-release-version\.mjs release-prepare/);
+  assert.match(publish, /check-release-version\.mjs release-push/);
+  // The legacy `gh release view` duplicate probe is kept for the legacy route
+  // only, so a generic `gh` failure is never mistaken for release absence.
+  assert.match(publish, /if \[ "\$MODERN" != "true" \]; then/);
+  assert.match(publish, /if gh release view "\$GITHUB_REF_NAME"/);
 });
 
 test('separates signing, verification and finalisation authority', () => {
@@ -1795,15 +2090,32 @@ test('separates signing, verification and finalisation authority', () => {
   assert.doesNotMatch(publish, /actions\/attest@/);
 });
 
-test('marks only the beta prerelease and never as Latest', () => {
+test('marks only the beta channel as a prerelease and never as Latest', () => {
   const release = jobBlock('release');
-  const create = release.slice(release.indexOf('gh release create'));
+  const create = release.slice(release.indexOf('flags=('));
   assert.match(create, /--verify-tag/);
-  assert.match(create, /--prerelease/);
-  assert.match(create, /--latest=false/);
+  assert.match(create, /--generate-notes/);
   assert.match(create, /--notes-file "\$RUNNER_TEMP\/notes\.md"/);
+  // The beta channel keeps the prerelease flag and never becomes Latest; the
+  // exact stable channel is explicitly Latest, and any other channel fails
+  // closed instead of publishing with the wrong flags.
+  assert.match(create, /case "\$CHANNEL" in/);
+  assert.match(create, /flags\+=\(--prerelease --latest=false\)/);
+  assert.match(create, /flags\+=\(--latest=true\)/);
+  assert.match(
+    create,
+    /\*\)\n\s+printf 'The release channel %s is not authorised; refusing to finalise\.\\n'/,
+  );
+  assert.match(
+    create,
+    /gh release create "\$GITHUB_REF_NAME" "\$\{flags\[@\]\}"/,
+  );
+  assert.match(
+    jobBlock('release'),
+    /release-finalisation \\\n\s+--channel "\$CHANNEL"/,
+  );
 
-  // Stable Latest keeps the existing command and never gains a beta flag.
+  // The legacy stable path keeps the existing command and never gains a flag.
   const publish = jobBlock('publish');
   const stable = publish.slice(publish.lastIndexOf('gh release create'));
   assert.match(
@@ -1814,7 +2126,7 @@ test('marks only the beta prerelease and never as Latest', () => {
   assert.ok(!stable.includes('--latest'));
 });
 
-test('keeps the stable notes and build byte-for-byte while the beta path uses the qualification build', () => {
+test('keeps the legacy stable notes and build while the modern path uses the qualification build', () => {
   const publish = jobBlock('publish');
 
   // The stable GitHub release notes keep the repository-qualified immutable
@@ -1834,33 +2146,33 @@ test('keeps the stable notes and build byte-for-byte while the beta path uses th
   assert.match(publish, /docker build \\\n/);
   assert.ok(!stable.includes('docker buildx'));
 
-  // The beta image is built exactly like the qualification candidate and
+  // The modern image is built exactly like the qualification candidate and
   // smoke-tested as the loaded image before it is pushed.
-  const betaBuild = publish.slice(
-    publish.indexOf('if [ "$PRERELEASE" = "true" ]; then'),
+  const modernBuild = publish.slice(
+    publish.indexOf('if [ "$MODERN" = "true" ]; then'),
     publish.indexOf('ARKEBRAID_IMAGE='),
   );
-  assert.match(betaBuild, /docker buildx build \\\n/);
-  assert.match(betaBuild, /--platform "linux\/amd64"/);
-  assert.match(betaBuild, /--provenance=false/);
-  assert.match(betaBuild, /--sbom=false/);
-  assert.match(betaBuild, /--load/);
+  assert.match(modernBuild, /docker buildx build \\\n/);
+  assert.match(modernBuild, /--platform "linux\/amd64"/);
+  assert.match(modernBuild, /--provenance=false/);
+  assert.match(modernBuild, /--sbom=false/);
+  assert.match(modernBuild, /--load/);
   assert.match(
     publish,
     /ARKEBRAID_IMAGE="\$image" node scripts\/smoke-compose\.mjs/,
   );
 
-  // The beta digest is re-resolved from the published tag, required to be the
-  // single-platform manifest, and read back for platform and labels.
+  // The modern digest is re-resolved from the published tag, required to be
+  // the single-platform manifest, and read back for platform and labels.
   assert.match(
     publish,
-    /check-release-version\.mjs beta-manifest \\\n\s+--tag "\$GITHUB_REF_NAME" --digest "\$digest"/,
+    /check-release-version\.mjs release-manifest \\\n\s+--tag "\$GITHUB_REF_NAME" --digest "\$digest"/,
   );
 });
 
-test('re-checks the beta boundary immediately before the push and the release', () => {
+test('re-checks the release boundary immediately before the push and the release', () => {
   const publish = jobBlock('publish');
-  const guard = publish.indexOf('check-release-version.mjs beta-push');
+  const guard = publish.indexOf('check-release-version.mjs release-push');
   const push = publish.indexOf('docker push');
   assert.ok(
     guard !== -1 && guard < push,
@@ -1868,7 +2180,7 @@ test('re-checks the beta boundary immediately before the push and the release', 
   );
 
   const release = jobBlock('release');
-  const digest = release.indexOf('check-release-version.mjs beta-digest');
+  const digest = release.indexOf('check-release-version.mjs release-digest');
   const create = release.indexOf('gh release create');
   assert.ok(
     digest !== -1 && digest < create,
@@ -1876,8 +2188,10 @@ test('re-checks the beta boundary immediately before the push and the release', 
   );
 
   // Verification and finalisation are separated from signing authority.
-  assert.doesNotMatch(publish, /beta-finalisation/);
-  assert.match(release, /check-release-version\.mjs beta-finalisation/);
+  assert.doesNotMatch(publish, /release-finalisation/);
+  assert.match(release, /check-release-version\.mjs release-digest/);
+  assert.match(release, /check-release-version\.mjs release-absent/);
+  assert.match(release, /check-release-version\.mjs release-finalisation/);
   assert.match(release, /--verified "\$VERIFIED"/);
 });
 
@@ -1888,10 +2202,10 @@ test('verifies both hydrated DSSE bodies and the real image inventory', () => {
   // `gh attestation verify --predicate-type` compares it exactly.
   assert.match(verify, /--predicate-type https:\/\/spdx\.dev\/Document\/v2\.3/);
   assert.ok(!verify.includes('--predicate-type https://spdx.dev/Document '));
-  assert.match(verify, /check-release-version\.mjs beta-provenance/);
-  assert.match(verify, /check-release-version\.mjs beta-spdx-attestation/);
-  assert.match(verify, /check-release-version\.mjs beta-manifest/);
-  assert.match(verify, /check-release-version\.mjs beta-signature/);
+  assert.match(verify, /check-release-version\.mjs release-provenance/);
+  assert.match(verify, /check-release-version\.mjs release-spdx-attestation/);
+  assert.match(verify, /check-release-version\.mjs release-manifest/);
+  assert.match(verify, /check-release-version\.mjs release-signature/);
 
   // The negative controls must fail for the policy reason, not for transport.
   assert.match(verify, /no matching CertificateIdentity found/);
@@ -1971,9 +2285,9 @@ test('changes only the expected SAN in the identity negative', () => {
   );
 });
 
-test('composes the beta notes from the reviewed packet in this checkout', () => {
+test('composes the release notes from the reviewed packet in this checkout', () => {
   const release = jobBlock('release');
-  assert.match(release, /check-release-version\.mjs beta-notes/);
+  assert.match(release, /check-release-version\.mjs release-notes/);
   assert.match(release, /cat "docs\/releases\/\$\{GITHUB_REF_NAME\}\.md"/);
   assert.match(release, /--notes-file "\$RUNNER_TEMP\/notes\.md"/);
   assert.match(release, /Immutable digest: `%s`/);
@@ -1983,7 +2297,7 @@ test('composes the beta notes from the reviewed packet in this checkout', () => 
   );
 });
 
-test('pushes only the versioned beta tag and never a mutable alias', () => {
+test('pushes only the versioned release tag and never a mutable alias', () => {
   assert.ok(!workflow.includes('--bundle-from-oci'));
   const publish = jobBlock('publish');
   assert.equal((publish.match(/docker push/g) ?? []).length, 1);

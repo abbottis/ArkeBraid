@@ -90,15 +90,15 @@ export function assertReleaseTag(version, tag) {
   }
 }
 
-// --- Protected main binding (beta prereleases only) -----------------------
+// --- Protected main binding (modern release route only) -------------------
 //
-// A beta prerelease must be traceable to the exact successful protected `main`
+// A modern release must be traceable to the exact successful protected `main`
 // push of `ci.yml`. The ancestry check and the loose "baseline succeeded"
 // query are not enough: neither binds the baseline conclusion to the run that
 // actually built that commit on `main`. The binding itself is reused from the
 // candidate-qualification guards above (`assertProtectedMainRun`,
-// `assertProtectedMainCheck`); only the beta-specific trusted-context binding
-// is defined here.
+// `assertProtectedMainCheck`); only the release-specific trusted-context
+// binding is defined here.
 /**
  * Require the live remote tag to peel to the checked-out commit.
  *
@@ -270,7 +270,7 @@ function tagCommitGuard(tag) {
   console.log(`PASS the live tag ${tag} peels to ${head}`);
 }
 
-async function betaCiGuard() {
+async function releaseCiGuard() {
   const repository = process.env.GITHUB_REPOSITORY;
   const sha = process.env.GITHUB_SHA;
   requireHexSha(sha, 'GITHUB_SHA');
@@ -304,7 +304,7 @@ async function betaCiGuard() {
  *
  * @param {{ repository: unknown, event: unknown, ref: unknown, refName: unknown, sha: unknown, payload: unknown, head: unknown, rawTag: unknown, peeledSha: unknown, resolveRemoteTag: unknown }} input
  */
-export function assertBetaPushContext({
+export function assertReleasePushContext({
   repository,
   event,
   ref,
@@ -316,12 +316,12 @@ export function assertBetaPushContext({
   peeledSha,
   resolveRemoteTag,
 }) {
-  assertAuthorisedBetaTag({ repository, tag: refName });
+  assertAuthorisedReleaseTag({ repository, tag: refName });
   requireHexSha(sha, 'the trusted run commit');
   requireHexSha(head, 'the checked-out revision');
   if (event !== 'push') {
     throw new Error(
-      `A beta release must be triggered by a push event, not ${String(event)}.`,
+      `A release must be triggered by a push event, not ${String(event)}.`,
     );
   }
   if (ref !== `refs/tags/${refName}`) {
@@ -400,11 +400,12 @@ function trustedPushContext() {
   };
 }
 
-// --- Beta publication authority and immutable digest binding --------------
+// --- Release publication authority and immutable digest binding -----------
 //
 // `assertReleaseVersion`/`assertReleaseTag` deliberately accept every
-// well-formed X.Y.Z-beta.N tag, so the validator stays general. Publication is
-// narrower and fails closed: only the exact authorised beta tag is published,
+// well-formed X.Y.Z or X.Y.Z-beta.N tag, so the validator stays general.
+// Publication is narrower and fails closed: only the exact authorised beta tag
+// and the exact authorised stable tag are published through the modern route,
 // only from this repository, only after the live tag peels to the tested
 // protected commit and the protected main run succeeded, and only when the
 // registry resolves that tag to exactly the digest that is signed and
@@ -437,6 +438,11 @@ export const BLOB_MAX_REDIRECTS = 5;
 // The only beta tag the release workflow may publish. A future reviewed policy
 // change is required before any other beta tag can be published.
 export const AUTHORISED_BETA_TAGS = Object.freeze(['v1.0.0-beta.1']);
+// The single exact stable tag that enters the same modern release route as the
+// authorised beta. Every other stable tag keeps the legacy behaviour, and a
+// future reviewed policy change is required before any other stable tag can use
+// the verified build, sign, verify and finalise path.
+export const MODERN_STABLE_TAGS = Object.freeze(['v1.0.0']);
 
 /**
  * Classify a release tag as 'stable', 'beta' or undefined.
@@ -479,6 +485,88 @@ export function assertAuthorisedBetaTag({ repository, tag }) {
 }
 
 /**
+ * Require the exact authorised stable release tag from the canonical
+ * repository. Every other stable tag is rejected here, so it keeps the legacy
+ * behaviour and never enters the verified modern route.
+ *
+ * @param {{ repository: unknown, tag: unknown }} input
+ */
+export function assertAuthorisedStableTag({ repository, tag }) {
+  if (repository !== CANONICAL_REPOSITORY) {
+    throw new Error(
+      `The release repository must be ${CANONICAL_REPOSITORY}, not ${String(repository)}.`,
+    );
+  }
+  if (typeof tag !== 'string' || tag.length === 0) {
+    throw new Error('A stable release tag argument is required.');
+  }
+  const version = tag.startsWith('v') ? tag.slice(1) : tag;
+  if (classifyReleaseVersion(version) !== 'stable') {
+    throw new Error(
+      `The stable release tag ${tag} must be an X.Y.Z release tag.`,
+    );
+  }
+  if (!MODERN_STABLE_TAGS.includes(tag)) {
+    throw new Error(
+      `The stable tag ${tag} does not use the verified release path; only ${MODERN_STABLE_TAGS.join(', ')} does until a reviewed policy changes this.`,
+    );
+  }
+}
+
+/**
+ * Require an authorised release tag and return the channel that governs its
+ * publication: 'beta' for the authorised prerelease, 'stable' for the exact
+ * authorised stable release. Anything else fails closed here.
+ *
+ * @param {{ repository: unknown, tag: unknown }} input
+ * @returns {'beta' | 'stable'}
+ */
+export function assertAuthorisedReleaseTag({ repository, tag }) {
+  if (classifyReleaseTag(tag) === 'beta') {
+    assertAuthorisedBetaTag({ repository, tag });
+    return 'beta';
+  }
+  assertAuthorisedStableTag({ repository, tag });
+  return 'stable';
+}
+
+/**
+ * Classify a release tag into its publication route. The modern route is the
+ * proven build, sign, verify and finalise path shared by the authorised beta
+ * and the exact authorised stable release; every other stable tag keeps the
+ * legacy path; and any other beta tag fails closed before anything is built or
+ * pushed.
+ *
+ * The two modern tags are closed to the canonical repository. Every other
+ * stable tag keeps the historical legacy behaviour, which accepts the
+ * configured repository and pushes to that repository's own image, so a fork
+ * that publishes one of its own stable tags still takes the legacy path. That
+ * grants no modern authority: a fork can never reach the build, sign, verify or
+ * finalise jobs, because those require the canonical repository and the exact
+ * authorised tag.
+ *
+ * @param {{ repository: unknown, tag: unknown }} input
+ * @returns {{ modern: boolean, channel: 'beta' | 'stable' | 'legacy' }}
+ */
+export function classifyReleaseRoute({ repository, tag }) {
+  const channel = classifyReleaseTag(tag);
+  if (channel === 'beta') {
+    assertAuthorisedBetaTag({ repository, tag });
+    return { modern: true, channel: 'beta' };
+  }
+  if (channel === 'stable') {
+    if (MODERN_STABLE_TAGS.includes(tag)) {
+      assertAuthorisedStableTag({ repository, tag });
+      return { modern: true, channel: 'stable' };
+    }
+    return { modern: false, channel: 'legacy' };
+  }
+  throw new Error(
+    `The release tag ${String(tag)} is not an X.Y.Z release or X.Y.Z-beta.N prerelease tag.`,
+  );
+}
+
+/**
  * Require the registry to resolve a tag to exactly one digest, equal to the
  * digest that was signed and attested.
  *
@@ -500,17 +588,17 @@ export function assertResolvedDigest({ tag, expected, resolved }) {
 }
 
 /**
- * Require that no published image exists at the authorised beta tag. A missing
+ * Require that no published image exists at the authorised release tag. A missing
  * tag (404) is the only answer that permits publication; an existing image is
  * never overwritten and any other answer fails closed.
  *
  * @param {{ tag: unknown, status: unknown, digest: unknown }} input
  */
-export function assertBetaImageAbsent({ tag, status, digest }) {
+export function assertReleaseImageAbsent({ tag, status, digest }) {
   if (status === 404) return;
   if (status === 200) {
     throw new Error(
-      `The beta image tag ${String(tag)} already exists${typeof digest === 'string' ? ` at ${digest}` : ''}; refusing to overwrite a published beta image.`,
+      `The release image tag ${String(tag)} already exists${typeof digest === 'string' ? ` at ${digest}` : ''}; refusing to overwrite a published release image.`,
     );
   }
   throw new Error(
@@ -519,19 +607,69 @@ export function assertBetaImageAbsent({ tag, status, digest }) {
 }
 
 /**
- * Model the finalisation gate: the authorised beta tag and digest are required
- * and the image signature and attestations must already be verified. The
- * workflow enforces the same ordering with `needs: [publish, verify]`; this
- * guard makes the sequencing explicit and testable offline.
+ * Require that no GitHub release already exists for the authorised release tag.
+ * An explicit 404 from the canonical public API is the only answer that permits
+ * publication: an existing release is never overwritten, and a network failure,
+ * a 403 or 429 rate limit, or any other status fails closed instead of being
+ * treated as absence.
  *
- * @param {{ repository: unknown, tag: unknown, digest: unknown, verified: unknown }} input
+ * @param {{ repository: unknown, tag: unknown, status: unknown }} input
  */
-export function assertBetaFinalisation({ repository, tag, digest, verified }) {
-  assertAuthorisedBetaTag({ repository, tag });
+export function assertReleaseAbsent({ repository, tag, status }) {
+  assertAuthorisedReleaseTag({ repository, tag });
+  if (status === 404) return;
+  if (status === 200) {
+    throw new Error(
+      `The release ${String(tag)} already exists in ${String(repository)}, refusing to overwrite a published release.`,
+    );
+  }
+  throw new Error(
+    `The release lookup for ${String(tag)} in ${String(repository)} did not return 404 (HTTP ${String(status)}); failing closed instead of treating it as absent.`,
+  );
+}
+
+/**
+ * Require the release channel the finalisation job consumes to be exactly one
+ * of the two authorised channels. The beta channel is the existing prerelease
+ * route and the stable channel is the exact authorised stable tag, so an
+ * unknown channel fails closed instead of publishing with the wrong flags.
+ *
+ * @param {unknown} channel
+ */
+export function assertReleaseChannel(channel) {
+  if (channel === 'beta' || channel === 'stable') return channel;
+  throw new Error(
+    `The release channel ${String(channel)} is not authorised; refusing to finalise.`,
+  );
+}
+
+/**
+ * Model the finalisation gate: the authorised release tag, the channel that
+ * matches it and the digest are required and the image signature and
+ * attestations must already be verified. The workflow enforces the same
+ * ordering with `needs: [publish, verify]`; this guard makes the sequencing and
+ * the channel cross-check explicit and testable offline.
+ *
+ * @param {{ repository: unknown, tag: unknown, channel: unknown, digest: unknown, verified: unknown }} input
+ */
+export function assertReleaseFinalisation({
+  repository,
+  tag,
+  channel,
+  digest,
+  verified,
+}) {
+  assertAuthorisedReleaseTag({ repository, tag });
+  assertReleaseChannel(channel);
+  if (channel !== classifyReleaseTag(tag)) {
+    throw new Error(
+      `The finalisation channel ${String(channel)} does not match the ${String(classifyReleaseTag(tag))} tag ${String(tag)}.`,
+    );
+  }
   requireDigest(digest, 'the published digest');
   if (verified !== true) {
     throw new Error(
-      'The beta image signature and attestations must be verified before the prerelease is created.',
+      'The release image signature and attestations must be verified before the release is created.',
     );
   }
 }
@@ -900,13 +1038,13 @@ export function assertReleaseImage(image) {
 /**
  * Require the published manifest to be a single-platform image manifest (never
  * an index or a manifest list), to resolve the exact digest, and to carry the
- * platform, revision and version of the authorised beta release. A child
+ * platform, revision and version of the authorised release. A child
  * manifest of an index is not proof of the published subject, and an index is
  * not proof of a single platform, so both fail closed.
  *
  * @param {{ manifest: unknown, config: unknown, digest: unknown, revision: unknown, version: unknown, tag: unknown }} input
  */
-export function assertPublishedBetaManifest({
+export function assertPublishedReleaseManifest({
   manifest,
   config,
   digest,
@@ -916,9 +1054,14 @@ export function assertPublishedBetaManifest({
 }) {
   requireDigest(digest, 'the published digest');
   requireHexSha(revision, 'the published revision');
-  if (classifyReleaseVersion(version) !== 'beta') {
+  if (version !== tag.slice(1)) {
     throw new Error(
-      `The published version ${String(version)} is not a beta prerelease version.`,
+      `The published manifest version ${String(version)} does not match the tag ${String(tag)}.`,
+    );
+  }
+  if (classifyReleaseVersion(version) === undefined) {
+    throw new Error(
+      `The published version ${String(version)} is not a release version.`,
     );
   }
   const mediaType = assertSingleManifest(manifest?.mediaType);
@@ -951,32 +1094,32 @@ export function assertPublishedBetaManifest({
 }
 
 /**
- * The exact repository path of the reviewed release notes for a beta tag. The
+ * The exact repository path of the reviewed release notes for a release tag. The
  * path is derived from the authorised tag, never passed in, so the notes cannot
  * be swapped for a different version's packet.
  *
  * @param {unknown} tag
  * @returns {string}
  */
-export function betaNotesPath(tag) {
-  assertAuthorisedBetaTag({ repository: CANONICAL_REPOSITORY, tag });
+export function releaseNotesPath(tag) {
+  assertAuthorisedReleaseTag({ repository: CANONICAL_REPOSITORY, tag });
   return `${RELEASE_NOTES_DIRECTORY}/${tag}.md`;
 }
 
 /**
- * Require the reviewed release notes for the authorised beta tag to exist in
- * this checkout. The future version pull request adds the public notes packet;
- * until it lands the beta release path must fail before it builds or pushes
+ * Require the reviewed release notes for the authorised release tag to exist in
+ * this checkout. The version pull request adds the public notes packet; until
+ * it lands the release path must fail before it builds or pushes
  * anything. The notes are composed with runtime digest and run metadata, which
  * is why the static file itself is not expected to contain them.
  *
  * @param {{ tag: unknown, content: unknown }} input
  */
-export function assertBetaNotes({ tag, content }) {
-  const path = betaNotesPath(tag);
+export function assertReleaseNotes({ tag, content }) {
+  const path = releaseNotesPath(tag);
   if (typeof content !== 'string' || content.trim().length === 0) {
     throw new Error(
-      `The reviewed release notes for ${String(tag)} are absent at ${path}; this beta release is not prepared.`,
+      `The reviewed release notes for ${String(tag)} are absent at ${path}; this release is not prepared.`,
     );
   }
   if (content.length > 65536) {
@@ -1201,10 +1344,10 @@ function imageRepository() {
   return repository.toLowerCase();
 }
 
-async function betaPushGuard() {
+async function releasePushGuard() {
   const context = trustedPushContext();
   const head = headCommit();
-  assertBetaPushContext({
+  assertReleasePushContext({
     ...context,
     head,
     // The remote refs are read only after the trusted context is known to be
@@ -1212,29 +1355,71 @@ async function betaPushGuard() {
     // of reaching the remote.
     resolveRemoteTag: () => remoteTagRefs(context.refName),
   });
-  await betaCiGuard();
+  await releaseCiGuard();
   return { ...context, head };
 }
 
-async function betaAuthorityGuard() {
-  await betaPushGuard();
+async function releaseAuthorityGuard() {
+  await releasePushGuard();
   console.log(
-    `PASS ${process.env.GITHUB_REF_NAME} is the authorised beta tag, peels to the checked-out ${process.env.GITHUB_SHA}, and matches the protected main push run`,
+    `PASS ${process.env.GITHUB_REF_NAME} is the authorised release tag, peels to the checked-out ${process.env.GITHUB_SHA}, and matches the protected main push run`,
   );
 }
 
-async function betaImageGuard(tag) {
-  assertAuthorisedBetaTag({
+async function releaseImageGuard(tag) {
+  assertAuthorisedReleaseTag({
     repository: process.env.GITHUB_REPOSITORY,
     tag,
   });
   const result = await registryManifest(imageRepository(), tag);
-  assertBetaImageAbsent({ tag, status: result.status, digest: result.digest });
+  assertReleaseImageAbsent({
+    tag,
+    status: result.status,
+    digest: result.digest,
+  });
   console.log(`PASS no published beta image exists at ${tag}`);
 }
 
-async function betaDigestGuard(tag, digest) {
-  assertAuthorisedBetaTag({
+// The exact canonical public API read behind the modern pre-build and pre-push
+// gates. Only an explicit 404 for the authorised tag permits publication; a
+// network failure, a redirect, a 403 or 429 rate limit or any other status fails
+// closed, so a generic `gh` failure is never mistaken for absence.
+async function releaseAbsentGuard(tag) {
+  assertAuthorisedReleaseTag({
+    repository: process.env.GITHUB_REPOSITORY,
+    tag,
+  });
+  const headers = {
+    accept: 'application/vnd.github+json',
+    'user-agent': 'arkebraid-release-preflight',
+  };
+  const token = process.env.GH_TOKEN;
+  if (typeof token === 'string' && token.length > 0) {
+    headers.authorization = `Bearer ${token}`;
+  }
+  let status;
+  try {
+    const response = await fetch(
+      `https://api.github.com/repos/${process.env.GITHUB_REPOSITORY}/releases/tags/${encodeURIComponent(tag)}`,
+      { redirect: 'error', headers },
+    );
+    status = response.status;
+  } catch (error) {
+    throw new Error(
+      `The release lookup for ${String(tag)} failed (${error?.message ?? error}); failing closed instead of treating it as absent.`,
+      { cause: error },
+    );
+  }
+  assertReleaseAbsent({
+    repository: process.env.GITHUB_REPOSITORY,
+    tag,
+    status,
+  });
+  console.log(`PASS no GitHub release exists at ${tag} (HTTP 404)`);
+}
+
+async function releaseDigestGuard(tag, digest) {
+  assertAuthorisedReleaseTag({
     repository: process.env.GITHUB_REPOSITORY,
     tag,
   });
@@ -1256,8 +1441,8 @@ async function betaDigestGuard(tag, digest) {
 // published image configuration. An index or a manifest list is not proof of a
 // single platform and a child manifest is not proof of the published subject,
 // so both fail closed.
-async function betaManifestGuard(tag, digest) {
-  assertAuthorisedBetaTag({
+async function releaseManifestGuard(tag, digest) {
+  assertAuthorisedReleaseTag({
     repository: process.env.GITHUB_REPOSITORY,
     tag,
   });
@@ -1277,7 +1462,7 @@ async function betaManifestGuard(tag, digest) {
       `The registry manifest for ${tag} is not JSON; failing closed.`,
     );
   }
-  const summary = assertPublishedBetaManifest({
+  const summary = assertPublishedReleaseManifest({
     manifest,
     config: await registryBlob(imageRepository(), manifest.config.digest),
     digest: result.digest,
@@ -1291,18 +1476,18 @@ async function betaManifestGuard(tag, digest) {
 }
 
 // The reviewed release notes packet lives in this checkout at a path derived
-// from the authorised tag. Until the future version pull request adds it, the
-// beta path must stop before it builds or pushes anything.
-function betaNotesGuard() {
+// from the authorised tag. Until the version pull request adds it, the release
+// path must stop before it builds or pushes anything.
+function releaseNotesGuard() {
   const tag = process.env.GITHUB_REF_NAME;
-  const path = betaNotesPath(tag);
+  const path = releaseNotesPath(tag);
   let content;
   try {
     content = readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
   } catch {
     content = undefined;
   }
-  assertBetaNotes({ tag, content });
+  assertReleaseNotes({ tag, content });
   console.log(`PASS the reviewed release notes exist at ${path}`);
 }
 
@@ -1328,18 +1513,18 @@ function readVerificationResult(file, label) {
   }
 }
 
-function betaSpdxAttestationGuard(file, digest) {
+function releaseSpdxAttestationGuard(file, digest) {
   const summary = assertReleaseSpdxAttestation({
     result: readVerificationResult(file, 'SPDX attestation'),
     digest,
-    image: process.env.BETA_IMAGE ?? CANONICAL_IMAGE,
+    image: process.env.RELEASE_IMAGE ?? CANONICAL_IMAGE,
   });
   console.log(
     `PASS the verified ${summary.predicate} attestation binds ${digest} as ${summary.subject} with ${summary.packages} packages`,
   );
 }
 
-function betaSpdxGuard(file, digest) {
+function releaseSpdxGuard(file, digest) {
   const summary = assertReleaseSpdxDocument(
     JSON.parse(readFileSync(file, 'utf8')),
     digest,
@@ -1349,7 +1534,7 @@ function betaSpdxGuard(file, digest) {
   );
 }
 
-function betaSignatureGuard(file, digest, image) {
+function releaseSignatureGuard(file, digest, image) {
   const summary = assertReleaseSignatureBundle(
     JSON.parse(readFileSync(file, 'utf8')),
     digest,
@@ -1360,11 +1545,11 @@ function betaSignatureGuard(file, digest, image) {
   );
 }
 
-function betaProvenanceGuard(file, out, digest) {
+function releaseProvenanceGuard(file, out, digest) {
   const summary = assertReleaseProvenanceStatement({
     result: readVerificationResult(file, 'provenance'),
     digest,
-    image: process.env.BETA_IMAGE ?? CANONICAL_IMAGE,
+    image: process.env.RELEASE_IMAGE ?? CANONICAL_IMAGE,
     ref: process.env.GITHUB_REF,
     commit: process.env.GITHUB_SHA,
   });
@@ -1412,89 +1597,109 @@ function cli() {
       tagCommitGuard(args[0]);
       return;
     }
-    if (mode === 'beta-ci') {
-      betaCiGuard().catch(fail);
+    // The route is the single exact decision the workflow branches on: the
+    // authorised beta and the exact authorised stable tag take the modern
+    // route, every other stable tag keeps the legacy path, and any other beta
+    // tag fails closed before anything is built or pushed. The output lines
+    // are appended to $GITHUB_OUTPUT by the workflow.
+    if (mode === 'route') {
+      const route = classifyReleaseRoute({
+        repository: process.env.GITHUB_REPOSITORY,
+        tag: process.env.GITHUB_REF_NAME,
+      });
+      console.log(`modern=${route.modern}`);
+      console.log(`channel=${route.channel}`);
+      return;
+    }
+    if (mode === 'release-ci') {
+      releaseCiGuard().catch(fail);
       return;
     }
     const flags = parseFlags(args);
-    if (mode === 'beta-notes') {
-      betaNotesGuard();
+    if (mode === 'release-notes') {
+      releaseNotesGuard();
       return;
     }
     // The pre-build gate fails before anything is built or pushed: the exact
     // authorised tag, the checked-out revision and the protected main push must
     // agree, the reviewed release notes must exist in this checkout, and no
     // image may already be published at that tag.
-    if (mode === 'beta-prepare' || mode === 'beta-push') {
+    if (mode === 'release-prepare' || mode === 'release-push') {
       const tag = process.env.GITHUB_REF_NAME;
-      const prepare = mode === 'beta-prepare';
+      const prepare = mode === 'release-prepare';
       (async () => {
-        await betaAuthorityGuard();
-        if (prepare) betaNotesGuard();
-        await betaImageGuard(tag);
+        await releaseAuthorityGuard();
+        if (prepare) releaseNotesGuard();
+        await releaseAbsentGuard(tag);
+        await releaseImageGuard(tag);
       })().catch(fail);
       return;
     }
-    if (mode === 'beta-authority') {
-      betaAuthorityGuard().catch(fail);
+    if (mode === 'release-authority') {
+      releaseAuthorityGuard().catch(fail);
       return;
     }
-    if (mode === 'beta-image') {
-      betaImageGuard(requireFlag(flags, '--tag')).catch(fail);
+    if (mode === 'release-image') {
+      releaseImageGuard(requireFlag(flags, '--tag')).catch(fail);
       return;
     }
-    if (mode === 'beta-manifest') {
-      betaManifestGuard(
+    if (mode === 'release-absent') {
+      releaseAbsentGuard(requireFlag(flags, '--tag')).catch(fail);
+      return;
+    }
+    if (mode === 'release-manifest') {
+      releaseManifestGuard(
         requireFlag(flags, '--tag'),
         requireFlag(flags, '--digest'),
       ).catch(fail);
       return;
     }
-    if (mode === 'beta-spdx-attestation') {
-      betaSpdxAttestationGuard(
+    if (mode === 'release-spdx-attestation') {
+      releaseSpdxAttestationGuard(
         requireFlag(flags, '--file'),
         requireFlag(flags, '--digest'),
       );
       return;
     }
-    if (mode === 'beta-digest') {
-      betaDigestGuard(
+    if (mode === 'release-digest') {
+      releaseDigestGuard(
         requireFlag(flags, '--tag'),
         requireFlag(flags, '--digest'),
       ).catch(fail);
       return;
     }
-    if (mode === 'beta-spdx') {
-      betaSpdxGuard(
+    if (mode === 'release-spdx') {
+      releaseSpdxGuard(
         requireFlag(flags, '--file'),
         requireFlag(flags, '--digest'),
       );
       return;
     }
-    if (mode === 'beta-signature') {
-      betaSignatureGuard(
+    if (mode === 'release-signature') {
+      releaseSignatureGuard(
         requireFlag(flags, '--file'),
         requireFlag(flags, '--digest'),
         requireFlag(flags, '--image'),
       );
       return;
     }
-    if (mode === 'beta-provenance') {
-      betaProvenanceGuard(
+    if (mode === 'release-provenance') {
+      releaseProvenanceGuard(
         requireFlag(flags, '--file'),
         requireFlag(flags, '--out'),
         requireFlag(flags, '--digest'),
       );
       return;
     }
-    if (mode === 'beta-finalisation') {
-      assertBetaFinalisation({
+    if (mode === 'release-finalisation') {
+      assertReleaseFinalisation({
         repository: process.env.GITHUB_REPOSITORY,
         tag: process.env.GITHUB_REF_NAME,
+        channel: requireFlag(flags, '--channel'),
         digest: requireFlag(flags, '--digest'),
         verified: requireFlag(flags, '--verified') === 'true',
       });
-      console.log('PASS the verified beta tag may be finalised');
+      console.log('PASS the verified release tag may be finalised');
       return;
     }
     main();

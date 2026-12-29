@@ -365,11 +365,16 @@ and optional; final release and publication remain owner-approved.
   and native ArkeBraid signature verification in Orca and end-to-end bot
   behaviour remain unproven. The
   [T3 Code recipe](T3_CODE_RECIPE.md) covers the local stdio adapter and the
-  nine Agent Skills against a pinned `t3` release: the pinned binary, its CLI
-  surface, one loopback-only gateway and the approval settings were observed,
-  while skill discovery, per-project overrides and the provider's approval and
-  claim/handoff behaviour depend on that pinned version and provider and remain
-  documented behaviour, with the runtime prompt, the API scopes and the claim
+  nine Agent Skills against the pinned T3 Code `0.1.18` and Codex CLI `0.178.0`:
+  the pinned binary and its CLI surface, one loopback-only gateway, the nine
+  canonical skills discovered from the isolated project, native `get_me`, and
+  one claim, one saved result and one structured releasing handoff, each write
+  approved by a genuine per-call native Approve under the read-only/untrusted
+  policy and confirmed by independent API and database readback. That is one
+  bounded synthetic run; the **Settings → Tools** adapter registration and
+  refresh path, other providers and tool/policy configurations, hosted networks
+  and a replacement worker claiming the released handoff remain documented
+  behaviour or uncovered, with the runtime prompt, the API scopes and the claim
   generation stated as separate limits. The
   [Eve OpenAPI recipe](EVE_OPENAPI_RECIPE.md) covers a real OpenAPI connection
   from an isolated Eve release, observed as a deterministic local run with read
