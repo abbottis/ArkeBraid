@@ -124,17 +124,15 @@ repository checks and GitHub Actions diagnosis.
 Three recipes record verified connection paths, each naming the responsibility
 that stays outside the product:
 
-- Signed ArkeBraid notifications can start a decision about work only at a
-  verified operator-owned gate, which routes the delivery to Orca's own routing
-  workers, while ArkeBraid keeps the current claim authority and the durable
-  work state — see the [Orca webhook recipe](docs/ORCA_WEBHOOK_RECIPE.md).
-- The local stdio adapter and the nine Agent Skills connect to a pinned T3 Code
-  release that manages its own provider sessions, so the skill, stdio and
-  runtime limits depend on that pinned version and provider — see the
-  [T3 Code recipe](docs/T3_CODE_RECIPE.md).
-- Eve connects as a real OpenAPI client and owns the scripted local runtime, and
-  that proof is distinct from a hosted Preview and from a billed model run —
-  see the [Eve OpenAPI recipe](docs/EVE_OPENAPI_RECIPE.md).
+- The [Orca webhook recipe](docs/ORCA_WEBHOOK_RECIPE.md) shows how a verified
+  operator gate can relay a signed task notification to an Orca worker while
+  ArkeBraid retains claim authority.
+- The [T3 Code recipe](docs/T3_CODE_RECIPE.md) shows how the local stdio adapter
+  and the Agent Skills reach a pinned T3 Code release that manages its own
+  provider sessions, with skill, stdio and runtime limits bound to that version.
+- The [Eve OpenAPI recipe](docs/EVE_OPENAPI_RECIPE.md) shows a real Eve OpenAPI
+  connection to a local scripted runtime, distinct from a hosted Preview and
+  from a billed model run.
 
 ## Design principles and boundaries
 

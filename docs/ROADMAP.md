@@ -421,21 +421,17 @@ and optional; final release and publication remain owner-approved.
   twelve current forward migrations were applied there, and the exact candidate
   image served the preserved state with the 27+12 ledger, scoped reads and
   denial, leaving no containers, volumes or networks behind. The private
-  qualification run then built and signed a **separate private image** on the
-  same verified runtime inputs as that restore — a distinct artifact from the
-  rehearsal candidate, not the same image — producing a keyless signature over
-  that image's digest, a signed SPDX attestation of it and signed build
-  provenance. Its measured hosted negatives are the ones that count: the
-  verifier explicitly rejected a wrong signer identity and a wrong digest, and
-  the destination's private visibility and anonymous denial were checked. The
-  earlier blocked-destination attempt and the synthetic guard fixtures are not
-  evidence of those negatives and are not counted as such. The verified internal
-  source rehearsal and the protected guide repair are complete; external
-  feedback and adoption evidence remain follow-ups. A candidate-only
-  qualification workflow (`.github/workflows/qualify-oci.yml`) gathers that
-  signing and provenance evidence for one private image without publishing a
-  version, a public package or a release. Stable 1.0 remains a separate pending
-  decision, and no publication, signing, digest, tag or production deployment is
+  qualification run then built and signed a separate private image on
+  equivalent runtime inputs to that restore, with an exact keyless signature
+  over its digest, a signed SPDX attestation of that image and signed build
+  provenance; the observed controls rejected a wrong signer identity and a
+  wrong digest, and the destination stayed private with anonymous denial. The
+  verified internal pilot and the protected guide repair are complete, external
+  feedback remains a follow-up, and beta and stable publication stay separate
+  pending decisions. A candidate-only qualification workflow
+  (`.github/workflows/qualify-oci.yml`) gathers signing and provenance evidence
+  for one private image without publishing a version, a public package or a
+  release, and no publication, signing, digest, tag or production deployment is
   approved here.
 - **Beta publication.** Pending. The beta's public artifact and its public checks
   are pending until they are independently verified. The private qualification
