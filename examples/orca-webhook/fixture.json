@@ -1,0 +1,70 @@
+{
+  "note": "Disposable synthetic fixture for the Orca webhook recipe. Every identifier, secret and URL is fake. Never fetch the URLs listed in never_fetch, and never reuse these values anywhere real.",
+  "never_fetch": [
+    "https://example.com/hooks/wh_0000000000000000",
+    "https://example.com/pull/1"
+  ],
+  "offline_guarantees": [
+    "no listener",
+    "no forwarding",
+    "no network fetch",
+    "synthetic example.com hosts only"
+  ],
+  "synthetic_secret": "abwh_fixture_only_not_a_real_secret_0000000000000000000",
+  "synthetic_previous_secret": "abwh_fixture_only_previous_secret_000000000000000000",
+  "endpoint": {
+    "name": "Example Orca gate",
+    "url": "https://example.com/hooks/wh_0000000000000000",
+    "event_types": ["task.ready"]
+  },
+  "delivery": {
+    "event_id": "00000000-0000-4000-8000-000000000010",
+    "delivery_id": "00000000-0000-4000-8000-000000000011",
+    "idempotency_key": "00000000-0000-4000-8000-000000000012",
+    "timestamp_sec": 1767225600,
+    "raw_body": "{\"event_id\":\"00000000-0000-4000-8000-000000000010\",\"event_type\":\"task.ready\",\"occurred_at\":\"2026-01-01T00:00:00.000Z\",\"workspace_id\":\"00000000-0000-4000-8000-000000000001\",\"project_id\":\"00000000-0000-4000-8000-000000000002\",\"data\":{\"task_id\":\"00000000-0000-4000-8000-000000000003\",\"number\":3}}"
+  },
+  "seen_event_ids": [],
+  "checks": [
+    {
+      "name": "accepts a valid signature over the exact bytes",
+      "mutate": "none",
+      "expect": "ok"
+    },
+    {
+      "name": "rejects one changed byte in the body",
+      "mutate": "body_byte",
+      "expect": "signature_mismatch"
+    },
+    {
+      "name": "rejects a stale timestamp before parsing the body",
+      "mutate": "stale_timestamp",
+      "expect": "stale_timestamp"
+    },
+    {
+      "name": "rejects a signature made with the wrong secret",
+      "mutate": "wrong_secret",
+      "expect": "signature_mismatch"
+    },
+    {
+      "name": "accepts the previous secret inside its grace window",
+      "mutate": "previous_secret",
+      "expect": "ok"
+    },
+    {
+      "name": "rejects a duplicate verified event id",
+      "mutate": "duplicate_event",
+      "expect": "duplicate_event"
+    },
+    {
+      "name": "rejects an unparseable signature header",
+      "mutate": "malformed_header",
+      "expect": "malformed_header"
+    },
+    {
+      "name": "rejects a digest of the wrong length before comparison",
+      "mutate": "short_digest",
+      "expect": "malformed_header"
+    }
+  ]
+}
