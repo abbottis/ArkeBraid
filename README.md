@@ -121,6 +121,20 @@ permission boundaries. Choose among task execution, brainstorming, roadmap
 planning, task breakdown, backlog triage, task sequencing, code audit,
 repository checks and GitHub Actions diagnosis.
 
+Three recipes record verified connection paths, each naming the responsibility
+that stays outside ArkeBraid:
+
+- Signed ArkeBraid notifications can start a decision about work only through a
+  verified operator-owned boundary, while ArkeBraid keeps the current claim
+  authority and the durable work state — see the
+  [Orca webhook recipe](docs/ORCA_WEBHOOK_RECIPE.md).
+- The local stdio adapter and the nine Agent Skills connect to a pinned T3 Code
+  release whose skill, stdio and runtime limits depend on that pinned version
+  and provider — see the [T3 Code recipe](docs/T3_CODE_RECIPE.md).
+- Eve connects as a real OpenAPI client, and that local scripted proof is
+  distinct from a hosted Preview and from a billed model run — see the
+  [Eve OpenAPI recipe](docs/EVE_OPENAPI_RECIPE.md).
+
 ## Design principles and boundaries
 
 - **One work record, many writers.** A single instance owner, project-scoped

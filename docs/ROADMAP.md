@@ -112,6 +112,10 @@ reclassified.
 | Automated OpenAPI contract matrix                 | Engineering follow-up | Released                         | Cross-cutting QA, below                            |
 | Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released                         | Implemented on main after 0.2.1                    |
 | Matched cross-harness comparison (WP06)           | Later candidate       | Proposed                         | Cross-cutting QA, below                            |
+| Accepted integration recipes (WP16)               | Engineering follow-up | In progress                      | Interoperability, below                            |
+| Internal onboarding and guide repair (WP18)       | Engineering follow-up | In progress                      | Interoperability, below                            |
+| Private candidate qualification (WP17)            | Release follow-up     | Implemented; publication pending | Cross-cutting QA, below                            |
+| Beta publication                                  | Release follow-up     | Pending                          | Cross-cutting QA, below                            |
 | `v0.3.0` version alignment                        | Release follow-up     | Released                         | Top of this roadmap                                |
 
 ## Proposed work
@@ -340,6 +344,33 @@ and optional; final release and publication remain owner-approved.
   existing tool and response contracts are unchanged. The
   [compatibility matrix](AGENT_COMPATIBILITY.md) separates the protocol-level
   SDK verification from the native client records.
+- **Accepted integration recipes (WP16).** In progress. Three recipe documents
+  record connection paths that were accepted with the verification actually
+  observed, and each states the responsibility that stays outside ArkeBraid.
+  The [Orca webhook recipe](ORCA_WEBHOOK_RECIPE.md) covers a signed
+  `task.ready` delivery reaching an Orca bot only through a verified
+  operator-owned raw-body boundary: ArkeBraid keeps current claim authority and
+  the durable work state, Orca keeps bot sessions, workers and run caps, and the
+  observed scope is the repository's own webhook tests plus a local, offline
+  synthetic runner with no listener and no forwarding. No Orca request was made,
+  and native ArkeBraid signature verification in Orca and end-to-end bot
+  behaviour remain unproven. The
+  [T3 Code recipe](T3_CODE_RECIPE.md) covers the local stdio adapter and the
+  nine Agent Skills against a pinned `t3` release: the pinned binary, its CLI
+  surface, one loopback-only gateway and the approval settings were observed,
+  while skill discovery, per-project overrides and the provider's approval and
+  claim/handoff behaviour depend on that pinned version and provider and remain
+  documented behaviour, with the runtime prompt, the API scopes and the claim
+  generation stated as separate limits. The
+  [Eve OpenAPI recipe](EVE_OPENAPI_RECIPE.md) covers a real OpenAPI connection
+  from an isolated Eve release, observed as a deterministic local run with read
+  and write coverage and independently persisted receipt, claim, reference and
+  handoff evidence; that is distinct from a hosted Preview and from a billed
+  model run, and no hosted route is claimed.
+- **Internal onboarding and guide repair (WP18).** In progress. The internal
+  source rehearsal and the protected-guide repair are complete and their
+  evidence is recorded; the external feedback step is unverified and remains a
+  separate follow-up. No hosted or third-party acceptance is claimed.
 - **Additional client interoperability (WP16).** Proposed. Verify the remaining
   native clients with the same read-only procedure and record each with its own
   version and evidence; no runtime is claimed without a matching record.
@@ -388,17 +419,25 @@ and optional; final release and publication remain owner-approved.
   checkpoint was restored into an independent disposable instance, exactly the
   twelve current forward migrations were applied there, and the exact candidate
   image served the preserved state with the 27+12 ledger, scoped reads and
-  denial, leaving no containers, volumes or networks behind. Still open before
-  any 1.0 decision: the current accepted/deferred findings and the external
-  utility evidence from a pilot. A candidate-only qualification workflow
-  (`.github/workflows/qualify-oci.yml`) is committed to gather signing and
-  provenance evidence for one candidate image without publishing a version, a
-  public package or a release; it has not been dispatched, so no signature,
-  attestation or digest evidence exists yet. Whether to adopt source/build
-  provenance for releases is an open owner decision, not an already decided
-  mandate. The pilot remains unverified evidence, not an approved release, and
-  no publication, signing, digest, tag or production deployment is approved
-  here.
+  denial, leaving no containers, volumes or networks behind. In the private
+  qualification destination the same candidate produced actual results: a
+  keyless signature over the candidate digest, a signed SPDX attestation of
+  that image and signed build provenance, plus rejection of a mismatched
+  subject, a mismatched digest and an unapproved destination. Those are
+  observed private results, not a public release, and they are separate from
+  the pending beta. Still open before any 1.0 decision: the current
+  accepted/deferred findings and the external utility evidence from a pilot. A
+  candidate-only qualification workflow (`.github/workflows/qualify-oci.yml`)
+  gathers that signing and provenance evidence for one candidate image without
+  publishing a version, a public package or a release. Whether to adopt
+  source/build provenance for releases is an open owner decision, not an
+  already decided mandate. The pilot remains unverified evidence, not an
+  approved release, and no publication, signing, digest, tag or production
+  deployment is approved here.
+- **Beta publication.** Pending. Publication remains pending until the beta's
+  public postconditions are independently verified. The private qualification
+  evidence above is not a public release and does not establish those
+  postconditions, and external feedback stays a separate follow-up.
 
 ## Rejected and deferred approaches
 
