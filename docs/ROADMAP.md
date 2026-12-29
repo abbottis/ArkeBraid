@@ -112,8 +112,8 @@ reclassified.
 | Automated OpenAPI contract matrix                 | Engineering follow-up | Released                         | Cross-cutting QA, below                            |
 | Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released                         | Implemented on main after 0.2.1                    |
 | Matched cross-harness comparison (WP06)           | Later candidate       | Proposed                         | Cross-cutting QA, below                            |
-| Accepted integration recipes (WP16)               | Engineering follow-up | In progress                      | Interoperability, below                            |
-| Internal onboarding and guide repair (WP18)       | Engineering follow-up | In progress                      | Interoperability, below                            |
+| Accepted integration recipes (WP16)               | Engineering follow-up | Implemented; publication pending | Interoperability, below                            |
+| Internal onboarding and guide repair (WP18)       | Engineering follow-up | Implemented; publication pending | Interoperability, below                            |
 | Private candidate qualification (WP17)            | Release follow-up     | Implemented; publication pending | Cross-cutting QA, below                            |
 | Beta publication                                  | Release follow-up     | Pending                          | Cross-cutting QA, below                            |
 | `v0.3.0` version alignment                        | Release follow-up     | Released                         | Top of this roadmap                                |
@@ -344,9 +344,10 @@ and optional; final release and publication remain owner-approved.
   existing tool and response contracts are unchanged. The
   [compatibility matrix](AGENT_COMPATIBILITY.md) separates the protocol-level
   SDK verification from the native client records.
-- **Accepted integration recipes (WP16).** In progress. Three recipe documents
-  record connection paths that were accepted with the verification actually
-  observed, and each states the responsibility that stays outside ArkeBraid.
+- **Accepted integration recipes (WP16).** Implemented; publication pending.
+  Three recipe documents record connection paths that were accepted with the
+  verification actually observed, and each states the responsibility that stays
+  outside ArkeBraid.
   The [Orca webhook recipe](ORCA_WEBHOOK_RECIPE.md) covers a signed
   `task.ready` delivery reaching an Orca bot only through a verified
   operator-owned raw-body boundary: ArkeBraid keeps current claim authority and
@@ -367,10 +368,10 @@ and optional; final release and publication remain owner-approved.
   and write coverage and independently persisted receipt, claim, reference and
   handoff evidence; that is distinct from a hosted Preview and from a billed
   model run, and no hosted route is claimed.
-- **Internal onboarding and guide repair (WP18).** In progress. The internal
-  source rehearsal and the protected-guide repair are complete and their
-  evidence is recorded; the external feedback step is unverified and remains a
-  separate follow-up. No hosted or third-party acceptance is claimed.
+- **Internal onboarding and guide repair (WP18).** Implemented; publication
+  pending. The verified internal source rehearsal and the protected-guide repair
+  are complete and their evidence is recorded; external feedback remains a
+  follow-up and no hosted or third-party acceptance is claimed.
 - **Additional client interoperability (WP16).** Proposed. Verify the remaining
   native clients with the same read-only procedure and record each with its own
   version and evidence; no runtime is claimed without a matching record.
@@ -419,23 +420,25 @@ and optional; final release and publication remain owner-approved.
   checkpoint was restored into an independent disposable instance, exactly the
   twelve current forward migrations were applied there, and the exact candidate
   image served the preserved state with the 27+12 ledger, scoped reads and
-  denial, leaving no containers, volumes or networks behind. In the private
-  qualification destination the same candidate produced actual results: a
-  keyless signature over the candidate digest, a signed SPDX attestation of
-  that image and signed build provenance, plus rejection of a mismatched
-  subject, a mismatched digest and an unapproved destination. Those are
-  observed private results, not a public release, and they are separate from
-  the pending beta. Still open before any 1.0 decision: the current
-  accepted/deferred findings and the external utility evidence from a pilot. A
-  candidate-only qualification workflow (`.github/workflows/qualify-oci.yml`)
-  gathers that signing and provenance evidence for one candidate image without
-  publishing a version, a public package or a release. Whether to adopt
-  source/build provenance for releases is an open owner decision, not an
-  already decided mandate. The pilot remains unverified evidence, not an
-  approved release, and no publication, signing, digest, tag or production
-  deployment is approved here.
-- **Beta publication.** Pending. Publication remains pending until the beta's
-  public postconditions are independently verified. The private qualification
+  denial, leaving no containers, volumes or networks behind. The private
+  qualification run then built and signed a **separate private image** on the
+  same verified runtime inputs as that restore — a distinct artifact from the
+  rehearsal candidate, not the same image — producing a keyless signature over
+  that image's digest, a signed SPDX attestation of it and signed build
+  provenance. Its measured hosted negatives are the ones that count: the
+  verifier explicitly rejected a wrong signer identity and a wrong digest, and
+  the destination's private visibility and anonymous denial were checked. The
+  earlier blocked-destination attempt and the synthetic guard fixtures are not
+  evidence of those negatives and are not counted as such. The verified internal
+  source rehearsal and the protected guide repair are complete; external
+  feedback and adoption evidence remain follow-ups. A candidate-only
+  qualification workflow (`.github/workflows/qualify-oci.yml`) gathers that
+  signing and provenance evidence for one private image without publishing a
+  version, a public package or a release. Stable 1.0 remains a separate pending
+  decision, and no publication, signing, digest, tag or production deployment is
+  approved here.
+- **Beta publication.** Pending. The beta's public artifact and its public checks
+  are pending until they are independently verified. The private qualification
   evidence above is not a public release and does not establish those
   postconditions, and external feedback stays a separate follow-up.
 
