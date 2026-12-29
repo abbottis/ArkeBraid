@@ -90,12 +90,36 @@ check suite. The check-suite endpoint is not used for this: it reports a null
 concurrency group serialises the destination, so at most one qualification run
 can be in flight at a time.
 
-The workflow has two deliberately separate modes. `preflight` is the read-only
-default: it proves the destination and exits without building, pushing, signing
-or requesting an identity token. `qualify` is the separately authorised mode
-that builds, publishes, signs and verifies exactly one candidate; it requires
-`preflight` to have succeeded and repeats the destination proof itself, so the
-read-only mode is never the authority for a write.
+The workflow has four deliberately separate modes. `preflight` is the read-only
+default: it proves the destination invariant and the anonymous boundary and
+exits without building, pushing, signing or requesting an identity token.
+`replacement-preflight` is the read-only admission of one named failed attempt,
+described below; it runs the real admission with the same read-only permissions
+and cannot enter a writing job, so the live failed artifact and the admission can
+be proven while the package role is still Read. `qualify` is the separately
+authorised mode that builds, publishes, signs and verifies exactly one candidate.
+`replacement` is the same writing path gated by the replacement admission. Both
+writing modes require the read-only jobs to have succeeded and repeat the
+destination proof themselves, so a read-only mode is never the authority for a
+write.
+
+A replacement is a single guarded recovery of one named failed attempt, not a
+new kind of run and not a retry. The read-only admission proves, through the
+trusted API, the prior run's identity, its canonical workflow path, its
+`workflow_dispatch` event, its protected `main` branch, its exact terminal
+attempt and its approved prior commit, which must be an ancestor of the new run
+commit. It also reads that attempt's jobs and requires the build, smoke and
+publish job to have succeeded, the signing job to have failed at exactly one
+pre-sign SBOM step, both attestation steps and the read-only verifier to have
+been skipped, and the prior version to still be present at its approved digest.
+It then requires that no other run of this workflow is active — read from this
+workflow's own runs endpoint, not a truncated all-workflows page — and that the
+destination still carries exactly the approved prior version and no tag for the
+current run. The approved prior artifact is never overwritten or deleted. The
+writing `replacement` mode depends on that admission and re-proves the
+destination before the build and again immediately before the push, but it does
+not re-run the admission, because the new upload has already changed the
+inventory by then.
 
 The destination is **pre-existing and pre-verified**, never created by this
 workflow. It is the private package
@@ -112,10 +136,12 @@ version. The guard reads them from the trusted dispatch event payload only after
 binding that payload to the canonical repository, `refs/heads/main`, the
 `workflow_dispatch` event and the run commit through `expected_sha`; they are
 never mapped into step environment (Actions prints step env values before a step
-runs), never committed to this repository and never printed. `qualify` fails
-closed when either is blank, when the dispatch is not a `qualify` dispatch, or
-after any drift. `preflight` reports only which predicates hold and no private
-value.
+runs), never committed to this repository and never printed. Both writing modes
+and the read-only replacement admission fail closed when either value is blank
+or drifts, and a writing check additionally fails closed when the dispatch mode
+does not authorise it. `preflight` is discovery only: it reports which
+predicates hold and no private value, without asserting the pair, so a read-only
+sighting of the destination never becomes the authority for a write.
 
 Before anything is built or written, both sides of the identity are proven: the
 known public `abbottis/arkebraid` package must resolve as a public container
@@ -133,14 +159,29 @@ One destination means one publication. Immediately before the build and again
 immediately before the push, the guard reads the destination's authenticated
 version listing and fails closed if any existing version already carries a
 qualification tag: the seed survives a successful write, so without this check a
-second run could reuse the approved destination. After the push, and again in
-the signing and read-only verification jobs, the guard requires exactly one
-qualification tag across the listing, carrying this run's
-`qualify-<run>-<attempt>` tag at the announced immutable digest, and rejects a
-renamed tag, a second qualification publication — including two qualification
-tags on the same manifest — or a digest mismatch. OCI signature and referrer
-records carry tags outside the qualification namespace and are therefore
-allowed.
+second run could reuse the approved destination.
+
+The inventory is deliberately phased, and the destination invariant is kept
+separate from it. The invariant — the public transport control, the private
+destination identity with its stable numeric id, the single seed version and the
+anonymous boundary — is proven before the build, immediately before the push,
+before signing and again by the read-only verification, because it holds before
+and after the upload alike. The publication inventory is proven only where the
+inventory is still in the state it describes: before the build and immediately
+before the push, exactly the approved prior version may exist, and for `qualify`
+no qualification tag at all; after the push and again before signing, exactly
+this run's `qualify-<run>-<attempt>` version must exist at the announced
+immutable digest. A renamed tag, a second qualification publication — including
+two qualification tags on the same manifest — or a digest mismatch stops the run.
+
+The post-sign read-only verification repeats that product-tag check but
+tolerates the sidecar records a successful signature adds. Pinned Cosign `3.1.7`
+defaults to the new bundle format and writes OCI 1.1 referrers, so a signature
+can appear as an untagged version or, where the registry has no referrers API,
+as a fallback index tagged `sha256-<digest>`; those are accepted only in that
+final phase, only as records outside the qualification tag namespace, and only
+alongside the exact product tags at their exact digests. Every earlier phase
+stays strict, so a sidecar can never stand in for a missing product version.
 
 The candidate is built once from the checked-out commit with
 `docker buildx build --platform linux/amd64 --provenance=false --sbom=false` and

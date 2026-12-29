@@ -18,6 +18,15 @@
 #     expected destination package id and inert seed digest are supplied as
 #     guarded dispatch strings and match the live destination exactly. Neither
 #     value is committed to this repository or printed by the workflow.
+#   * The `replacement` mode is the same writing path with one extra admission:
+#     it may only replace one named failed attempt, so it first proves the prior
+#     run identity, its canonical workflow, its terminal attempt, the approved
+#     prior commit, the exact prior tag and its approved digest, the jobs that
+#     actually ran (build, smoke and push green; the signing job failed at the
+#     pre-sign SBOM step; both attestation steps and the verifier skipped), and
+#     that no other qualification run is active. It preserves the approved prior
+#     artifact, never overwrites or deletes it, and still builds and smokes the
+#     image it publishes so the SLSA provenance is genuine.
 #   * The build job holds `packages: write` but not `id-token: write`, so it
 #     cannot mint a signing identity. The signing job holds the OIDC and
 #     attestation authority but does not build or publish. The verification job
@@ -42,14 +51,22 @@ on:
       mode:
         description: >-
           preflight proves the dedicated private destination read-only and is
-          the default. qualify is the separately authorised mode that builds,
-          publishes, signs and verifies exactly one candidate.
+          the default. replacement-preflight is the read-only admission of the
+          named failed attempt: it proves the prior run identity, its jobs, its
+          tag and digest, the unchanged destination and the absence of any
+          concurrent publication, and it can never enter a writing job.
+          qualify is the separately authorised mode that builds, publishes,
+          signs and verifies exactly one candidate. replacement is the same
+          writing path with the extra admission of one named failed attempt; it
+          needs the five replacement_* inputs.
         required: true
         type: choice
         default: preflight
         options:
           - preflight
+          - replacement-preflight
           - qualify
+          - replacement
       expected_package_id:
         description: >-
           Numeric id of the approved destination package as a guarded decimal
@@ -61,7 +78,42 @@ on:
       expected_seed_digest:
         description: >-
           sha256 digest of the inert seed version of the approved destination,
-          compared exactly and never printed. Required by qualify.
+          compared exactly and never printed. Required by qualify and by
+          replacement.
+        required: false
+        type: string
+      replacement_run:
+        description: >-
+          Numeric id of the failed qualification run this mode replaces, as a
+          guarded decimal string read from the trusted dispatch payload. It is
+          compared exactly against the prior run identity through the API and
+          never printed. Required by replacement and replacement-preflight.
+        required: false
+        type: string
+      replacement_attempt:
+        description: >-
+          Terminal attempt of the failed qualification run, as a guarded
+          decimal string. Required by replacement and replacement-preflight.
+        required: false
+        type: string
+      replacement_tag:
+        description: >-
+          Exact prior qualify-<run>-<attempt> tag, as a guarded string. It must
+          equal the tag derived from replacement_run and replacement_attempt.
+          Required by replacement and replacement-preflight.
+        required: false
+        type: string
+      replacement_digest:
+        description: >-
+          Approved sha256 digest of the prior candidate, compared exactly and
+          never printed. The prior artifact is preserved, never overwritten.
+          Required by replacement and replacement-preflight.
+        required: false
+        type: string
+      replacement_commit:
+        description: >-
+          Full 40-character commit of the failed run, which must be an ancestor
+          of this run commit. Required by replacement and replacement-preflight.
         required: false
         type: string
 
@@ -153,13 +205,94 @@ jobs:
           # and no digest, so this log is safe to publish.
           node scripts/qualification-guards.mjs destination --mode preflight
 
+  # Read-only replacement admission. This job has no `needs` and no job-level
+  # `if`, so it always runs and `qualify` can depend on it without the GitHub
+  # rule that a skipped needed job skips its dependents. The real admission runs
+  # for `replacement-preflight` (which can never reach a writing job) and for
+  # `replacement` (where it is the gate the candidate job depends on); a
+  # preflight or qualify dispatch only sees a notice.
+  replacement-preflight:
+    name: Admit the approved replacement (read-only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # No OIDC, no attestation write, no package write and no build: this job can
+    # only read the destination, the prior run and its jobs.
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      packages: read
+    steps:
+      # This runs before any repository code: the input is compared against the
+      # trusted context and never interpolated into a command.
+      - name: Guard the dispatch against trusted context
+        if: ${{ inputs.mode == 'replacement-preflight' || inputs.mode == 'replacement' }}
+        env:
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          case "$EXPECTED_SHA" in
+            ''|*[!0-9a-f]*)
+              printf 'expected_sha must be 40 lowercase hex characters.\n' >&2
+              exit 1
+              ;;
+          esac
+          test "${#EXPECTED_SHA}" -eq 40
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$GITHUB_REF" = "refs/heads/main"
+          test "$GITHUB_EVENT_NAME" = "workflow_dispatch"
+          test "$GITHUB_REPOSITORY" = "abbottis/ArkeBraid"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ inputs.mode == 'replacement-preflight' || inputs.mode == 'replacement' }}
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ inputs.mode == 'replacement-preflight' || inputs.mode == 'replacement' }}
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Require the trusted dispatch and the protected main check
+        if: ${{ inputs.mode == 'replacement-preflight' || inputs.mode == 'replacement' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs dispatch
+          node scripts/qualification-guards.mjs revision \
+            --head "$(git rev-parse HEAD)"
+          node scripts/qualification-guards.mjs ci-check --sha "$GITHUB_SHA"
+
+      # The replacement admission is read-only and fails closed: the prior run
+      # identity, its canonical workflow, its terminal attempt, the approved
+      # prior commit and the jobs that actually ran are compared through the
+      # trusted API, and the destination must still carry exactly the approved
+      # prior version. Nothing is written, built or pushed here.
+      - name: Admit the approved replacement read-only
+        if: ${{ inputs.mode == 'replacement-preflight' || inputs.mode == 'replacement' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/qualification-guards.mjs replacement-admission
+
+      - name: Note that the replacement admission does not apply
+        if: ${{ inputs.mode != 'replacement-preflight' && inputs.mode != 'replacement' }}
+        run: |
+          printf 'This dispatch is not a replacement; the read-only admission is skipped.\n'
+
   qualify:
     name: Build, smoke and publish the candidate
-    needs: preflight
-    # The separately authorised mode. preflight has already proven the
+    needs: [preflight, replacement-preflight]
+    # The separately authorised writing modes. preflight has already proven the
     # destination read-only; this job repeats the same proof immediately
-    # before the build and again immediately before the push.
-    if: ${{ inputs.mode == 'qualify' }}
+    # before the build and again immediately before the push. `replacement`
+    # adds the read-only admission job above. `replacement-preflight` is not a
+    # writing mode and never reaches this job.
+    if: ${{ inputs.mode == 'qualify' || inputs.mode == 'replacement' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -215,8 +348,8 @@ jobs:
       # The destination already exists and is approved by exact id and seed
       # digest; there is no creation path here. Both expected values are read
       # from the trusted event payload: `--mode require` fails closed when
-      # either is blank, when the dispatch is not a `qualify` dispatch, and
-      # after any drift, so a missing approval can never reach a build.
+      # either is blank, when the dispatch is not a writing dispatch, and after
+      # any drift, so a missing approval can never reach a build.
       - name: Require the approved private destination before building
         env:
           GH_TOKEN: ${{ github.token }}
@@ -227,13 +360,15 @@ jobs:
       # One destination, one publication. The seed survives a successful write,
       # so this fails closed when any existing version already carries a
       # qualification tag; signature and referrer tags fall outside the
-      # qualification namespace and are allowed.
+      # qualification namespace and are allowed. In the replacement mode the
+      # same step proves the destination still carries exactly the approved
+      # prior version and no current-run tag.
       - name: Require that no qualification publication exists yet
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          node scripts/qualification-guards.mjs no-qualification-tag
+          node scripts/qualification-guards.mjs publication-precheck
 
       - name: Build and smoke the candidate image
         run: |
@@ -268,7 +403,7 @@ jobs:
           node scripts/qualification-guards.mjs destination --mode require
           # The one-publication rule is re-checked against the live listing
           # after the build, so a concurrent or earlier run cannot slip in.
-          node scripts/qualification-guards.mjs no-qualification-tag
+          node scripts/qualification-guards.mjs publication-precheck
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker push "$QUALIFICATION_IMAGE:$tag"
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$QUALIFICATION_IMAGE:$tag")"
@@ -431,10 +566,14 @@ jobs:
           node scripts/qualification-guards.mjs destination --mode require
           # The published version must still be exactly this run's tag at this
           # digest; a second qualification publication after the push fails
-          # closed here instead of being signed or trusted.
+          # closed here instead of being signed or trusted. This is the
+          # post-sign read-only phase, so the OCI 1.1 referrer records that a
+          # successful `cosign sign` adds are tolerated as sidecars while every
+          # product tag stays bound to its exact digest.
           node scripts/qualification-guards.mjs candidate-version \
             --tag "qualify-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
-            --digest "$CANDIDATE_DIGEST"
+            --digest "$CANDIDATE_DIGEST" \
+            --phase verify
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           node scripts/qualification-guards.mjs published --digest "$CANDIDATE_DIGEST"
 
