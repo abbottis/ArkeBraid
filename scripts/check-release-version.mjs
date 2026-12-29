@@ -181,17 +181,80 @@ function headCommit() {
   return git(['rev-parse', 'HEAD']).trim();
 }
 
-// The peeled object of a tag: for an annotated tag the commit it points at, for
-// a lightweight tag the commit itself. A missing or ambiguous answer fails
-// closed rather than being treated as a match.
-function peeledTag(tag) {
+const SHA_PATTERN = /^[0-9a-f]{40}$/;
+
+// The live tag as the remote reports it. One `git ls-remote` query names both
+// the raw ref and its peeled ref, so a single call yields the object the tag
+// points at (an annotated tag object, or the commit itself for a lightweight
+// tag) together with, for an annotated tag only, the commit it peels to. The
+// reply is validated structurally before any value is used: a missing raw ref,
+// a duplicate or unexpected ref name, a malformed object id, or a listing that
+// claims the same object for both refs fails closed instead of matching.
+export function remoteTagRefPatterns(tag) {
   if (typeof tag !== 'string' || tag.length === 0) {
     throw new Error('A release tag argument is required.');
   }
-  const peeled = git(['ls-remote', 'origin', `refs/tags/${tag}^{}`]).trim();
-  const plain =
-    peeled || git(['ls-remote', 'origin', `refs/tags/${tag}`]).trim();
-  return plain.split(/\s+/)[0];
+  return [`refs/tags/${tag}`, `refs/tags/${tag}^{}`];
+}
+
+/**
+ * @param {{ tag: unknown, listing: unknown }} input
+ * @returns {{ raw: string, peeled: string | undefined, commit: string }}
+ */
+export function assertRemoteTagRefs({ tag, listing }) {
+  const [rawRef, peeledRef] = remoteTagRefPatterns(tag);
+  if (typeof listing !== 'string' || listing.trim().length === 0) {
+    throw new Error(
+      `The remote did not report the tag ${String(tag)}; failing closed.`,
+    );
+  }
+  const reported = new Map();
+  for (const line of listing.trim().split('\n')) {
+    const fields = line.trim().split(/\s+/);
+    if (fields.length !== 2) {
+      throw new Error(
+        `The remote tag listing for ${String(tag)} is malformed.`,
+      );
+    }
+    const [value, name] = fields;
+    if (!SHA_PATTERN.test(value)) {
+      throw new Error(
+        `The remote tag listing for ${String(tag)} has a malformed object id.`,
+      );
+    }
+    if (name !== rawRef && name !== peeledRef) {
+      throw new Error(
+        `The remote tag listing for ${String(tag)} reported the unexpected ref ${name}.`,
+      );
+    }
+    if (reported.has(name)) {
+      throw new Error(
+        `The remote tag listing for ${String(tag)} reported ${name} more than once.`,
+      );
+    }
+    reported.set(name, value);
+  }
+  const raw = reported.get(rawRef);
+  if (raw === undefined) {
+    throw new Error(
+      `The remote did not report the raw tag ref ${rawRef}; failing closed.`,
+    );
+  }
+  const peeled = reported.get(peeledRef);
+  if (peeled === raw) {
+    throw new Error(
+      `The remote reported ${rawRef} and ${peeledRef} as the same object.`,
+    );
+  }
+  // A lightweight tag has no peeled ref, so its raw ref is the commit itself.
+  return { raw, peeled, commit: peeled ?? raw };
+}
+
+function remoteTagRefs(tag) {
+  return assertRemoteTagRefs({
+    tag,
+    listing: git(['ls-remote', 'origin', ...remoteTagRefPatterns(tag)]),
+  });
 }
 
 function tagCommitGuard(tag) {
@@ -199,7 +262,11 @@ function tagCommitGuard(tag) {
     throw new Error('A release tag argument is required.');
   }
   const head = headCommit();
-  assertTagPeelsToCommit({ tag, expectedSha: head, peeledSha: peeledTag(tag) });
+  assertTagPeelsToCommit({
+    tag,
+    expectedSha: head,
+    peeledSha: remoteTagRefs(tag).commit,
+  });
   console.log(`PASS the live tag ${tag} peels to ${head}`);
 }
 
@@ -235,7 +302,7 @@ async function betaCiGuard() {
  * event payload GitHub itself wrote; nothing here is derived from the tag name
  * alone, so a retagged or force-moved release cannot satisfy it.
  *
- * @param {{ repository: unknown, event: unknown, ref: unknown, refName: unknown, sha: unknown, payload: unknown, head: unknown, peeledSha: unknown }} input
+ * @param {{ repository: unknown, event: unknown, ref: unknown, refName: unknown, sha: unknown, payload: unknown, head: unknown, rawTag: unknown, peeledSha: unknown, resolveRemoteTag: unknown }} input
  */
 export function assertBetaPushContext({
   repository,
@@ -245,7 +312,9 @@ export function assertBetaPushContext({
   sha,
   payload,
   head,
+  rawTag,
   peeledSha,
+  resolveRemoteTag,
 }) {
   assertAuthorisedBetaTag({ repository, tag: refName });
   requireHexSha(sha, 'the trusted run commit');
@@ -265,7 +334,22 @@ export function assertBetaPushContext({
       `The trusted run commit ${sha} does not equal the checked-out revision ${head}.`,
     );
   }
-  assertTagPeelsToCommit({ tag: refName, expectedSha: head, peeledSha });
+  let liveRawTag = rawTag;
+  let livePeeledSha = peeledSha;
+  // The live remote refs are read lazily, after every network-free check has
+  // passed, so an unauthorised or malformed run never reaches the remote.
+  if (liveRawTag === undefined && livePeeledSha === undefined) {
+    if (typeof resolveRemoteTag !== 'function') {
+      throw new Error('The live remote tag refs are required.');
+    }
+    ({ raw: liveRawTag, commit: livePeeledSha } = resolveRemoteTag());
+  }
+  requireHexSha(liveRawTag, `the live tag ${String(refName)}`);
+  assertTagPeelsToCommit({
+    tag: refName,
+    expectedSha: head,
+    peeledSha: livePeeledSha,
+  });
   if (
     payload === null ||
     typeof payload !== 'object' ||
@@ -278,7 +362,13 @@ export function assertBetaPushContext({
       'The push event payload does not describe the trusted release tag.',
     );
   }
-  if (payload.after !== sha) {
+  // A push payload names the object the push recorded for the ref. This run
+  // only observed that the recorded value did not equal the peeled commit, so
+  // both live objects are accepted here: the peeled commit and the raw tag
+  // object. Anything else - a stale object from an earlier push of the same
+  // tag, a foreign id, another revision - still fails closed, because both
+  // accepted values are the ones the live remote actually reports.
+  if (payload.after !== livePeeledSha && payload.after !== liveRawTag) {
     throw new Error(
       'The push event commit does not equal the trusted run commit.',
     );
@@ -1117,13 +1207,10 @@ async function betaPushGuard() {
   assertBetaPushContext({
     ...context,
     head,
-    // Resolve the live peel only once the trusted context is known to be well
-    // formed, so a missing or foreign tag reports its own reason instead of a
-    // missing tag argument.
-    peeledSha:
-      typeof context.refName === 'string' && context.refName.length > 0
-        ? peeledTag(context.refName)
-        : undefined,
+    // The remote refs are read only after the trusted context is known to be
+    // well formed, so a missing or foreign tag reports its own reason instead
+    // of reaching the remote.
+    resolveRemoteTag: () => remoteTagRefs(context.refName),
   });
   await betaCiGuard();
   return { ...context, head };

@@ -32,11 +32,13 @@ import {
   assertReleaseTag,
   assertReleaseVersion,
   assertResolvedDigest,
+  assertRemoteTagRefs,
   assertSingleManifest,
   assertTagPeelsToCommit,
   assertBlobBytes,
   assertBlobRedirect,
   readBounded,
+  remoteTagRefPatterns,
   betaNotesPath,
   classifyReleaseTag,
   classifyReleaseVersion,
@@ -382,6 +384,7 @@ const WORKSPACE_PURL = 'pkg:npm/%40arkebraid/server@1.0.0-beta.1';
 const TAG = 'v1.0.0-beta.1';
 const REF = `refs/tags/${TAG}`;
 const REVISION = 'e'.repeat(40);
+const TAG_OBJECT = '7'.repeat(40);
 
 // The syft image inventory this repository actually produces: a CONTAINER root
 // package carrying the image digest, plus the workspace, npm and deb packages.
@@ -1162,6 +1165,7 @@ test('binds the trusted push event to the checked-out revision and live tag', ()
     sha: REVISION,
     payload: { ref: REF, after: REVISION, deleted: false },
     head: REVISION,
+    rawTag: TAG_OBJECT,
     peeledSha: REVISION,
   };
   assert.doesNotThrow(() => assertBetaPushContext(context));
@@ -1178,6 +1182,8 @@ test('binds the trusted push event to the checked-out revision and live tag', ()
     ],
     [{ peeledSha: 'f'.repeat(40) }, /does not peel/],
     [{ peeledSha: undefined }, /must be 40 lowercase hexadecimal/],
+    [{ rawTag: undefined }, /must be 40 lowercase hexadecimal/],
+    [{ rawTag: 'not-a-sha' }, /must be 40 lowercase hexadecimal/],
     [{ payload: null }, /missing or malformed/],
     [{ payload: [] }, /missing or malformed/],
     [
@@ -1199,6 +1205,213 @@ test('binds the trusted push event to the checked-out revision and live tag', ()
       JSON.stringify(override),
     );
   }
+});
+
+// The exact reply `git ls-remote origin refs/tags/v1.0.0-beta.1
+// 'refs/tags/v1.0.0-beta.1^{}'` produced for the live annotated beta tag, and
+// the single-line shape of the live lightweight tag `schema-15-test-baseline`.
+const ANNOTATED_LISTING =
+  '75302992be998af045110eb59660ae1acc5934bb\trefs/tags/v1.0.0-beta.1\n' +
+  '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23\trefs/tags/v1.0.0-beta.1^{}\n';
+const LIGHTWEIGHT_LISTING =
+  'd86d5e291732d61c96bffb624153250ce0605dc9\trefs/tags/schema-15-test-baseline\n';
+
+test('parses the exact live annotated and lightweight remote tag replies', () => {
+  assert.deepEqual(remoteTagRefPatterns('v1.0.0-beta.1'), [
+    'refs/tags/v1.0.0-beta.1',
+    'refs/tags/v1.0.0-beta.1^{}',
+  ]);
+  assert.throws(
+    () => remoteTagRefPatterns(''),
+    /A release tag argument is required/,
+  );
+
+  assert.deepEqual(
+    assertRemoteTagRefs({ tag: 'v1.0.0-beta.1', listing: ANNOTATED_LISTING }),
+    {
+      raw: '75302992be998af045110eb59660ae1acc5934bb',
+      peeled: '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23',
+      commit: '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23',
+    },
+  );
+  // A lightweight tag has no peeled ref, so the bare raw ref is the commit.
+  assert.deepEqual(
+    assertRemoteTagRefs({
+      tag: 'schema-15-test-baseline',
+      listing: LIGHTWEIGHT_LISTING,
+    }),
+    {
+      raw: 'd86d5e291732d61c96bffb624153250ce0605dc9',
+      peeled: undefined,
+      commit: 'd86d5e291732d61c96bffb624153250ce0605dc9',
+    },
+  );
+
+  for (const [listing, expected] of [
+    [undefined, /did not report the tag/],
+    ['', /did not report the tag/],
+    ['   \n', /did not report the tag/],
+    ['75302992be998af045110eb59660ae1acc5934bb\n', /is malformed/],
+    [
+      '75302992be998af045110eb59660ae1acc5934bb refs/tags/v1.0.0-beta.1 extra\n',
+      /is malformed/,
+    ],
+    ['not-hex\trefs/tags/v1.0.0-beta.1\n', /malformed object id/],
+    [
+      `${'7'.repeat(40)}\trefs/tags/other\n`,
+      /reported the unexpected ref refs\/tags\/other/,
+    ],
+    [
+      ANNOTATED_LISTING + ANNOTATED_LISTING.split('\n')[0] + '\n',
+      /reported refs\/tags\/v1\.0\.0-beta\.1 more than once/,
+    ],
+    [
+      `24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23\trefs/tags/v1.0.0-beta.1^{}\n`,
+      /did not report the raw tag ref refs\/tags\/v1\.0\.0-beta\.1/,
+    ],
+    [
+      `${'7'.repeat(40)}\trefs/tags/v1.0.0-beta.1\n` +
+        `${'7'.repeat(40)}\trefs/tags/v1.0.0-beta.1^{}\n`,
+      /as the same object/,
+    ],
+  ]) {
+    assert.throws(
+      () => assertRemoteTagRefs({ tag: 'v1.0.0-beta.1', listing }),
+      expected,
+      JSON.stringify(listing),
+    );
+  }
+});
+
+// Both payload shapes a real annotated-tag push can carry: the tag object the
+// push created, or the commit it peels to. A payload naming anything else stays
+// closed even when it is a syntactically valid object id.
+test('binds an annotated-tag push payload to the live tag object or its commit', () => {
+  const context = {
+    repository: CANONICAL_REPOSITORY,
+    event: 'push',
+    ref: REF,
+    refName: TAG,
+    sha: '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23',
+    head: '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23',
+    rawTag: '75302992be998af045110eb59660ae1acc5934bb',
+    peeledSha: '24fd1b3b14c86ac9681397ae06f74ce9a6dd5a23',
+  };
+  assert.doesNotThrow(() =>
+    assertBetaPushContext({
+      ...context,
+      payload: { ref: REF, after: context.rawTag, deleted: false },
+    }),
+  );
+  assert.doesNotThrow(() =>
+    assertBetaPushContext({
+      ...context,
+      payload: { ref: REF, after: context.peeledSha, deleted: false },
+    }),
+  );
+  // A lightweight push records the commit itself in both fields.
+  assert.doesNotThrow(() =>
+    assertBetaPushContext({
+      ...context,
+      rawTag: context.peeledSha,
+      payload: { ref: REF, after: context.peeledSha, deleted: false },
+    }),
+  );
+  for (const [after, expected] of [
+    ['f'.repeat(40), /does not equal the trusted run commit/],
+    [
+      '75302992be998af045110eb59660ae1acc5934bc',
+      /does not equal the trusted run commit/,
+    ],
+    [undefined, /does not equal the trusted run commit/],
+    [null, /does not equal the trusted run commit/],
+    [
+      '75302992be998af045110eb59660ae1acc5934bb\n',
+      /does not equal the trusted run commit/,
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        assertBetaPushContext({
+          ...context,
+          payload: { ref: REF, after, deleted: false },
+        }),
+      expected,
+      String(after),
+    );
+  }
+  // A wrong peeled commit is rejected before the payload is even considered.
+  assert.throws(
+    () =>
+      assertBetaPushContext({
+        ...context,
+        peeledSha: 'f'.repeat(40),
+        payload: { ref: REF, after: context.rawTag, deleted: false },
+      }),
+    /does not peel/,
+  );
+  // An earlier run of the same tag: the trusted run commit, the checkout and the
+  // recorded tag object are all from that run, while the live tag now peels to a
+  // newer commit. The payload's raw field is stale, and the peel check rejects
+  // the run before the payload is considered.
+  const earlierRun = {
+    ...context,
+    sha: 'a'.repeat(40),
+    head: 'a'.repeat(40),
+    rawTag: 'b'.repeat(40),
+    peeledSha: context.peeledSha,
+    payload: { ref: REF, after: 'b'.repeat(40), deleted: false },
+  };
+  assert.throws(() => assertBetaPushContext(earlierRun), /does not peel/);
+  // The same earlier run is still rejected when the trusted commit no longer
+  // equals the checkout, so neither half can be replayed on its own.
+  assert.throws(
+    () =>
+      assertBetaPushContext({
+        ...earlierRun,
+        head: context.peeledSha,
+        peeledSha: context.peeledSha,
+      }),
+    /does not equal the checked-out revision/,
+  );
+  // The live remote refs are resolved lazily and only when the caller supplies
+  // neither, and a remote that cannot be resolved fails closed instead of
+  // defaulting to the payload value.
+  assert.doesNotThrow(() =>
+    assertBetaPushContext({
+      ...context,
+      rawTag: undefined,
+      peeledSha: undefined,
+      payload: { ref: REF, after: context.rawTag, deleted: false },
+      resolveRemoteTag: () => ({
+        raw: context.rawTag,
+        commit: context.peeledSha,
+      }),
+    }),
+  );
+  assert.throws(
+    () =>
+      assertBetaPushContext({
+        ...context,
+        rawTag: undefined,
+        peeledSha: undefined,
+        resolveRemoteTag: () => ({
+          raw: 'f'.repeat(40),
+          commit: 'f'.repeat(40),
+        }),
+      }),
+    /does not peel/,
+  );
+  assert.throws(
+    () =>
+      assertBetaPushContext({
+        ...context,
+        rawTag: undefined,
+        peeledSha: undefined,
+        resolveRemoteTag: undefined,
+      }),
+    /live remote tag refs are required/,
+  );
 });
 
 // The published manifest for an OCI-compatible beta tag: a single-platform
