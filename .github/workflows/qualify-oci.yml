@@ -346,14 +346,21 @@ jobs:
 
       # This job signs and attests only. Verification is a separate read-only
       # job so that no verification step can mint an identity or write.
-      - name: Pull, describe, sign and attest the candidate
+      # The SPDX document must be derived from the same bytes that were
+      # published, so it is read from the registry by the immutable manifest
+      # digest, not from the local Docker daemon: the daemon and docker-save
+      # archive sources re-assemble an OCI manifest from the saved tarball and
+      # therefore report a different subject checksum. The explicit `registry:`
+      # scheme also stops Syft from silently preferring a daemon source when one
+      # happens to be present. The authenticated Docker config written by the
+      # login above is what Syft and Cosign both read for ghcr.io.
+      - name: Describe the candidate, sign and attest it
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker pull "$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST"
-          syft "docker:$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
+          syft "registry:$QUALIFICATION_IMAGE@$CANDIDATE_DIGEST" \
             --output "spdx-json=$RUNNER_TEMP/candidate.spdx.json"
           node scripts/qualification-guards.mjs spdx \
             --file "$RUNNER_TEMP/candidate.spdx.json" --digest "$CANDIDATE_DIGEST"
