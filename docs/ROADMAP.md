@@ -11,10 +11,9 @@ listed below is released in the opt-in beta prerelease; the deferred and
 evaluation items stay open. The GitHub **Latest** stable release is
 [`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) at commit
 `96084a2cebba82901d7e505b30958ea7292db044`, verified and published on
-2026-12-24. The most recently published release is the
-opt-in prerelease,
+2026-12-24. The opt-in prerelease
 [`v1.0.0-beta.1`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0-beta.1)
-for `linux/amd64` only, was published from the tagged commit
+was published for `linux/amd64` on 2026-12-29 from the tagged commit
 `d9d9307db4438653e7602d64d4c627c9ec6caf42` by
 [release workflow run 52564371309](https://github.com/abbottis/ArkeBraid/actions/runs/52564371309).
 It is not marked latest and moves no stable tag or alias. The prior published
@@ -378,9 +377,9 @@ and optional; final release and publication remain owner-approved.
   handoff evidence; that is distinct from a hosted Preview and from a billed
   model run, and no hosted route is claimed.
 - **Internal onboarding and guide repair (WP18).** Released in `v1.0.0-beta.1`:
-  the corrected guide is included in the tagged tree, and the separate private
-  internal pilot was verified with its evidence kept outside the tree; external
-  feedback remains a follow-up and no hosted or third-party acceptance is claimed.
+  the beta includes the corrected handoff guide. The internal rehearsal verified
+  the workflow, and external feedback remains a follow-up; no hosted or
+  third-party acceptance is claimed.
 - **Additional client interoperability (WP16).** Proposed. Verify the remaining
   native clients with the same read-only procedure and record each with its own
   version and evidence; no runtime is claimed without a matching record.
@@ -436,9 +435,9 @@ and optional; final release and publication remain owner-approved.
   provenance; the observed controls rejected a wrong signer identity and a
   wrong digest, and the destination stayed private with anonymous denial. The
   private candidate qualification workflow is implemented on main and privately
-  verified: it built and signed a separate private image, which is not a public
-  release. External feedback remains a follow-up, and the stable release stays a
-  separate pending decision. The candidate-only qualification workflow
+  verified; it is not a public release. External feedback remains a follow-up,
+  and the stable release stays a separate pending decision. The candidate-only
+  qualification workflow
   (`.github/workflows/qualify-oci.yml`) publishes no version, public package or
   release; the signed public beta artifact is a separate publication from the
   release workflow.
