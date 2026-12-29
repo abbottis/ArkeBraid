@@ -9,8 +9,8 @@ helper or grants authority. External activation stays pending until the
 conditional prerequisite below is met and separately reviewed.
 
 Reconciled against ArkeBraid source at `2ea09a31613d9874075dd84009cd3af2c463a304`
-(branch `docs/orca-webhook-recipe-reviewed`) and the pinned Orca connector
-contract at revision `f672d2bebe16af3f567dcbcfa20e8c2304b3fda3`.
+and the pinned Orca connector contract at revision
+`f672d2bebe16af3f567dcbcfa20e8c2304b3fda3`.
 
 ## Scope and authority
 
@@ -45,22 +45,30 @@ stable `event_id`; every matching endpoint receives its own delivery row.
 Nine transitions across seven emission sites reach
 `enqueueTaskReadyIfEligible` or `enqueueWebhookEvent`:
 
-| Transition                               | Site                                               | `data`                                        |
-| ---------------------------------------- | -------------------------------------------------- | --------------------------------------------- |
-| Task created                             | `packages/domain/src/core.ts:923`                  | `{task_id, number}`                           |
-| Scheduled or recurring task materialised | `packages/domain/src/core.ts:923`                  | `{task_id, number}`                           |
-| Idea converted                           | `packages/domain/src/ideas.ts:512` → `core.ts:923` | `{task_id, number}`                           |
-| Task instantiated from a template        | `packages/domain/src/templates.ts:1128`            | `{task_id, number}`                           |
-| Task reopened                            | `packages/domain/src/execution.ts:827`             | `{task_id, number}`                           |
-| Dependency removed                       | `packages/domain/src/dependencies.ts:337`          | `{task_id, number}`                           |
-| Manual blocker cleared                   | `packages/domain/src/dependencies.ts:456`          | `{task_id, number}`                           |
-| Dependent unblocked by a completion      | `packages/domain/src/execution-store.ts:261`       | `{task_id, number, unblocked_by_task_id}`     |
-| Blocking question answered               | `packages/domain/src/questions.ts:672`             | `{task_id, number, unblocked_by_question_id}` |
+| Transition                               | Site                                                    | `data`                                        |
+| ---------------------------------------- | ------------------------------------------------------- | --------------------------------------------- |
+| Task created                             | `packages/domain/src/core.ts:923`                       | `{task_id, number}`                           |
+| Scheduled or recurring task materialised | `packages/domain/src/core.ts:923`                       | `{task_id, number}`                           |
+| Idea converted                           | `packages/domain/src/ideas.ts:512` → `core.ts:923`      | `{task_id, number}`                           |
+| Task instantiated from a template        | `packages/domain/src/templates.ts:1128` (after `:1025`) | `{task_id, number}`                           |
+| Task reopened                            | `packages/domain/src/execution.ts:827`                  | `{task_id, number}`                           |
+| Dependency removed                       | `packages/domain/src/dependencies.ts:337`               | `{task_id, number}`                           |
+| Manual blocker cleared                   | `packages/domain/src/dependencies.ts:456`               | `{task_id, number}`                           |
+| Dependent unblocked by a completion      | `packages/domain/src/execution-store.ts:261`            | `{task_id, number, unblocked_by_task_id}`     |
+| Blocking question answered               | `packages/domain/src/questions.ts:672`                  | `{task_id, number, unblocked_by_question_id}` |
 
-Creation, scheduled materialisation, template instantiation and idea
-conversion all reach the same insert path and emit the bare `{task_id, number}`
-shape. Idea conversion additionally emits `idea.converted`
-(`packages/domain/src/ideas.ts:524`) with
+Creation, scheduled materialisation and idea conversion reach
+`enqueueTaskReadyIfEligible` from the shared insert path
+(`packages/domain/src/core.ts:923`) and emit the bare `{task_id, number}` shape.
+Template instantiation is not that path: it materialises every row first with
+readiness deferred (`packages/domain/src/templates.ts:1025` calls `insertTask`
+with `deferReady`), then enqueues each materialised task only after the whole
+graph and its dependencies exist (`emitDeferredReady`,
+`packages/domain/src/templates.ts:1128`, called from `templates.ts:1181` and
+`templates.ts:1260`). The payload is still the bare `{task_id, number}`, but it
+is enqueued after separate materialisation, so a template that materialises
+nothing emits no `task.ready` at all. Idea conversion additionally emits
+`idea.converted` (`packages/domain/src/ideas.ts:524`) with
 `{idea_id, task_id, task_number}`, which is a different event type and is not
 `task.ready`. `unblocked_by_task_id` appears only on the completion path and
 `unblocked_by_question_id` only on the blocking-question path; the
@@ -93,7 +101,10 @@ the gate. During the 24-hour rotation window the header also carries
 whichever secret matches.
 
 The signed bytes are `t + "." + rawBody`, where `rawBody` is the exact body as
-received. A receiver must, in this order:
+received. The MAC covers the timestamp and the body and **nothing else**: no
+delivery header is signed, so `X-ArkeBraid-Event`, `X-ArkeBraid-Delivery-Id` and
+`Idempotency-Key` are unauthenticated transport metadata. A receiver must, in
+this order:
 
 1. Reject a `t` outside the accepted clock skew before touching the body.
 2. Recompute the HMAC over `t + "." + rawBody` with the current secret, then the
@@ -187,14 +198,51 @@ executed** for this recipe, and no Orca account, bot or hook was created.
 #    Documented forms:  <base>/hooks/<hookId>          (Authorization: Bearer <key>)
 #                       <base>/hooks/<hookId>/<key>
 #
-# 2. Point the ArkeBraid endpoint at the operator gate, never at Orca directly:
-#
-#    POST https://<operator-gate>/arkebraid
-#      Authorization: Bearer <gate-token>          # gate auth, separate from the MAC
+# 2. Point the ArkeBraid endpoint at the operator gate, never at Orca directly.
+#    ArkeBraid sends exactly these headers and no others: Content-Type,
+#    Content-Length, User-Agent (ArkeBraid-Webhook/1.0), X-ArkeBraid-Event,
+#    X-ArkeBraid-Delivery-Id, Idempotency-Key and X-ArkeBraid-Signature-256.
+#    It sends no Authorization header and no other credential, and it refuses a
+#    destination URL that carries credentials, so this leg is authenticated by
+#    the MAC alone plus whatever network control the operator owns.
 #
 # 3. Optional hardening on the Orca side: set an adapter secret and require the
 #    fixed adapter Orca can verify, or rotate the key and let the overlap expire.
 ```
+
+### Conditional: a synthetic call to the Orca hook (template only)
+
+Nothing here was executed. This is the one call the operator can make **after**
+their durable verifier has already accepted the same bytes for the same
+`event_id`. It is a transport check only: it proves nothing about ArkeBraid
+delivery and it is not native ArkeBraid HMAC support.
+
+```sh
+# Prerequisite: the operator's durable verifier has accepted this exact body
+# and event_id. Synthetic values only; this recipe makes no live request.
+body_file=/run/secrets/orca-webhook-body.json   # minimal verified envelope:
+#   {"event_id":"<uuid>","event_type":"task.ready","occurred_at":"<rfc3339>",
+#    "workspace_id":"<uuid>","project_id":"<uuid>",
+#    "data":{"task_id":"<uuid>","number":3}}
+key_file=/run/secrets/orca-webhook-key          # Orca's own hook key, never echoed
+orca_key=$(cat "${key_file}")                    # shell variable, never logged
+
+{
+  printf 'url = "https://<orca-base>/hooks/<hookId>"\n'
+  printf 'header = "Authorization: Bearer %s"\n' "${orca_key}"
+  printf 'header = "Content-Type: application/json"\n'
+  printf 'data-binary = "@%s"\n' "${body_file}"
+} | curl --silent --show-error --config -
+```
+
+The key travels in a shell variable and reaches curl on standard input, so it
+appears in no `ps` output, no shell history and no log. The pinned Orca form is
+`<base>/hooks/<hookId>` with the key as the Bearer token; `--config -` needs
+curl 7.55.0 or later.
+
+A `200` carrying `{"callId":"call_…","status":"queued"}` is a **transport
+acknowledgement**: Orca recorded the call, which is not a run. Any other status
+is a failed transport, not evidence about the task.
 
 Orca bounds that matter for the design: a call body is at most 1 MiB, a hook is
 rate-limited per rolling hour, and rotation raises `keyGeneration` while
@@ -228,11 +276,12 @@ counts refused, over-budget and duplicate requests together and reports a
 `duplicate` receipt status, which is coarse accounting rather than a stable
 event contract.
 
-`X-ArkeBraid-Delivery-Id` is a transport header: it is signed only indirectly,
-through the body MAC, and a caller can set or replay any header value. It must
-not be the sole durable dedupe authority. Dedupe on the MAC-verified
-`event_id` (plus the endpoint, when one gate serves several), and keep the set
-durable across restarts. The example's set is in-memory and test-only.
+The MAC covers only `t + "." + rawBody`. It does not cover any delivery header,
+so `X-ArkeBraid-Event`, `X-ArkeBraid-Delivery-Id` and `Idempotency-Key` are
+unauthenticated and a caller can set, drop or replay any of them. None of them
+may be the sole durable dedupe authority: dedupe on the MAC-verified `event_id`
+(plus the endpoint, when one gate serves several) and keep the set durable
+across restarts. The example's set is in memory and test-only.
 
 A failed or dead-lettered delivery can be requeued by its owner with
 `POST /api/v1/webhook-deliveries/{delivery_id}/retry`, which resets the attempt
@@ -388,13 +437,10 @@ every Orca-side behaviour remain unrun and are recorded as unverified.
 The four files were re-checked against the current source at
 `2ea09a31613d9874075dd84009cd3af2c463a304` and the pinned Orca contract at
 `f672d2bebe16af3f567dcbcfa20e8c2304b3fda3`. The synthetic runner was executed
-again on Node v22.22.1 (the only runtime available in the isolated worktree),
-with `packages/domain/dist/webhook-crypto.js` materialised from the identical
-source file `packages/domain/src/webhook-crypto.ts`
-(sha256 `028e64f2e2d55ccf41805b78c5ae918de2c0147728fa02db7058afc502a378f8`)
-because that worktree has no dependency install; the documented path is still
-`pnpm --filter @arkebraid/domain build`. The four Vitest files above were not
-re-run in that worktree and remain the evidence of the earlier run.
+again after the reconciliation and passed its ten checks on Node 22.22.1, using
+the signer built by the documented `pnpm --filter @arkebraid/domain build`. The
+four Vitest files above were not re-run in that pass and remain the evidence of
+the earlier run.
 
 ## Boundaries
 
