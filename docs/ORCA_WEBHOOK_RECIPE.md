@@ -238,7 +238,9 @@ orca_key=$(cat "${key_file}")                              # shell variable, nev
 ```
 
 The key travels in a shell variable and reaches curl on standard input, so it
-appears in no `ps` output, no shell history and no log. The pinned Orca form is
+appears in no `ps` output and no shell history, and in no log **provided shell
+tracing and verbose output are off**: `set -x`, `bash -x` or `curl -v` prints the
+very `printf` lines above, so run the template untraced. The pinned Orca form is
 `<base>/hooks/<hookId>` with the key as the Bearer token; `--config -` needs
 curl 7.55.0 or later.
 
@@ -246,8 +248,11 @@ curl 7.55.0 or later.
 `{callId, status}`, and `status` is one of `queued`, `duplicate`, `ignored` or
 `paused`; that field is Orca's own accounting and no value of it is a run, a
 claim or a task change. Any non-`2xx` response is an **HTTP transport failure**:
-nothing was accepted, so retry or dead-letter as the gate decides, and it is
-still not evidence about the task.
+acceptance was **not confirmed**, and a remote commit may still have happened
+before the failure surfaced — the same duplicate case as the retry section
+above. So retry or dead-letter as the gate decides, and reconcile on the
+MAC-verified `event_id` rather than on the response. Neither outcome is evidence
+about the task.
 
 Orca bounds that matter for the design: a call body is at most 1 MiB, a hook is
 rate-limited per rolling hour, and rotation raises `keyGeneration` while
