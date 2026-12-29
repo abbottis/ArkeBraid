@@ -1,0 +1,18 @@
+{
+  "projectSettingsOverrides": {
+    "<t3-project-id>": {
+      "defaultRuntimeMode": "approval-required",
+      "mcpServers": {
+        "arkebraid": {
+          "command": "node",
+          "args": ["/srv/arkebraid/adapters/mcp/dist/index.js"],
+          "env": {
+            "ARKEBRAID_API_URL": "${ARKEBRAID_API_URL}",
+            "ARKEBRAID_API_TOKEN": "${ARKEBRAID_API_TOKEN}",
+            "ARKEBRAID_MCP_PROFILE": "core"
+          }
+        }
+      }
+    }
+  }
+}
