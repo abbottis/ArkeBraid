@@ -7382,7 +7382,34 @@ try {
         ).toBeVisible();
         await page.getByTestId('timeline-lifecycle').selectOption('open');
         await expect(timelineTask).toBeVisible();
+        // Resetting the lifecycle filter clears the previous projection and
+        // reloads the same range asynchronously, so the compact row is measured
+        // only after the fresh timeline response and its rendered locator. The
+        // expected response is the exact project timeline GET for the current
+        // range with no lifecycle or cursor filter, and it must succeed.
+        const rangeFrom = await page
+          .getByTestId('timeline-range')
+          .getAttribute('data-from');
+        const rangeTo = await page
+          .getByTestId('timeline-range')
+          .getAttribute('data-to');
+        assert.notEqual(rangeFrom, null);
+        assert.notEqual(rangeTo, null);
+        const reloadedTimeline = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return (
+            url.pathname === `/api/v1/projects/${project.id}/timeline` &&
+            response.request().method() === 'GET' &&
+            url.searchParams.get('from_date') === rangeFrom &&
+            url.searchParams.get('to_date') === rangeTo &&
+            !url.searchParams.has('lifecycle') &&
+            !url.searchParams.has('cursor') &&
+            response.status() === 200
+          );
+        });
         await page.getByTestId('timeline-lifecycle').selectOption('');
+        await bounded(reloadedTimeline);
+        await expect(timelineTask).toBeVisible();
 
         // Keyboard and touch: the compact row is a real target that opens the
         // existing task workflow hash.
