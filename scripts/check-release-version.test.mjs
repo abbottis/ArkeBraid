@@ -614,10 +614,34 @@ test('routes only the exact authorised beta and stable tags to the modern path',
       tag,
     );
   }
-  assert.throws(
-    () => classifyReleaseRoute({ repository: 'example/other', tag: 'v1.0.0' }),
-    /must be abbottis\/ArkeBraid/,
-  );
+});
+
+test('keeps the legacy route for other stable tags in a noncanonical repository', () => {
+  // A fork keeps the historical legacy behaviour: the configured repository is
+  // accepted and the run pushes to that repository's own image. None of these
+  // grants modern authority.
+  for (const tag of ['v0.3.0', 'v0.4.0', 'v2.0.0', 'v1.0.1']) {
+    assert.deepEqual(
+      classifyReleaseRoute({ repository: 'example/other', tag }),
+      { modern: false, channel: 'legacy' },
+      tag,
+    );
+  }
+  // The exact modern tags stay closed to the canonical repository, and a
+  // non-release or unauthorised beta tag still fails closed in a fork.
+  for (const [repository, tag, pattern] of [
+    ['example/other', 'v1.0.0', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v1.0.0-beta.1', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v2.0.0-beta.2', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v1.0', /not an X\.Y\.Z/],
+    ['example/other', '1.0.0', /not an X\.Y\.Z/],
+  ]) {
+    assert.throws(
+      () => classifyReleaseRoute({ repository, tag }),
+      pattern,
+      `${String(repository)} ${String(tag)}`,
+    );
+  }
 });
 
 test('requires the registry to resolve the tag to exactly the published digest', () => {

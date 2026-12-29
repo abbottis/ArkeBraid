@@ -537,24 +537,29 @@ export function assertAuthorisedReleaseTag({ repository, tag }) {
  * legacy path; and any other beta tag fails closed before anything is built or
  * pushed.
  *
+ * The two modern tags are closed to the canonical repository. Every other
+ * stable tag keeps the historical legacy behaviour, which accepts the
+ * configured repository and pushes to that repository's own image, so a fork
+ * that publishes one of its own stable tags still takes the legacy path. That
+ * grants no modern authority: a fork can never reach the build, sign, verify or
+ * finalise jobs, because those require the canonical repository and the exact
+ * authorised tag.
+ *
  * @param {{ repository: unknown, tag: unknown }} input
  * @returns {{ modern: boolean, channel: 'beta' | 'stable' | 'legacy' }}
  */
 export function classifyReleaseRoute({ repository, tag }) {
-  if (repository !== CANONICAL_REPOSITORY) {
-    throw new Error(
-      `The release repository must be ${CANONICAL_REPOSITORY}, not ${String(repository)}.`,
-    );
-  }
   const channel = classifyReleaseTag(tag);
   if (channel === 'beta') {
     assertAuthorisedBetaTag({ repository, tag });
     return { modern: true, channel: 'beta' };
   }
   if (channel === 'stable') {
-    return MODERN_STABLE_TAGS.includes(tag)
-      ? { modern: true, channel: 'stable' }
-      : { modern: false, channel: 'legacy' };
+    if (MODERN_STABLE_TAGS.includes(tag)) {
+      assertAuthorisedStableTag({ repository, tag });
+      return { modern: true, channel: 'stable' };
+    }
+    return { modern: false, channel: 'legacy' };
   }
   throw new Error(
     `The release tag ${String(tag)} is not an X.Y.Z release or X.Y.Z-beta.N prerelease tag.`,
