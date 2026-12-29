@@ -6,11 +6,19 @@ does not start or manage external agent runs. This document is the sole product
 roadmap: it owns shipped outcomes, candidate scope and proposed sequencing.
 Other documents link here instead of maintaining a competing candidate list.
 
-The `0.2.0` outcomes and the accepted `0.3.0` slices are released. The latest
-published release is
+The `0.2.0` and `0.3.0` outcomes are released. The implemented `1.0` scope
+listed below is released in the opt-in beta prerelease; the deferred and
+evaluation items stay open. The GitHub **Latest** stable release is
 [`v0.3.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v0.3.0) at commit
 `96084a2cebba82901d7e505b30958ea7292db044`, verified and published on
-2026-12-24. The prior published release,
+2026-12-24. The most recently published release is the
+opt-in prerelease,
+[`v1.0.0-beta.1`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0-beta.1)
+for `linux/amd64` only, was published from the tagged commit
+`d9d9307db4438653e7602d64d4c627c9ec6caf42` by
+[release workflow run 52564371309](https://github.com/abbottis/ArkeBraid/actions/runs/52564371309).
+It is not marked latest and moves no stable tag or alias. The prior published
+release,
 [v0.2.1](https://github.com/abbottis/ArkeBraid/releases/tag/v0.2.1) at commit
 `3c00093261ce68c657ac8153b93e1ba33ae56d64`, published on 2026-12-18, contained the
 `0.2.0` outcomes; the `0.3.0` release adds the accepted slices listed in
@@ -82,41 +90,41 @@ that followed it is accounted for below. An item is either implemented, still a
 candidate, or an engineering follow-up. No item is dropped or silently
 reclassified.
 
-| Roadmap item                                      | Origin                | Status                           | Where it lives                                     |
-| ------------------------------------------------- | --------------------- | -------------------------------- | -------------------------------------------------- |
-| Task labels and triage                            | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Workspace export and import                       | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Outgoing webhooks                                 | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| GitHub links                                      | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released                         | `0.2.0` table; relative timing implemented on main |
-| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Cross-project task dependencies                   | `0.2.0` outcome       | Released                         | `0.2.0` table                                      |
-| Strict readiness alignment (WP02)                 | Engineering follow-up | Released                         | Implemented on main after 0.2.1                    |
-| Task-view extraction with component tests (WP03)  | Engineering follow-up | Released                         | Implemented on main after 0.2.1                    |
-| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released                         | Implemented on main after 0.2.1                    |
-| Opt-in execution leases with heartbeats           | Later candidate       | Deferred                         | Governance, below                                  |
-| Recurring work                                    | Later candidate       | Implemented on main              | Work Record, below                                 |
-| Reminders                                         | Later candidate       | Implemented on main              | Management, below                                  |
-| Calendar views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
-| Timeline views                                    | Later candidate       | Implemented; publication pending | Management, below                                  |
-| Milestones                                        | Later candidate       | Implemented; publication pending | Work Record, below                                 |
-| Estimates                                         | Later candidate       | Implemented; publication pending | Work Record, below                                 |
-| Delegated run records and completion gate (WP09A) | Later candidate       | Deferred                         | Work Record, below                                 |
-| External termination reporting (WP09B)            | Later candidate       | Deferred                         | Interoperability, below                            |
-| Decision records (WP04)                           | Later candidate       | Released                         | Implemented on main after 0.2.1                    |
-| Structured artifact references (WP05)             | Later candidate       | Released                         | Implemented on main after 0.2.1                    |
-| Granular agent capabilities (WP07)                | Later candidate       | Implemented on main              | Governance, below                                  |
-| Context snapshots (WP14)                          | Later candidate       | Implemented; publication pending | Governance, below                                  |
-| Automated OpenAPI contract matrix                 | Engineering follow-up | Released                         | Cross-cutting QA, below                            |
-| Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released                         | Implemented on main after 0.2.1                    |
-| Matched cross-harness comparison (WP06)           | Later candidate       | Proposed                         | Cross-cutting QA, below                            |
-| Accepted integration recipes (WP16)               | Engineering follow-up | Implemented; publication pending | Interoperability, below                            |
-| Internal onboarding and guide repair (WP18)       | Engineering follow-up | Implemented; publication pending | Interoperability, below                            |
-| Private candidate qualification (WP17)            | Release follow-up     | Implemented; publication pending | Cross-cutting QA, below                            |
-| Beta publication                                  | Release follow-up     | Pending                          | Cross-cutting QA, below                            |
-| `v0.3.0` version alignment                        | Release follow-up     | Released                         | Top of this roadmap                                |
+| Roadmap item                                      | Origin                | Status                      | Where it lives                                     |
+| ------------------------------------------------- | --------------------- | --------------------------- | -------------------------------------------------- |
+| Task labels and triage                            | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Workspace export and import                       | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Outgoing webhooks                                 | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| GitHub links                                      | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Active claim visibility and handoff readiness     | `0.2.0` outcome       | Released                    | `0.2.0` table; relative timing implemented on main |
+| Structured handoff receipts and task audit trail  | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Streamlined MCP tool profiles                     | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Scoped human subusers and stronger sign-in        | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Cross-project task dependencies                   | `0.2.0` outcome       | Released                    | `0.2.0` table                                      |
+| Strict readiness alignment (WP02)                 | Engineering follow-up | Released                    | Implemented on main after 0.2.1                    |
+| Task-view extraction with component tests (WP03)  | Engineering follow-up | Released                    | Implemented on main after 0.2.1                    |
+| Relative claim and saved-progress timing (WP03A)  | Later candidate       | Released                    | Implemented on main after 0.2.1                    |
+| Opt-in execution leases with heartbeats           | Later candidate       | Deferred                    | Governance, below                                  |
+| Recurring work                                    | Later candidate       | Released in `v1.0.0-beta.1` | Work Record, below                                 |
+| Reminders                                         | Later candidate       | Released in `v1.0.0-beta.1` | Management, below                                  |
+| Calendar views                                    | Later candidate       | Released in `v1.0.0-beta.1` | Management, below                                  |
+| Timeline views                                    | Later candidate       | Released in `v1.0.0-beta.1` | Management, below                                  |
+| Milestones                                        | Later candidate       | Released in `v1.0.0-beta.1` | Work Record, below                                 |
+| Estimates                                         | Later candidate       | Released in `v1.0.0-beta.1` | Work Record, below                                 |
+| Delegated run records and completion gate (WP09A) | Later candidate       | Deferred                    | Work Record, below                                 |
+| External termination reporting (WP09B)            | Later candidate       | Deferred                    | Interoperability, below                            |
+| Decision records (WP04)                           | Later candidate       | Released                    | Implemented on main after 0.2.1                    |
+| Structured artifact references (WP05)             | Later candidate       | Released                    | Implemented on main after 0.2.1                    |
+| Granular agent capabilities (WP07)                | Later candidate       | Released in `v1.0.0-beta.1` | Governance, below                                  |
+| Context snapshots (WP14)                          | Later candidate       | Released in `v1.0.0-beta.1` | Governance, below                                  |
+| Automated OpenAPI contract matrix                 | Engineering follow-up | Released                    | Cross-cutting QA, below                            |
+| Bounded cross-harness handoff completion (WP06)   | Engineering follow-up | Released                    | Implemented on main after 0.2.1                    |
+| Matched cross-harness comparison (WP06)           | Later candidate       | Proposed                    | Cross-cutting QA, below                            |
+| Accepted integration recipes (WP16)               | Engineering follow-up | Released in `v1.0.0-beta.1` | Interoperability, below                            |
+| Internal onboarding and guide repair (WP18)       | Engineering follow-up | Released in `v1.0.0-beta.1` | Interoperability, below                            |
+| Private candidate qualification (WP17)            | Release follow-up     | Implemented on main         | Cross-cutting QA, below                            |
+| Beta publication                                  | Release follow-up     | Released in `v1.0.0-beta.1` | Cross-cutting QA, below                            |
+| `v0.3.0` version alignment                        | Release follow-up     | Released                    | Top of this roadmap                                |
 
 ## Proposed work
 
@@ -131,8 +139,8 @@ and optional; final release and publication remain owner-approved.
 
 ### Work Record
 
-- **Evidence and provenance (WP08).** Implemented on main. Publication pending.
-  Append-only evidence records with explicit provenance (self-reported,
+- **Evidence and provenance (WP08).** Released in `v1.0.0-beta.1`. Append-only evidence
+  records with explicit provenance (self-reported,
   server-attributed provider observation, local human verification and restored
   history), immutable result submissions, and a human-only verification of
   another principal's submission. Evidence is separate from task completion and
@@ -141,8 +149,8 @@ and optional; final release and publication remain owner-approved.
   reports are unchanged. Product PR:
   [PR 45](https://github.com/abbottis/ArkeBraid/pull/45). See
   [Evidence API](EVIDENCE_API.md).
-- **Review and approval policies (WP09).** Implemented on main. Publication
-  pending. Optional, opt-in human review before a defined transition.
+- **Review and approval policies (WP09).** Released in `v1.0.0-beta.1`.
+  Optional, opt-in human review before a defined transition.
   Completion stays direct by default; a claim keeps the mode it was pinned to.
   Only the active human workspace owner enables or removes the `review`
   policy; only a different current human workspace owner or the affected
@@ -154,8 +162,8 @@ and optional; final release and publication remain owner-approved.
   portability carries review history as provenance, never authority.
   Product [PR 47](https://github.com/abbottis/ArkeBraid/pull/47); see
   [Review API](REVIEW_API.md).
-- **Recurring work (WP12).** Implemented on main. Publication pending. Repeat a
-  task on a schedule from an immutable planned template. Every series is
+- **Recurring work (WP12).** Released in `v1.0.0-beta.1`. Repeat a task on a
+  schedule from an immutable planned template. Every series is
   project-scoped, and every write is the ordinary project write surface, so
   scoped agents with read access can preview, while only human project writers
   perform recurrence writes: enable, edit, pause, resume, end or reauthorise a
@@ -164,16 +172,16 @@ and optional; final release and publication remain owner-approved.
   hidden execution. Existing default REST, project export and import report
   shapes are unchanged; recurring work is portable only through an explicit
   `format=v6` export. See [Recurrence API](RECURRENCE_API.md).
-- **Reusable task and project templates (WP12).** Implemented on main in
-  [PR 53](https://github.com/abbottis/ArkeBraid/pull/53); publication pending.
-  Capture an inert portable `arkebraid.template` v1 plan
+- **Reusable task and project templates (WP12).** Released in `v1.0.0-beta.1`;
+  product [PR 53](https://github.com/abbottis/ArkeBraid/pull/53). Capture an
+  inert portable `arkebraid.template` v1 plan
   from a task subtree or a project plan, import/export it explicitly, and apply
   it later: task templates create ordinary open work only in their owning
   project, while project templates create a wholly new project for the workspace
   owner. Templates are separate from recurring work and from the versioned
   project export/backup formats; they carry no runtime state, authority or
   system identifiers in structured fields. See [TEMPLATES.md](TEMPLATES.md).
-- **Project milestones (WP13).** Implemented; publication pending. An optional
+- **Project milestones (WP13).** Released in `v1.0.0-beta.1`. An optional
   project-scoped group with an authored name and description and a nullable
   date-only target, plus one optional assignment per task kept in a separate
   scoped association table. Only ordinary active human project writers change a
@@ -190,7 +198,7 @@ and optional; final release and publication remain owner-approved.
   `restore_milestones: true`; V1 stays the default and V1–V6 stay byte-identical.
   See [Milestones API](MILESTONES_API.md) and
   [Project portability](PROJECT_PORTABILITY.md#v7-milestone-provenance-and-bounded-export).
-- **Estimates (WP15).** Implemented; publication pending. Record authored planned
+- **Estimates (WP15).** Released in `v1.0.0-beta.1`. Record authored planned
   effort in whole minutes as an explicitly opened task-detail control backed by a
   separate scoped planning projection (`GET`/`PATCH /tasks/:id/planning`) with the
   ordinary task version fence, CSRF and idempotency replay. Unknown (`null`) stays
@@ -211,9 +219,9 @@ and optional; final release and publication remain owner-approved.
 
 ### Management
 
-- **Reminders and escalation (WP10).** Implemented on main via
-  [PR 50](https://github.com/abbottis/ArkeBraid/pull/50), merge
-  `dd0dbd6ea546cdce22547773bed17a3ab8bc1162`. Publication pending. Four
+- **Reminders and escalation (WP10).** Released in `v1.0.0-beta.1`
+  via [PR 50](https://github.com/abbottis/ArkeBraid/pull/50), merge
+  `dd0dbd6ea546cdce22547773bed17a3ab8bc1162`. Four
   independently opt-in, per-human reminders: a due task still assigned to
   the recipient, an unanswered question still addressed to them, a pending
   review of another principal's submission that the recipient currently has
@@ -229,8 +237,10 @@ and optional; final release and publication remain owner-approved.
   before dispatch, dead-lettering a withdrawn, relinked, archived or stale
   source with a typed internal reason instead of sending. There is no new
   service, transport, binding administration, automatic release or claim/process
-  identity. Publication of any release remains pending and is not claimed here.
-- **Project calendar (WP13).** Implemented; publication pending. An optional,
+  identity. The opt-in beta publication that includes it is recorded under
+  [Cross-cutting QA and validation](#cross-cutting-qa-and-validation); this entry
+  claims no release of its own.
+- **Project calendar (WP13).** Released in `v1.0.0-beta.1`. An optional,
   read-only project view of days that already exist: a non-trashed task's due date
   and an active milestone's target date inside an explicit inclusive range of at
   most 366 days, ordered by ascending date and then milestone before task and id.
@@ -243,7 +253,7 @@ and optional; final release and publication remain owner-approved.
   deliberately excluded from the MCP tool registry because the existing planning
   tools already expose scoped task dates and milestone targets. See
   [Calendar API](CALENDAR_API.md).
-- **Timeline views (WP15).** Implemented; publication pending. An optional,
+- **Timeline views (WP15).** Released in `v1.0.0-beta.1`. An optional,
   read-only project view of the same authored days the calendar already reads: a
   non-trashed task's due date and an active milestone's target date inside an
   explicit inclusive range of at most 366 days, ordered by ascending date and
@@ -286,11 +296,10 @@ and optional; final release and publication remain owner-approved.
   preserving assignment and saved progress, not control an external process, so
   test lost connectivity, late renewal and concurrent takeover before enabling
   expiry-based recovery; claims have no automatic expiry today.
-- **Granular agent capabilities (WP07).**
-  Implemented on main (not released) via
-  [PR 43](https://github.com/abbottis/ArkeBraid/pull/43),
-  merge `8f9d6940e96f155afae7bce55b7f45805c3e4a84`.
-  An optional capability preset
+- **Granular agent capabilities (WP07).** Released in `v1.0.0-beta.1`,
+  product [PR 43](https://github.com/abbottis/ArkeBraid/pull/43),
+  merge `8f9d6940e96f155afae7bce55b7f45805c3e4a84`. An optional capability
+  preset
   (`planner`, `worker`, `reviewer`) beside the existing read/write grant and pull
   flag; `NULL` stays the legacy reach. A preset narrows but never widens the
   legacy reach, no preset reaches review decisions, owner recovery, quick
@@ -302,7 +311,7 @@ and optional; final release and publication remain owner-approved.
   carries an explicit agent-route classification at startup, and only `GET`/`HEAD`
   may inherit a read class. Broader client support and performance work remain
   open.
-- **Context snapshots (WP14).** Implemented; publication pending. Optional,
+- **Context snapshots (WP14).** Released in `v1.0.0-beta.1`. Optional,
   default-off per-project retention of the exact working rules and acceptance
   criteria that were in force for a task claim, beside an always-captured,
   bounded metadata observation. Every genuine fresh normal claim records
@@ -335,8 +344,8 @@ and optional; final release and publication remain owner-approved.
   ADR and owner approval; that fixture alone does not reopen or approve them.
   See [ADR 0003](adr/0003-harness-outcome-trust.md) and
   [agent compatibility](AGENT_COMPATIBILITY.md#cooperative-outcome-notes-wp09b).
-- **Simplified local stdio onboarding (WP16).** Implemented on main;
-  publication pending. The [Quickstart](QUICKSTART.md) builds only the pinned
+- **Simplified local stdio onboarding (WP16).** Released in `v1.0.0-beta.1`.
+  The [Quickstart](QUICKSTART.md) builds only the pinned
   adapter and its contracts dependency from a clean frozen install, registers
   the `planning` profile for the read-only example, and verifies identity and
   project read access before any write. The executable Ready queue requires
@@ -344,7 +353,7 @@ and optional; final release and publication remain owner-approved.
   existing tool and response contracts are unchanged. The
   [compatibility matrix](AGENT_COMPATIBILITY.md) separates the protocol-level
   SDK verification from the native client records.
-- **Accepted integration recipes (WP16).** Implemented; publication pending.
+- **Accepted integration recipes (WP16).** Released in `v1.0.0-beta.1`.
   Three recipe documents record connection paths that were accepted with the
   verification actually observed, and each states the responsibility that stays
   outside ArkeBraid.
@@ -368,10 +377,10 @@ and optional; final release and publication remain owner-approved.
   and write coverage and independently persisted receipt, claim, reference and
   handoff evidence; that is distinct from a hosted Preview and from a billed
   model run, and no hosted route is claimed.
-- **Internal onboarding and guide repair (WP18).** Implemented; publication
-  pending. The verified internal source rehearsal and the protected-guide repair
-  are complete and their evidence is recorded; external feedback remains a
-  follow-up and no hosted or third-party acceptance is claimed.
+- **Internal onboarding and guide repair (WP18).** Released in `v1.0.0-beta.1`:
+  the corrected guide is included in the tagged tree, and the separate private
+  internal pilot was verified with its evidence kept outside the tree; external
+  feedback remains a follow-up and no hosted or third-party acceptance is claimed.
 - **Additional client interoperability (WP16).** Proposed. Verify the remaining
   native clients with the same read-only procedure and record each with its own
   version and evidence; no runtime is claimed without a matching record.
@@ -426,17 +435,25 @@ and optional; final release and publication remain owner-approved.
   over its digest, a signed SPDX attestation of that image and signed build
   provenance; the observed controls rejected a wrong signer identity and a
   wrong digest, and the destination stayed private with anonymous denial. The
-  verified internal pilot and the protected guide repair are complete, external
-  feedback remains a follow-up, and beta and stable publication stay separate
-  pending decisions. A candidate-only qualification workflow
-  (`.github/workflows/qualify-oci.yml`) gathers signing and provenance evidence
-  for one private image without publishing a version, a public package or a
-  release, and no publication, signing, digest, tag or production deployment is
-  approved here.
-- **Beta publication.** Pending. The beta's public artifact and its public checks
-  are pending until they are independently verified. The private qualification
-  evidence above is not a public release and does not establish those
-  postconditions, and external feedback stays a separate follow-up.
+  private candidate qualification workflow is implemented on main and privately
+  verified: it built and signed a separate private image, which is not a public
+  release. External feedback remains a follow-up, and the stable release stays a
+  separate pending decision. The candidate-only qualification workflow
+  (`.github/workflows/qualify-oci.yml`) publishes no version, public package or
+  release; the signed public beta artifact is a separate publication from the
+  release workflow.
+- **Beta publication.** Released in `v1.0.0-beta.1` as the opt-in
+  `linux/amd64` prerelease, from tagged commit
+  `d9d9307db4438653e7602d64d4c627c9ec6caf42` by
+  [release workflow run 52564371309](https://github.com/abbottis/ArkeBraid/actions/runs/52564371309).
+  It published exactly one image digest,
+  `sha256:c2bc224c66b1dbebb44d5eeb9acbc91b4769927ba0ba1f11e2eaeeee819def03`,
+  signed with a keyless Sigstore identity bound to that workflow, repository, tag
+  and commit, with SLSA build provenance and an image-derived SPDX attestation
+  for that same digest, both verified separately in a read-only job before the
+  prerelease was created. The privately verified candidate qualification above
+  is a separate private image and not evidence about this published digest, and
+  the stable `1.0.0` release remains a separate pending decision.
 
 ## Rejected and deferred approaches
 
