@@ -178,14 +178,19 @@ jobs:
           printf '%s\n' "$bin" >>"$GITHUB_PATH"
           "$bin/syft" version
           "$bin/cosign" version
-      - name: Pull, describe and sign the beta image
+      # The Docker daemon archive provider reports the Docker-archive checksum,
+      # not the registry manifest digest, so the inventory must come from the
+      # pinned registry source directly by the immutable published manifest
+      # digest for the single linux/amd64 platform. The existing docker login
+      # still authenticates Syft and Cosign against the same private registry.
+      - name: Describe and sign the beta image
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker pull "$BETA_IMAGE@$BETA_DIGEST"
-          syft "docker:$BETA_IMAGE@$BETA_DIGEST" \
+          syft "registry:$BETA_IMAGE@$BETA_DIGEST" \
+            --platform "linux/amd64" \
             --output "spdx-json=$RUNNER_TEMP/beta.spdx.json"
           node scripts/check-release-version.mjs beta-spdx \
             --file "$RUNNER_TEMP/beta.spdx.json" --digest "$BETA_DIGEST"
