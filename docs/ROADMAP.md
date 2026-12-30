@@ -394,9 +394,14 @@ and optional; final release and publication remain owner-approved.
   the beta includes the corrected handoff guide. The internal rehearsal verified
   the workflow, and external feedback remains a follow-up; no hosted or
   third-party acceptance is claimed.
-- **Additional client interoperability (WP16).** Proposed. Verify the remaining
-  native clients with the same read-only procedure and record each with its own
-  version and evidence; no runtime is claimed without a matching record.
+- **Additional client interoperability (WP16).** Documented. Six further native
+  clients are recorded with their own version, reported model, scope,
+  interventions and measured gaps in the
+  [native client trials](NATIVE_CLIENT_TRIALS.md), linked from the
+  [compatibility matrix](AGENT_COMPATIBILITY.md#client-setup-and-evidence). That
+  chain is one bounded synthetic run with different retries and times, not
+  matched repeated evidence, so the remaining native and interoperability
+  evaluations stay open and no runtime is claimed without a matching record.
 - **Remote MCP evaluation (WP16).** Proposed, evaluation only. Assess remote MCP
   transport before committing to it.
 - **ARM64 onboarding evaluation (WP16).** Proposed, evaluation only. The release
@@ -434,7 +439,10 @@ and optional; final release and publication remain owner-approved.
   open, evaluation only, with client versions, measured interventions and known
   limits.
 - **Empirical workflow benchmarks.** Proposed, evaluation only. The benchmark
-  compares Markdown, GitHub Issues and ArkeBraid with reproducible data. No
+  compares Markdown, GitHub Issues and ArkeBraid with reproducible data. The
+  six-client chain in the [native client trials](NATIVE_CLIENT_TRIALS.md) is one
+  bounded run with different retries and times, so it is not matched repeated
+  evidence and no comparative cost or productivity conclusion is drawn. No
   unmeasured benefit or exclusivity claim is made.
 - **CSV and GitHub Issues interchange evaluation.** Proposed, evaluation only.
   The historical evaluation at `17952aae` was lost when `b18f340` narrowed
