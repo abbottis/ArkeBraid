@@ -89,6 +89,30 @@ permitted`). A transient SSH forwarding failure interrupted save and handoff.
 - **Usage as reported.** Resume: 607,419 input tokens including 527,511 cached,
   and 2,797 output tokens.
 
+## Muse Code restricted shell control
+
+A separate restricted control ran on 2026-12-30 on a fresh detached disposable
+clone of the green synthetic tree. It is not part of the published six-client
+outcomes, times or model and usage data. The control used Muse Code `1.5.5`
+(`1.5.5-R11585.1`) with the same `muse-spark-1.3` model, zero MCP servers, the
+built-in bash tool, on-request approvals and a managed shell started with
+`--sandbox-network` restricted. It requested the literal command
+`python3 -m unittest -v test_labels.LabelsTest.test_email`. The native policy
+allowed one bash attempt, and the bundled helper stopped before Python started
+with `bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted`. No test
+result was produced, the CLI exited 1 after 9 seconds and the clone stayed
+clean.
+
+Stock bubblewrap `0.11.1` passed separate operator namespace controls on the
+same host, and it was never substituted for the client. AppArmor's active
+unprivileged user namespace restriction and a path-specific profile could
+contribute, but no matching kernel denial was found and no cause is proved.
+Vendor `.git` protection is a separate concern and was not exercised here. See
+the [Muse Code permissions](https://dev.meta.ai/docs/muse-code/permissions)
+guide for the vendor boundary. The safe split stays the published one: native
+Muse edit, operator test and commit, native same-generation result and
+releasing receipt.
+
 ## Claude Code
 
 - **Version and model.** `2.1.358`, reported model `claude-sonnet-5-5`.
@@ -196,8 +220,8 @@ permitted`). A transient SSH forwarding failure interrupted save and handoff.
   reported partial output. Independent API and database readback confirmed the
   released receipt.
 - **Independent proof.** The optional supplemental receiver below verified the
-  Antigravity receipt through API readback, and the same readback showed the
-  task done at version 32 with no active claim.
+  Antigravity receipt through independent API and PostgreSQL readback, and both
+  confirmed the task done at version 32 with no active claim.
 - **Measured gaps.** The timed-out print turn left only partial output, and the
   run needed a fresh authentication.
 - **Usage as reported.** 62,689 input tokens, 9,835 output tokens, 445,439
@@ -221,6 +245,10 @@ permitted`). A transient SSH forwarding failure interrupted save and handoff.
   `test_search`.
 - Muse's `test_email` and the Muse Git commit were run by the operator, and
   Claude independently validated both before claiming.
+- The optional receiver's completed claim and exact acknowledgement were
+  confirmed independently through API and PostgreSQL readback, and they join to
+  Antigravity's released, structured receipt on the same task. That sixth
+  acknowledgement stays distinct from the five intra-six acknowledgements above.
 
 ## OpenCode 2.7.0 cold-location diagnostic
 
@@ -274,12 +302,13 @@ clients. In one native 41-second turn with scoped pre-approval for the isolated
 `start_task` and `complete_task` tools, its distinct named identity verified the
 Antigravity receipt and the exact synthetic test tree, ran the unchanged six
 tests successfully, acknowledged the Antigravity handoff in a fresh claim and
-completed the same task. Independent API readback confirmed the acknowledgement
-and the task done at version 32 with no active claim, alongside the six
-structured releasing receipts and the recorded completion. This is the
-supplemental sixth acknowledgement, separate from the five between the six
-target harnesses, and it is API-readback evidence rather than a further
-confirmed database acknowledgement. The existing Codex row in
+completed the same task. Independent API and PostgreSQL readback confirmed the
+completed claim, the exact acknowledgement and the task done at version 32 with
+no active claim, alongside the six structured releasing receipts. The
+acknowledgement joins to Antigravity's released, structured receipt on the same
+task and stays distinct from the five intra-six acknowledgements. This is the
+supplemental sixth acknowledgement, and it is not a sixth database-confirmed
+acknowledgement inside the chain. The existing Codex row in
 [AGENT_COMPATIBILITY.md](AGENT_COMPATIBILITY.md#client-setup-and-evidence)
 remains unchanged.
 
