@@ -127,13 +127,13 @@ the same tag was published elsewhere cannot overwrite a published beta image;
 any other registry answer fails closed rather than being treated as absent.
 
 The exact stable tags `v1.0.0` and `v1.0.1` take the same four-job modern path as
-the beta, with one channel difference. Each is built and attested identically,
-and its finalisation creates the release with
+the beta, with one channel difference. Both are built and attested identically,
+and their finalisation creates the release with
 `gh release create <tag> --verify-tag
 --generate-notes --latest=true` and no `--prerelease`, so the exact stable tag
 becomes the GitHub **Latest** release only in that verified final GitHub release
 step: the image build and push do not update GitHub **Latest**, and only that
-final release step does. It is never a prerelease. Its
+final release step does. Neither is ever a prerelease. Their
 reviewed notes must exist at `docs/releases/<tag>.md` (for `v1.0.1` that is
 `docs/releases/v1.0.1.md`), and the finalisation gate
 requires the channel computed for the tag, the digest-bound SBOM, the packaged

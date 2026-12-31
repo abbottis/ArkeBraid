@@ -9,10 +9,9 @@ Other documents link here instead of maintaining a competing candidate list.
 The `0.2.0`, `0.3.0` and `1.0` outcomes are released. The implemented `1.0`
 scope listed below shipped in the opt-in beta prerelease and then in the stable
 `1.0.0` release, while the deferred and evaluation items stay open. The current
-GitHub **Latest** stable release is the entry
-linked from [GitHub Releases](https://github.com/abbottis/ArkeBraid/releases/latest),
-which is `v1.0.0` until the `v1.0.1` patch release is finalised. The verified
-stable [`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) was
+GitHub **Latest** stable release is the latest entry on
+[GitHub Releases](https://github.com/abbottis/ArkeBraid/releases/latest). The
+verified stable [`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) was
 published for `linux/amd64` at commit
 `e2c687e064ce7ff533ca1dc134b6814a4200c1a9` on 2026-12-29 by
 [release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775),

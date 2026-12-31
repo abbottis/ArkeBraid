@@ -116,12 +116,11 @@ unset owner_login owner_password
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in with the login you chose. Continue with the [Quickstart](docs/QUICKSTART.md#start-a-workspace-and-add-sample-tasks) to try a read-only agent workflow.
 
-The current verified stable release is the entry linked from the
-[GitHub Releases page](https://github.com/abbottis/ArkeBraid/releases/latest),
-which is `v1.0.0` until the `v1.0.1` patch release is finalised. Each verified
-release entry for `linux/amd64` carries its own immutable image digest, so pin
-the digest from the entry you deploy. The dated `v1.0.0` record stays
-reproducible after any later release becomes latest: its immutable
+The current verified stable release is the latest entry on the
+[GitHub Releases page](https://github.com/abbottis/ArkeBraid/releases/latest).
+Each verified release entry for `linux/amd64` carries its own immutable image
+digest, so pin the digest from the entry you deploy. The dated `v1.0.0` record
+stays reproducible after any later release becomes latest: its immutable
 `linux/amd64` image digest is
 `sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`, and
 pinning
