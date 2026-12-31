@@ -8,14 +8,17 @@ Other documents link here instead of maintaining a competing candidate list.
 
 The `0.2.0`, `0.3.0` and `1.0` outcomes are released. The implemented `1.0`
 scope listed below shipped in the opt-in beta prerelease and then in the stable
-`1.0.0` release; the deferred and evaluation items stay open. The current GitHub
-**Latest** stable release is
-[`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) at commit
-`e2c687e064ce7ff533ca1dc134b6814a4200c1a9`, verified and published for
-`linux/amd64` on 2026-12-29 by
+`1.0.0` release, while the deferred and evaluation items stay open. The current
+GitHub **Latest** stable release is the entry
+linked from [GitHub Releases](https://github.com/abbottis/ArkeBraid/releases/latest),
+which is `v1.0.0` until the `v1.0.1` patch release is finalised. The verified
+stable [`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) was
+published for `linux/amd64` at commit
+`e2c687e064ce7ff533ca1dc134b6814a4200c1a9` on 2026-12-29 by
 [release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775),
 with immutable image digest
 `ghcr.io/abbottis/arkebraid@sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`.
+That dated record stays the pin for `v1.0.0` whatever the latest entry becomes.
 The beta-first record below is historical: the opt-in prerelease
 [`v1.0.0-beta.1`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0-beta.1)
 was published for `linux/amd64` on 2026-12-29 from the tagged commit
@@ -492,10 +495,10 @@ and optional; final release and publication remain owner-approved.
   is a separate private image, not evidence about this published digest and not
   about the stable release. This beta-first record stays historical: the beta
   remained an opt-in prerelease that never moved GitHub **Latest**, and the
-  stable `v1.0.0` release replaced `v0.3.0` as the current GitHub **Latest**
-  stable release.
-- **Stable publication.** Released as the GitHub **Latest** stable `v1.0.0`,
-  from the verified protected `main` commit
+  stable `v1.0.0` release replaced `v0.3.0` as the GitHub **Latest** stable
+  release at that time.
+- **Stable publication.** Released as a GitHub **Latest** stable release,
+  `v1.0.0`, from the verified protected `main` commit
   `e2c687e064ce7ff533ca1dc134b6814a4200c1a9` (annotated tag object
   `1ff6933b081c9a52f97ff5eced28f716a1bb971c`) by
   [release workflow run 52607837775](https://github.com/abbottis/ArkeBraid/actions/runs/52607837775)
@@ -506,8 +509,8 @@ and optional; final release and publication remain owner-approved.
   signed
   image-derived SPDX attestation for that same subject, each verified separately
   in a read-only job before the release was created, and it moved the GitHub
-  **Latest** release from `v0.3.0` without changing the beta prerelease or the
-  earlier stable identities.
+  **Latest** release from `v0.3.0` at that time without changing the beta
+  prerelease or the earlier stable identities.
 
 ## Rejected and deferred approaches
 
