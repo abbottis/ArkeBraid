@@ -3171,7 +3171,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ~~~~
 
-## i18next@27.2.16
+## i18next@27.2.17
 
 Licence: MIT
 
@@ -3679,7 +3679,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 ~~~~
 
-## lucide-react@1.94.0
+## lucide-react@1.96.0
 
 Licence: ISC
 
@@ -5126,7 +5126,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ~~~~
 
-## react-i18next@18.0.4
+## react-i18next@18.0.5
 
 Licence: MIT
 
