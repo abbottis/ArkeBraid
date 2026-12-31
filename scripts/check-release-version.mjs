@@ -405,7 +405,7 @@ function trustedPushContext() {
 // `assertReleaseVersion`/`assertReleaseTag` deliberately accept every
 // well-formed X.Y.Z or X.Y.Z-beta.N tag, so the validator stays general.
 // Publication is narrower and fails closed: only the exact authorised beta tag
-// and the exact authorised stable tag are published through the modern route,
+// and the exact authorised stable tags are published through the modern route,
 // only from this repository, only after the live tag peels to the tested
 // protected commit and the protected main run succeeded, and only when the
 // registry resolves that tag to exactly the digest that is signed and
@@ -438,11 +438,12 @@ export const BLOB_MAX_REDIRECTS = 5;
 // The only beta tag the release workflow may publish. A future reviewed policy
 // change is required before any other beta tag can be published.
 export const AUTHORISED_BETA_TAGS = Object.freeze(['v1.0.0-beta.1']);
-// The single exact stable tag that enters the same modern release route as the
-// authorised beta. Every other stable tag keeps the legacy behaviour, and a
-// future reviewed policy change is required before any other stable tag can use
-// the verified build, sign, verify and finalise path.
-export const MODERN_STABLE_TAGS = Object.freeze(['v1.0.0']);
+// The exact stable tags that enter the same modern release route as the
+// authorised beta. Each listed tag is an individually reviewed release, and
+// every other stable tag keeps the legacy behaviour. A future reviewed policy
+// change is required before any other stable tag can use the verified build,
+// sign, verify and finalise path.
+export const MODERN_STABLE_TAGS = Object.freeze(['v1.0.0', 'v1.0.1']);
 
 /**
  * Classify a release tag as 'stable', 'beta' or undefined.
@@ -485,7 +486,7 @@ export function assertAuthorisedBetaTag({ repository, tag }) {
 }
 
 /**
- * Require the exact authorised stable release tag from the canonical
+ * Require one of the exact authorised stable release tags from the canonical
  * repository. Every other stable tag is rejected here, so it keeps the legacy
  * behaviour and never enters the verified modern route.
  *
@@ -515,7 +516,7 @@ export function assertAuthorisedStableTag({ repository, tag }) {
 
 /**
  * Require an authorised release tag and return the channel that governs its
- * publication: 'beta' for the authorised prerelease, 'stable' for the exact
+ * publication: 'beta' for the authorised prerelease, 'stable' for an exact
  * authorised stable release. Anything else fails closed here.
  *
  * @param {{ repository: unknown, tag: unknown }} input
@@ -533,11 +534,11 @@ export function assertAuthorisedReleaseTag({ repository, tag }) {
 /**
  * Classify a release tag into its publication route. The modern route is the
  * proven build, sign, verify and finalise path shared by the authorised beta
- * and the exact authorised stable release; every other stable tag keeps the
+ * and the exact authorised stable releases; every other stable tag keeps the
  * legacy path; and any other beta tag fails closed before anything is built or
  * pushed.
  *
- * The two modern tags are closed to the canonical repository. Every other
+ * The modern tags are closed to the canonical repository. Every other
  * stable tag keeps the historical legacy behaviour, which accepts the
  * configured repository and pushes to that repository's own image, so a fork
  * that publishes one of its own stable tags still takes the legacy path. That
@@ -631,8 +632,8 @@ export function assertReleaseAbsent({ repository, tag, status }) {
 /**
  * Require the release channel the finalisation job consumes to be exactly one
  * of the two authorised channels. The beta channel is the existing prerelease
- * route and the stable channel is the exact authorised stable tag, so an
- * unknown channel fails closed instead of publishing with the wrong flags.
+ * route and the stable channel is one of the exact authorised stable tags, so
+ * an unknown channel fails closed instead of publishing with the wrong flags.
  *
  * @param {unknown} channel
  */
@@ -1598,7 +1599,7 @@ function cli() {
       return;
     }
     // The route is the single exact decision the workflow branches on: the
-    // authorised beta and the exact authorised stable tag take the modern
+    // authorised beta and the exact authorised stable tags take the modern
     // route, every other stable tag keeps the legacy path, and any other beta
     // tag fails closed before anything is built or pushed. The output lines
     // are appended to $GITHUB_OUTPUT by the workflow.

@@ -376,6 +376,75 @@ test('the CLI fails before building when the reviewed notes packet is absent', (
   );
 });
 
+test('the CLI gates v1.0.1 on the aligned manifest and its own notes packet', (t) => {
+  const fixture = mkdtempSync(join(tmpdir(), 'arkebraid-v101-'));
+  t.after(() => rmSync(fixture, { recursive: true, force: true }));
+
+  // The tree under test does not declare the patch version yet, so the tag is
+  // rejected before anything is built.
+  writeFixture(fixture, '1.0.0');
+  const drift = runIn(fixture, ['v1.0.1']);
+  assert.notEqual(drift.status, 0);
+  assert.match(drift.stderr, /must match v1\.0\.0/);
+
+  // The aligned patch manifest accepts its own tag and rejects the earlier one.
+  writeFixture(fixture, '1.0.1');
+  const aligned = runIn(fixture, ['v1.0.1']);
+  assert.equal(aligned.status, 0, aligned.stderr);
+  const earlierTag = runIn(fixture, ['v1.0.0']);
+  assert.notEqual(earlierTag.status, 0);
+  assert.match(earlierTag.stderr, /must match v1\.0\.1/);
+
+  // A single drifted workspace manifest still blocks the patch tag.
+  writeManifest(join(fixture, 'apps', 'server'), '1.0.0');
+  const workspaceDrift = runIn(fixture, ['v1.0.1']);
+  assert.notEqual(workspaceDrift.status, 0);
+  assert.match(
+    workspaceDrift.stderr,
+    /apps\/server\/package\.json must use version 1\.0\.1/,
+  );
+  writeManifest(join(fixture, 'apps', 'server'), '1.0.1');
+
+  const notesIn = (tag) =>
+    spawnSync(
+      process.execPath,
+      [join(fixture, 'scripts', 'check-release-version.mjs'), 'release-notes'],
+      {
+        cwd: fixture,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          GITHUB_REPOSITORY: CANONICAL_REPOSITORY,
+          GITHUB_REF_NAME: tag,
+        },
+      },
+    );
+
+  mkdirSync(join(fixture, 'docs', 'releases'), { recursive: true });
+  // The earlier stable packet does not substitute for the patch packet.
+  writeFileSync(
+    join(fixture, 'docs', 'releases', 'v1.0.0.md'),
+    '# ArkeBraid v1.0.0\n',
+  );
+  const substituted = notesIn('v1.0.1');
+  assert.notEqual(substituted.status, 0);
+  assert.match(
+    substituted.stderr,
+    /are absent at docs\/releases\/v1\.0\.1\.md; this release is not prepared/,
+  );
+
+  writeFileSync(
+    join(fixture, 'docs', 'releases', 'v1.0.1.md'),
+    '# ArkeBraid v1.0.1\n',
+  );
+  const present = notesIn('v1.0.1');
+  assert.equal(present.status, 0, present.stderr);
+  assert.match(
+    present.stdout,
+    /PASS the reviewed release notes exist at docs\/releases\/v1\.0\.1\.md/,
+  );
+});
+
 // --- Offline matrix: beta routing, digest binding and sequencing ----------
 
 const DIGEST = `sha256:${'c'.repeat(64)}`;
@@ -556,15 +625,30 @@ test('scopes the modern release authority to the exact beta and stable tags', ()
     }),
     'stable',
   );
+  assert.equal(
+    assertAuthorisedReleaseTag({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.1',
+    }),
+    'stable',
+  );
   assert.doesNotThrow(() =>
     assertAuthorisedStableTag({
       repository: CANONICAL_REPOSITORY,
       tag: 'v1.0.0',
     }),
   );
+  assert.doesNotThrow(() =>
+    assertAuthorisedStableTag({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.1',
+    }),
+  );
   for (const [repository, tag, pattern] of [
     ['example/other', 'v1.0.0', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v1.0.1', /must be abbottis\/ArkeBraid/],
     [CANONICAL_REPOSITORY, 'v0.3.0', /does not use the verified release path/],
+    [CANONICAL_REPOSITORY, 'v1.0.2', /does not use the verified release path/],
     [CANONICAL_REPOSITORY, 'v2.0.0', /does not use the verified release path/],
     [CANONICAL_REPOSITORY, 'v1.0.0-beta.2', /X\.Y\.Z release tag/],
     [CANONICAL_REPOSITORY, 'v1.0.0-alpha.1', /X\.Y\.Z release tag/],
@@ -590,9 +674,14 @@ test('routes only the exact authorised beta and stable tags to the modern path',
     classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag: 'v1.0.0' }),
     { modern: true, channel: 'stable' },
   );
+  assert.deepEqual(
+    classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag: 'v1.0.1' }),
+    { modern: true, channel: 'stable' },
+  );
   // Every other stable tag keeps the legacy path rather than the verified
-  // build, sign, verify and finalise route.
-  for (const tag of ['v0.3.0', 'v0.2.1', 'v2.0.0', 'v1.0.1']) {
+  // build, sign, verify and finalise route. The tag adjacent to the newest
+  // reviewed stable tag is still legacy.
+  for (const tag of ['v0.3.0', 'v0.2.1', 'v2.0.0', 'v1.0.2', 'v1.1.0']) {
     assert.deepEqual(
       classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag }),
       { modern: false, channel: 'legacy' },
@@ -620,7 +709,7 @@ test('keeps the legacy route for other stable tags in a noncanonical repository'
   // A fork keeps the historical legacy behaviour: the configured repository is
   // accepted and the run pushes to that repository's own image. None of these
   // grants modern authority.
-  for (const tag of ['v0.3.0', 'v0.4.0', 'v2.0.0', 'v1.0.1']) {
+  for (const tag of ['v0.3.0', 'v0.4.0', 'v2.0.0', 'v1.0.2']) {
     assert.deepEqual(
       classifyReleaseRoute({ repository: 'example/other', tag }),
       { modern: false, channel: 'legacy' },
@@ -631,6 +720,7 @@ test('keeps the legacy route for other stable tags in a noncanonical repository'
   // non-release or unauthorised beta tag still fails closed in a fork.
   for (const [repository, tag, pattern] of [
     ['example/other', 'v1.0.0', /must be abbottis\/ArkeBraid/],
+    ['example/other', 'v1.0.1', /must be abbottis\/ArkeBraid/],
     ['example/other', 'v1.0.0-beta.1', /must be abbottis\/ArkeBraid/],
     ['example/other', 'v2.0.0-beta.2', /must be abbottis\/ArkeBraid/],
     ['example/other', 'v1.0', /not an X\.Y\.Z/],
@@ -640,6 +730,213 @@ test('keeps the legacy route for other stable tags in a noncanonical repository'
       () => classifyReleaseRoute({ repository, tag }),
       pattern,
       `${String(repository)} ${String(tag)}`,
+    );
+  }
+});
+
+// --- The second exact authorised stable release: v1.0.1 ------------------
+//
+// The reviewed stable patch release is authorised as its own exact tag only.
+// The guards below prove the same canonical-repository, channel, source, notes
+// and digest binding the first stable release uses, and that neither the
+// preceding nor the adjacent tag inherits that authority.
+
+const V101 = 'v1.0.1';
+const V101_REF = `refs/tags/${V101}`;
+const V101_COMMIT = '3'.repeat(40);
+const V101_TAG_OBJECT = '4'.repeat(40);
+
+test('binds the v1.0.1 stable release to its exact tag, channel, source and notes', () => {
+  assert.equal(
+    assertAuthorisedReleaseTag({ repository: CANONICAL_REPOSITORY, tag: V101 }),
+    'stable',
+  );
+  assert.doesNotThrow(() =>
+    assertAuthorisedStableTag({ repository: CANONICAL_REPOSITORY, tag: V101 }),
+  );
+  // An unauthorised repository, the adjacent legacy stable tag and an unlisted
+  // beta tag all stay closed.
+  for (const [repository, tag, pattern] of [
+    ['example/other', V101, /must be abbottis\/ArkeBraid/],
+    [CANONICAL_REPOSITORY, 'v1.0.2', /does not use the verified release path/],
+    [CANONICAL_REPOSITORY, 'v1.0.10', /does not use the verified release path/],
+    [CANONICAL_REPOSITORY, 'v1.1.0', /does not use the verified release path/],
+  ]) {
+    assert.throws(
+      () => assertAuthorisedStableTag({ repository, tag }),
+      pattern,
+      `${String(repository)} ${String(tag)}`,
+    );
+  }
+  assert.throws(
+    () =>
+      assertAuthorisedBetaTag({ repository: CANONICAL_REPOSITORY, tag: V101 }),
+    /X\.Y\.Z-beta\.N/,
+  );
+  assert.throws(
+    () =>
+      assertAuthorisedBetaTag({
+        repository: CANONICAL_REPOSITORY,
+        tag: 'v1.0.1-beta.1',
+      }),
+    /not authorised/,
+  );
+
+  assert.deepEqual(
+    classifyReleaseRoute({ repository: CANONICAL_REPOSITORY, tag: V101 }),
+    { modern: true, channel: 'stable' },
+  );
+  // A fork that publishes its own v1.0.1 never gains modern authority: the
+  // modern route is closed to the canonical repository, so the run fails
+  // closed rather than taking the legacy path.
+  assert.throws(
+    () => classifyReleaseRoute({ repository: 'example/other', tag: V101 }),
+    /must be abbottis\/ArkeBraid/,
+  );
+  assert.throws(
+    () =>
+      classifyReleaseRoute({
+        repository: CANONICAL_REPOSITORY,
+        tag: 'v1.0.1-beta.1',
+      }),
+    /not authorised/,
+  );
+
+  const notesPath = `docs/releases/${V101}.md`;
+  assert.equal(releaseNotesPath(V101), notesPath);
+  assert.doesNotThrow(() =>
+    assertReleaseNotes({ tag: V101, content: '# ArkeBraid v1.0.1\n' }),
+  );
+  assert.throws(
+    () => assertReleaseNotes({ tag: V101, content: undefined }),
+    /are absent at docs\/releases\/v1\.0\.1\.md; this release is not prepared/,
+  );
+  assert.throws(
+    () => assertReleaseNotes({ tag: V101, content: 'x'.repeat(65537) }),
+    /exceed 64 KiB/,
+  );
+
+  assert.doesNotThrow(() =>
+    assertReleaseFinalisation({
+      repository: CANONICAL_REPOSITORY,
+      tag: V101,
+      channel: 'stable',
+      digest: DIGEST,
+      verified: true,
+    }),
+  );
+  for (const [override, pattern] of [
+    [{ channel: 'beta' }, /does not match the stable tag/],
+    [{ channel: 'latest' }, /is not authorised; refusing to finalise/],
+    [{ channel: undefined }, /is not authorised; refusing to finalise/],
+    [{ verified: false }, /must be verified before the release is created/],
+    [{ verified: undefined }, /must be verified before the release is created/],
+    [{ digest: 'sha256:short' }, /must be a lowercase sha256 digest/],
+    [{ digest: undefined }, /must be a lowercase sha256 digest/],
+    [{ repository: 'example/other' }, /must be abbottis\/ArkeBraid/],
+    [{ tag: 'v1.0.2' }, /does not use the verified release path/],
+  ]) {
+    assert.throws(
+      () =>
+        assertReleaseFinalisation({
+          repository: CANONICAL_REPOSITORY,
+          tag: V101,
+          channel: 'stable',
+          digest: DIGEST,
+          verified: true,
+          ...override,
+        }),
+      pattern,
+      JSON.stringify(override),
+    );
+  }
+
+  // The digest that was signed and attested is the only acceptable one.
+  assert.doesNotThrow(() =>
+    assertResolvedDigest({ tag: V101, expected: DIGEST, resolved: [DIGEST] }),
+  );
+  assert.throws(
+    () =>
+      assertResolvedDigest({
+        tag: V101,
+        expected: DIGEST,
+        resolved: [OTHER_DIGEST],
+      }),
+    /differs from the published digest/,
+  );
+  assert.throws(
+    () => assertResolvedDigest({ tag: V101, expected: DIGEST, resolved: [] }),
+    /Exactly one registry digest is required/,
+  );
+  // An existing v1.0.1 image is never overwritten.
+  assert.throws(
+    () => assertReleaseImageAbsent({ tag: V101, status: 200, digest: DIGEST }),
+    /refusing to overwrite a published release image/,
+  );
+  assert.doesNotThrow(() =>
+    assertReleaseImageAbsent({ tag: V101, status: 404 }),
+  );
+  assert.throws(
+    () => assertReleaseImageAbsent({ tag: V101, status: 500 }),
+    /failing closed/,
+  );
+});
+
+test('binds a v1.0.1 push to its own tag ref, raw tag object and peeled commit', () => {
+  const context = {
+    repository: CANONICAL_REPOSITORY,
+    event: 'push',
+    ref: V101_REF,
+    refName: V101,
+    sha: V101_COMMIT,
+    head: V101_COMMIT,
+    rawTag: V101_TAG_OBJECT,
+    peeledSha: V101_COMMIT,
+    payload: { ref: V101_REF, after: V101_TAG_OBJECT, deleted: false },
+  };
+  assert.doesNotThrow(() => assertReleasePushContext(context));
+  // Both accepted push payload values for the live annotated tag.
+  assert.doesNotThrow(() =>
+    assertReleasePushContext({
+      ...context,
+      payload: { ref: V101_REF, after: V101_COMMIT, deleted: false },
+    }),
+  );
+  for (const [override, pattern] of [
+    [{ repository: 'example/other' }, /must be abbottis\/ArkeBraid/],
+    // A ref of the earlier stable tag does not authorize the new one.
+    [{ ref: 'refs/tags/v1.0.0' }, /does not name the tag v1\.0\.1/],
+    [{ refName: 'v1.0.2' }, /does not use the verified release path/],
+    // The checked-out revision and the trusted run commit must agree exactly.
+    [{ sha: 'f'.repeat(40) }, /does not equal the checked-out revision/],
+    [
+      { head: 'f'.repeat(40), peeledSha: 'f'.repeat(40) },
+      /does not equal the checked-out revision/,
+    ],
+    // The live tag must peel to that commit, and both live objects must be real.
+    [{ peeledSha: 'f'.repeat(40) }, /does not peel/],
+    [{ peeledSha: undefined }, /must be 40 lowercase hexadecimal/],
+    [{ rawTag: undefined }, /must be 40 lowercase hexadecimal/],
+    [{ rawTag: 'v1.0.1' }, /must be 40 lowercase hexadecimal/],
+    [
+      { payload: { ref: V101_REF, after: 'f'.repeat(40), deleted: false } },
+      /does not equal the trusted run commit/,
+    ],
+    [
+      { payload: { ref: 'refs/tags/v1.0.0', after: V101_COMMIT } },
+      /does not describe the trusted release tag/,
+    ],
+    [
+      { payload: { ref: V101_REF, after: V101_COMMIT, deleted: true } },
+      /deleted the release tag/,
+    ],
+    [{ payload: null }, /missing or malformed/],
+    [{ payload: [] }, /missing or malformed/],
+  ]) {
+    assert.throws(
+      () => assertReleasePushContext({ ...context, ...override }),
+      pattern,
+      JSON.stringify(override),
     );
   }
 });
@@ -774,12 +1071,22 @@ test('requires the verified release tag and its exact channel before finalising'
       verified: true,
     }),
   );
+  assert.doesNotThrow(() =>
+    assertReleaseFinalisation({
+      repository: CANONICAL_REPOSITORY,
+      tag: 'v1.0.1',
+      channel: 'stable',
+      digest: DIGEST,
+      verified: true,
+    }),
+  );
   // The channel consumed by finalisation must be the one the route computed
   // for the tag; an unknown channel fails closed instead of publishing with the
   // wrong flags.
   for (const [tag, channel, pattern] of [
     ['v1.0.0-beta.1', 'stable', /does not match the beta tag/],
     ['v1.0.0', 'beta', /does not match the stable tag/],
+    ['v1.0.1', 'beta', /does not match the stable tag/],
     ['v1.0.0', 'latest', /is not authorised; refusing to finalise/],
     ['v1.0.0', undefined, /is not authorised; refusing to finalise/],
   ]) {
@@ -1756,6 +2063,14 @@ test('requires the reviewed release notes packet for the exact release tag', () 
     releaseNotesPath('v1.0.0'),
     `${RELEASE_NOTES_DIRECTORY}/v1.0.0.md`,
   );
+  assert.equal(
+    releaseNotesPath('v1.0.1'),
+    `${RELEASE_NOTES_DIRECTORY}/v1.0.1.md`,
+  );
+  assert.throws(
+    () => releaseNotesPath('v1.0.2'),
+    /does not use the verified release path/,
+  );
   assert.throws(() => releaseNotesPath('v2.0.0-beta.1'), /not authorised/);
   assert.throws(
     () => releaseNotesPath('v0.3.0'),
@@ -1766,6 +2081,9 @@ test('requires the reviewed release notes packet for the exact release tag', () 
   );
   assert.doesNotThrow(() =>
     assertReleaseNotes({ tag: 'v1.0.0', content: '# ArkeBraid v1.0.0\n' }),
+  );
+  assert.doesNotThrow(() =>
+    assertReleaseNotes({ tag: 'v1.0.1', content: '# ArkeBraid v1.0.1\n' }),
   );
   for (const content of [undefined, '', '   \n', 42]) {
     assert.throws(

@@ -9,11 +9,13 @@ locally with Compose for other architectures.
 ## Install a published version
 
 Use a version listed on the [GitHub Releases page](https://github.com/abbottis/ArkeBraid/releases).
-Check out its Git tag so the Compose file, configuration example and documentation
-match the container. Set `ARKEBRAID_IMAGE` to the image tag from the release, or
-use the digest reference from its release notes for an immutable pin. For
-example, the verified
-[`v1.0.0`](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0) release:
+The [latest entry](https://github.com/abbottis/ArkeBraid/releases/latest) is the
+current verified stable release. Check out its Git tag so the Compose file,
+configuration example and documentation match the container. Set
+`ARKEBRAID_IMAGE` to the image tag from the release, or use the digest reference
+from its release notes for an immutable pin. The following is the dated
+`v1.0.0` example, and it keeps working as a pin after any later release becomes
+latest:
 
 ```sh
 git clone --branch v1.0.0 https://github.com/abbottis/ArkeBraid.git
@@ -50,9 +52,10 @@ is not reversed.
 
 ## Opt-in beta prereleases and the exact stable route
 
-The modern release path serves exactly two authorised tags of this repository:
-the opt-in prerelease `v1.0.0-beta.1` and the exact stable release `v1.0.0`. A
-single `route` decision computed before anything is built classifies the pushed
+The modern release path serves exactly three authorised tags of this repository:
+the opt-in prerelease `v1.0.0-beta.1` and the exact stable releases `v1.0.0` and
+`v1.0.1`. A single `route` decision computed before anything is built classifies
+the pushed
 tag as `beta`, `stable` or `legacy`, and every modern job is gated on that
 decision. The channel that the finalisation job consumes is that same decision,
 so an unknown channel, or a channel that disagrees with the tag, fails closed
@@ -123,14 +126,16 @@ versioned beta tag already resolves in the registry, so a build that ran while
 the same tag was published elsewhere cannot overwrite a published beta image;
 any other registry answer fails closed rather than being treated as absent.
 
-The exact stable tag `v1.0.0` takes the same four-job modern path as the beta,
-with one channel difference. It is built and attested identically, and its
-finalisation creates the release with `gh release create <tag> --verify-tag
+The exact stable tags `v1.0.0` and `v1.0.1` take the same four-job modern path as
+the beta, with one channel difference. Both are built and attested identically,
+and their finalisation creates the release with
+`gh release create <tag> --verify-tag
 --generate-notes --latest=true` and no `--prerelease`, so the exact stable tag
 becomes the GitHub **Latest** release only in that verified final GitHub release
 step: the image build and push do not update GitHub **Latest**, and only that
-final release step does. It is never a prerelease. Its
-reviewed notes must exist at `docs/releases/v1.0.0.md`, and the finalisation gate
+final release step does. Neither is ever a prerelease. Their
+reviewed notes must exist at `docs/releases/<tag>.md` (for `v1.0.1` that is
+`docs/releases/v1.0.1.md`), and the finalisation gate
 requires the channel computed for the tag, the digest-bound SBOM, the packaged
 SPDX document and the verified provenance bundle to agree before it creates the
 release.
@@ -147,10 +152,10 @@ workflow-wide permissions are unchanged.
 Publication authority is deliberately narrower than both validators. The
 validator accepts any well-formed `X.Y.Z` and any well-formed `X.Y.Z-beta.N` so a
 future stable release or beta can be prepared, but the workflow routes the modern
-path only for the exact authorised tags `v1.0.0` and `v1.0.0-beta.1` of this
-repository; every other stable tag follows the legacy path and any other
-prerelease tag fails closed before the image is built, until a reviewed policy
-changes those lists.
+path only for the exact authorised tags `v1.0.0`, `v1.0.1` and
+`v1.0.0-beta.1` of this repository. Every other stable tag follows the legacy path
+and any other prerelease tag fails closed before the image is built, until a
+reviewed policy changes those lists.
 
 The beta path runs as four jobs. The `publish` job keeps the existing stable
 commands, permissions and Latest behaviour and adds the beta authority,

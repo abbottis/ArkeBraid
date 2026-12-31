@@ -15,8 +15,8 @@ concurrency:
 
 env:
   # The one image this workflow publishes. The modern route is closed to this
-  # repository and to the single authorised beta tag and the single authorised
-  # stable tag in scripts/check-release-version.mjs.
+  # repository and to the single authorised beta tag and the exact authorised
+  # stable tags in scripts/check-release-version.mjs.
   RELEASE_IMAGE: ghcr.io/abbottis/arkebraid
   SYFT_VERSION: '1.58.0'
   SYFT_SHA256: 8bf6b1b9f1cd0b9eaca595f8f4b45f5d2815850a5b0f78d31fac0023772d24e8
@@ -68,7 +68,7 @@ jobs:
             -f check_name=baseline --jq '.check_runs[] | select(.app.slug == "github-actions") | .conclusion' \
             | grep -Fx success
       # The modern route is entered only under the exact authorised beta tag or
-      # the exact authorised stable tag of this repository, only while the
+      # one of the exact authorised stable tags of this repository, only while the
       # trusted push event, the checked-out revision, the live peeled tag and
       # the protected `main` push of the same revision all agree, the reviewed
       # release notes packet for that exact tag exists in this checkout, and the
@@ -421,7 +421,7 @@ jobs:
   # creating the release, and it composes the notes from the reviewed packet in
   # this checkout plus runtime digest and run metadata. It never moves a tag or
   # an alias. The authorised beta tag stays a prerelease and never becomes
-  # Latest; the exact authorised stable tag is not a prerelease and becomes
+  # Latest; an exact authorised stable tag is not a prerelease and becomes
   # Latest only through this successful finalisation.
   release:
     name: Create the release
@@ -489,7 +489,7 @@ jobs:
           flags=(--verify-tag --generate-notes --notes-file "$RUNNER_TEMP/notes.md")
           # The channel the publish route computed is the only authority for the
           # release flags: the existing beta route keeps --prerelease and never
-          # becomes Latest, while the exact authorised stable tag is not a
+          # becomes Latest, while an exact authorised stable tag is not a
           # prerelease and becomes Latest only through this verified
           # finalisation. Any other channel fails closed instead of publishing
           # with the wrong flags. No OCI alias is ever moved.

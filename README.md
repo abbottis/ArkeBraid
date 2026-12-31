@@ -116,12 +116,17 @@ unset owner_login owner_password
 
 Open [http://127.0.0.1:3000](http://127.0.0.1:3000) and sign in with the login you chose. Continue with the [Quickstart](docs/QUICKSTART.md#start-a-workspace-and-add-sample-tasks) to try a read-only agent workflow.
 
-The current verified stable release is
-[v1.0.0](https://github.com/abbottis/ArkeBraid/releases/tag/v1.0.0), published
-2026-12-29. Its immutable `linux/amd64` image digest is
-`sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`; pin
+The current verified stable release is the latest entry on the
+[GitHub Releases page](https://github.com/abbottis/ArkeBraid/releases/latest).
+Each verified release entry for `linux/amd64` carries its own immutable image
+digest, so pin the digest from the entry you deploy. The dated `v1.0.0` record
+stays reproducible after any later release becomes latest: its immutable
+`linux/amd64` image digest is
+`sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`, and
+pinning
 `ARKEBRAID_IMAGE=ghcr.io/abbottis/arkebraid@sha256:b554578e62311189c9a0ee7e7229519e8489dc84aede73b9ba84d9cb821b0b6e`
-to run exactly the published bytes.
+keeps running exactly those bytes. The `v1.0.1` patch notes are in
+[docs/releases/v1.0.1.md](docs/releases/v1.0.1.md).
 
 The example configuration is for local evaluation. See [Releases](docs/RELEASE.md) for versioned builds, and use the [operations runbook](docs/operations-runbook.md) to deploy with HTTPS and protected credentials.
 
