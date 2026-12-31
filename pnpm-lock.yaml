@@ -172,8 +172,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/i18n
       nodemailer:
-        specifier: 10.6.10
-        version: 10.6.10
+        specifier: 11.4.1
+        version: 11.4.1
 
   packages/contracts:
     dependencies:
@@ -1790,8 +1790,8 @@ packages:
     resolution: {integrity: sha512-zAPCKqMcnqs2nGy6nlkm7JduFseiBJy3EXHGLh+8pFR+TxGCBxxiEN21+UROU5CKwX/f4TlUcYjiM+vs/tsyxw==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.10:
-    resolution: {integrity: sha512-/KBL4vgOhNpd+PHMs/OgZlRE/wcuMi1yQGqL4vewNNqmDxmnHF4QIx7fTdNEOsTpF/HWQPFVvuekno2YQNfA2Q==}
+  nodemailer@11.4.1:
+    resolution: {integrity: sha512-Vfj6SpGMgdMBoWm9YD3Z90aNNc8Aln5fUYFeaBebKzcAsgTJ1oBqqW/QqtQOHVbBlyMkl+6W/1ms2B7tz7K+zg==}
     engines: {node: '>=20.0.0'}
 
   object-assign@4.1.1:
@@ -3728,7 +3728,7 @@ snapshots:
 
   node-releases@2.0.64: {}
 
-  nodemailer@10.6.10: {}
+  nodemailer@11.4.1: {}
 
   object-assign@4.1.1: {}
 
